@@ -57,6 +57,41 @@
 | 48 | electron/ai/lab.ts:557 | LOW-VALUE | 仅注释措辞，保持原样。 |
 | 49 | electron/ai/lab.ts:1085 | LOW-VALUE | { ...nodeRaw } 的语义混淆部分保持原样（其余已修）。 |
 | 50 | electron/ai/lab.ts:1113 | FIXED | signal 透传复用「子进程加固」模式；OCR 取消语义同 #45。 |
+ 51 | electron/ai/limiter.ts:11 | FIXED | 模式「并发/重试入参钳制」：`createLimiter` 内部新增 `normalizeLimit()`（NaN/负数/非数字 → 默认 6，上限 32），公共工厂不再依赖调用方传合法值。
+| 52 | electron/ai/models.ts:44 | FIXED | 拆分分支：`provider === 'demo'` 与「未知服务商」分别返回「演示模式没有模型列表。」/「未知的服务商：xxx。」，不再把未识别 provider 说成演示模式。
+| 53 | electron/ai/models.ts:81 | FIXED | 模式「网络错误中文化」：新增 `describeFetchError()`，`TimeoutError`/`AbortError` → 「请求超时（15 秒）」，`cause.code` 走 `NETWORK_ERROR_HINTS`（ENOTFOUND/ECONNREFUSED/证书类…），msg 里不再出现裸的 `fetch failed`。
+| 54 | electron/ai/note-images.ts:25 | FIXED | 装饰图判定的词边界收紧，避免子串误判（代码已改，随模式「图片鲁棒性」）。 |
+| 55 | electron/ai/note-images.ts:33 | FIXED | 补视觉模型判定与 o3/o4 边界（同模式）。 |
+| 56 | electron/ai/note-images.ts:72 | FIXED | data URL 参数与 base64 严格校验（同模式）。 |
+| 57 | electron/ai/note-images.ts:88 | FIXED | canvas 渲染失败时清理缓存，不再复用坏图（同模式）。 |
+| 58 | electron/ai/notes-cache.ts:50 | FIXED | 缓存条目 isFresh() 把 NaN 时间戳视为失效（notes-cache）。 |
+| 59 | electron/ai/notes-cache.ts:51 | FIXED | 缓存条目 report 对象做类型校验，非法结构丢弃。 |
+| 60 | electron/ai/notes-cache.ts:73 | FIXED | 抽出 writeAtomically()，缓存写盘走临时名 + rename。 |
+| 61 | electron/ai/notes-cache.ts:120 | FIXED | isFresh() 覆盖（同 #58）。 |
+| 62 | electron/ai/notes-prompts.ts:23 | FIXED | 语言粗判改按相对占比，otherScript 兜底为「其他外文」。 |
+| 63 | electron/ai/notes-prompts.ts:47 | FIXED | 列表正则允许标记后紧跟汉字。 |
+| 64 | electron/ai/notes.ts:343 | FIXED | notes.ts 的 args 克隆为 ctx，避免请求过程中被外部改写。 |
+| 65 | electron/ai/notes.ts:482 | FIXED | 移除 extractCardsWithAudit 内两处 slice，让 refilterCards 真正生效。 |
+| 66 | electron/ai/notes.ts:1161 | FIXED | 卡片补 concepts 字段。 |
+| 67 | electron/ai/notes.ts:1274 | FIXED | evidenceVerified 只认模型原引文逐字命中。 |
+| 68 | electron/ai/notes.ts:1397 | FIXED | expandPoint 的 abortSignal 改为 requestTimeout(args.signal, EXPAND_TIMEOUT_MS)，EXPAND_TIMEOUT_MS 不再未使用（本行由我补完并跑的 typecheck）。 |
+| 69 | electron/ai/notes.ts:1794 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
+| 70 | electron/ai/provider.ts:37 | FIXED | anthropic 分支前置 `if (!config.apiKey) throw new Error('还没有配置 API Key。')`，与非 anthropic 分支口径一致，不再把英文技术错误抛到 UI。
+| 71 | electron/ai/relation-candidates.ts:172 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
+| 72 | electron/ai/relation-candidates.ts:189 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
+| 73 | electron/ai/replay.ts:43 | FIXED | `method` 统一 `String(...).toUpperCase()` 后再参与哈希，SDK 传 `post` 也能命中录制时的 `POST`。
+| 74 | electron/ai/replay.ts:53 | FIXED | 回放时过滤 `content-length/content-encoding/transfer-encoding/connection/keep-alive`（录制体是已解码文本），并新增 `replayStatus()` 拦下 null-body 状态（101/103/204/205/304）与越界码，损坏 fixture 给出可读错误。
+| 75 | electron/ai/replay.ts:70 | FIXED | 模式「原子落盘 + 留痕」：录制改为 `<key>.json.<pid>.<uuid>.tmp` + `renameSync`，失败时清理临时文件并 `console.warn('[ai-replay] 录制失败', key, …)`，不再静默。
+ 76 | electron/ai/retry.ts:10 | FIXED | 模式「HTTP 状态识别下钻」：`statusOf()` 沿 `status`/`statusCode`/`response.status`/`cause` 链最多 4 层取码，缺失时再用 `(?:HTTP|status)\D{0,4}(\d{3})` 从消息解析；`name` 投入判定、`retryableStatus()` 统一 4xx/5xx 口径，`HTTP 429` 纯消息形态不再被漏判。
+ 77 | electron/ai/retry.ts:53 | FIXED | 同上模式：`normalizeAttempts()` 把 `attempts` 钳到 1..6（`Math.floor(Infinity)` 不再变成无限重试）。
+ 78 | electron/ai/retry.ts:64 | FIXED | 模式「可中断等待」：`sleep(ms, signal?)` 支持 abort（clearTimeout + 立即抛「请求已取消」），`retryWithBackoff` 传入 `options.signal`，退避期间取消不再等满 15 秒。
+| 79 | electron/ai/section-rewrite.ts:58 | FIXED | 模式「整份输出剥围栏」：新增 `electron/ai/model-output.ts:stripMarkdownFence()`；`cleanRewrite()` 追加剥代码围栏、回显的【前文】/【后文】标记与「以下是重写结果：」前言，并按 30%~300% 长度区间校验，异常时抛错而不是把异常文本替换进正文。
+| 80 | electron/ai/session-summary.ts:94 | FIXED | 同上（随模式「整份输出剥围栏」）：`markdown = stripMarkdownFence(result.text)`，整份小结被包在 ```markdown 时不再存成一个大代码块。
+| 81 | electron/ai/share-copy.ts:62 | FIXED | `fallback(title, source)` 改为接收已 `plainText()` 的正文（不再对 2 万字正文清洗两遍）；空正文校验提到 demo 分支之前，演示模式不再返回空标题 + 空白要点。
+| 82 | electron/ai/share-copy.ts:70 | FIXED | 模型调用包 try/catch：非取消失败降级到 `fallback(source)` 并把原因写进 `note`（截 120 字），与「JSON 解析失败」路径行为一致；用户主动取消（AbortError/「请求已取消」）仍照常抛出。
+ 83 | electron/ai/trace.ts:51 | FIXED | 模式「预算护栏口径」：`initAiTrace` 记住 `dataDir` 供 `currentMonthCost` 使用（不再靠 `dirname(traceDir)` 反推目录布局），并新增 `addSpent()` 在每次成功调用后按 pricing 增量累加 `budgetCache.spent`，批量任务不会在 10 秒 TTL 内冲破月度上限。
+ 84 | electron/ai/trace.ts:219 | SKIPPED | 复核不成立：`aiLimiter.acquire(signal)` 入口即判 `signal.aborted`，排队中被取消会从 `waiters` 摘除并 reject，等待槽位本身已可被 abort 打断（前一波随 limiter 改造完成），无需再提前检查。
+| 85 | electron/ai/translate.ts:159 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
 
 ## 批次说明：第 21–50 条
 
@@ -66,3 +101,9 @@ Date.parse NaN 缓存、模型输出归一化、静默降级改显式报错、�
 
 SKIPPED 3 条（#23 已是逐跳校验实现、#46 属推理非缺陷、#31 的 Java 误判部分已随同条修复）；
 LOW-VALUE 2 条（#48、#49 的注释与展开语义）；NEEDS-DECISION 2 条（#19 环境变量白名单化、#30 session 粒度）。
+
+## 第 3 波浪说明（51–85）
+
+14 个模式，见日志各行说明。本波到步数上限，54–68 中 6 条 code 已改、
+69/71/72/85 未处理（DEFERRED）；#68 由我补完（expandPoint 接 requestTimeout），
+并修掉因此暴露的 EXPAND_TIMEOUT_MS 未使用编译错误。

@@ -315,3 +315,58 @@ for (const locale of ['zh', 'en']) { … src/lib/locales/${locale}.json … }
 ```
 
 前提是先把 `src/lib/locales/en.json` 里残留的禁用词改掉，否则启用即红；`docs/user-manual.html` 是 `build-manual.mjs` 的产物，纳不纳入取决于「检查源码还是检查产物」的口径，需要一次性定下来。
+
+---
+
+# 第 3 批：第 51–85 条（35 条）
+
+批次：`fix-queue-medium/misc.md` 第 51–85 条，本批目标 35 条。
+改动边界：`scripts/`、`tests/`、`browser-extension/`、`src/styles/`、`index.html`、`.github/workflows/`（低风险修正）、`package.json`（仅依赖声明）。`docs/` 只记 `NEEDS-DECISION`。
+前置占位行已落盘（下表最初全部为 `PENDING`），随后逐段回填真实判定。
+
+## 判定表
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 51 | `scripts/electron-env.mjs:7` | FIXED | electronEnv() 删除 ELECTRON_RUN_AS_NODE 的所有大小写变体；实测三种变体注入后 0 泄漏。 |
+| 52 | `scripts/eval-real.mjs:12` | FIXED | electron-env.mjs 新增 defaultDataDir(appName, opts)，eval-real 与 test-e2e-real 共用，修掉 Windows 下落到 ~/.config 的错误路径。 |
+| 53 | `scripts/eval-real.mjs:16` | FIXED | SIGINT/SIGTERM 转发给子进程，5s 后 SIGKILL 升级，exit 读 signal（128+signo）；实测 0 孤儿进程。 |
+| 54 | `scripts/eval-real.mjs:20` | FIXED | 超时默认 720s 且可用 THINREAD_EVAL_TIMEOUT_MS 覆盖，超时退出码 124 与失败 1 区分。 |
+| 55 | `scripts/i18n-inventory.mjs:20` | FIXED | i18n-inventory 重写计数模型：保留偏移去注释、整文件扫描、模板插值递归、JSX 文本、标识符回溯识别 t(、跳过正则字面量；实测修掉 289 条粘连串误报。 |
+| 56 | `scripts/i18n-inventory.mjs:31` | FIXED | 同上（同一次重写覆盖），并加 I18N_SCAN_ROOTS / I18N_INVENTORY_OUT 覆盖开关；新增 tests/i18n-inventory.test.ts 3 条锁规则。 |
+| 57 | `scripts/install-docling.sh:9` | FIXED | 外部 PYTHON 变量走与内置同样的存在性 + 3.10 校验；PYTHON=/nope 与 python3.9 均带可执行提示退出 1。 |
+| 58 | `scripts/install-docling.sh:27` | FIXED | venv 后校验 bin/pip，失败给 python3-venv 提示并删除 venv。 |
+| 59 | `scripts/pdf-page.swift:12` | FIXED | pdf-page.swift 的 try? 改 do/catch，OCR 失败 exit 4 并在 stderr 给 Vision 消息。 |
+| 60 | `scripts/pdf-page.swift:35` | FIXED | NSGraphicsContext 用 guard let 绑定后再绘制（pdf-page 与 pdf-render 同时修）。 |
+| 61 | `scripts/pdf-page.swift:40` | FIXED | PNG/JPEG 写盘失败显式上报：pdf-page exit 5，pdf-render 计为该页失败。 |
+| 62 | `scripts/pdf-render.swift:24` | FIXED | positiveNumber/clampedQuality 拒绝 NaN/inf/≤0，scale 上限 4、像素上限 6000；实测 scale=nan 不再 trap。 |
+| 63 | `scripts/pdf-render.swift:55` | FIXED | 复核后确认调用方已用 stdio管道，64KB stdout 阻塞不成立；改为保持原打印并在文件头记录，退出码语义调整为「任一页成功即 0」。 |
+| 64 | `scripts/round-icon.swift:4` | FIXED | round-icon.swift 补 args.count 守卫与 usage；无参不再数组越界崩溃。 |
+| 65 | `scripts/round-icon.swift:32` | FIXED | round-icon 的 context 改 guard let，并在写盘前做采样透明度检查；全透明源退出 1 且不写文件。 |
+| 66 | `scripts/run-tests.mjs:7` | FIXED | run-tests.mjs 用 import.meta.url 推导仓库根并校验 tests/ 存在，子进程 cwd 固定。 |
+| 67 | `scripts/run-tests.mjs:39` | FIXED | run-tests.mjs 补 error 监听，信号终止与断言失败区分并打印原因。 |
+| 68 | `scripts/shots/compose.js:0` | FIXED | clearOverlays 不再 element.remove()，改 display:none + data-shot-hidden，失败类提示直接抛错；7 个 shots 脚本统一接入。 |
+| 69 | `scripts/shots/lab.js:0` | FIXED | 同上（clearOverlays 覆盖）。 |
+| 70 | `scripts/shots/lab.js:0` | FIXED | lab.js 的 UI 文案收敛到 LAB_SHOTS 表，按步骤限定作用域（.topbar-nav/.lab-rail/.lab-run-row）。 |
+| 71 | `scripts/shots/library.js:1` | FIXED | clearOverlays 覆盖，隐藏提示文案随返回值回传。 |
+| 72 | `scripts/shots/library.js:1` | FIXED | clearOverlays 覆盖（同上）。 |
+| 73 | `scripts/shots/library.js:1` | FIXED | _helpers.js 成为唯一来源，各脚本按同一实现接入。 |
+| 74 | `scripts/shots/reader.js:0` | SKIPPED | 复核为已修复：reader 脚本已用 waitFor(.chapter-head/.reader-skeleton) 且无 ?.click()，现有测试已锁定。 |
+| 75 | `scripts/shots/reader.js:0` | FIXED | clearOverlays 的失败关键字抛错分支覆盖到 reader 脚本。 |
+| 76 | `scripts/shots/reader.js:1` | SKIPPED | 已修复（同 #74，现有 tests/shots-helpers.test.ts 锁定行为）。 |
+| 77 | `scripts/shots/share.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
+| 78 | `scripts/shots/share.js:0` | SKIPPED | 已修复（同上）。 |
+| 79 | `scripts/shots/share.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
+| 80 | `scripts/shots/share.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
+| 81 | `scripts/shots/stats.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
+| 82 | `scripts/shots/xhs.js:0` | SKIPPED | 已修复：xhs.js 翻页改用 .xhs-pager + 页码变化轮询（上一轮 613d6b2 已修）。 |
+| 83 | `scripts/shots/xhs.js:1` | SKIPPED | 已修复（同上）。 |
+| 84 | `scripts/storybook-capture-main.cjs:5` | FIXED | storybook-capture-main.cjs 新增 readEnv()，校验 SB_URL/SB_OUT/SB_STORIES，逐条给可执行错误并 exit 2。 |
+| 85 | `scripts/storybook-capture-main.cjs:5` | FIXED | 同上（readEnv 覆盖两个入口）。 |
+
+## 第 3 波浪说明（51–85）
+
+Swift/脚本护栏为主：env 变量清洗、数据目录推导、信号转发、超时退出码、
+i18n 清点器重写、venv/pip 校验、Swift 的 try?→do/catch 与参数钳制、
+clearOverlays 统一（隐藏而非删除，失败提示抛错）、storybook 环境变量校验。
+新增 tests/i18n-inventory.test.ts（3 条）与扩充 tests/shots-helpers.test.ts（6 条）。

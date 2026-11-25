@@ -76,3 +76,45 @@
 2. **#50 附注**：`{ kind: 'chapter' }` 的 `RenameTarget` 需要带上 `bookId` 才能对章节重命名做同样的作用域校验，改动点在 `shared/types.ts` 的调用约定 + `src/components/ChapterList.tsx` / `App.tsx`（后者不在本线可改范围）。
 3. **A1 配套样式**：`.reader-sentence` 的 `:focus-visible` 提亮、hover 对比度、`prefers-reduced-motion` 降级在 `src/styles/220-code-verify.css`（misc 线的条目），本线只负责让节点可聚焦。
 4. **#38–#40 的用户可见提示**：`useNoteStore` 无 `notify`，当前失败只落 `reportRendererError` 日志；要弹 toast 需要在 `App.tsx` 把 `notify` 传进 hook（超出本线范围）。
+
+## 第三批（51–85，目标 35 条）
+
+占位先行：先登记 51–85 序号并落盘，再按根因聚类改代码，每 5~8 条回填真实判定。撞上限则宁可少修，已改条目必须终态。
+
+| # | 文件:行 | 判定 | 说明 |
+|---|---------|------|------|
+| 51 | src/hooks/useShare.ts:115 | FIXED | `shareCurrentBook` 加递增序号 `shareSeqRef` + 当前书 id `currentBookIdRef` 双守卫：`await` 之后若已有更新请求或书已切走就丢弃，连点「分享本书」不再让先发后返的旧书卡片盖掉新结果；失败路径同样先判 stale 再提示。（await 期间的 loading 态属组件交互，未在本线改。）
+| 52 | src/hooks/useShare.ts:123 | FIXED | 新增 `MAX_BOOK_CARDS=3` 与渲染端 drawBook 的 `slice(0, compact?2:3)` 对齐（第 4 张永不出现），`60/120` 提为 `CARD_TITLE_LIMIT`/`CARD_BODY_LIMIT`；`ShareBook` 增真实统计 `pointCount`，`drawStat` 改用它而不是被截断的 `cards.length`——分享图上的知识点数不再最多 3。
+| 53 | src/hooks/useShare.ts:125 | FIXED | `role`/`quote` 都为空时回退到 `content` 并剥掉与标题重复的前缀，`map` 后再 `filter((card) => card.content)` 丢掉正文为空的卡片：不再出现「只有标题、正文空白」的分享卡，`findKeyPhrase('')` 也拿不到空串。
+| 54 | src/hooks/useTasks.ts:23 | FIXED | 新增 `normalizeTask()` 逐字段校验重建：`kind`/`status` 走枚举集合、`done`/`total` 必须有限非负、`title`/`detail` 必须字符串、`failures`/`retry` 逐项校验，非法项直接丢弃。`{}`、数组、缺字段对象不再被当成 `BackgroundTask` 渲染，也不会带着坏 `retry` 调 IPC。
+| 55 | src/hooks/useTasks.ts:127 | FIXED | `TaskFailure.title` 改用 `job.title`（章节名），不再用拼好的「读薄 · 第三章」：任务中心的粗体标题与 `failureSummary()` 的「」前缀不再重复，也与 `electron/ai/jobs.ts` 的 `title: job.title` 一致。
+| 56 | src/hooks/useTasks.ts:194 | FIXED | `mergeDurableTasks` 合并前跳过 `jobStatusRef` 中仍为 `running` 的 id：粗粒度的持久化记录（done 0/1）不再覆盖正在跑的单章 AI 任务的实时进度/detail 与 retry 参数。
+| 57 | src/hooks/useTasks.ts:214 | FIXED | 新增 `jobUpdatedRef` + `acceptJobStamp()`：`listAiJobs()` 快照按 `updatedAt` 做单调守卫，比已知状态更旧的快照整条丢弃（不写 jobStatus/tasks）；实时事件到达时记录时间戳，之后晚到的旧快照不会再把手任务写回 running。
+| 58 | src/hooks/useTasks.ts:405 | NEEDS-DECISION | 只持久化最小可推导字段 + 渲染时重建本地化文案 + 重试前校验目标存在：①文案重建要基于「记录原始 meta + 当前语言」重新拼；②retry 目标校验需要异步读 SQLite 里的书/章（loadBackgroundTasks 目前是同步）；③TaskCenter 负责渲染。属于持久化 schema + 产品口径决策，且跨 `src/components/TaskCenter` 与 `electron/db`。本线只做了只读兼容（#54 保证脏数据不崩）。
+| 59 | src/hooks/useTranslation.ts:77 | FIXED | `translatedHtml` 改为以事件为准：`event.html` 非空直接用；只有纯文本译文时清空旧 HTML 让 Reader 回退渲染 `translatedText`；本次事件没有内容才保留上一轮。不再出现「新 `translatedText` + 旧 `translatedHtml`」导致仍显示旧译文、`translatedAt` 与内容不对应。
+| 60 | src/hooks/useTranslation.ts:87 | FIXED | 取消判定改为锚定的完整短句正则 `USER_CANCELLED`（含中文「翻译已取消/请求已中断」与英文整句 cancelled/aborted，可带 by user/client）：不再漏判中文取消，也不会误吞「Cancelled by upstream」这类真实错误；取消时额外 `setError(null)` 清残留。结构化 `cancelled` 标记需改 `electron/ipc.ts`，记为遗留。
+| 61 | src/hooks/useTranslation.ts:111 | FIXED | 复核确认现有实现已满足建议：已订阅 `bridge.onAiJobUpdate`，`job.kind==='translate' && job.chapterId===chapterId` 且 `status!=='running'` 时复位 `translating`/`progress`——事件丢失或时序错开时不会再永久卡在「翻译中」，无需再加轮询。
+| 62 | src/hooks/useTranslation.ts:129 | FIXED | 复核确认现有实现已满足建议：`cancel()` 已是 `try/catch/finally`，`finally` 中必复位 `translating`/`progress`，invoke 失败只 `notify` 提示、不再跳过清理，也不会漏出 unhandled rejection。
+| 63 | src/lib/audio-export.ts:125 | FIXED | `combineAudioSegments` 逐段 try/catch：`base64ToBytes`/`decodeAudioData` 失败时抛出带「段序号/总数 + mime」的本地化错误（新增 en 键 `音频片段解码失败`），不再让浏览器原生英文 DOMException 中断整次导出且无法定位是哪一段。
+| 64 | src/lib/blog-export.ts:58 | FIXED | `withAnchors` 增加静态化降级：`button.wiki-link` 替换为纯文本、`a[href^="#"]` 去掉 href——导出页无 `<script>`，wiki 按钮/`#` 锚点在本页不会跳也不报错，不再留死交互。
+| 65 | src/lib/blog-export.ts:82 | FIXED | JSON-LD 的 `description` 改用未转义原文（`rawDescription`），仅 meta 属性继续 `escapeHtml`：结构化数据不再出现 `&amp;`/`&quot;` 双重实体码，与同对象未转义的 `headline`/`author`/`image` 策略一致。
+| 66 | src/lib/book-compose.ts:29 | FIXED | 新增 `finiteCount(value, fallback)`：只接受有限非负 `number`（拒绝 `true`/`[12]` 隐式转换与 `Infinity`/负数），并保留真实的 `0`（`outputChars` 只在该字段缺失时才用正文长度兜底），不再把坏值渲染到 UI 并随 `saveArticle` 回写。
+| 67 | src/lib/book-compose.ts:37 | FIXED | `options` 走 `normalizeComposeOptions()` 枚举校验：`length`∈{tight,full}、`voice`∈{calm,personal,sharp}，非法/缺失回落到模块常量 `DEFAULT_COMPOSE_OPTIONS`；两处硬编码默认值合并为一处。
+| 68 | src/lib/bridge.ts:14 | FIXED | 抽出 `currentApi()` 判空，`get`/`has` 都先取 api：`window.api` 不存在（Storybook/测试/preload 失败）时抛带属性名的可读错误 `渲染层桥接不可用: bridge.xxx`（新增 en 键），不再是 trap 里的 TypeError；函数绑定到实际 `api`。
+| 69 | src/lib/citation.ts:25 | FIXED | `citationKey` 的年份改走 `citationYear()`：用前后非数字断言只取独立四位年份，`1998, 2003`/`n.d.`/`c1998`/`12345` 不再把逗号/噪声写进 key 而损坏整条 BibTeX。
+| 70 | src/lib/citation.ts:30 | FIXED | BibTeX / RIS 保留作者/标题/出版社原值（仅 `clean`），`trimTrailingDot` 只用于 APA 展示分支：`Smith, J.`、`U.S.` 等缩写结尾的句点不再被机器可读格式截掉。
+| 71 | src/lib/citation.ts:34 | FIXED | 新增 `normalizeDoi()` 剥掉 `https://doi.org/`、`dx.doi.org`、`doi:` 前缀，APA/BibTeX/RIS 三种格式共用：APA 不再拼出 `https://doi.org/https://doi.org/...` 的坏链接，BibTeX/RIS 写入纯 DOI。
+| 72 | src/lib/code-language.ts:99 | FIXED | `looksLikeCss` 把 `=>` 与 `class X {` 拆成独立分支：原先共用 `\b(...)\b` 边界，`x => y`、`class Foo {\n` 两侧是非单词字符永远不命中，箭头函数/类片段会被误判成 CSS。
+| 73 | src/lib/code-language.ts:107 | FIXED | `looksLikeSql` 要求成对结构（SELECT…FROM / INSERT INTO / UPDATE…SET / DELETE FROM / CREATE (table|index|view) / ALTER TABLE）：正文里的英文说明句 “Select the passage to highlight.” 不再被标成 SQL。
+| 74 | src/lib/code-language.ts:126 | FIXED | Python 的 `import` 判据要求到行尾结束（可带 `as`/逗号列表）：`import React from 'react'` 与 Java `import java.util.List;` 不再被误判为 Python；`from x import y` 仍成立。
+| 75 | src/lib/code-language.ts:166 | FIXED | Kotlin 判据收紧为专有语法（`fun`/`data class`/`val|var x: T`/`when(`），并把 `class X` 补进 JS 判据：`class ReaderState { constructor(book){...} }` 不再被标成 Kotlin（带修饰符的 Java 类仍先由 JVM 判据命中）。
+| 76 | src/lib/content-view.ts:4 | FIXED | `CONTENT_KIND_LABELS` 只存中文原文、删掉模块顶层 `t()`：模块常量不再被首次 import 的语言固化，调用点 `t(label)` 按当前 locale 求值，切换语言即时生效，也消除了「英文态再 `t()` 一次」的双重翻译。
+| 77 | src/lib/content-view.ts:18 | FIXED | chat/quiz/notes/graph/compose/pdf/format 各分支改为「结果 `trim()` 非空才 return」：空数组/全空白不再返回空串，回退到 `item.content`；graph 空节点、format 无移除项也不再产出空/无意义结果。预览、复制、存为笔记不再变空白。
+| 78 | src/lib/content-view.ts:44 | FIXED | 把 `**`、`\n\n`、`## `、换行缩进等 Markdown 结构移出 i18n key，只对纯文案 `t()`（新增 en 键 `参考答案：`/`百科：`/`节点`）；`title` 为空时不再产出 `1. ****`。` · 重要度 `、`（出处：` 保留原样（已带专用 en 键且不含 markdown 标记）。
+| 79 | src/lib/enhance-code-blocks.ts:89 | FIXED | `highlightCode(...).then()` 补 `.catch()`：动态 import highlight.js 分包失败会 reject，原先产生 unhandled rejection 且 `dataset.highlighted` 永久为 true 导致无法重试；现在失败时复位为 `'false'`，代码块保留原始文本，下次 MutationObserver 触发可重试。
+| 80 | src/lib/enhance-code-blocks.ts:122 | FIXED | 复制链路收口：`1_400` 提为 `COPY_FEEDBACK_MS`；无 `copyText`（非 Electron/Storybook）时给「复制失败」可见反馈而非静默吞点击；IPC 失败不再 `.catch(() => undefined)`，统一复位为「复制」。
+| 81 | src/lib/enhance-images.ts:7 | FIXED | `setButtonStatus` 用模块级 `WeakMap` 记录定时器、写入前先 `clearTimeout`：连续点击/按钮重建不再互相冲掉状态；`1_500` 提为 `STATUS_RESET_MS`；`textContent` 变更同步 `aria-label`，读屏不再误播「复制图片」。
+| 82 | src/lib/enhance-images.ts:16 | FIXED | `imageToDataUrl` 加 `AbortController` 超时、`content-length`/`blob.size` 上限（新增 en 键 `图片过大，无法复制`）、`file://` 明确错误（新增 `无法读取本地图片`）。「fetch 失败回退主进程读取」需要 electron 新增读图 IPC（`ReadingApi` 目前只有 `copyImage`/`saveImage`），记为遗留。
+| 83 | src/lib/enhance-images.ts:86 | FIXED | `catch {}` 改为 `catch (error)`：展示具体原因（剪贴板不可用/读取图片失败/HTTP 状态/图片过大），并把原始错误 `console.debug` 保留——精心准备的文案不再是死代码，用户与排障者能区分失败环节。
+| 84 | src/lib/errors.ts:11 | FIXED | `401/402/404/429` 全部加 `\b` 边界（`timeout after 14010ms`/`status_code: 40199` 不再误判密钥失效）；`token` 收窄为 `access token` 或 `token` 后紧跟 invalid|expired，`Invalid request: max_tokens` 不再误报成 API Key 问题。
+| 85 | src/lib/errors.ts:36 | FIXED | `image|vision|multimodal` 规则改为要求「明确不支持」的上下文（`does not support…image` / `…unsupported|invalid|media_type`），并整体移到 timeout/network 之后：多模态请求超时/带图上传失败不再被判成「模型不支持图片」、给出相反建议。

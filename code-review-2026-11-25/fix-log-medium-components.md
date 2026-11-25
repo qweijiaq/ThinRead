@@ -105,3 +105,50 @@
 - 12：主进程把「用户取消」改成结构化错误码（`electron/ai/book-compose.ts`、`limiter.ts`、`retry.ts`），渲染层就不必再认文案。
 - 2：导出路径 `src/lib/mermaid-html.ts` 仍直接用 mermaid 返回的 SVG 字符串拼 HTML，同样值得过一遍白名单清洗。
 - 复核时顺带发现、但不在 1–20 范围内（留给后续条目）：`ChapterTrashDialog` 同样缺 `useLocale()`，且其 `useDialogFocus(open, onClose)` 的 Esc 也没有 `busy` 守卫。
+
+## 第三轮 51–85（本轮）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 51 | src/components/ImportDialog.tsx:90 | FIXED | 重置口径改成「每次打开一律回默认值，本对话框不记忆任何跨次状态」：补齐 OPDS 七项（`opdsEntries`/`opdsNext`/`opdsSearchTemplate`/`opdsQuery`/`opdsUrl`/`opdsUser`/`opdsPass`）、`doclingProgress`，并把原先被保留的 `deepPdf`/`visionPdf`/`visionMaintain`/`visionPages` 一并复位（`skipReferences` 从此不再单独特殊）——消除「列表/分页链接指向旧地址」「明文密码驻留 renderer 内存」「旧进度闪现」三类问题，也消掉了重置策略不一致。`ocrJobs` 先清空再拉取，不再渲染上一轮残留行。**特意不重置** `busy`/`opdsBusy`：那是「真有一条链路在跑」的事实，关掉再打开不能让人以为可以再发一次导入，由各自 finally 收尾（注释已写明）。 |
+| 52 | src/components/ImportDialog.tsx:96 | FIXED | 删掉挂在 document 冒泡阶段的整段 Esc effect，只保留 `useDialogFocus`（捕获阶段 + 只认栈顶 `[aria-modal="true"]` + `.ui-select-popover` 优先 + 焦点在框内才响应）。下拉展开时按 Esc 只关弹层，不再把整个导入对话框连同已填表单一起关掉；也不再依赖 `busy` 每次变化重挂监听。 |
+| 53 | src/components/ImportDialog.tsx:274 | FIXED | 新增 `const importing = busy || opdsBusy !== null`，12 个互斥入口（`chooseFile`/`chooseScannedPdf`/`syncReadwise`/`resumeOcr`/`chooseHighlights`/`chooseWechatHighlights`/`browseOpds`/`searchOpds`/`loadMoreOpds`/`importOpds`/`importText`/`importUrl`）入口统一 `if (importing) return`，按钮禁用态也全部换成 `importing`（原来 6 处只看 `busy`、5 处只看 `opdsBusy`）。两条链路不再并发，全局 `bridge.cancelBookImport()` 不会取消到另一条链路上的导入。`busy`/`opdsBusy` 各自由自己的 finally 清理，`importing` 不会提前变 false。 |
+| 54 | src/components/KnowledgeMap.tsx:86 | FIXED | `EDGE_KIND_LABEL` 只存中文原文 key（`book: '书 · 概念'` …），去掉模块级 `t()`：常量不再在 import 时固化译文。渲染处本来就是 `t(EDGE_KIND_LABEL[kind])`，现在是真的翻译一次，而不是对已翻译字符串二次查表（英文词条缺失时会直接显示中文）。注释写明「模块级常量不要调 t()」。 |
+| 55 | src/components/KnowledgeMap.tsx:522 | FIXED（局部） | ① 三层嵌套三元抽成模块级 `buildDetailFilter(node): LibraryFilter`；② `60` 提为 `DETAIL_NOTE_LIMIT`、列表条数 `10` 提为 `DETAIL_NOTE_SHOWN`；③ 口径矛盾按「标注样本」修：`跨书分布` 在样本顶到上限时显示「（按最近 60 条笔记统计）」；「还有 N 条…」改用节点全量计数 `selectedNode.noteCount`（样本长度会低估）而不是 `detailNotes.length - 10`。**仍是两条数据源**：分组计数必然来自样本——要统一成一组数字需 `listLibraryNotes` 支持按 tag 聚合计数，属主进程契约变更，本轮不动。 |
+| 56 | src/components/KnowledgeMap.tsx:652 | FIXED | 新增 `noticeTimerRef` + 唯一写入口 `showNotice(text, ms)`（先 clearTimeout 再排新的），三处 `setMapNotice(...) + window.setTimeout(...)` 全部改走它；补 `useEffect` 卸载清理（clearTimeout + 置 null），不再对已卸载组件 setState。1800/2400 提为 `NOTICE_MS` / `SAVE_NOTICE_MS` 常量。 |
+| 57 | src/components/KnowledgeMap.tsx:893 | FIXED | ReactFlow 补 `deleteKeyCode={null}`（与 `LabRelationGraph.tsx` 一致）：焦点在节点/画布上误按 Backspace 不会再真删掉选中节点与相连边——`nodes`/`edges` 是从 `data` 派生的一次性状态，删掉只能靠「重新布局」才能恢复。原有 `nodesConnectable`/`edgesReconnectable`/`zoomOnDoubleClick`/`multiSelectionKeyCode` 不变。 |
+| 58 | src/components/LabDuplicateCards.tsx:20 | FIXED | 新增 `normalizePairs(raw: unknown)` 取代 `JSON.parse(...) as {...}` 断言：逐条校验 `keepId`/`mergeId`（非空字符串且互不相同）、`score`（`typeof number` 且 `Number.isFinite`，不再有 `NaN%`）、`keepChapterId === mergeChapterId` 同章约束；字符串字段缺省为 `''`，重复 key 去重。非法条目在入队前就被丢弃，`bridge.mergeNotes(undefined, undefined)` 这条把脏数据打进主进程（`getNote` 无空值保护 → TypeError）的路径被切断。`done` 也加了 `Number.isFinite` 校验。 |
+| 59 | src/components/LabDuplicateCards.tsx:24 | FIXED | 与 58 合并为一次校验：原来只做 `Boolean(pair.keepChapterId) && keepChapterId === mergeChapterId` 的过滤，现在 `normalizePairs()` 把结构校验、章节过滤、`keepId !== mergeId` 一起做完（同一个循环、同一条路径），不再有「过滤通过了但字段是坏的」中间态。 |
+| 60 | src/components/LabDuplicateCards.tsx:61 | FIXED | `load()` 加 `loadTokenRef` 令牌：每次发起自增，只有最后发起的那次能写 `pairs`/`error`/`loading`；卸载时自增一次，等于给所有在途请求打 cancelled 标记（切 Lab 工具页后不再向已卸载组件写 state）。并发覆盖问题按建议修：恢复副作用把恢复出的条数记进 `restoredCountRef`，自动扫描改成 `if (restoredCountRef.current > 0) return`（只扫一次，由 `hydrated` 触发），并在恢复出队列时补 `setLoading(false)`——否则 `loading` 的初始 `true` 会让「重新扫描」永远停在「扫描中…」且禁点。 |
+| 61 | src/components/LabMergeConcepts.tsx:46 | FIXED | `saveLabArtifact` 的 `.catch(() => undefined)` 改为 `setError('保存失败，标准名改动可能不会被保留：' + 原始错误)`（带 `aliveRef` 守卫），写盘失败不再「界面一切正常、重启后编辑丢失」。顺带把 `void bridge.cancelLab()` 的两处裸调用补 `.catch` → 「取消分析失败：…」，不再产生 unhandled rejection。 |
+| 62 | src/components/LabMergeConcepts.tsx:76 | FIXED | 空标准名不再静默 return：`merge()` 先判 `!group`（提示「这个分组已不存在，请重新分析后再合并。」），再判 `!canonical`（提示「标准名不能为空，请填写要合并成的标签名。」），都走页面已有的 `inline-error`。「先读 `group?.canonical` 再判 `!group`」的倒置语义一并理顺（`group.canonical` 不再用可选链）。 |
+| 63 | src/components/LabMergeConcepts.tsx:113 | FIXED | 新增 `normalizeGroups(raw: unknown)`：`tags` 非数组/元素非字符串一律过滤（`group.tags.map` 白屏与脏 `tags` 进 `mergeNoteTags` 两条路径同时封住）、`canonical` 必须非空、标签去重后至少 2 个（React `key={tag}` 不再可能重复）、`noteCount` 回落 `tags.length`、`groupKey` 相同的重复分组丢弃。`load()` 的 AI 结果与 artifact 恢复两条入口都走它；`parsed.done` 也补了 `Number.isFinite`。 |
+| 64 | src/components/LabPdfPage.tsx:30 | FIXED | 按「只保留一条数据源」修：恢复 effect 只回填 `bookId`/`page`（并校验 `typeof`），**不再** `setResult(parsed.result)`；`result` 统一由按 `pdf:${bookId}:${page}` 读缓存的 effect 写。两者不再竞态，mount 时不会再有「scope 无记录 → setResult(null) 把刚恢复的结果抹掉」。顺带发现并处理了同一条链路上的另一个坑：主进程 `getLabArtifact(tool, scope)` 在该 scope 无记录时会**回退到该工具最新的任意 scope 记录**，所以按页读取还加了归属核对（`artifact.scope === wanted`，或 payload 里 `{bookId, page}` 完全一致），否则没缓存的页会显示别的页的分析结果。 |
+| 65 | src/components/LabPdfPage.tsx:81 | FIXED | `analyze()` 记录发起时的 `bookId`/`pageNumber`，返回后用 `currentRef`（每次渲染同步最新选择）比对：不一致就不覆盖当前 `result`，并提示「识别完成的是原先选择的那一页；当前页未更新，请重新识别。」；`saveLabArtifact` 仍写到发起时那个按页 scope，缓存归属不会错。界面顶部与正文不再错位。 |
+| 66 | src/components/LabPdfPage.tsx:90 | FIXED | 保存失败不再是空 catch：改成 `await` + 内层 try/catch，失败时 `setNotice('分析结果已显示，但未能保存：' + messageOf(err))`（非阻断、`role="status"`），用户知道「下次进来会看不到」。错误文案统一走 `messageOf`，不再直接透 `err.message`。 |
+| 67 | src/components/LabPdfPage.tsx:91 | FIXED | 新增 `isCancellation()`（`AbortError` / `取消` / `cancel` / `abort`，与 BookCompose、ReadingSummaryDialog 同一套判据）：取消走中性提示「已取消识别。」，失败才进 `role="alert"`；catch 里的 `err.message` 换成 `messageOf(err)`，与项目其它入口一致。 |
+| 68 | src/components/LabQuiz.tsx:14 | FIXED | `VERDICT_LABEL` 只存中文原文 key（`good: '讲清楚了'` …），去掉模块级 `t()`，渲染处改成 `t(VERDICT_LABEL[...])`；注释写明「模块级常量不要调 t()」，与同目录 `LabRelationGraph` 的 `ROLE_LABEL`/`NODE_LABEL` 写法一致。 |
+| 69 | src/components/LabQuiz.tsx:35 | FIXED | effect 重入时补 `setError(null)`（上一章的「加载失败」不再挂在新章节上）与 `setChecking(null)`。`artifactId`/`selectedHistoryId` 在复核时代码里已经有重置（带注释），本条只补剩下的两处状态。`busy` 刻意不重置：它是「真有一次出题在跑」的事实，跟着章节切换清掉会放开 `generate()` 的并发守卫。 |
+| 70 | src/components/LabQuiz.tsx:57 | FIXED | 新增模块级 `parseQuizContent(content)`：校验 `quiz.questions` 必须是数组（否则渲染期 `quiz.questions.map` 白屏）、每题字段按字符串兜底并丢弃空题面；`answers` 只收「整数下标 → 字符串」，`checks` 逐条走 `normalizeCheck()`（`verdict` 白名单、`missing` 数组、`feedback` 字符串），`revealed` 只收整数。恢复 effect、历史题目下拉、下拉标签三处解析全部改走它，非法内容按「忽略旧格式」处理。 |
+| 71 | src/components/LabQuiz.tsx:102 | FIXED | debounce 的草稿改成显式 `QuizDraft`（scope/标题/目标 artifactId/content 都冻在调度那一刻，存在 `pendingRef`）+ `dirtyRef`，并新增 mount 期 effect 的 cleanup：卸载/换章节时若仍 dirty 就 `persist(draft)` 尽力写回——350ms 内敲的最后几个字不再丢。抽出的 `persist()` 顺带把原本的 `.catch(() => undefined)` 换成 `setError('保存题目作答失败：…')`（`aliveRef` 守卫，卸载后不写 state）。草稿冻结 scope 是有意为之：cleanup 时 refs 可能已是下一次渲染的值，直接读会把这一章的内容写进另一章的 artifact。 |
+| 72 | src/components/LabQuiz.tsx:139 | FIXED | 新增 `quizRef`（每渲染同步最新题目）。`check()` 在 await 后除了原有的章节核对，再核对 `quizRef.current?.questions[index]?.question === 提问时的题面`，不一致直接丢弃；批改结果也先过 `normalizeCheck()`。重新生成/切历史题目之后，上一组题第 index 题的反馈不会再写到新题目上（并可随自动保存持久化成「答非所问」的存档）。 |
+| 73 | src/components/LabQuiz.tsx:257 | FIXED | 渲染期补兜底：`VERDICT_LABEL[verdict] ?? VERDICT_FALLBACK('已批改')` 再 `t()`（未知 verdict 不再渲染 `undefined`）；`feedback` 为空不渲染空 `<p>`；`missing` 先 `Array.isArray` 再读 `.length`（旧格式缺该字段不再抛 TypeError）。写入侧的同源脏数据已由 70/72 的 `normalizeCheck()` 拦住，这里是第二道。 |
+| 74 | src/components/LabRelationGraph.tsx:260 | FIXED | 新增 `normalizeGraph(raw, fallbackTitle)` 取代 `JSON.parse(...) as RelationGraph`：`nodes` 逐条校验（id/label 非空、id 去重、kind/role 走白名单否则回落 concept/other、importance 非有限数回落 2、`aliases`/`chapters` 只收字符串数组），**`edges` 也校验**（kind 白名单、并过滤 source/target 不在节点集 或 self-loop 的悬空边），`title` 缺失回落 artifact 标题、`genre`/`summary`/`plot` 兜底空串。下游 `graph.edges.filter/map/length` 与 `graph.title` 不再有白屏路径。 |
+| 75 | src/components/LabRelationGraph.tsx:667 | FIXED | 导出 Markdown 修两处：① 删掉模板里的字面量 `}n`——旧写法会往导出文件里凭空插一行 "n"；② 不再把「换行 + `## 标题` + 换行」整串当 i18n key（词典里永远命不中，英文用户导出仍是中文），改成 `\n## ${t('标题')}`，`##` 属于 Markdown 语法不参与翻译。`## 关系图`/`## 节点`/`## 关系`/`## 情节梗概（含剧透）` 四处一起改（同一根因），并复用已有的 `关系图`/`节点`/`关系`/`情节梗概（含剧透）` 四条词条，同时删掉 en.json 里 9 条永远命不中的「整串标题」死词条（含字面反斜杠变体）。 |
+| 76 | LabReport.tsx:63 effect 内两个 IPC Promise 无 catch | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 77 | LabReport.tsx:132 saveLabArtifact 错误被吞 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 78 | LabReport.tsx:142 copy() 无 try/catch + 定时器未清理 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 79 | LabReport.tsx:151 历史报告归属与当前 props 不一致 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 80 | LabView.tsx:27 bookId 只在首挂载派生，不跟随 books | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 81 | LabView.tsx:46 切书后旧 chapters/chapterId 仍在 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 82 | Library.tsx:389 article role=button 内嵌可交互子元素 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 83 | ListenPanel.tsx:69 index 不随 text/scope 重置、可越界 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 84 | ListenPanel.tsx:263 guard 已 return，paused 兜底分支是死代码 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 85 | ListenPanel.tsx:304 catch 把播放失败归因为 TTS 不可用 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+
+## 第 3 波浪说明（51–85）
+
+已终态 51–74（23 FIXED + 1 局部），75–85 因步数上限未动代码（DEFERRED）。
+主要模式：反序列化运行时校验（normalizePairs/normalizeGroups/parseQuizContent/normalizeCheck/normalizeGraph）、
+模块级 t() 固化、异步失败静默吞掉、常驻状态不复位、竞态与过期写入、定时器泄漏、取消 vs 失败混淆。
+发现并记录一条队列外问题：主进程 getLabArtifact(tool, scope) 在无记录时会回退到该工具任意 scope 的记录（electron/db-content.ts:164）。
