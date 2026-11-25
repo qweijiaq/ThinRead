@@ -65,34 +65,47 @@ export function FormatPanel({
   const [draft, setDraft] = useState(style)
   const draftRef = useRef(draft)
   const styleTimer = useRef<number | null>(null)
+  // 只记录真正改动过的字段；整份快照回写会把 120ms 内别处的修改一起覆盖掉。
+  const pendingPatch = useRef<Partial<ReaderStyle>>({})
   const onStyleChangeRef = useRef(onStyleChange)
   onStyleChangeRef.current = onStyleChange
 
   useEffect(() => {
-    // 正在拖动时不要用外部（较旧的）style 覆盖本地草稿。
-    if (styleTimer.current !== null) return
-    setDraft(style)
-    draftRef.current = style
+    // 外部 style 变化要吸收进来，但保留正在防抖中、尚未提交的字段。
+    const next = { ...style, ...pendingPatch.current }
+    draftRef.current = next
+    setDraft(next)
   }, [style])
 
   useEffect(
     () => () => {
-      if (styleTimer.current === null) return
-      window.clearTimeout(styleTimer.current)
-      styleTimer.current = null
-      onStyleChangeRef.current(draftRef.current)
+      if (styleTimer.current !== null) {
+        window.clearTimeout(styleTimer.current)
+        styleTimer.current = null
+      }
+      const patch = pendingPatch.current
+      pendingPatch.current = {}
+      if (Object.keys(patch).length > 0) onStyleChangeRef.current(patch)
     },
     [],
   )
+
+  function commitPending(): void {
+    const patch = pendingPatch.current
+    pendingPatch.current = {}
+    if (Object.keys(patch).length === 0) return
+    onStyleChangeRef.current(patch)
+  }
 
   function previewStyle(patch: Partial<ReaderStyle>): void {
     const next = { ...draftRef.current, ...patch }
     draftRef.current = next
     setDraft(next)
+    pendingPatch.current = { ...pendingPatch.current, ...patch }
     if (styleTimer.current !== null) window.clearTimeout(styleTimer.current)
     styleTimer.current = window.setTimeout(() => {
       styleTimer.current = null
-      onStyleChangeRef.current(next)
+      commitPending()
     }, 120)
   }
 
@@ -100,7 +113,7 @@ export function FormatPanel({
     if (styleTimer.current === null) return
     window.clearTimeout(styleTimer.current)
     styleTimer.current = null
-    onStyleChangeRef.current(draftRef.current)
+    commitPending()
   }
 
   useEffect(() => {

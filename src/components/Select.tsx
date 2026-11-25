@@ -47,6 +47,8 @@ export function Select({
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [activeIndex, setActiveIndex] = useState(0)
   const openedAtRef = useRef(0)
+  /** 打开那一刻要聚焦的选项下标；只在弹层刚出现时用一次。 */
+  const initialFocusIndexRef = useRef(0)
   const needle = query.trim().toLowerCase()
   const filteredOptions =
     searchable && needle
@@ -61,6 +63,7 @@ export function Select({
   function openMenu(): void {
     if (disabled) return
     openedAtRef.current = Date.now()
+    initialFocusIndexRef.current = selectedIndex
     setActiveIndex(selectedIndex)
     setQuery('')
     setOpen(true)
@@ -94,14 +97,16 @@ export function Select({
     }
   }, [open, filteredOptions.length, searchable])
 
+  // 只在弹层打开的那一刻初始化焦点。若把 activeIndex 放进依赖，
+  // 键盘/鼠标移动选中项都会重跑本 effect，把焦点从列表项抢回搜索框（模型列表键盘不可用）。
   useEffect(() => {
     if (!open) return
     const frame = window.requestAnimationFrame(() => {
       if (searchable) searchRef.current?.focus()
-      else optionRefs.current[activeIndex]?.focus()
+      else optionRefs.current[initialFocusIndexRef.current]?.focus()
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [open, activeIndex, searchable])
+  }, [open, searchable])
 
   useEffect(() => {
     if (!open) return
@@ -204,6 +209,8 @@ export function Select({
                     onKeyDown={(event) => {
                       if (event.key === 'ArrowDown') {
                         event.preventDefault()
+                        // 焦点与 activeIndex 一起移动，否则高亮项和实际焦点会对不上。
+                        setActiveIndex(0)
                         optionRefs.current[0]?.focus()
                       } else if (event.key === 'Enter' && filteredOptions[activeIndex]) {
                         event.preventDefault()

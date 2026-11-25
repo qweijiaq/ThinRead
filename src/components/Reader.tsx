@@ -311,6 +311,17 @@ export function Reader({
   const [summaryMinutes, setSummaryMinutes] = useState(1)
   const [moreOpen, setMoreOpen] = useState(false)
   const [localHtml, setLocalHtml] = useState<string | null>(null)
+  /**
+   * 识图、讲解代码、保存正文、撤销、应用修复都是长耗时异步任务，回来时用户可能已经切走章节。
+   * 这里记录当前章节 id，只有结果仍属于当前章节时才允许写进 localHtml，
+   * 否则会把上一章的正文渲染到新章节上（或撤销掉错误章节的修改）。
+   */
+  const chapterIdRef = useRef<string | null>(null)
+  chapterIdRef.current = chapter?.id ?? null
+  function applyChapterHtml(ownerId: string, next: string | null | undefined): void {
+    if (!next || chapterIdRef.current !== ownerId) return
+    setLocalHtml(next)
+  }
   const [understandingImages, setUnderstandingImages] = useState(false)
   const [imageStatus, setImageStatus] = useState<string | null>(null)
   const [imageStatusError, setImageStatusError] = useState(false)
@@ -427,6 +438,7 @@ export function Reader({
   async function understandImages(single?: string): Promise<void> {
     const root = containerRef.current
     if (!root || !chapter || understandingRef.current) return
+    const ownerId = chapter.id
     const all = [...root.querySelectorAll('img')]
       .filter((img) => img.dataset.imageUnderstood !== '1')
       .map((img) => img.currentSrc || img.src)
@@ -446,13 +458,15 @@ export function Reader({
     let usedModel = ''
     try {
       for (let index = 0; index < targets.length; index++) {
+        // 用户已经切走这一章：剩下的图片不再发送，免得白花模型额度。
+        if (chapterIdRef.current !== ownerId) break
         setImageStatus(
           targets.length > 1
             ? `${t('理解图片中')} ${index + 1}/${targets.length}`
             : t('理解图片中…'),
         )
-        const result = await bridge.understandChapterImage(chapter.id, targets[index]!)
-        if (result.html) setLocalHtml(result.html)
+        const result = await bridge.understandChapterImage(ownerId, targets[index]!)
+        applyChapterHtml(ownerId, result.html)
         usedModel = result.model || usedModel
         understood += result.understood
       }
@@ -473,6 +487,7 @@ export function Reader({
 
   async function runCodeAssist(input: { action: 'review' | 'explain' | 'fix'; code: string; language: string }): Promise<void> {
     if (!chapter || codeAssistRef.current) return
+    const ownerId = chapter.id
     codeAssistRef.current = true
     if (input.action === 'review') {
       setCodeReview({
@@ -485,7 +500,12 @@ export function Reader({
         model: '',
       })
       try {
-        const result = await bridge.codeAssist(chapter.id, input.code, 'review', input.language)
+        const result = await bridge.codeAssist(ownerId, input.code, 'review', input.language)
+        // 换章之后这份评审属于上一章的代码，直接收起对话框，别让它挂在新章节上。
+        if (chapterIdRef.current !== ownerId) {
+          setCodeReview(null)
+          return
+        }
         setCodeReview((current) =>
           current
             ? { ...current, loading: false, review: result.text, model: result.model ?? '' }
@@ -493,7 +513,9 @@ export function Reader({
         )
       } catch (error) {
         const message = messageOf(error)
-        setCodeReview((current) => (current ? { ...current, loading: false, error: message } : current))
+        setCodeReview((current) =>
+          chapterIdRef.current === ownerId && current ? { ...current, loading: false, error: message } : current,
+        )
       } finally {
         codeAssistRef.current = false
       }
@@ -502,7 +524,11 @@ export function Reader({
 
     if (input.action === 'fix') {
       try {
-        const result = await bridge.codeAssist(chapter.id, input.code, 'fix', input.language)
+        const result = await bridge.codeAssist(ownerId, input.code, 'fix', input.language)
+        if (chapterIdRef.current !== ownerId) {
+          onNotify?.({ kind: 'info', text: t('章节已切换，这次代码修复的结果没有应用。') })
+          return
+        }
         if (result.text.trim() === input.code.trim()) {
           onNotify?.({ kind: 'info', text: t('代码没有需要修复的地方') })
         } else {
@@ -517,8 +543,13 @@ export function Reader({
     }
 
     try {
-      const result = await bridge.codeAssist(chapter.id, input.code, 'explain', input.language)
-      if (result.html) setLocalHtml(result.html)
+      const result = await bridge.codeAssist(ownerId, input.code, 'explain', input.language)
+      if (chapterIdRef.current !== ownerId) {
+        onNotify?.({ kind: 'info', text: t('章节已切换，这次代码理解的结果没有写入当前正文。') })
+        return
+      }
+      // 讲代码期间换了章节：结果不再属于当前正文，丢掉。
+      applyChapterHtml(ownerId, result.html)
       onNotify?.({
         kind: 'info',
         text: `${t('已理解代码')}${result.model ? ` · ${result.model}` : ''}`,
@@ -874,14 +905,47 @@ export function Reader({
     current?.addRange(range)
   }, [scrollTarget])
 
+  /**
+   * 保存正文前把 DOM 还原成「原始内容」：enhanceCodeBlocks / enhanceImages 注入的工具栏按钮、
+   * 折叠头、图片操作条都是运行时 UI（文案还跟随当前语言），highlight.js 的 token span 也只是渲染产物。
+   * 主进程的 stripEditorArtifacts 会兜底，但这里先剥干净：既不依赖主进程白名单，
+   * 也不会把「检查/修复/理解/复制」这类按钮文案永久写进 SQLite。
+   */
+  function serializableBody(): string {
+    const source = contentRef.current
+    if (!source) return ''
+    const clean = source.cloneNode(true) as HTMLElement
+    for (const node of clean.querySelectorAll('.code-block-head, .reader-image-actions, button')) node.remove()
+    for (const node of clean.querySelectorAll('.reader-image-wrap')) {
+      const img = node.querySelector('img')
+      if (img) node.replaceWith(img)
+      else node.remove()
+    }
+    for (const node of clean.querySelectorAll('.code-block')) {
+      const pre = node.querySelector('pre')
+      if (pre) node.replaceWith(pre)
+      else node.remove()
+    }
+    for (const node of clean.querySelectorAll('[data-highlighted]')) {
+      const code = node as HTMLElement
+      const text = code.textContent ?? ''
+      code.textContent = text
+      code.removeAttribute('data-highlighted')
+      code.classList.remove('hljs')
+    }
+    return clean.innerHTML
+  }
+
   async function saveBody(): Promise<void> {
     if (!chapter || !contentRef.current || savingBody) return
+    const ownerId = chapter.id
     setSavingBody(true)
     try {
-      const result = await bridge.saveChapterContent(chapter.id, contentRef.current.innerHTML)
-      setLocalHtml(result.html)
-      setEditing(false)
-      const chapterId = chapter.id
+      // 只保存原始正文：编辑器 DOM 里含有 enhanceCodeBlocks/enhanceImages 注入的按钮、
+      // 折叠头和图片说明（文案跟随当前语言），连同 innerHTML 一起存会把它们固化进 SQLite。
+      const result = await bridge.saveChapterContent(ownerId, serializableBody())
+      applyChapterHtml(ownerId, result.html)
+      if (chapterIdRef.current === ownerId) setEditing(false)
       onNotify?.({
         kind: 'info',
         text: t('已保存正文'),
@@ -889,9 +953,9 @@ export function Reader({
           label: t('撤销'),
           onClick: () => {
             void bridge
-              .undoChapterContent(chapterId)
+              .undoChapterContent(ownerId)
               .then((undone) => {
-                setLocalHtml(undone.html)
+                applyChapterHtml(ownerId, undone.html)
                 onNotify?.({ kind: 'info', text: t('已撤销正文修改。') })
               })
               .catch((error: unknown) => {
@@ -1404,7 +1468,7 @@ export function Reader({
               if (!chapter) return
               try {
                 const result = await bridge.applyCodeFix(chapter.id, pending.code, pending.fixed)
-                if (result.html) setLocalHtml(result.html)
+                applyChapterHtml(chapter.id, result.html)
                 onNotify?.({
                   kind: 'info',
                   text: result.changed

@@ -92,10 +92,17 @@ export function BookCompose({
   const [publishOpen, setPublishOpen] = useState(false)
   const autoComposeRef = useRef(false)
   const composeOptionsRef = useRef(composeOptions)
+  const dirtyRef = useRef(false)
+  const editingRef = useRef(false)
 
   useEffect(() => {
     composeOptionsRef.current = composeOptions
   }, [composeOptions])
+
+  useEffect(() => {
+    dirtyRef.current = dirty
+    editingRef.current = editing
+  }, [dirty, editing])
 
   useEffect(() => {
     setSelection({ start: 0, end: 0, text: '' })
@@ -163,9 +170,14 @@ export function BookCompose({
       setHistory(scoped)
       const parsed = parseComposeArtifact(latest)
       setResult(parsed)
-      setArticle(parsed?.markdown ?? '')
       setSelectedVersion(latest?.id ?? scoped[0]?.id ?? '')
-      setDirty(false)
+      if (dirtyRef.current || editingRef.current) {
+        // 编辑器里有未保存的手改：只刷新历史与汇总，不用库里的版本覆盖草稿。
+        setNotice(t('成稿已在后台更新，但编辑器里有未保存的修改，没有自动覆盖。'))
+      } else {
+        setArticle(parsed?.markdown ?? '')
+        setDirty(false)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -309,11 +321,26 @@ export function BookCompose({
     const offCompose = bridge.onBookComposeProgress((event) => {
       setComposeProgress(event)
     })
+    const offFormatProgress = bridge.onBookFormatProgress((event) => {
+      if (event.bookId !== book.id) return
+      setFormatting(true)
+      setFormatResult(null)
+      setFormatProgress(event)
+    })
+    const offFormatDone = bridge.onBookFormatDone((event) => {
+      if (event.bookId !== book.id) return
+      setFormatting(false)
+      setFormatProgress(null)
+      setFormatResult(event)
+      if (!event.cancelled) setNotesTick((value) => value + 1)
+    })
     return () => {
       offPartial()
       offProgress()
       offDone()
       offCompose()
+      offFormatProgress()
+      offFormatDone()
     }
   }, [book.id])
 

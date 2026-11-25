@@ -11,6 +11,10 @@ export function createApiStub(): ReadingApi {
       get: (target, property) => {
         if (property === 'then') return undefined
         if (property in target) return Reflect.get(target, property)
+        // 订阅类方法（onDoclingProgress / onAiJobUpdate / onGenerationDone / onAppNotice …）
+        // 的签名是同步返回取消订阅函数：`const off = bridge.onX(...)` 之后在 cleanup 里 `off()`。
+        // 统一返回 Promise 会在卸载阶段抛 `off is not a function`，所以按名字区分。
+        if (typeof property === 'string' && /^on[A-Z]/.test(property)) return () => undefined
         return async () => undefined
       },
     },

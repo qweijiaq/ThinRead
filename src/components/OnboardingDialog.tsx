@@ -40,9 +40,14 @@ const SAMPLE_TEXT = [
   '方向仍然要由人自己选；选好之后，再让环境替你守住它。',
 ].join('\n')
 
+/**
+ * 示例书的 title / author 会写进 SQLite，并且被 App 当作「示例书是否已导入」的匹配键
+ * （`books.find(item => item.title === SAMPLE_BOOK.title)`）。所以这里必须是固定的中文常量，
+ * 不能用 t()：否则模块首次加载时的语言会变成数据主键的一部分，切换语言后会重复导入示例书。
+ */
 export const SAMPLE_BOOK = {
-  title: t('示例：把注意力带回来'),
-  author: t('页边示例'),
+  title: '示例：把注意力带回来',
+  author: '页边示例',
   text: SAMPLE_TEXT,
 }
 

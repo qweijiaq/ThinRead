@@ -347,8 +347,9 @@ export function ListenPanel({
       // 在线合成需要几秒；再次点击不应把正在生成的播放取消。
       return
     }
-    if (!ttsStatus?.qwen.configured) {
-      setError(t('千问 TTS 还没有配置，请到设置里填写 Key（或先配置阿里云百炼主 Key）。'))
+    // 系统语音也能播（synthesizeSegment 会回落到 macOS 内置语音），所以这里按「任一引擎可用」判断。
+    if (!ttsStatus?.qwen.configured && !ttsStatus?.system.available) {
+      setError(t('还没有可用的语音合成：配置千问 TTS Key，或使用 macOS 内置语音。'))
       return
     }
     if (!playing) {
@@ -388,6 +389,7 @@ export function ListenPanel({
 
   async function generateFullAudio(): Promise<void> {
     if (exporting) return
+    // 整章音频导出走千问 TTS（按字符计费、可导出 mp3），系统语音只支持本地播放。
     if (!ttsStatus?.qwen.configured) {
       setError(t('千问 TTS 还没有配置，无法生成整章音频。'))
       return

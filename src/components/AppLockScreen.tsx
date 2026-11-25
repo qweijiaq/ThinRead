@@ -9,21 +9,52 @@ interface AppLockScreenProps {
 
 const MAX_ATTEMPTS = 5
 const COOLDOWN_SECONDS = 10
+const LOCK_STATE_KEY = 'reading-notes-lock-state'
+
+interface LockState {
+  failures: number
+  /** 冷却截止时间戳；用时间戳而不是剩余秒数，重载渲染进程后冷却不会归零。 */
+  cooldownUntil: number
+}
+
+function readLockState(): LockState {
+  try {
+    const raw = localStorage.getItem(LOCK_STATE_KEY)
+    if (!raw) return { failures: 0, cooldownUntil: 0 }
+    const parsed = JSON.parse(raw) as Partial<LockState>
+    const failures = typeof parsed.failures === 'number' && parsed.failures >= 0 ? parsed.failures : 0
+    const cooldownUntil = typeof parsed.cooldownUntil === 'number' ? parsed.cooldownUntil : 0
+    return { failures, cooldownUntil }
+  } catch {
+    return { failures: 0, cooldownUntil: 0 }
+  }
+}
+
+function writeLockState(state: LockState): void {
+  try {
+    localStorage.setItem(LOCK_STATE_KEY, JSON.stringify(state))
+  } catch {
+    // localStorage 不可用时退化为内存态。
+  }
+}
 
 export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
   useLocale()
   const inputRef = useRef<HTMLInputElement>(null)
+  const [initial] = useState(readLockState)
   const [passcode, setPasscode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [failures, setFailures] = useState(0)
-  const [cooldown, setCooldown] = useState(0)
+  const [failures, setFailures] = useState(initial.failures)
+  const [cooldownUntil, setCooldownUntil] = useState(initial.cooldownUntil)
+  const [now, setNow] = useState(() => Date.now())
+  const cooldown = Math.max(0, Math.ceil((cooldownUntil - now) / 1000))
 
   useEffect(() => {
-    if (cooldown <= 0) return
-    const timer = window.setInterval(() => setCooldown((value) => Math.max(0, value - 1)), 1000)
+    if (cooldownUntil <= Date.now()) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [cooldown])
+  }, [cooldownUntil])
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
@@ -34,16 +65,22 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
       const ok = await onUnlock(passcode)
       if (!ok) {
         const next = failures + 1
-        setFailures(next)
         setPasscode('')
         if (next >= MAX_ATTEMPTS) {
+          const until = Date.now() + COOLDOWN_SECONDS * 1000
           setFailures(0)
-          setCooldown(COOLDOWN_SECONDS)
+          setCooldownUntil(until)
+          setNow(Date.now())
+          writeLockState({ failures: 0, cooldownUntil: until })
           setError(`${t('尝试次数过多，请')} ${COOLDOWN_SECONDS} ${t('秒后再试。')}`)
         } else {
+          setFailures(next)
+          writeLockState({ failures: next, cooldownUntil: 0 })
           setError(`${t('密码不对，请再试一次。')}${MAX_ATTEMPTS - next <= 2 ? ` ${t('还可以尝试')} ${MAX_ATTEMPTS - next} ${t('次尝试。')}` : ''}`)
         }
         inputRef.current?.focus()
+      } else {
+        writeLockState({ failures: 0, cooldownUntil: 0 })
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))

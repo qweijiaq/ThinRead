@@ -1,19 +1,26 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import type { LabDuplicatePair } from '../../shared/types.js'
+
+const TOOL = 'lab-dedupe'
+
+function pairKey(pair: LabDuplicatePair): string {
+  return `${pair.keepId}:${pair.mergeId}`
+}
 
 export function LabDuplicateCards(): JSX.Element {
   const [pairs, setPairs] = useState<LabDuplicatePair[]>([])
   const [loading, setLoading] = useState(true)
-  const [merging, setMerging] = useState<number | null>(null)
+  const [merging, setMerging] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<number>(0)
   const [hydrated, setHydrated] = useState(false)
+  const savedSnapshotRef = useRef<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    void bridge.getLabArtifact('lab-dedupe').then((artifact) => {
+    void bridge.getLabArtifact(TOOL).then((artifact) => {
       if (cancelled) return
       if (artifact) {
         try {
@@ -44,14 +51,25 @@ export function LabDuplicateCards(): JSX.Element {
 
   useEffect(() => {
     if (!hydrated) return
+    const snapshot = JSON.stringify({ pairs, done })
+    // 首次只是把存档回灌进 state，不写回：否则解析失败/被过滤成空数组时会立刻覆盖用户队列。
+    if (savedSnapshotRef.current === null) {
+      savedSnapshotRef.current = snapshot
+      return
+    }
+    if (savedSnapshotRef.current === snapshot) return
+    savedSnapshotRef.current = snapshot
     void bridge
       .saveLabArtifact({
-        tool: 'lab-dedupe',
+        tool: TOOL,
         scope: 'latest',
         title: t('卡片去重'),
-        content: JSON.stringify({ pairs, done }),
+        content: snapshot,
       })
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        // 写盘失败要让用户知道：合并计数与剩余队列只在内存里，重启就丢。
+        setError(`${t('保存失败')}：${err instanceof Error ? err.message : String(err)}`)
+      })
   }, [hydrated, pairs, done])
 
   async function load(): Promise<void> {
@@ -70,14 +88,18 @@ export function LabDuplicateCards(): JSX.Element {
     void load()
   }, [])
 
-  async function merge(index: number): Promise<void> {
-    const pair = pairs[index]
-    if (!pair) return
-    setMerging(index)
+  async function merge(target: LabDuplicatePair): Promise<void> {
+    // 串行合并：并发时基于同一份快照按下标删除会删错条目。
+    if (merging !== null) return
+    const key = pairKey(target)
+    setMerging(key)
     setError(null)
     try {
-      await bridge.mergeNotes(pair.keepId, pair.mergeId)
-      setPairs((current) => current.filter((_, itemIndex) => itemIndex !== index))
+      await bridge.mergeNotes(target.keepId, target.mergeId)
+      // 按身份删除，并清掉所有还引用被合并掉的 noteId 的残留配对。
+      setPairs((current) =>
+        current.filter((pair) => pair.mergeId !== target.mergeId && pair.keepId !== target.mergeId),
+      )
       setDone((value) => value + 1)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -107,8 +129,8 @@ export function LabDuplicateCards(): JSX.Element {
       {loading && pairs.length === 0 ? <p className="lab-empty">{t('正在扫描相似卡片…')}</p> : null}
       {!loading && pairs.length === 0 ? <p className="lab-empty">{t('没有发现同一章内足够相似的知识点卡片。')}</p> : null}
       <div className="lab-dedupe-list">
-        {pairs.map((pair, index) => (
-          <article key={`${pair.keepId}:${pair.mergeId}`} className="lab-dedupe-card">
+        {pairs.map((pair) => (
+          <article key={pairKey(pair)} className="lab-dedupe-card">
             <div className="lab-dedupe-score">{t('综合相似度')} {Math.round(pair.score * 100)}{t('% · 请对照正文确认')}</div>
             <div className="lab-dedupe-pair">
               <div>
@@ -131,8 +153,13 @@ export function LabDuplicateCards(): JSX.Element {
                 <p className="lab-dedupe-preview">{pair.mergePreview}</p>
               </div>
             </div>
-            <button type="button" className="primary-button small" onClick={() => void merge(index)} disabled={merging === index}>
-              {merging === index ? t('合并中…') : t('合并为一条')}
+            <button
+              type="button"
+              className="primary-button small"
+              onClick={() => void merge(pair)}
+              disabled={merging !== null || loading}
+            >
+              {merging === pairKey(pair) ? t('合并中…') : t('合并为一条')}
             </button>
           </article>
         ))}

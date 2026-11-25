@@ -123,7 +123,8 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
           const lastPage = Math.max(0, Math.ceil(result.total / PAGE_SIZE) - 1)
           if (page > lastPage) setPage(lastPage)
           setSelectedId((current) => {
-            if (current && result.items.some((item) => item.id === current)) return current
+            // initialItemId 指向的条目可能不在当前这一页（或被筛选排除），此时不要抢掉它的选中态。
+            if (current && (current === initialItemId || result.items.some((item) => item.id === current))) return current
             if (initialItemId && result.items.some((item) => item.id === initialItemId)) return initialItemId
             return result.items[0]?.id ?? ''
           })
@@ -227,21 +228,29 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
   }
 
   async function purgeAll(): Promise<void> {
-    const confirmed = await confirmDialog({
-      title: t('清空回收站'),
-      message: `${t('回收站里的')} ${total} ${t('条内容会被永久删除，无法恢复。继续？')}`,
-      confirmLabel: t('清空回收站'),
-      danger: true,
-    })
-    if (!confirmed) return
     setBusy('purge-all')
     setError(null)
     setNotice(null)
     try {
+      // 主进程的清空是无条件的（全库 status='deleted'），确认数量必须来自真实统计，不能用当前筛选的 total。
+      const scope = await bridge.listContentPage({ status: 'deleted', limit: 1 })
+      const deletedTotal = scope.total
+      if (deletedTotal === 0) {
+        setNotice(t('回收站是空的。'))
+        refresh()
+        return
+      }
+      const confirmed = await confirmDialog({
+        title: t('清空回收站'),
+        message: `${t('会清空全库回收站（含其它书与筛选之外的内容），本次删除')} ${deletedTotal} ${t('条内容，无法恢复。继续？')}`,
+        confirmLabel: t('清空回收站'),
+        danger: true,
+      })
+      if (!confirmed) return
       const count = await bridge.purgeDeletedContent()
-      setItems([])
-      setTotal(0)
       setNotice(`${t('已彻底删除')} ${count} ${t('条内容。')}`)
+      // 清空的是全库回收站，当前筛选下可能还剩别的条目，重新拉取而不是硬清空列表。
+      refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {

@@ -1,6 +1,6 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import type { LabAnswerCheck, LabArtifact, LabQuiz as LabQuizData } from '../../shared/types.js'
 import { onContentCurrent } from '../lib/content-events.js'
 import { Select } from './Select.js'
@@ -30,6 +30,8 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
   const [refreshTick, setRefreshTick] = useState(0)
   const [history, setHistory] = useState<LabArtifact[]>([])
   const [selectedHistoryId, setSelectedHistoryId] = useState('')
+  const chapterIdRef = useRef(chapterId)
+  chapterIdRef.current = chapterId
 
   useEffect(() => {
     let cancelled = false
@@ -38,6 +40,9 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
     setAnswers({})
     setChecks({})
     setRevealed(new Set())
+    // 换章后上一章的 artifact id 不能再沿用，否则保存会把新题目写进上一章的记录。
+    setArtifactId(null)
+    setSelectedHistoryId('')
     void bridge.listLabArtifacts('adaptive-quiz', 50).then((items) => {
       if (cancelled) return
       setHistory(items.filter((item) => item.scope === chapterId))
@@ -113,17 +118,23 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
   )
 
   async function generate(): Promise<void> {
+    if (busy) return
+    const scope = chapterId
     setBusy(true)
     setError(null)
-    setAnswers({})
-    setChecks({})
-    setRevealed(new Set())
-    setArtifactId(null)
-    setSelectedHistoryId('')
     try {
-      setQuiz(await bridge.generateQuiz(chapterId))
+      const next = await bridge.generateQuiz(scope)
+      // 出题期间换了章节或重新载入了历史题目：丢弃这次结果，避免跨章节污染。
+      if (chapterIdRef.current !== scope) return
+      // 拿到新题目之后再清空作答与关联；失败时旧题目与作答都保留。
+      setAnswers({})
+      setChecks({})
+      setRevealed(new Set())
+      setArtifactId(null)
+      setSelectedHistoryId('')
+      setQuiz(next)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (chapterIdRef.current === scope) setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -133,13 +144,15 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
     const question = quiz?.questions[index]
     const answer = answers[index]?.trim()
     if (!question || !answer) return
+    const scope = chapterId
     setChecking(index)
     setError(null)
     try {
-      const result = await bridge.checkQuizAnswer(chapterId, question.question, answer)
+      const result = await bridge.checkQuizAnswer(scope, question.question, answer)
+      if (chapterIdRef.current !== scope) return
       setChecks((current) => ({ ...current, [index]: result }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (chapterIdRef.current === scope) setError(err instanceof Error ? err.message : String(err))
     } finally {
       setChecking(null)
     }

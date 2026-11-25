@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { BookSummary, ChapterMeta, ReadingPlanRecord } from '../../shared/types.js'
 import { t, getLocale, useLocale } from '../lib/i18n.js'
@@ -73,6 +73,8 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 写操作的序号：连续勾选会并发多个 IPC，响应顺序没有保证，只有最新一次才允许覆盖本地状态。
+  const writeSeqRef = useRef(0)
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
 
   useEffect(() => {
@@ -132,17 +134,19 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     .map((minutes) => ({ value: String(minutes), label: `${minutes} ${t('分钟')}` }))
 
   async function persist(next: ReadingPlanRecord): Promise<boolean> {
+    const seq = ++writeSeqRef.current
     setSaving(true)
     setError(null)
     try {
       const stored = await bridge.saveReadingPlan(planInput(next))
-      setPlan(stored)
+      // 旧请求晚到：主进程返回的是那一轮的整份快照，回填会把用户后来的勾选吞掉。
+      if (seq === writeSeqRef.current) setPlan(stored)
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (seq === writeSeqRef.current) setError(err instanceof Error ? err.message : String(err))
       return false
     } finally {
-      setSaving(false)
+      if (seq === writeSeqRef.current) setSaving(false)
     }
   }
 
@@ -164,14 +168,19 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
 
   function toggleChapter(chapterId: string): void {
     if (!plan) return
-    const nextDone = done.has(chapterId)
+    const wasDone = done.has(chapterId)
+    const nextDone = wasDone
       ? plan.done.filter((id) => id !== chapterId)
       : [...plan.done, chapterId]
-    const next = { ...plan, done: nextDone }
-    const previous = plan
-    setPlan(next)
-    void persist(next).then((ok) => {
-      if (!ok) setPlan(previous)
+    setPlan({ ...plan, done: nextDone })
+    void persist({ ...plan, done: nextDone }).then((ok) => {
+      if (ok) return
+      // 只撤销这一次勾选：整体回滚成 previous 会连带丢掉期间产生的其它修改。
+      setPlan((current) => {
+        if (!current) return current
+        const rest = current.done.filter((id) => id !== chapterId)
+        return { ...current, done: wasDone ? [...rest, chapterId] : rest }
+      })
     })
   }
 

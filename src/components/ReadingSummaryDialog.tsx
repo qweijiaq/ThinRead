@@ -31,7 +31,9 @@ export function ReadingSummaryDialog({
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const requestRef = useRef(0)
-  const startedRef = useRef(false)
+  // 记录已经为哪一组参数发起过生成：父组件换章节/改分钟数时要重新生成，
+  // 不能用「只跑一次」的布尔守卫，否则界面既没有小结也没有错误。
+  const loadedKeyRef = useRef<string | null>(null)
   const cancelTimerRef = useRef<number | null>(null)
 
   const load = useCallback(async () => {
@@ -59,9 +61,10 @@ export function ReadingSummaryDialog({
       window.clearTimeout(cancelTimerRef.current)
       cancelTimerRef.current = null
     }
-    // StrictMode 会执行一次“卸载再挂载”；避免第一次请求被自己取消。
-    if (!startedRef.current) {
-      startedRef.current = true
+    const key = `${chapterId}:${minutes}`
+    // StrictMode 会执行一次“卸载再挂载”：key 没变就不重复请求（上面的清除已撤销取消）。
+    if (loadedKeyRef.current !== key) {
+      loadedKeyRef.current = key
       void load()
     }
     return () => {
@@ -70,7 +73,7 @@ export function ReadingSummaryDialog({
         void bridge.cancelSessionSummary()
       }, 0)
     }
-  }, [load])
+  }, [chapterId, minutes, load])
 
   async function save(): Promise<void> {
     if (!summary || saving || saved) return

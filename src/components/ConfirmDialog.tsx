@@ -59,18 +59,33 @@ export function ConfirmHost(): JSX.Element | null {
   const [checked, setChecked] = useState(false)
   const [secondChecked, setSecondChecked] = useState(false)
   const confirmRef = useRef<HTMLButtonElement | null>(null)
+  const pendingRef = useRef<PendingConfirm | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(Boolean(pending), () => finish(false), 'button.primary-button')
 
   useEffect(() => {
-    showConfirm = (request, resolve) => setPending({ request, resolve })
+    // 新的确认请求会顶掉旧的：先用 false 结束上一个 Promise，否则它的 await 永远挂起。
+    function open(request: ConfirmRequest, resolve: (value: boolean) => void, optionResolve?: PendingConfirm['optionResolve']): void {
+      const previous = pendingRef.current
+      if (previous) {
+        if (previous.optionResolve) previous.optionResolve({ confirmed: false, checked: false, secondChecked: false })
+        else previous.resolve(false)
+      }
+      const next: PendingConfirm = optionResolve
+        ? { request, resolve: () => undefined, optionResolve }
+        : { request, resolve }
+      pendingRef.current = next
+      setPending(next)
+    }
+    showConfirm = (request, resolve) => open(request, resolve)
     showOptionConfirm = (request, resolve) => {
       setChecked(request.checkboxDefault === true)
       setSecondChecked(request.secondCheckboxDefault === true)
-      setPending({ request, resolve: () => undefined, optionResolve: resolve })
+      open(request, () => undefined, resolve)
     }
     return () => {
       showConfirm = null
       showOptionConfirm = null
+      pendingRef.current = null
     }
   }, [])
 
@@ -91,11 +106,11 @@ export function ConfirmHost(): JSX.Element | null {
   }, [pending])
 
   function finish(value: boolean): void {
-    setPending((current) => {
-      if (current?.optionResolve) current.optionResolve({ confirmed: value, checked, secondChecked })
-      else current?.resolve(value)
-      return null
-    })
+    const current = pendingRef.current
+    pendingRef.current = null
+    if (current?.optionResolve) current.optionResolve({ confirmed: value, checked, secondChecked })
+    else current?.resolve(value)
+    setPending(null)
   }
 
   if (!pending) return null

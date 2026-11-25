@@ -38,6 +38,17 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+/** 封面生成时的输入指纹：导出前用它判断预览图是否还属于当前内容。 */
+function coverFingerprint(input: {
+  title: string
+  author: string
+  date: string
+  description: string
+  style: PublishCoverStyle
+}): string {
+  return JSON.stringify(input)
+}
+
 export function PublishDialog({ open, book, title, markdown, onClose }: PublishDialogProps): JSX.Element | null {
   useLocale()
   const [displayTitle, setDisplayTitle] = useState(title || book.title)
@@ -46,11 +57,24 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
   const [includeMarkdown, setIncludeMarkdown] = useState(true)
   const [coverStyle, setCoverStyle] = useState<PublishCoverStyle>('paper')
   const [cover, setCover] = useState('')
+  const [coverFingerprints, setCoverFingerprints] = useState('')
   const [coverError, setCoverError] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const date = useMemo(() => todayStamp(), [open])
+  // 当前输入对应的封面指纹。和 coverFingerprints（已生成那张图的指纹）不一致，
+  // 说明用户刚改过标题/摘要/样式，或封面还没生成完：此时预览与导出都不可信。
+  const currentCoverKey = coverFingerprint({
+    title: displayTitle.trim() || book.title,
+    author: book.author,
+    date,
+    description,
+    style: coverStyle,
+  })
+  const coverReady = !includeCover || (cover !== '' && coverFingerprints === currentCoverKey)
+  const coverStale = includeCover && !coverReady
+  const coverReplacing = coverStale && cover !== ''
 
   useEffect(() => {
     if (!open) return
@@ -62,11 +86,21 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
     setError(null)
     setNotice(null)
     setCoverError('')
+    // 换书/换文章时必须丢掉上一份封面，否则会把它导出进当前发布包。
+    setCover('')
+    setCoverFingerprints('')
   }, [open, title, markdown, book.title])
 
   useEffect(() => {
     if (!open || !includeCover) return
     let cancelled = false
+    const key = coverFingerprint({
+      title: displayTitle.trim() || book.title,
+      author: book.author,
+      date,
+      description,
+      style: coverStyle,
+    })
     const timer = window.setTimeout(() => {
       void import('../lib/publish-cover.js')
         .then(({ renderPublishCover }) => {
@@ -79,11 +113,16 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
           })
           if (!cancelled) {
             setCover(next)
+            setCoverFingerprints(key)
             setCoverError('')
           }
         })
         .catch((err: unknown) => {
-          if (!cancelled) setCoverError(err instanceof Error ? err.message : String(err))
+          if (cancelled) return
+          // 生成失败时不能留着旧封面：预览和导出都会用错图。
+          setCover('')
+          setCoverFingerprints('')
+          setCoverError(err instanceof Error ? err.message : String(err))
         })
     }, 80)
     return () => {
@@ -97,6 +136,11 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
 
   async function exportPackage(): Promise<void> {
     if (!markdown.trim() || busy) return
+    // 封面过期时不能导出：否则会把上一份（甚至上一本书）的封面打进发布包。
+    if (!coverReady) {
+      setError(coverReplacing ? t('封面正在按新的标题或摘要重新生成，完成前无法导出。') : t('封面还在生成中，请稍候再导出。'))
+      return
+    }
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -154,7 +198,13 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
             ) : (
               <div className="publish-cover-empty">{t('不包含封面')}</div>
             )}
-            <span>{includeCover ? t('封面 / OG 图 · 1200 × 630') : t('未选择封面')}</span>
+            <span>
+              {includeCover
+                ? coverReplacing
+                  ? t('正在按新内容重绘封面…')
+                  : t('封面 / OG 图 · 1200 × 630')
+                : t('未选择封面')}
+            </span>
           </div>
 
           <div className="publish-fields">
@@ -193,13 +243,23 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
               {includeMarkdown ? ` ${t('附带 Markdown 原稿。')}` : ''}
             </p>
             {coverError ? <div className="inline-error" role="alert">{coverError}</div> : null}
+            {coverReplacing && !coverError ? (
+              <div className="inline-notice" role="status" aria-live="polite">
+                {t('封面正在按新的标题或摘要重新生成，完成前无法导出。')}
+              </div>
+            ) : null}
             {error ? <div className="inline-error" role="alert">{error}</div> : null}
             {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
             <div className="publish-actions">
               <button type="button" className="ghost-button" onClick={onClose} disabled={busy}>
                 {t('关闭')}
               </button>
-              <button type="button" className="primary-button" onClick={() => void exportPackage()} disabled={busy || !markdown.trim()}>
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => void exportPackage()}
+                disabled={busy || !markdown.trim() || !coverReady}
+              >
                 {busy ? t('正在打包…') : t('导出发布包')}
               </button>
             </div>

@@ -12,6 +12,21 @@ interface FeynmanPanelProps {
   onSave(text: string): Promise<void>
 }
 
+/** 存档里的 result 可能是旧格式或残缺对象，渲染前必须收窄，否则 result.covered.length 会直接抛错。 */
+function toFeynmanResult(value: unknown): FeynmanResult | null {
+  if (!value || typeof value !== 'object') return null
+  const source = value as Partial<FeynmanResult>
+  if (typeof source.feedback !== 'string') return null
+  const list = (input: unknown): string[] =>
+    Array.isArray(input) ? input.filter((item): item is string => typeof item === 'string') : []
+  return {
+    feedback: source.feedback,
+    covered: list(source.covered),
+    missing: list(source.missing),
+    misconceptions: list(source.misconceptions),
+  }
+}
+
 export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPanelProps): JSX.Element {
   const [explanation, setExplanation] = useState('')
   const [result, setResult] = useState<FeynmanResult | null>(null)
@@ -24,31 +39,41 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
   const [artifactId, setArtifactId] = useState<string | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
   const chapterRef = useRef<string | null>(chapter?.id ?? null)
+  const editedRef = useRef(false)
 
   useEffect(() => {
     chapterRef.current = chapter?.id ?? null
+    editedRef.current = false
     setExplanation('')
     setResult(null)
     setError(null)
     setSaved(false)
     setHydrated(false)
+    // 换章后必须丢掉上一章的 artifact id：否则 hydration 拿不到存档时会用旧 id 覆盖上一章的记录。
+    setArtifactId(null)
+    setBusy(false)
+    setStreamingFeedback('')
     if (!chapter) return
     let cancelled = false
     void bridge.getLabArtifact('feynman', chapter.id).then((artifact) => {
       if (cancelled) return
       if (artifact) {
         try {
-          const parsed = JSON.parse(artifact.content) as { explanation?: string; result?: FeynmanResult }
-          if (typeof parsed.explanation === 'string') setExplanation(parsed.explanation)
-          if (parsed.result) setResult(parsed.result)
+          const parsed = JSON.parse(artifact.content) as { explanation?: unknown; result?: unknown }
+          // 用户可能在读取期间已经开始输入，此时不要用存档覆盖草稿。
+          if (typeof parsed.explanation === 'string' && !editedRef.current) setExplanation(parsed.explanation)
+          const stored = toFeynmanResult(parsed.result)
+          if (stored) setResult(stored)
           setArtifactId(artifact.id)
         } catch {
-          // 忽略旧格式。
+          // 旧格式无法解析时按“本章没有存档”处理，避免沿用上一章的 id。
+          setArtifactId(null)
         }
       }
       setHydrated(true)
     }).catch((err: unknown) => {
       if (cancelled) return
+      setArtifactId(null)
       setError(`${t('加载已保存的内容失败')}：${err instanceof Error ? err.message : String(err)}`)
       setHydrated(true)
     })
@@ -158,10 +183,11 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
           type="button"
           className="ghost-button small"
           onClick={() => {
+            // 保留 artifactId：清空应该更新本章那条记录，而不是再新建一条空记录留下孤儿。
+            editedRef.current = false
             setExplanation('')
             setResult(null)
             setSaved(false)
-            setArtifactId(null)
           }}
           disabled={busy}
         >
@@ -176,7 +202,10 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
       <textarea
         className="feynman-input"
         value={explanation}
-        onChange={(event) => setExplanation(event.target.value)}
+        onChange={(event) => {
+          editedRef.current = true
+          setExplanation(event.target.value)
+        }}
         placeholder={t('例如：这一章主要讲了三件事……')}
         rows={7}
         disabled={!chapter || busy}

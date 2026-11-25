@@ -9,8 +9,22 @@ interface MarkdownProps {
   onWikiLink?(title: string): void
 }
 
+const WIKI_LINK_PREFIX = '#wiki:'
+
+/** 笔记里可能出现 `#%zz`、`#100%` 这类非法转义；解码失败时不能用 URIError 打断整篇渲染。 */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 function preprocess(text: string): string {
-  return text.replace(/\[\[([^\]\n]+)\]\]/g, (_match, title: string) => `[${title}](#wiki:${encodeURIComponent(title)})`)
+  return text.replace(
+    /\[\[([^\]\n]+)\]\]/g,
+    (_match, title: string) => `[${title}](${WIKI_LINK_PREFIX}${encodeURIComponent(title)})`,
+  )
 }
 
 function nodeText(node: ReactNode): string {
@@ -69,8 +83,8 @@ function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
   const components = useMemo<Components>(
     () => ({
       a: ({ href, children }) => {
-        if (href?.startsWith('#wiki:')) {
-          const title = decodeURIComponent(href.slice('#wiki:'.length))
+        if (href?.startsWith(WIKI_LINK_PREFIX)) {
+          const title = safeDecode(href.slice(WIKI_LINK_PREFIX.length))
           return (
             <button type="button" className="wiki-link" onClick={() => onWikiLink?.(title)}>
               {children}
@@ -83,7 +97,7 @@ function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
               href={href}
               onClick={(event) => {
                 event.preventDefault()
-                const id = decodeURIComponent(href.slice(1))
+                const id = safeDecode(href.slice(1))
                 document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
               }}
             >

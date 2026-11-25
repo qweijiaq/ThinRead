@@ -116,37 +116,43 @@ export function WebDavPanel(): JSX.Element {
 
   async function pull(name: string): Promise<void> {
     if (busy) return
-    const confirmed = await confirmDialog({
-      title: t('从 WebDAV 恢复整库'),
-      message: t('恢复会用远端快照覆盖当前的书、笔记和设置。应用会先自动备份当前状态，但本地较新的内容不会自动合并。继续？'),
-      confirmLabel: t('恢复并重载'),
-      danger: true,
-    })
-    if (!confirmed) return
+    // 确认框停留期间就要占住 busy：否则「保存并测试」「推送到 WebDAV」和其它快照行的按钮仍可点击，
+    // 会出现「整库被远端快照覆盖」与「推送正在读取本地数据」并发，可能把即将被覆盖的数据推到远端。
     setBusy(name)
-    setNotice(null)
+    let reloading = false
     try {
+      const confirmed = await confirmDialog({
+        title: t('从 WebDAV 恢复整库'),
+        message: t('恢复会用远端快照覆盖当前的书、笔记和设置。应用会先自动备份当前状态，但本地较新的内容不会自动合并。继续？'),
+        confirmLabel: t('恢复并重载'),
+        danger: true,
+      })
+      if (!confirmed) return
+      setNotice(null)
       await bridge.pullWebDavSnapshot(name, passphrase)
       setNotice(t('已从 WebDAV 恢复；应用会重新加载。'))
+      // 重载前一直保持 busy，别让用户在 800ms 窗口里再发起推送。
+      reloading = true
       window.setTimeout(() => window.location.reload(), 800)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(null)
+      if (!reloading) setBusy(null)
     }
   }
 
   async function remove(name: string): Promise<void> {
     if (busy) return
-    const confirmed = await confirmDialog({
-      title: t('删除远端同步快照'),
-      message: t('会从 WebDAV 删除这份快照，删除后无法恢复。继续？'),
-      confirmLabel: t('删除'),
-      danger: true,
-    })
-    if (!confirmed) return
+    // 同上：确认框期间先占住 busy，避免与推送/恢复并发。
     setBusy(name)
     try {
+      const confirmed = await confirmDialog({
+        title: t('删除远端同步快照'),
+        message: t('会从 WebDAV 删除这份快照，删除后无法恢复。继续？'),
+        confirmLabel: t('删除'),
+        danger: true,
+      })
+      if (!confirmed) return
       await bridge.deleteWebDavSnapshot(name)
       setSnapshots(await bridge.listWebDavSnapshots())
     } catch (error) {

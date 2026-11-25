@@ -27,6 +27,9 @@ function ListenWithMock(): JSX.Element | null {
           pricePerK: 0,
           voices: [{ id: 'longanhuan_v3.1', label: '龙安欢 v3.1', language: 'zh-CN' }],
         },
+        // ListenPanel 渲染阶段会无条件读 ttsStatus.system.available / .voices，
+        // mock 少了这个字段，Story 与 autodocs 预览在拿到状态后必然崩。
+        system: { available: false, voices: [] },
       }),
       synthesizeTts: async () => ({ mime: 'audio/mpeg', base64: '' }),
       saveAudio: async () => ({ saved: false, path: null }),

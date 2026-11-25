@@ -42,6 +42,10 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     setInput('')
     setError(null)
     setSaved(null)
+    // 换章后上一章的 artifact 不再属于当前 scope，必须清掉，否则保存会覆盖上一章的存档。
+    setArtifactId(null)
+    setBusy(false)
+    setStreamingAnswer('')
     if (!chapter) return
     let cancelled = false
     void bridge.getLabArtifact('chapter-chat', chapter.id).then((artifact) => {
@@ -88,6 +92,8 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     setTurns([])
     setSaved(null)
     setError(null)
+    setBusy(false)
+    setStreamingAnswer('')
     if (chapter) {
       setArtifactId(null)
       void bridge
@@ -151,8 +157,11 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     } catch (err) {
       if (session === sessionRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (session === sessionRef.current) setStreamingAnswer('')
-      setBusy(false)
+      // 会话已经失效（换章 / 换模式）时不能再动 busy，否则会把新请求的 busy 提前解开。
+      if (session === sessionRef.current) {
+        setStreamingAnswer('')
+        setBusy(false)
+      }
     }
   }
 
@@ -188,8 +197,10 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     } catch (err) {
       if (session === sessionRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (session === sessionRef.current) setStreamingAnswer('')
-      setBusy(false)
+      if (session === sessionRef.current) {
+        setStreamingAnswer('')
+        setBusy(false)
+      }
     }
   }
 

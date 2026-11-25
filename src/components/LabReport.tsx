@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import type { LabReport as LabReportData, LabRequest, LabToolId } from '../../shared/types.js'
 import { listLabArtifacts, loadLabArtifact, parseArtifactMeta, saveLabArtifact } from '../lib/lab-artifacts.js'
 import { labReportScope } from '../lib/lab-scope.js'
@@ -52,6 +52,9 @@ export function LabReport({
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listLabArtifacts>>>([])
   const [selectedId, setSelectedId] = useState('')
   const scopeKey = labReportScope(tool, bookIds, bookId, chapterId, question)
+  const scopeKeyRef = useRef(scopeKey)
+  scopeKeyRef.current = scopeKey
+  const runIdRef = useRef(0)
 
   useEffect(() => {
     let cancelled = false
@@ -60,6 +63,8 @@ export function LabReport({
     setStatus('idle')
     setStoredRequest(null)
     setSelectedId('')
+    // scope 变了说明上一轮请求的结果已经不属于当前界面，先解掉 busy 让用户能重新发起。
+    setBusy(false)
     void loadLabArtifact(tool, scopeKey).then((artifact) => {
       if (cancelled || !artifact) return
       setResult({ title: artifact.title, markdown: artifact.content })
@@ -82,6 +87,9 @@ export function LabReport({
   async function run(requestOverride?: LabRequest): Promise<void> {
     if (busy) return
     if (!requestOverride && !ready) return
+    const runScope = scopeKeyRef.current
+    const runId = ++runIdRef.current
+    const stale = (): boolean => runId !== runIdRef.current || scopeKeyRef.current !== runScope
     if (!demo) {
       const settings = await bridge.getSettings().catch(() => null)
       const price = settings ? settings.aiPricing[settings.labModel || settings.model] : null
@@ -97,6 +105,7 @@ export function LabReport({
         confirmLabel: t('开始生成'),
       })
       if (!confirmed) return
+      if (stale()) return
     }
     const request = requestOverride ?? {
       tool,
@@ -119,6 +128,7 @@ export function LabReport({
       } else {
         next = await bridge.runLab(request)
       }
+      if (stale()) return
       setResult(next)
       setStoredRequest(request)
       const saveScope = requestOverride
@@ -132,9 +142,9 @@ export function LabReport({
         .then(setHistory)
         .catch(() => undefined)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (!stale()) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (runId === runIdRef.current) setBusy(false)
     }
   }
 

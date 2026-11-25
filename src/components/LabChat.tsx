@@ -43,22 +43,38 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
   const [artifactId, setArtifactId] = useState<string | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const sessionRef = useRef(0)
+  const turnsRef = useRef<Turn[]>([])
+  turnsRef.current = turns
 
   const scope = labChatScope(tool, bookIds, chapterId)
 
   useEffect(() => {
+    sessionRef.current += 1
     let cancelled = false
     setTurns([])
-    void loadLabArtifact(tool, scope).then((artifact) => {
-      if (cancelled || !artifact) return
-      try {
-        const parsed = JSON.parse(artifact.content) as { turns?: Turn[] }
-        if (Array.isArray(parsed.turns)) setTurns(parsed.turns)
+    turnsRef.current = []
+    setArtifactId(null)
+    setError(null)
+    setBusy(false)
+    setStreamingAnswer('')
+    void loadLabArtifact(tool, scope)
+      .then((artifact) => {
+        if (cancelled || !artifact) return
+        let stored: Turn[] | null = null
+        try {
+          const parsed = JSON.parse(artifact.content) as { turns?: unknown }
+          if (Array.isArray(parsed?.turns)) stored = parsed.turns as Turn[]
+        } catch {
+          // 旧格式无法解析：按空对话处理，但仍关联到这条 artifact，避免重复新建。
+        }
+        if (stored) setTurns(stored)
         setArtifactId(artifact.id)
-      } catch {
-        // 忽略旧格式。
-      }
-    })
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setError(`${t('加载已保存的对话失败')}：${err instanceof Error ? err.message : String(err)}`)
+      })
     return () => {
       cancelled = true
     }
@@ -73,7 +89,12 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
   )
 
   function clearChat(): void {
+    // 让在途请求失效并取消它，否则答案返回时会把刚清空的对话整段写回来。
+    sessionRef.current += 1
+    if (busy) void bridge.cancelLab().catch(() => undefined)
+    setBusy(false)
     setTurns([])
+    turnsRef.current = []
     setInput('')
     setError(null)
     setSpeaking(null)
@@ -116,25 +137,31 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     const text = question.trim()
     if (!text || busy) return
     const history: ChatTurn[] = turns.map((turn) => ({ role: turn.role, content: turn.content }))
+    const session = sessionRef.current
     setTurns((current) => [...current, { role: 'user', content: text }])
     setInput('')
     setBusy(true)
     setError(null)
     setStreamingAnswer('')
     try {
-      const answer = await bridge.labChatStream(request(text), history, (delta) => setStreamingAnswer(delta))
-      const finalTurns: Turn[] = [
-        ...turns,
-        { role: 'user', content: text },
-        { role: 'assistant', content: answer.answer },
-      ]
+      const answer = await bridge.labChatStream(request(text), history, (delta) => {
+        if (session === sessionRef.current) setStreamingAnswer(delta)
+      })
+      if (session !== sessionRef.current) return
+      const latest = turnsRef.current
+      const last = latest[latest.length - 1]
+      const base: Turn[] =
+        last && last.role === 'user' && last.content === text ? latest : [...latest, { role: 'user', content: text }]
+      const finalTurns: Turn[] = [...base, { role: 'assistant', content: answer.answer }]
       setTurns(finalTurns)
       saveTurns(finalTurns)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (session === sessionRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setStreamingAnswer('')
-      setBusy(false)
+      if (session === sessionRef.current) {
+        setStreamingAnswer('')
+        setBusy(false)
+      }
     }
   }
 
@@ -151,11 +178,15 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     const question = turns[lastUser]!.content
     const before = turns.slice(0, lastUser)
     const history: ChatTurn[] = before.map((turn) => ({ role: turn.role, content: turn.content }))
+    const session = ++sessionRef.current
     setBusy(true)
     setError(null)
     setStreamingAnswer('')
     try {
-      const answer = await bridge.labChatStream(request(question), history, (delta) => setStreamingAnswer(delta))
+      const answer = await bridge.labChatStream(request(question), history, (delta) => {
+        if (session === sessionRef.current) setStreamingAnswer(delta)
+      })
+      if (session !== sessionRef.current) return
       const finalTurns: Turn[] = [
         ...before,
         { role: 'user', content: question },
@@ -164,10 +195,12 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
       setTurns(finalTurns)
       saveTurns(finalTurns)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (session === sessionRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setStreamingAnswer('')
-      setBusy(false)
+      if (session === sessionRef.current) {
+        setStreamingAnswer('')
+        setBusy(false)
+      }
     }
   }
 

@@ -264,6 +264,7 @@ function NotesPanelImpl({
   const [includeCards, setIncludeCards] = useState(false)
   const [exportState, setExportState] = useState<'idle' | 'copied' | 'saved'>('idle')
   const [exportError, setExportError] = useState<string | null>(null)
+  const [addError, setAddError] = useState<string | null>(null)
   const [compareOpen, setCompareOpen] = useState(false)
   const [compareBusy, setCompareBusy] = useState(false)
   const [compareError, setCompareError] = useState<string | null>(null)
@@ -375,12 +376,18 @@ function NotesPanelImpl({
 
   async function addNote(): Promise<void> {
     if (!chapter) return
-    await onCreate({
-      bookId: chapter.bookId,
-      chapterId: chapter.id,
-      kind: 'thought',
-      content: '',
-    })
+    setAddError(null)
+    try {
+      await onCreate({
+        bookId: chapter.bookId,
+        chapterId: chapter.id,
+        kind: 'thought',
+        content: '',
+      })
+    } catch (err) {
+      // 写库失败必须让用户看到，否则点了「自己写一条」毫无反应像是已经创建了。
+      setAddError(`${t('新建笔记失败')}：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   return (
@@ -453,6 +460,7 @@ function NotesPanelImpl({
       ) : null}
 
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
+      {addError ? <div className="inline-error" role="alert">{addError}</div> : null}
 
       {generating ? <StreamingCard partial={partial} onCancel={onCancel} /> : null}
 

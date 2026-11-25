@@ -105,12 +105,13 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
 
   useEffect(() => {
     let cancelled = false
-    setSelectedId(null)
+    // 手绘草稿属于某一页，翻页就丢弃；选中标注不能在这里清，否则从标注列表跨页点进来会立刻被清掉。
     setDraft(null)
     void bridge
       .listPdfAnnotations(bookId, page)
       .then((rows) => {
-        if (!cancelled) setAnnotations(rows)
+        if (cancelled) return
+        setAnnotations(rows)
       })
       .catch(() => {
         if (!cancelled) setAnnotations([])
@@ -174,7 +175,12 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   }, [doc, page, zoom, width])
 
   const total = doc?.numPages ?? 0
-  const selected = annotations.find((item) => item.id === selectedId) ?? null
+  // 选中的标注可能不在当前页（从标注列表跨页点进来、或翻页时正在写备注），回退到全书列表，
+  // 否则编辑面板会被立刻收起、未保存的备注静默丢失。
+  const selected =
+    annotations.find((item) => item.id === selectedId) ??
+    allAnnotations.find((item) => item.id === selectedId) ??
+    null
 
   function pointOf(event: ReactMouseEvent): { x: number; y: number } | null {
     const stage = stageRef.current
@@ -302,6 +308,10 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
         aria-label={t('PDF 原版阅读')}
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
+          // 备注框 / 页码框里的按键是编辑行为，不能触发翻页与缩放。
+          const target = event.target as HTMLElement | null
+          const tag = target?.tagName
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return
           if (event.key === 'ArrowLeft' && page > 1) {
             event.preventDefault()
             setPage((current) => Math.max(1, current - 1))

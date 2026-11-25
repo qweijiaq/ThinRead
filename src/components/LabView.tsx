@@ -28,7 +28,10 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
   const [chapters, setChapters] = useState<ChapterMeta[]>([])
   const [chapterId, setChapterId] = useState('')
   const [questions, setQuestions] = useState<Record<string, string>>({})
-  const [visited, setVisited] = useState<Set<LabToolId>>(() => new Set(['library-research']))
+  // 必须把初始工具算进 visited：pane 只有 id === toolId 时才可见，否则从「每周复盘」等入口进来会是空白。
+  const [visited, setVisited] = useState<Set<LabToolId>>(
+    () => new Set<LabToolId>([initialToolId ?? 'library-research']),
+  )
   const [chapterError, setChapterError] = useState<string | null>(null)
   const [railCollapsed, setRailCollapsed] = useState(false)
   const tool = labTool(toolId) ?? LAB_TOOLS[0]!
@@ -36,6 +39,11 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
   function setQuestion(value: string): void {
     setQuestions((current) => ({ ...current, [toolId]: value }))
   }
+
+  // 兜底：任何让 toolId 变化而没走点击路径的情况，也要把 pane 挂进 visited。
+  useEffect(() => {
+    setVisited((current) => (current.has(toolId) ? current : new Set(current).add(toolId)))
+  }, [toolId])
 
   useEffect(() => {
     if (!bookId) {

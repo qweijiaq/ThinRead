@@ -51,7 +51,10 @@ export function XhsCarouselDialog({
   const [concise, setConcise] = useState(false)
   const [notes, setNotes] = useState<Note[]>([])
   const [loading, setLoading] = useState(true)
+  /** 只表示「读不到笔记」这类数据错误：它是排版的前置条件，只有它会清空 plan/previews。 */
   const [error, setError] = useState<string | null>(null)
+  /** 保存/复制/检查/渲染这类动作失败：不能连坐清掉已经排好的预览。 */
+  const [actionError, setActionError] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [titleTouched, setTitleTouched] = useState(false)
   const [titleBusy, setTitleBusy] = useState(false)
@@ -78,9 +81,12 @@ export function XhsCarouselDialog({
     let cancelled = false
     setLoading(true)
     setError(null)
+    setActionError(null)
     setNotes([])
     setPlan(null)
     setPreviews([])
+    // 换范围/换章节才算换了一套内容：页码归零，改标题/署名时不再跳回第 1 页。
+    setIndex(0)
     setNotice(null)
     setAudit(null)
     setSupplements([])
@@ -106,6 +112,21 @@ export function XhsCarouselDialog({
     }
   }, [bookId, selectedChapter?.title, selectedChapterId, bookTitle, scope])
 
+  /**
+   * 封面标题 / 署名做 320ms 防抖后再提交给排版：布局 effect 一旦重跑就会整册重新
+   * `renderXhsPage` + `toDataURL`（长书几十页），每敲一个字符都全量重算会把主线程占死。
+   * 输入框本身仍然是即时回显的。
+   */
+  const [planTitle, setPlanTitle] = useState('')
+  const [planBrand, setPlanBrand] = useState(brand)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPlanTitle(titleTouched ? title : '')
+      setPlanBrand(brand)
+    }, 320)
+    return () => window.clearTimeout(timer)
+  }, [title, titleTouched, brand])
+
   useEffect(() => {
     if (loading || error || notes.length === 0) {
       setPlan(null)
@@ -124,18 +145,18 @@ export function XhsCarouselDialog({
         chapterTitle: selectedChapter?.title ?? null,
         chapters,
         notes: [...notes, ...supplements],
-        brand,
+        brand: planBrand,
         concise,
-        title: titleTouched ? title : '',
+        title: planTitle,
         measure: ctx,
       })
       setPlan(next)
+      // 自动补的标题只填输入框，不回灌排版（planTitle 仍为空），避免首屏白跑第二遍全量渲染。
       if (!titleTouched && !title && next.title) setTitle(next.title)
-      setIndex(0)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setActionError(err instanceof Error ? err.message : String(err))
     }
-  }, [author, bookTitle, brand, chapters, concise, error, loading, notes, scope, selectedChapter?.title, selectedChapterId, supplements, title, titleTouched])
+  }, [author, bookTitle, chapters, concise, error, loading, notes, planBrand, planTitle, scope, selectedChapter?.title, selectedChapterId, supplements])
 
   useEffect(() => {
     if (!plan || plan.totalCards === 0 || plan.pages.length === 0) {
@@ -161,7 +182,7 @@ export function XhsCarouselDialog({
         setPreviews(urls)
         setIndex((current) => Math.min(current, Math.max(0, urls.length - 1)))
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setActionError(err instanceof Error ? err.message : String(err))
       }
     })()
     return () => {
@@ -237,7 +258,7 @@ export function XhsCarouselDialog({
     })
     if (!confirmed) return
     setAuditBusy(true)
-    setError(null)
+    setActionError(null)
     setNotice(null)
     try {
       const result = await bridge.auditXhsCoverage({
@@ -252,7 +273,7 @@ export function XhsCarouselDialog({
       setAudit(result)
       setNotice(result.note)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setAuditBusy(false)
     }
@@ -290,7 +311,7 @@ export function XhsCarouselDialog({
   async function saveAll(): Promise<void> {
     if (!plan || plan.totalCards === 0 || previews.length === 0 || busy) return
     setBusy('save-all')
-    setError(null)
+    setActionError(null)
     setNotice(null)
     try {
       const result = await bridge.saveImages(
@@ -299,7 +320,7 @@ export function XhsCarouselDialog({
       )
       if (result.saved) setNotice(`${t('已保存')} ${result.count} ${t('张到')} ${result.path}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(null)
     }
@@ -308,13 +329,13 @@ export function XhsCarouselDialog({
   async function saveCurrent(): Promise<void> {
     if (!plan || !currentPreview || busy) return
     setBusy('save-one')
-    setError(null)
+    setActionError(null)
     setNotice(null)
     try {
       const result = await bridge.saveImage(currentPreview, xhsPageFilename(plan, index))
       if (result.saved) setNotice(`${t('已保存到')} ${result.path}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(null)
     }
@@ -323,13 +344,13 @@ export function XhsCarouselDialog({
   async function copyCurrent(): Promise<void> {
     if (!currentPreview || busy) return
     setBusy('copy')
-    setError(null)
+    setActionError(null)
     setNotice(null)
     try {
       await bridge.copyImage(currentPreview)
       setNotice(`${t('第')} ${index + 1} ${t('张已复制。')}`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(null)
     }
@@ -386,6 +407,7 @@ export function XhsCarouselDialog({
               <div className="xhs-empty">
                 <strong>{t('还没有核心观点')}</strong>
                 <span>{emptyHint}</span>
+                {actionError ? <span className="error-text" role="alert">{actionError}</span> : null}
               </div>
             ) : (
               <>
@@ -432,7 +454,7 @@ export function XhsCarouselDialog({
                   </button>
                 </div>
                 {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
-                {error ? <div className="inline-error" role="alert">{error}</div> : null}
+                {actionError ? <div className="inline-error" role="alert">{actionError}</div> : null}
                 <div className="xhs-thumbs" aria-label={t('小红书图文页')}>
                   {previews.map((url, pageIndex) => (
                     <button

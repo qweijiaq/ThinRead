@@ -18,6 +18,15 @@ interface ImportDialogProps {
 
 type ImportMode = 'file' | 'text' | 'url' | 'highlights' | 'opds'
 
+/** 留空返回 null，非法输入返回 undefined（调用方需要区分这两者）。 */
+function parsePageInput(value: string): number | null | undefined {
+  const text = value.trim()
+  if (!text) return null
+  if (!/^\d+$/.test(text)) return undefined
+  const page = Number(text)
+  return Number.isInteger(page) && page >= 1 ? page : undefined
+}
+
 export function ImportDialog({
   open,
   onClose,
@@ -128,24 +137,25 @@ export function ImportDialog({
   }
 
   async function chooseScannedPdf(): Promise<void> {
-    const startPage = ocrStart.trim() ? Number(ocrStart) : 0
-    const endPage = ocrEnd.trim() ? Number(ocrEnd) : 0
+    // null = 留空，undefined = 非法输入；不能用 `startPage && ...` 判断，0/NaN 都是 falsy。
+    const startPage = parsePageInput(ocrStart)
+    const endPage = parsePageInput(ocrEnd)
     if (
-      (startPage && (!Number.isFinite(startPage) || startPage < 1)) ||
-      (endPage && (!Number.isFinite(endPage) || endPage < 1)) ||
-      (startPage > 0 && endPage > 0 && startPage > endPage)
+      startPage === undefined ||
+      endPage === undefined ||
+      (startPage != null && endPage != null && startPage > endPage)
     ) {
-      setError(t('页码范围无效：起始页不能大于结束页。'))
+      setError(t('页码范围无效：请填写 1 以上的整数页码，且起始页不能大于结束页。'))
       return
     }
     setBusy(true)
     setError(null)
     try {
       const result = await bridge.importScannedPdf(
-        startPage > 0 || endPage > 0
+        startPage != null || endPage != null
           ? {
-              ...(startPage > 0 ? { startPage } : {}),
-              ...(endPage > 0 ? { endPage } : {}),
+              ...(startPage != null ? { startPage } : {}),
+              ...(endPage != null ? { endPage } : {}),
             }
           : undefined,
       )

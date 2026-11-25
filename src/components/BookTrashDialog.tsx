@@ -88,6 +88,10 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
 
   async function empty(): Promise<void> {
     if (busy || books.length === 0) return
+    const snapshot = books
+      .map((item) => item.id)
+      .sort()
+      .join(',')
     const confirmed = await confirmDialog({
       title: t('清空书籍回收站'),
       message: `${t('彻底删除')} ${books.length} ${t('本书及其章节、笔记？删除后无法恢复。')}`,
@@ -98,6 +102,13 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
     setBusy('empty')
     setError(null)
     try {
+      // emptyBookTrash 清的是整张表，先确认回收站内容与确认框里的数量仍然一致。
+      const latest = await bridge.listTrashedBooks()
+      if (latest.map((item) => item.id).sort().join(',') !== snapshot) {
+        setBooks(latest)
+        setError(t('回收站内容刚刚发生了变化，已刷新列表，请重新确认后再清空。'))
+        return
+      }
       await bridge.emptyBookTrash()
       setBooks([])
       onChanged()

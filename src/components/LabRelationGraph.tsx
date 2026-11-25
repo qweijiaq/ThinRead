@@ -81,34 +81,35 @@ const NODE_RADIUS: Record<RelationNode['kind'], number> = {
   concept: 20,
 }
 
+// 这几张表只存中文原文 key，渲染时再 t()：模块加载时求值会固定在首次语言上。
 const ROLE_LABEL: Record<RelationNode['role'], string> = {
-  detective: t('侦探'),
-  killer: t('凶手'),
-  victim: t('被害人'),
-  witness: t('关键证人'),
-  suspect: t('嫌疑人'),
-  protagonist: t('主角'),
-  supporting: t('配角'),
-  other: t('其他'),
+  detective: '侦探',
+  killer: '凶手',
+  victim: '被害人',
+  witness: '关键证人',
+  suspect: '嫌疑人',
+  protagonist: '主角',
+  supporting: '配角',
+  other: '其他',
 }
 
 const NODE_LABEL: Record<RelationNode['kind'], string> = {
-  person: t('人物'),
-  organization: t('组织'),
-  place: t('地点'),
-  event: t('事件'),
-  concept: t('概念'),
+  person: '人物',
+  organization: '组织',
+  place: '地点',
+  event: '事件',
+  concept: '概念',
 }
 
 const EDGE_KIND_LABEL: Record<RelationEdge['kind'], string> = {
-  family: t('亲缘'),
-  ally: t('盟友'),
-  rival: t('敌对'),
-  suspect: t('嫌疑'),
-  motive: t('动机'),
-  clue: t('线索'),
-  event: t('事件牵连'),
-  other: t('其他'),
+  family: '亲缘',
+  ally: '盟友',
+  rival: '敌对',
+  suspect: '嫌疑',
+  motive: '动机',
+  clue: '线索',
+  event: '事件牵连',
+  other: '其他',
 }
 
 const MINIMAP_WIDTH = 148
@@ -376,13 +377,14 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
   useEffect(() => {
     if (!graph) return
     const ids = new Set(graph.nodes.map((node) => node.id))
-    const simLinks: SimLink[] = graph.edges
-      .filter((edge) => ids.has(edge.source) && ids.has(edge.target))
-      .map((edge) => ({ source: edge.source, target: edge.target, edge }))
     let simNodes: SimNode[] = []
     let bestScore = Number.POSITIVE_INFINITY
     // 力导向布局有随机性：用固定种子跑多次，选交叉和标签重叠最少的一版。
     for (let attempt = 0; attempt < 7; attempt++) {
+      // 必须每轮重建：forceLink 会就地把 source/target 改写成上一轮的节点对象。
+      const simLinks: SimLink[] = graph.edges
+        .filter((edge) => ids.has(edge.source) && ids.has(edge.target))
+        .map((edge) => ({ source: edge.source, target: edge.target, edge }))
       let seed = (attempt + 1 + layoutKey * 17) * 2654435761
       const random = (): number => {
         seed = (seed * 1664525 + 1013904223) >>> 0
@@ -659,7 +661,6 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
   async function exportGraph(): Promise<void> {
     if (!graph) return
     setError(null)
-    const kindLabel = NODE_LABEL
     const markdown = [
       `# ${graph.title}`,
       graph.genre ? `${t('体裁：')}${graph.genre}` : '',
@@ -671,9 +672,9 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
       ...graph.nodes.map((node) => {
         const facts = [node.identity, node.rank, node.affiliation].filter(Boolean).join(' / ')
         const role =
-          node.kind === 'person' && node.role !== 'other' ? ` · ${ROLE_LABEL[node.role]}` : ''
+          node.kind === 'person' && node.role !== 'other' ? ` · ${t(ROLE_LABEL[node.role])}` : ''
         const chapters = node.chapters?.length ? `${t(' · 出处：')}${node.chapters.join('、')}` : ''
-        return `- **${node.label}**（${kindLabel[node.kind]}${role}${facts ? ` · ${facts}` : ''}）${node.description ? `：${node.description}` : ''}${chapters}`
+        return `- **${node.label}**（${t(NODE_LABEL[node.kind])}${role}${facts ? ` · ${facts}` : ''}）${node.description ? `：${node.description}` : ''}${chapters}`
       }),
       t('\n## 关系\n'),
       ...graph.edges.map((edge) => {

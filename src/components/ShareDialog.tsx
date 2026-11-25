@@ -101,21 +101,51 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
   const [error, setError] = useState<string | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
+  /**
+   * 草稿归属：只有「分享对象真的换了」才重新灌入默认文案。
+   * 依赖里放 notes?.length / book?.title 会在用户手敲期间（后台又生成或删了一张卡、书本元数据刷新）
+   * 无条件覆盖标题/正文/金句/出处/标签，属于渲染层丢编辑，这里一并修掉。
+   */
+  const draftSubjectKey = [
+    note?.id ?? '',
+    note ? '' : book?.title ?? '',
+    initialTemplate ?? '',
+    (notes?.length ?? 0) > 1 ? 'many' : (notes?.length ?? 0) > 0 ? 'one' : 'none',
+  ].join('|')
+  const draftBaselineRef = useRef<{ key: string; signature: string } | null>(null)
+
   useEffect(() => {
-    setTemplate(initialTemplate ?? (note ? preferredTemplate(note) : (notes?.length ?? 0) > 1 ? 'deck' : 'book'))
-    setTitle(note?.title ?? book?.title ?? ((notes?.length ?? 0) > 0 ? t('读书摘录') : ''))
-    setBody(note?.content ?? '')
-    setQuote(note ? quoteFallback(note) : '')
-    setSource(
-      note
-        ? `${note.bookTitle}${note.chapterTitle ? ` · ${note.chapterTitle}` : ''}`
-        : book?.author ?? ((notes?.length ?? 0) > 0 ? t('我的读书摘录') : ''),
-    )
-    setTags(note?.tags ?? [])
+    const current = JSON.stringify([title, body, quote, source, tags])
+    const baseline = draftBaselineRef.current
+    // 同一个分享对象下用户改过草稿：保留用户的文字；换对象时必须重新灌入。
+    if (baseline && baseline.key === draftSubjectKey && current !== baseline.signature) return
+    const nextTemplate =
+      initialTemplate ?? (note ? preferredTemplate(note) : (notes?.length ?? 0) > 1 ? 'deck' : 'book')
+    const nextTitle = note?.title ?? book?.title ?? ((notes?.length ?? 0) > 0 ? t('读书摘录') : '')
+    const nextBody = note?.content ?? ''
+    const nextQuote = note ? quoteFallback(note) : ''
+    const nextSource = note
+      ? `${note.bookTitle}${note.chapterTitle ? ` · ${note.chapterTitle}` : ''}`
+      : book?.author ?? ((notes?.length ?? 0) > 0 ? t('我的读书摘录') : '')
+    const nextTags = note?.tags ?? []
+    setTemplate(nextTemplate)
+    setTitle(nextTitle)
+    setBody(nextBody)
+    setQuote(nextQuote)
+    setSource(nextSource)
+    setTags(nextTags)
     setPoints(null)
     setNotice(null)
     setError(null)
-  }, [note?.id, book?.title, initialTemplate, notes?.length])
+    // 换对象后上一份「隐藏出处/标签」和旧预览都不该残留。
+    setHideSource(false)
+    setHideTags(false)
+    setPreview('')
+    draftBaselineRef.current = {
+      key: draftSubjectKey,
+      signature: JSON.stringify([nextTitle, nextBody, nextQuote, nextSource, nextTags]),
+    }
+  }, [draftSubjectKey])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {

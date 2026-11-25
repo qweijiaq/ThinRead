@@ -14,19 +14,24 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
   useLocale()
   const [items, setItems] = useState<WeeklyReviewRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [reloadTick, setReloadTick] = useState(0)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [yearFilter, setYearFilter] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
+    setLoading(true)
+    setError(null)
     void bridge
       .listWeeklyReviews()
       .then((list) => {
         if (!cancelled) setItems(list.slice(0, 200))
       })
-      .catch(() => {
-        if (!cancelled) setItems([])
+      .catch((err: unknown) => {
+        // 不能让失败退化成「还没有周复盘」：用户会以为数据丢了，再去统计页保存一份把旧复盘覆盖掉。
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -34,7 +39,7 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadTick])
 
   const years = useMemo(
     () => [...new Set(items.map((item) => item.week.slice(0, 4) || item.updatedAt.slice(0, 4)))].sort().reverse(),
@@ -63,7 +68,15 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
       </div>
 
       {loading ? <p className="field-hint">{t('正在加载…')}</p> : null}
-      {!loading && items.length === 0 ? (
+      {!loading && error ? (
+        <div className="inline-error" role="alert">
+          <p>{`${t('加载周复盘失败')}：${error}`}</p>
+          <button type="button" className="text-button" onClick={() => setReloadTick((value) => value + 1)}>
+            {t('重新加载')}
+          </button>
+        </div>
+      ) : null}
+      {!loading && !error && items.length === 0 ? (
         <p className="field-hint">{t('还没有周复盘。去统计页保存一份本周复盘吧。')}</p>
       ) : null}
 

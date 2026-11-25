@@ -103,6 +103,7 @@ function NoteCardImpl({
   const [autoSaved, setAutoSaved] = useState(false)
   const busyRef = useRef(false)
   const closeAfterRef = useRef(false)
+  const pendingRef = useRef(false)
   const latestPatchRef = useRef<NotePatch | null>(null)
   const onUpdateRef = useRef(onUpdate)
   onUpdateRef.current = onUpdate
@@ -168,6 +169,8 @@ function NoteCardImpl({
 
   async function persist(close: boolean): Promise<void> {
     if (busyRef.current) {
+      // 忙时不能直接丢弃：记下 pending，这次保存结束后立刻把新输入再存一遍。
+      pendingRef.current = true
       if (close) closeAfterRef.current = true
       return
     }
@@ -186,13 +189,17 @@ function NoteCardImpl({
     } finally {
       busyRef.current = false
       setSaving(false)
+      const pending = pendingRef.current
+      const shouldClose = closeAfterRef.current
+      pendingRef.current = false
+      closeAfterRef.current = false
       if (ok) setAutoSaved(true)
-      if (ok && closeAfterRef.current) {
+      if (ok && shouldClose && !pending) {
         setEditing(false)
         setPreviewOpen(false)
         setAutoSaved(false)
       }
-      closeAfterRef.current = false
+      if (ok && pending) void persist(shouldClose)
     }
   }
 
@@ -224,9 +231,14 @@ function NoteCardImpl({
     const initial = initialRef.current
     const startedEmpty = !initial.content.trim() && !initial.title.trim()
     if (startedEmpty && note.author === 'user') {
+      // 先断开卸载兜底保存，否则会把刚「取消」的草稿写回这条已被删除的笔记。
+      latestPatchRef.current = null
+      pendingRef.current = false
       setEditing(false)
       setPreviewOpen(false)
-      void onDelete(note.id)
+      void onDelete(note.id).catch((error: unknown) => {
+        setSaveError(error instanceof Error ? error.message : String(error))
+      })
       return
     }
     const patch = currentPatch()
@@ -234,6 +246,9 @@ function NoteCardImpl({
       patch.title !== initial.title ||
       patch.content !== initial.content ||
       patch.tags!.join('\u0000') !== initial.tags.join('\u0000')
+    // 取消就是把草稿丢弃，别再让卸载兜底把它写回去。
+    latestPatchRef.current = null
+    pendingRef.current = false
     setEditing(false)
     setPreviewOpen(false)
     setAutoSaved(false)
