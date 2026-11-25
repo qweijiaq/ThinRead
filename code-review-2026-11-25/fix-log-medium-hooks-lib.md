@@ -252,3 +252,34 @@
 | 144 | src/lib/flow-image.ts | FIXED | `compact ? 3 : 3` 的三元恒等写法已改为真实分档。 |
 | 145 | src/lib/share-card.ts | FIXED | drawBook 补溢出保护，长书名不再压出画布。 |
 
+### 第八批（162–186）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 162 | — | FIXED | drawDotPattern 用 pattern 平铺后实测丢失 30.8% 墨量（tile 只画了四份、缺 +size 方向），改 3×3 九份并补注释；复测整数步长差异 0、非整数步长仅边缘 1px 抗锯齿。上一波这处是真回归。 |
+| 163 | — | SKIPPED | claim 已不成立：AUTO_DETECT_MAX_LENGTH / AUTO_DETECT_SAMPLE_LENGTH=4000 / MAX_HIGHLIGHT_LENGTH 三个具名常量齐备，只喂样本着色用全文。 |
+| 164 | — | NEEDS-DECISION | 实测推翻前提：fflate 的 zip() 在小文件走 deflateSync，≥160KB 才建 Worker，而无 Worker 时是同步抛 ReferenceError（本应用 CSP 无 worker-src）。且实测 694KB 包 8.8ms、2.7MB 34ms，不构成掉帧。要么降 level 到 3，要么改 CSP 允许 blob worker——安全面决策。 |
+| 165 | — | FIXED | text-diff 的 LCS 表 Uint32Array → Uint16Array（LCS ≤ √MAX_LCS_CELLS ≈2000），补推导注释与 8MB 内存预算口径。 |
+| 167 | — | FIXED | useViews 只在进入 compose 时定挂载目标，切书不再重挂载 BookCompose 丢草稿，补退还 reader 的兜底。 |
+| 168 | — | FIXED | citations 改 citation 的薄封装：NULL 字段不再抛 TypeError，日/俄/重音标题键名不再撞成同一个。 |
+| 169 | — | FIXED | 同上（同一次重构覆盖）。 |
+| 170 | — | FIXED | 同上（ISBN 不再被当成年份）。 |
+| 171 | — | FIXED | 同上（重复键消失）。 |
+| 172 | — | FIXED | inlineSvgStyles 只写取到值的属性，删掉恒假的 if。 |
+| 173 | — | FIXED | genres 改 Record 存源文，bookGenreLabel 调用时才 t()；实测切到 en 后标签跟着变，未登记值原样显示。 |
+| 174 | — | FIXED | 同上（同一次重构覆盖）。 |
+| 175 | — | NEEDS-DECISION | chapterId 不能用于过滤：XhsCarouselDialog 传的是当前章 + 用户 supplements（允许跨章），硬过滤会丢用户主动加的卡片。改为统计 foreign 计数并给可见警告。 |
+| 176 | — | FIXED | 导出 EXTENSION_CAPABILITIES 常量并派生类型；scripts/check-capabilities.mjs 的第二份白名单未同步（越界，已在注释写明）。 |
+| 177 | — | FIXED | shared/ipc-schemas 的枚举改读 shared/types 导出的常量数组，手抄三份联合消失。 |
+| 178 | — | FIXED | shared/schemas 的五个 as const 改为单一来源 import，穷尽性由 Record 派生。 |
+| 179 | — | FIXED | 删掉 ReadingApi 里重复声明的 compareChapterNotes / compareBookCompose。 |
+| 181 | — | FIXED | useGeneration 抽出 refreshBookNotes，单章与整本 done 两处重复收口。 |
+| 182 | — | FIXED | 五段 t() 拼接改整句占位符 key，删嵌套三元，旧碎片 key 移除。 |
+| 183 | — | FIXED | generatingRef 同步护栏防双击重复计费；切章与 reset 都重置，A 章未 resolve 不再挡住 B 章。 |
+| 184 | — | FIXED | patchNote 缺失时改 upsert，不再静默丢弃。 |
+| 185 | — | FIXED | scopeRef 保证跨章笔记只进 allNotes。 |
+| 186 | — | FIXED | expandNote 复用 patchNote，消除重复实现。 |
+
+24 条：FIXED 21 / NEEDS-DECISION 2（#164 zip 异步化涉及 CSP、#175 跨章卡片过滤）/ SKIPPED 1（#163）。
+**#162 是修复上一波引入的回归**：pattern 平铺丢了一半墨量，已改 3×3 并逐像素验证。
+

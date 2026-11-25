@@ -346,3 +346,21 @@
 
 本文件（`fix-log-medium-components.md`）第 7 波段落的 25 行全部为终态，无 PENDING/占位；
 `fix-queue-medium/components.md` **未修改**（队列是只读输入，进度只记在本日志里）。
+
+## 第 8 波（队列 156–180，配额 25 条）
+
+配额 25 条，从队列第 156 条起（156–180）。流程沿用第 4–7 波：**处理完一条立刻写该行终态**，不预写 PENDING 占位。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/`；不新增原生表单控件；新文案增量补 `en.json`。
+`pnpm typecheck` 每批绿，收尾 `pnpm test`。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 156 | src/components/StatsView.tsx:250 | FIXED | 新增 `statsTick` 失效计数：`summary`/`heatmap`/`month`/`year`/`previousYear` 五处 `useMemo` 与两条 IPC（`getAiUsage(30)`、`getNoteQuality`）全部挂进依赖，「存为本周复盘笔记」成功后自动 `refreshStats()`，标题栏也加了手动「刷新」入口（同步合并写进来的阅读记录不必重进页面）。原来 `useMemo(..., [])` + 挂载即拉一次，笔记总数/通过率、热力图、月年图在数据变化后永远是旧值。 |
+| 157 | src/components/StatsView.tsx:332 | FIXED | `copyText` 包进 async/try/catch：失败 `setNotice(`${t('复制失败：')}${messageOf(error)}`)` 并复位 `copied`，不再产生未处理 rejection、也不是「点了没反应」。`window.setTimeout` 收到 `flashCopied()` 里：句柄进 `copiedTimerRef`、连续点击先 `clearTimeout`、`COPIED_MS` 命名常量、卸载 cleanup 清掉——不会再让上一个计时器提前清掉这一次的「已复制」。 |
+| 158 | src/components/StatsView.tsx:467 | FIXED | `imageBusy` 扩成 `ImageBusy`（含 `'badge'`），分享徽章改用自己的槽位并走新的 `runImageExport(busy, fileName, render)`：生成徽章期间「导出月图」不再显示成「正在生成图片…」。同一条辅助函数也吃掉了原来重复的 try/catch/finally（月/年/对比/徽章四份 → 一份），失败文案统一走 `messageOf()`。 |
+| 159 | src/components/TaskCenter.tsx:57 | FIXED | `STATUS_LABEL` 只存中文原文，去掉模块级 `t()`（import 时就把语言固化，`useLocale()` 不会重算常量；渲染处 `t(STATUS_LABEL[...])` 退化成对已翻译串二次查表）。渲染处顺带加兜底 `?? STATUS_FALLBACK('已结束')`：旧存档里出现未知 status 时不再渲染 `undefined`。注释写明「模块级常量不要调 t()」。 |
+| 160 | src/components/TaskCenter.tsx:73 | FIXED | 三处一起改：① `.catch(() => undefined)` → `setUsage(null)` + `usageError`，面板里多一行 `role="alert"` 的「读取今日用量失败：…」（走 `messageOf`），用户终于能区分「今天没用量」和「读取失败」；② `getAiUsage(1)` 的 `1` 提到 `USAGE_WINDOW_DAYS` 常量并注释；③ `!open` 分支清掉 `usage`/`usageError`，重新打开不再先闪一次旧数字。 |
+| 161 | src/components/TaskCenter.tsx:167 | FIXED | `task.retry.chapterIds.length` 先判 `Array.isArray`（`retry` 来自 localStorage 的 `JSON.parse` + `item is BackgroundTask` 断言，旧记录可能缺这个字段，直接 `.length` 会把整个面板渲染成白屏）；`formatTokens`/`formatCost` 入口补 `toFinite()`（`Number.isFinite` 兜底 0），IPC 返回缺字段时 `toFixed` 不再抛错。 |
+| 162 | src/components/TopBar.tsx:76 | FIXED | 模型胶囊文案拆成三态：`settings === null`（App 初始值，等 IPC）→「正在读取设置…」，`demo` →「演示模式」，否则「服务商 · 模型」。原来 `settings?.demo` 为 falsy 就走模板分支，首帧渲染 `undefined · undefined`，看起来像配置坏了。`provider` 也改成只在 `settings` 存在时查 `PROVIDER_PRESETS`。新增词条 1 条。 |
+| 163 | src/components/TopBar.tsx:97 | FIXED | 「显示书名」与「能否重命名」拆开：`book` 且不在笔记/地图/工作台/成书/内容库视图时一定渲染书名；传了 `onRenameBook` 是按钮（行为不变），没传则是纯文本 `<span className="topbar-book">`（`020-shell.css` 里已有省略号样式）。可选 prop 缺席时不再整条消失、顶栏只剩「书架」。 |
+| 164 | src/components/VersionDiffDialog.tsx:25 | FIXED | `otherId` 改成 `string \| null`（`null` = 用户没显式选过），不再把 `others[0]?.id` 拷进 state：挂载后 `versions` 变化（父组件 refreshTick）不会静默把选择顶回第一条，`Select value={other.id}` 展示值与内部 state 不再各说一套；只有被选中版本真的消失时才回落到第一条。`other` 仍随 `others` 派生，diff/统计的 `useMemo` 依赖不变。 |

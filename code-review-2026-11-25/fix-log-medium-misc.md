@@ -562,3 +562,31 @@ CSS 改动后用 pnpm build:renderer + 真实 Electron 采样验证。
 本波以真实 Electron 采样为主：9 条真修（安全居中、字体令牌、夜间对比度、hover 抖动、任务面板 z-index 与标题溢出、手册行高/代码块/表格），
 5 条驳回（分页器 sticky 实测生效、minWidth:1080 让多个假设不可达、content-visibility 下滚动正常、outline 只覆盖单通道）。
 
+### 第 8 波（155–173）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 155 | — | SKIPPED | 实测 1080×680 下四个子块 min-content 总和小于容器，统计卡片未被裁、日历仍可独立滚动；再塞多行报错后 days 仍剩 136px。 |
+| 156 | — | FIXED | 系统深色 + 应用浅色时 --code-bg 被切成 #1d1b18 而正文纸面是浅色；该 media 块与 theme-night 逐行重复，删除。 |
+| 157 | — | FIXED | 未 hover 时图片操作条 opacity:0 但 pointer-events:auto，elementFromPoint 能命中并聚焦；补 visibility:hidden + pointer-events:none，三处恢复。 |
+| 158 | — | FIXED | 父级 block 时 span 是 inline、工具栏被撑到 93.6px；补 display:inline-block。 |
+| 159 | — | FIXED | --sheet 解析为 undefined，夜间编辑面板底色对正文 1.22:1；改用 --paper-2。 |
+| 160 | — | SKIPPED | 559px 查看器下工具条换 4 行但列表 top 仍在其下 2.1px，8 条标注可滚到底。 |
+| 161 | — | FIXED | 同 #159：夜间标注列表底色对文字 1.22:1，改 --paper-2 + --shadow-lg。 |
+| 162 | — | FIXED | CDP 强制 hover 后 is-green 条四条边全变 accent，绿色丢失；改为只描上/右/下三边。 |
+| 163 | — | FIXED | bottom:-32px 让「保存全部」下半 16px 落到滚动口外；改 bottom:0 并补 z-index。 |
+| 164 | — | FIXED | 真实 Tab 采样：primary-button 的 :focus-visible 为真但盒子阴影只剩 1px、outline:none，零焦点提示；补复合阴影 + forced-colors 回退。 |
+| 165 | — | FIXED | 触摸模拟 (hover:none) 下 .note-actions 有 opacity 但 pointer-events:none 点不到、.chapter-rename 完全没覆盖；末尾补常驻规则。 |
+| 166 | — | SKIPPED | 340px 侧栏下 note-group 溢出 0，四按钮都在卡内。 |
+| 167 | — | FIXED | --side-width:720px 时阅读区只剩 46px、一段 54 字排成 29 行；侧栏宽度改 clamp 把阅读区下限锁在 340px。 |
+| 168 | — | FIXED | side-resizer 的 touch-action:auto 会被判成滚动并发 pointercancel；改 none + ::after 扩命中区。 |
+| 169 | — | FIXED | backup-actions 的 small 按钮 32px、import-actions 是 28px；把 backup-actions 并入 small 收敛组。 |
+| 170 | — | SKIPPED | backup-actions 已有 flex-wrap:wrap，360px 实测 2 行且溢出 0。 |
+| 171 | — | FIXED | .sk-note-title 在两个骨架里分别 16/15px，被裸类覆盖；收敛为 .sk-note-card .sk-note-title。 |
+| 172 | — | FIXED | canvas.width>100 恒真（默认 300）的空断言改为不透明像素采样，并把 inline-error 并入谓词。 |
+| 173 | — | FIXED | 失败是异步的、静态只查一次查不到；改为并入等待谓词并给兜底文案。 |
+
+19 条：FIXED 16 / SKIPPED 3。本波全部用真实 Electron 采样（CDP forcePseudoState 造 hover、
+Emulation.setTouchEmulationEnabled 造 hover:none、真实 Tab 序列验 focus-visible、自算 sRGB 对比度）。
+#174–179 的 smoke 脚本改动仍是半成品，由我在收口时补跑 node --check 与 pnpm test:ui 验证。
+
