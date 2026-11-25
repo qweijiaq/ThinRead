@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
@@ -21,6 +21,45 @@ function modeLabel(mode: GenerationPreflightProps['mode']): string {
   return mode === 'fast' ? t('快速') : mode === 'deep' ? t('精读') : t('标准')
 }
 
+type CostEstimate =
+  | { kind: 'unknown' }
+  | { kind: 'free' }
+  | { kind: 'partial' }
+  | { kind: 'amount'; value: number }
+
+/**
+ * 费用估算必须区分四种情况，之前用 `input > 0 || output > 0` 把它们混成了一个：
+ * ① 没配价格；② 两侧都是 0（本地推理，本来就不产生 token 费用，不是"没填价格"）；
+ * ③ 只填了一侧（另一侧被当成 0，金额会明显低于实际，用户会低估花费）；
+ * ④ 两侧都有。
+ */
+function estimateCost(
+  pricing: GenerationPreflightProps['pricing'],
+  inputTokens: number,
+  outputTokens: number,
+): CostEstimate {
+  if (!pricing) return { kind: 'unknown' }
+  const input = pricing.inputPerMTokens
+  const output = pricing.outputPerMTokens
+  if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) return { kind: 'unknown' }
+  if (input === 0 && output === 0) return { kind: 'free' }
+  if (input <= 0 || output <= 0) return { kind: 'partial' }
+  return { kind: 'amount', value: (inputTokens * input + outputTokens * output) / 1_000_000 }
+}
+
+function costLabel(cost: CostEstimate): string {
+  switch (cost.kind) {
+    case 'free':
+      return t('本地模型，不产生 token 费用')
+    case 'partial':
+      return t('价格未填全，无法估算')
+    case 'unknown':
+      return t('未填写价格，无法估算')
+    default:
+      return cost.value < 0.01 ? '< ¥0.01' : `${t('约 ¥')}${cost.value.toFixed(2)}`
+  }
+}
+
 export function GenerationPreflight({
   open,
   title,
@@ -36,14 +75,21 @@ export function GenerationPreflight({
 }: GenerationPreflightProps): JSX.Element | null {
   const [dontAsk, setDontAsk] = useState(false)
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onCancel, 'button')
+
+  /**
+   * 本组件常驻挂载、只靠 `open` 控制显示，state 不会随关闭销毁。
+   * 不复位的话，用户上次勾了「本次会话不再提示」再取消，下次打开仍是勾选态，
+   * 一不小心点「开始生成」就会把本次会话里所有付费确认都跳过。
+   */
+  useEffect(() => {
+    if (open) setDontAsk(false)
+  }, [open])
+
   if (!open) return null
 
   const inputTokens = Math.ceil(chars * 1.35 + 1_800 + images * 900)
   const outputTokens = Math.ceil(Math.max(1, chars) * 0.6)
-  const cost =
-    pricing && (pricing.inputPerMTokens > 0 || pricing.outputPerMTokens > 0)
-      ? (inputTokens * pricing.inputPerMTokens + outputTokens * pricing.outputPerMTokens) / 1_000_000
-      : null
+  const cost = estimateCost(pricing, inputTokens, outputTokens)
 
   return (
     <div className="modal-backdrop" onMouseDown={onCancel}>
@@ -77,7 +123,7 @@ export function GenerationPreflight({
           <span>{t('预计输出')}</span>
           <strong>~{outputTokens.toLocaleString()} tokens</strong>
           <span>{t('预计费用')}</span>
-          <strong>{cost === null ? t('未填写价格，无法估算') : cost < 0.01 ? `< ¥0.01` : `${t('约 ¥')}${cost.toFixed(2)}`}</strong>
+          <strong>{costLabel(cost)}</strong>
         </div>
 
         <div className="preflight-notice">

@@ -14,6 +14,7 @@ interface ErrorBoundaryState {
   error: Error | null
   componentStack: string | null
   copied: boolean
+  copyFailed: boolean
 }
 
 /**
@@ -21,7 +22,7 @@ interface ErrorBoundaryState {
  * 都会让整页变白，用户只能杀进程。
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null, componentStack: null, copied: false }
+  state: ErrorBoundaryState = { error: null, componentStack: null, copied: false, copyFailed: false }
 
   static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error }
@@ -39,10 +40,23 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   private copy = (): void => {
     const { error, componentStack } = this.state
     const text = [error?.name, error?.message, error?.stack, componentStack].filter(Boolean).join('\n\n')
-    const done = (): void => this.setState({ copied: true })
+    const done = (): void => this.setState({ copied: true, copyFailed: false })
+    // 复制是本页唯一的诊断出口，静默失败等于诊断链断裂：失败要如实显示出来。
+    const failed = (): void => this.setState({ copied: false, copyFailed: true })
     const fallback = (): void => {
-      const api = bridge as { copyText?: (value: string) => Promise<void> } | undefined
-      void api?.copyText?.(text).then(done).catch(() => undefined)
+      try {
+        const api = bridge as { copyText?: (value: string) => Promise<void> } | undefined
+        // `bridge` 是 Proxy：preload 没注入 window.api 时（启动即白屏的常见场景），
+        // 光是读这个属性就会同步抛 TypeError。崩溃页已是最外层 UI，没人能接住它。
+        const copyText = api?.copyText
+        if (!copyText) {
+          failed()
+          return
+        }
+        void copyText.call(api, text).then(done).catch(failed)
+      } catch {
+        failed()
+      }
     }
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(text).then(done).catch(fallback)
@@ -52,7 +66,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   render(): ReactNode {
-    const { error, componentStack, copied } = this.state
+    const { error, componentStack, copied, copyFailed } = this.state
     if (!error) return this.props.children
 
     return (
@@ -68,7 +82,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               {t('重新加载')}
             </button>
             <button type="button" className="ghost-button" onClick={this.copy}>
-              {copied ? t('已复制') : t('复制错误信息')}
+              {copied ? t('已复制') : copyFailed ? t('复制失败，请改用导出诊断包') : t('复制错误信息')}
             </button>
           </div>
           <details className="crash-details">

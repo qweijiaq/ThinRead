@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { builtinModules } from 'node:module'
 import path from 'node:path'
 
 import ts from 'typescript'
@@ -20,10 +21,17 @@ const srcDir = path.join(root, 'src')
 const extensions = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs'])
 const errors = []
 
+/**
+ * Node 内置模块清单来自运行时（node:module 的 builtinModules），而不是手工枚举：
+ * 手工清单一旦漏掉 `net`/`http`/`worker_threads`/`process`/`util` 等，渲染层就能
+ * 静默拿到文件系统与网络能力。清单同时覆盖 `fs/promises` 这类子路径。
+ */
+const builtinPattern = new RegExp(`^(?:node:)?(?:${builtinModules.join('|')})(?:/|$)`)
+
 const forbiddenSpecifiers = [
   { pattern: /^electron$/, reason: '渲染层不能直接使用 electron 模块' },
-  { pattern: /^node:/, reason: '渲染层不能使用 Node 内置模块' },
-  { pattern: /^fs$|^path$|^child_process$|^crypto$|^os$/, reason: '渲染层不能使用 Node 内置模块' },
+  { pattern: builtinPattern, reason: '渲染层不能使用 Node 内置模块' },
+  { pattern: /^(?:better-sqlite3|sqlite3|@electron\/remote)(?:\/|$)/, reason: '渲染层不能使用主进程专用依赖' },
   { pattern: /(^|\/)dist-electron(\/|$)/, reason: '渲染层不能引用构建产物' },
   { pattern: /(^|\/)electron(\/|$)/, reason: '渲染层不能引用主进程代码' },
 ]
@@ -77,22 +85,25 @@ function walk(dir) {
   }
 }
 
+const toPosix = (value) => value.split(path.sep).join('/')
+/** 用「等于目录，或以 `目录/` 开头」判断归属，避免 `<root>/src-legacy` 被当成 `<root>/src`。 */
+const isUnder = (dir, target) => target === dir || target.startsWith(`${dir}/`)
+
 function checkFile(file) {
   const relative = path.relative(root, file)
   const text = fs.readFileSync(file, 'utf8')
   const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindOf(file))
-  const srcDirNormalized = srcDir.split(path.sep).join('/')
+  const srcDirNormalized = toPosix(srcDir)
+  const sharedDirNormalized = toPosix(path.join(root, 'shared'))
 
   for (const { specifier, node } of collectSpecifiers(sourceFile)) {
     const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1
     if (specifier.startsWith('.') || specifier.startsWith('/')) {
-      const resolved = path.resolve(path.dirname(file), specifier)
-      const normalized = resolved.split(path.sep).join('/')
-      if (!normalized.startsWith(srcDirNormalized) && !normalized.includes('/shared/')) {
-        if (normalized.includes('/electron/')) {
-          errors.push(`${relative}:${line} 渲染层不能引用主进程代码（${specifier}）`)
-        }
-      }
+      const normalized = toPosix(path.resolve(path.dirname(file), specifier))
+      if (isUnder(srcDirNormalized, normalized) || isUnder(sharedDirNormalized, normalized)) continue
+      // 相对路径不走 forbiddenSpecifiers（规则匹配的是裸说明符），所以这里必须统一拦截：
+      // 只挑 `/electron/` 报错等于放行 `../../dist-electron/main.js`、`../../tests/...` 这类越界依赖。
+      errors.push(`${relative}:${line} 渲染层只能依赖 src/ 与 shared/（${specifier}）`)
       continue
     }
     for (const rule of forbiddenSpecifiers) {

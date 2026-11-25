@@ -24,6 +24,16 @@ import { PdfOriginalView } from './PdfOriginalView.js'
 import { ReadingSummaryDialog } from './ReadingSummaryDialog.js'
 import { TextDiffDialog } from './TextDiffDialog.js'
 
+/**
+ * 章节深链的唯一写点，格式与解析端（shared/deep-link.ts 的 parseDeepLink）成对维护：
+ * thinread://book/<bookId>/chapter/<chapterId>。路径段必须编码——id 里一旦出现
+ * `/`、`#`、`?` 或非 ASCII 字符，不编码就会静默生成指向错误目标的链接。
+ * （正式构造函数应落在 shared 层；本轮边界不含 shared/，先在组件内收敛。）
+ */
+function chapterDeepLink(bookId: string, chapterId: string): string {
+  return `thinread://book/${encodeURIComponent(bookId)}/chapter/${encodeURIComponent(chapterId)}`
+}
+
 interface ReaderProps {
   chapter: ChapterContent | null
   loading: boolean
@@ -1331,7 +1341,7 @@ export function Reader({
                         role="menuitem"
                         onClick={() => {
                           setMoreOpen(false)
-                          void bridge.copyText(`thinread://book/${chapter.bookId}/chapter/${chapter.id}`)
+                          void bridge.copyText(chapterDeepLink(chapter.bookId, chapter.id))
                           setLinkCopied(true)
                           window.setTimeout(() => setLinkCopied(false), 1600)
                         }}

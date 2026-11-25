@@ -27,7 +27,16 @@ function snippet(text: string, length = 90): string {
   return flat.length > length ? `${flat.slice(0, length)}…` : flat
 }
 
-function RemovedRow({ part, onRestore }: { part: RemovedPart; onRestore(): void }): JSX.Element {
+function RemovedRow({
+  part,
+  disabled,
+  onRestore,
+}: {
+  part: RemovedPart
+  /** 正在排版或 demo 模式下不允许再发起请求：本页其它入口都做了同样的守卫。 */
+  disabled: boolean
+  onRestore(): void
+}): JSX.Element {
   useLocale()
   return (
     <div className="removed-row">
@@ -36,7 +45,7 @@ function RemovedRow({ part, onRestore }: { part: RemovedPart; onRestore(): void 
         <span className={`verify-chip ${part.verified ? 'ok' : 'warn'}`}>
           {part.verified ? t('已核对') : t('未核对')}
         </span>
-        <button type="button" className="text-button" onClick={onRestore}>
+        <button type="button" className="text-button" onClick={onRestore} disabled={disabled}>
           {t('保留')}
         </button>
       </div>
@@ -130,7 +139,8 @@ export function FormatPanel({
   }
 
   const hasFormatted = Boolean(chapter.formattedHtml)
-  const removed = chapter.removed
+  // 来自 SQLite/IPC：旧版本行记录可能没有这个字段，缺省时 `removed.length` 会让整个面板白屏。
+  const removed = chapter.removed ?? []
 
   function send(): void {
     const text = input.trim()
@@ -205,7 +215,10 @@ export function FormatPanel({
             <RemovedRow
               key={`${index}-${part.text.slice(0, 12)}`}
               part={part}
-              onRestore={() => onFormat(`${t('保留以下内容，不要删除：')}${part.text}`)}
+              disabled={busy || demo}
+              // 透传 skipReferences：否则「保留某段」的再次排版会把「忽略参考文献」偏好丢掉，
+              // 之前被移除的文献/索引会重新回到正文。
+              onRestore={() => onFormat(`${t('保留以下内容，不要删除：')}${part.text}`, { skipReferences })}
             />
           ))}
         </section>

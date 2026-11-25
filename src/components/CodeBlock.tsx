@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 
 import { detectCodeLanguage, shouldCollapseCode } from '../lib/code-language.js'
 import { highlightCode } from '../lib/highlight.js'
-import { t } from '../lib/i18n.js'
+import { t, useLocale } from '../lib/i18n.js'
 
 interface CodeBlockProps {
   code: string
@@ -12,6 +12,9 @@ interface CodeBlockProps {
 
 /** Markdown 代码块：语言标签、折叠、复制；样式与正文 HTML 里的代码块共用。 */
 export function CodeBlock({ code, className }: CodeBlockProps): JSX.Element {
+  // 必须显式订阅语言变化：父级 Markdown 是 memo 的，切语言时 props 不变，
+  // 不订阅就永远不会重渲染，英文界面里「展开 / 复制」会停在中文。
+  useLocale()
   const source = code.replace(/\n$/, '')
   const language = detectCodeLanguage(source, className)
   const collapsible = shouldCollapseCode(source)

@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type FormEvent, type JSX } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
@@ -20,9 +20,19 @@ export function CompareModelDialog({
   onCompare,
   onClose,
 }: CompareModelDialogProps): JSX.Element {
-  const dialogRef = useDialogFocus<HTMLFormElement>(true, onClose, 'input, button')
+  // 初始焦点只能给输入框：`input, button` 按文档顺序命中的是标题栏的「×」，
+  // 打开后直接按 Enter 会关掉弹窗，而不是提交对比。autoFocus 与 hook 二选一，保留 hook。
+  const dialogRef = useDialogFocus<HTMLFormElement>(true, onClose, 'input')
   const [model, setModel] = useState(suggestions[0] ?? '')
   const [availableModels, setAvailableModels] = useState<string[]>(suggestions)
+  /**
+   * 串行化提交。`busy` 是 props 快照，`await confirmDialog()` 期间同一帧里再按一次 Enter
+   * 会重新通过检查：ConfirmHost 只有一个 pending 槽位，前一个 Promise 被顶掉后永不 resolve，
+   * 最后一次确认会再调一次 onCompare —— 等于把整本/整章重跑两遍。
+   */
+  const submitLockRef = useRef(false)
+  const busyRef = useRef(busy)
+  busyRef.current = busy
 
   useEffect(() => {
     let cancelled = false
@@ -41,16 +51,22 @@ export function CompareModelDialog({
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
     const value = model.trim()
-    if (!value || busy) return
-    const confirmed = await confirmDialog({
-      title: t('模型对比'),
-      message: t(
-        '对比会完整重跑本章或整本，并执行读薄、回查、卡片和延伸，消耗与一次正式生成相同，不是一次短调用。结果会存到内容库，不会覆盖当前结果。继续？',
-      ),
-      confirmLabel: t('开始对比'),
-    })
-    if (!confirmed) return
-    onCompare(value)
+    if (!value || busyRef.current || submitLockRef.current) return
+    submitLockRef.current = true
+    try {
+      const confirmed = await confirmDialog({
+        title: t('模型对比'),
+        message: t(
+          '对比会完整重跑本章或整本，并执行读薄、回查、卡片和延伸，消耗与一次正式生成相同，不是一次短调用。结果会存到内容库，不会覆盖当前结果。继续？',
+        ),
+        confirmLabel: t('开始对比'),
+      })
+      // await 之后重新看一次最新的 busy：等待确认期间生成可能已经开始。
+      if (!confirmed || busyRef.current) return
+      onCompare(value)
+    } finally {
+      submitLockRef.current = false
+    }
   }
 
   return (
@@ -82,7 +98,6 @@ export function CompareModelDialog({
             list="compare-model-options"
             placeholder={t('例如 deepseek-chat')}
             spellCheck={false}
-            autoFocus
           />
           <datalist id="compare-model-options">
             {availableModels.map((id) => (

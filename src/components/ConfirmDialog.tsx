@@ -58,9 +58,25 @@ export function ConfirmHost(): JSX.Element | null {
   const [pending, setPending] = useState<PendingConfirm | null>(null)
   const [checked, setChecked] = useState(false)
   const [secondChecked, setSecondChecked] = useState(false)
+  /**
+   * 勾选值同时存在 ref 里：`finish` 会被挂在 window/document 上的 keydown 监听调用，
+   * 那条路径拿到的可能是弹窗刚打开那一帧的闭包，直接读 state 会把用户刚勾上的值当成初始值传回调用方。
+   */
+  const checkedRef = useRef(false)
+  const secondCheckedRef = useRef(false)
   const confirmRef = useRef<HTMLButtonElement | null>(null)
   const pendingRef = useRef<PendingConfirm | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(Boolean(pending), () => finish(false), 'button.primary-button')
+
+  function setCheckedValue(next: boolean): void {
+    checkedRef.current = next
+    setChecked(next)
+  }
+
+  function setSecondCheckedValue(next: boolean): void {
+    secondCheckedRef.current = next
+    setSecondChecked(next)
+  }
 
   useEffect(() => {
     // 新的确认请求会顶掉旧的：先用 false 结束上一个 Promise，否则它的 await 永远挂起。
@@ -73,15 +89,17 @@ export function ConfirmHost(): JSX.Element | null {
       const next: PendingConfirm = optionResolve
         ? { request, resolve: () => undefined, optionResolve }
         : { request, resolve }
+      // 两个入口都按请求里的默认值初始化。之前只有 `confirmOptionDialog` 会重置，
+      // 而 `confirmDialog` 同样能带 checkboxLabel，于是上一个弹窗勾过的状态会泄漏到下一个。
+      checkedRef.current = request.checkboxDefault === true
+      secondCheckedRef.current = request.secondCheckboxDefault === true
+      setChecked(request.checkboxDefault === true)
+      setSecondChecked(request.secondCheckboxDefault === true)
       pendingRef.current = next
       setPending(next)
     }
     showConfirm = (request, resolve) => open(request, resolve)
-    showOptionConfirm = (request, resolve) => {
-      setChecked(request.checkboxDefault === true)
-      setSecondChecked(request.secondCheckboxDefault === true)
-      open(request, () => undefined, resolve)
-    }
+    showOptionConfirm = (request, resolve) => open(request, () => undefined, resolve)
     return () => {
       showConfirm = null
       showOptionConfirm = null
@@ -108,8 +126,11 @@ export function ConfirmHost(): JSX.Element | null {
   function finish(value: boolean): void {
     const current = pendingRef.current
     pendingRef.current = null
-    if (current?.optionResolve) current.optionResolve({ confirmed: value, checked, secondChecked })
-    else current?.resolve(value)
+    if (current?.optionResolve) {
+      current.optionResolve({ confirmed: value, checked: checkedRef.current, secondChecked: secondCheckedRef.current })
+    } else {
+      current?.resolve(value)
+    }
     setPending(null)
   }
 
@@ -130,14 +151,14 @@ export function ConfirmHost(): JSX.Element | null {
         <p id="confirm-message">{request.message}</p>
         {request.checkboxLabel ? (
           <div className="confirm-option">
-            <Checkbox checked={checked} onChange={setChecked} label={t(request.checkboxLabel)} />
+            <Checkbox checked={checked} onChange={setCheckedValue} label={t(request.checkboxLabel)} />
           </div>
         ) : null}
         {request.secondCheckboxLabel ? (
           <div className="confirm-option">
             <Checkbox
               checked={secondChecked}
-              onChange={setSecondChecked}
+              onChange={setSecondCheckedValue}
               label={t(request.secondCheckboxLabel)}
             />
           </div>

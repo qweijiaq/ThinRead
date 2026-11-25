@@ -2,7 +2,9 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { ChapterContent, ChatCitation, ChatMode, ChatTurn } from '../../shared/types.js'
 import { onContentCurrent } from '../lib/content-events.js'
+import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
+import { confirmDialog } from './ConfirmDialog.js'
 import { Markdown } from './Markdown.js'
 
 interface ChatPanelProps {
@@ -19,8 +21,13 @@ interface Turn {
   citations?: ChatCitation[]
 }
 
-const ANSWER_SUGGESTIONS = [t('这一章最重要的三个观点是什么？'), t('作者反对了什么？'), t('这些结论在什么条件下会失效？')]
-const SOCRATIC_SUGGESTIONS = [t('我觉得这一章主要在讲……'), t('这一章最容易被误解的地方是什么？'), t('作者最反对哪种做法？')]
+/**
+ * 只存中文原文 key，**不要**在模块级调用 `t()`：模块常量在首次 import 时求值，
+ * 之后切语言不会重算，会把整组建议永久钉在旧语言上（英文态取到的英文串再喂给 `t()` 也查不回来）。
+ * 渲染与发送时各翻一次，保证按钮文案和真正发出去的提问是同一种语言。
+ */
+const ANSWER_SUGGESTIONS = ['这一章最重要的三个观点是什么？', '作者反对了什么？', '这些结论在什么条件下会失效？']
+const SOCRATIC_SUGGESTIONS = ['我觉得这一章主要在讲……', '这一章最容易被误解的地方是什么？', '作者最反对哪种做法？']
 
 export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: ChatPanelProps): JSX.Element {
   useLocale()
@@ -35,6 +42,8 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
   const [refreshTick, setRefreshTick] = useState(0)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef(0)
+  /** 上一次已追加过的 seed 标识，见下面填充 effect 的幂等说明。 */
+  const appliedSeedRef = useRef<string | null>(null)
 
   useEffect(() => {
     sessionRef.current += 1
@@ -68,9 +77,19 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
   }, [chapter?.id, refreshTick])
 
   useEffect(() => {
-    if (!seed?.text.trim()) return
-    setInput(`${t('请解释这段原文：\n\n> ')}> ${seed.text.replace(/\n/g, '\n> ')}\n\n`)
-  }, [seed?.key, chapter?.id])
+    const text = seed?.text.trim()
+    if (!text) return
+    // 追加式填充必须对同一个 seed 幂等：StrictMode 会双跑 effect，不加守卫会插两遍。
+    const token = `${chapter?.id ?? ''}:${seed?.key ?? ''}`
+    if (appliedSeedRef.current === token) return
+    appliedSeedRef.current = token
+    // 引用块标记只留一处：词条只放「请解释这段原文：」这句话本身，换行和 `> ` 都在这里拼，
+    // 旧写法词条自带 `\n\n> `、模板又补一个 `> `，最终会得到 `> > 原文`。
+    const quote = `> ${text.replace(/\n/g, '\n> ')}`
+    const prompt = `${t('请解释这段原文：')}\n\n${quote}\n\n`
+    // 追加而不是覆盖：划词求助时用户可能已经写了一半的提问，直接 setInput 会静默吞掉草稿。
+    setInput((current) => (current.trim() ? `${current.trimEnd()}\n\n${prompt}` : prompt))
+  }, [seed?.key, seed?.text, chapter?.id])
 
   useEffect(
     () =>
@@ -85,8 +104,19 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     if (node) node.scrollTop = node.scrollHeight
   }, [turns, busy])
 
-  function switchMode(next: ChatMode): void {
-    if (next === mode) return
+  async function switchMode(next: ChatMode): Promise<void> {
+    if (next === mode || busy) return
+    if (turns.length > 0) {
+      // 两种模式共用「一章一份存档」，切换后新对话会覆盖旧记录。
+      // 之前是直接清空，误点一次就不可逆地丢失整段对话，先让用户明确同意。
+      const confirmed = await confirmDialog({
+        title: t('切换问答模式'),
+        message: t('切换模式会清空当前这一章的对话；在「问答」和「考考我」之间只有一份存档，新对话会覆盖旧记录。继续？'),
+        confirmLabel: t('切换'),
+        danger: true,
+      })
+      if (!confirmed) return
+    }
     sessionRef.current += 1
     setMode(next)
     setTurns([])
@@ -94,19 +124,8 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     setError(null)
     setBusy(false)
     setStreamingAnswer('')
-    if (chapter) {
-      setArtifactId(null)
-      void bridge
-        .saveLabArtifact({
-          tool: 'chapter-chat',
-          scope: chapter.id,
-          title: t('章节问答'),
-          content: JSON.stringify({ turns: [], mode: next }),
-          kind: 'chat',
-        })
-        .then((artifact) => setArtifactId(artifact.id))
-        .catch(() => undefined)
-    }
+    // 故意不立刻用空对话覆盖存档：用户切过去什么都没问就切回来时，旧记录应当还在。
+    // 第一次新提问才会写档（saveTurns 走 update），届时覆盖的是同一份记录。
   }
 
   function saveTurns(finalTurns: Turn[], chatMode: ChatMode): void {
@@ -126,7 +145,12 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
             setArtifactId(artifact.id)
             return artifact
           })
-    void task.catch(() => undefined)
+    void task.catch((err: unknown) => {
+      // 落库失败意味着整轮对话既没进数据库、界面上也看不出来，重新加载就没了；
+      // 不能静默，同时把 artifactId 清掉，让下一次保存走新建而不是继续 update 一个已失效的 id。
+      setArtifactId(null)
+      setError(`${t('对话保存失败')}：${messageOf(err)}`)
+    })
   }
 
   async function ask(question: string): Promise<void> {
@@ -181,6 +205,9 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     const session = ++sessionRef.current
     setBusy(true)
     setError(null)
+    // 重新生成后 index 不变，但内容已经是新的：不清掉「已存为笔记」，
+    // 用户就没法把重写过的答案存进笔记（按钮会一直 disabled）。
+    setSaved(null)
     setStreamingAnswer('')
     try {
       const result = await bridge.askChapterStream(chapter.id, question, history, mode, (delta) => {
@@ -224,10 +251,10 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
           <p>{bookTitle ? `${bookTitle} · ` : ''}{chapter?.title ?? t('选择一章开始')}</p>
         </div>
         <div className="qa-modes" role="group" aria-label={t('问答模式')}>
-          <button type="button" className={mode === 'answer' ? 'active' : ''} onClick={() => switchMode('answer')}>
+          <button type="button" className={mode === 'answer' ? 'active' : ''} onClick={() => void switchMode('answer')} disabled={busy}>
             {t('问答')}
           </button>
-          <button type="button" className={mode === 'socratic' ? 'active' : ''} onClick={() => switchMode('socratic')}>
+          <button type="button" className={mode === 'socratic' ? 'active' : ''} onClick={() => void switchMode('socratic')} disabled={busy}>
             {t('考考我')}
           </button>
         </div>
@@ -244,7 +271,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
             <p>{mode === 'answer' ? t('读到哪里卡住了，就直接问。') : t('试着把这一章讲清楚，看看会被问到哪里。')}</p>
             <div className="qa-suggestions">
               {(mode === 'socratic' ? SOCRATIC_SUGGESTIONS : ANSWER_SUGGESTIONS).map((suggestion) => (
-                <button key={suggestion} type="button" onClick={() => void ask(suggestion)} disabled={!chapter || busy}>
+                <button key={suggestion} type="button" onClick={() => void ask(t(suggestion))} disabled={!chapter || busy}>
                   {t(suggestion)}
                 </button>
               ))}

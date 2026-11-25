@@ -10,14 +10,19 @@ concurrency:
   cancel-in-progress: false
 
 # 默认只读；只有发布 job 需要写权限。
+# actions: read 是 actions/download-artifact@v4 调用产物接口的前提，缺了会 403。
 permissions:
   contents: read
+  actions: read
 
 jobs:
   # 发版前必须过和 CI 一样的门禁：类型、单测、渲染层冒烟，以及 tag 与版本号一致。
   verify:
     runs-on: macos-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: write # upload-artifact
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -66,6 +71,9 @@ jobs:
     needs: verify
     runs-on: macos-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write # download-artifact + upload-artifact
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -82,6 +90,8 @@ jobs:
         with:
           name: build
       # 证书只在这一步可见，避免 pnpm install 的依赖脚本读到 secrets。
+      # 口令不进 $GITHUB_ENV：它在后续每一步（含会执行第三方依赖代码的步骤）都可见，
+      # 开 runner debug 时还会被打进日志。改为只在 Package 步骤用 env: 注入。
       - name: Import Developer ID certificate
         id: cert
         env:
@@ -93,13 +103,18 @@ jobs:
             echo "没有配置 MAC_CERT_P12，跳过签名。"
             exit 0
           fi
+          echo "::add-mask::${MAC_CERT_PASSWORD}"
           cert_path="$RUNNER_TEMP/developer-id.p12"
           printf '%s' "$MAC_CERT_P12" | openssl base64 -d -A -out "$cert_path"
-          echo "CSC_LINK=$cert_path" >> "$GITHUB_ENV"
-          echo "CSC_KEY_PASSWORD=$MAC_CERT_PASSWORD" >> "$GITHUB_ENV"
+          chmod 600 "$cert_path"
+          # 只把路径交出去（不是机密），口令由 Package 步骤单独注入。
+          echo "cert_path=$cert_path" >> "$GITHUB_OUTPUT"
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Package macOS
         env:
+          # 未配置证书时 cert 步骤不会写 cert_path，这里自然是空值，electron-builder 按不签名处理。
+          CSC_LINK: ${{ steps.cert.outputs.cert_path }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -109,6 +124,10 @@ jobs:
             args+=(--config.mac.notarize=true)
           fi
           pnpm exec electron-builder "${args[@]}"
+      # p12 含私钥：留在 runner 临时目录里等于多留一份可被后续步骤读取的副本。
+      - name: Remove certificate
+        if: always() && steps.cert.outputs.signed == 'true'
+        run: rm -f "${{ steps.cert.outputs.cert_path }}"
       - name: Verify code signature
         if: steps.cert.outputs.signed == 'true'
         run: |
@@ -138,6 +157,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read # download-artifact
     steps:
       - name: Download packaged artifacts
         uses: actions/download-artifact@v4

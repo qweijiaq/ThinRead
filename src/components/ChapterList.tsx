@@ -35,21 +35,28 @@ function partKey(chapter: ChapterMeta): string {
 
 function buildBlocks(visible: ChapterMeta[]): Block[] {
   const blocks: Block[] = []
-  let current: Extract<Block, { type: 'group' }> | null = null
+  /**
+   * 按分篇 key 复用已建的分组。同一分篇的章节可能被「没有分篇」的章节隔开，
+   * 或分篇改名后又回到同名：只比较「和上一个 block 是否同名」会生成两个 key 相同的分组，
+   * `key={block.key}` 就成了重复 React key，折叠一个还会把另一段同名分篇一起折叠。
+   */
+  const groups = new Map<string, Extract<Block, { type: 'group' }>>()
 
   visible.forEach((chapter, index) => {
     const entry = { chapter, number: index + 1 }
-    if (chapter.partTitle) {
-      const key = partKey(chapter)
-      if (!current || current.key !== key) {
-        current = { type: 'group', key, title: chapter.partTitle, chapters: [] }
-        blocks.push(current)
-      }
-      current.chapters.push(entry)
-    } else {
-      current = null
+    if (!chapter.partTitle) {
       blocks.push({ type: 'chapter', entry })
+      return
     }
+    const key = partKey(chapter)
+    const existing = groups.get(key)
+    if (existing) {
+      existing.chapters.push(entry)
+      return
+    }
+    const group: Extract<Block, { type: 'group' }> = { type: 'group', key, title: chapter.partTitle, chapters: [entry] }
+    groups.set(key, group)
+    blocks.push(group)
   })
 
   return blocks
@@ -74,25 +81,47 @@ export function ChapterList({
   const visible = chapters.filter((chapter) => !chapter.hidden)
   const hiddenCount = chapters.length - visible.length
   const blocks = buildBlocks(visible)
+  /**
+   * ChapterList 实例在切书时会被复用（父组件没有按书重挂载），而分篇 key 只有 `partIndex:partTitle`、
+   * 不含书的标识，A 书的折叠状态会串到 B 书的同名分篇上。
+   * 首章 id 在同一本书内稳定、换书必然变化，用它当书的前缀把折叠状态隔离开
+   * （父组件还没把 bookId 透传下来，只能从 chapters 里取这个稳定的书级信号）。
+   */
+  const bookSignature = chapters[0]?.id ?? ''
+  const scopedKey = (key: string): string => `${bookSignature}\u0000${key}`
 
   useEffect(() => {
     if (!currentId) return
     const currentChapter = chapters.find((chapter) => chapter.id === currentId)
     if (!currentChapter?.partTitle) return
-    const key = partKey(currentChapter)
+    const key = scopedKey(partKey(currentChapter))
     setCollapsed((previous) => {
       if (!previous.has(key)) return previous
       const next = new Set(previous)
       next.delete(key)
       return next
     })
-  }, [currentId, chapters])
+  }, [currentId, chapters, bookSignature])
+
+  // 分篇改名或删除后旧 key 不能一直留在 Set 里（只增不减）：只保留当前这本书、当前分篇的 key。
+  useEffect(() => {
+    setCollapsed((previous) => {
+      if (previous.size === 0) return previous
+      const valid = new Set<string>()
+      for (const chapter of chapters) {
+        if (!chapter.hidden && chapter.partTitle) valid.add(scopedKey(partKey(chapter)))
+      }
+      const next = new Set([...previous].filter((key) => valid.has(key)))
+      return next.size === previous.size ? previous : next
+    })
+  }, [chapters, bookSignature])
 
   function togglePart(key: string): void {
+    const target = scopedKey(key)
     setCollapsed((previous) => {
       const next = new Set(previous)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
+      if (next.has(target)) next.delete(target)
+      else next.add(target)
       return next
     })
   }
@@ -183,7 +212,10 @@ export function ChapterList({
       <nav className="chapter-list">
         {blocks.map((block) => {
           if (block.type === 'chapter') return renderChapter(block.entry)
-          const isCollapsed = collapsed.has(block.key)
+          const isCollapsed = collapsed.has(scopedKey(block.key))
+          // 取这一篇里第一个真正带 partIndex 的章节：只看首章的话，
+          // 首章 partIndex 为 null 时分篇重命名按钮会点了没反应。
+          const partIndex = block.chapters.find((entry) => entry.chapter.partIndex !== null)?.chapter.partIndex ?? null
           return (
             <div key={block.key} className="part-block">
               <div className="part-row">
@@ -192,18 +224,18 @@ export function ChapterList({
                   <span className="part-title">{block.title}</span>
                   <span className="part-count">{block.chapters.length}</span>
                 </button>
-                <button
-                  type="button"
-                  className="chapter-rename part-rename"
-                  title={t('重命名分篇')}
-                  aria-label={`${t('重命名 ')}${block.title}`}
-                  onClick={() => {
-                    const partIndex = block.chapters[0]?.chapter.partIndex
-                    if (partIndex != null) onRenamePart(partIndex, block.title)
-                  }}
-                >
-                  ✎
-                </button>
+                {/* 没有 partIndex 的旧分篇无法通过 IPC 重命名，就不显示按钮，避免点了完全没反馈。 */}
+                {partIndex === null ? null : (
+                  <button
+                    type="button"
+                    className="chapter-rename part-rename"
+                    title={t('重命名分篇')}
+                    aria-label={`${t('重命名 ')}${block.title}`}
+                    onClick={() => onRenamePart(partIndex, block.title)}
+                  >
+                    ✎
+                  </button>
+                )}
               </div>
               {isCollapsed ? null : <div className="part-chapters">{block.chapters.map(renderChapter)}</div>}
             </div>

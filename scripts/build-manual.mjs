@@ -38,14 +38,31 @@ const marked = await loadMarked()
 
 const source = fs.readFileSync('docs/user-manual.md', 'utf8')
 let body = marked.parse(source, { gfm: true, breaks: false })
-body = body.replace(/<h([2-4])>(.*?)<\/h\1>/g, (_match, depth, text) => {
-  const plain = String(text).replace(/<[^>]+>/g, '')
-  const id = plain
+
+/**
+ * 标题 → 锚点 id。两件事必须处理，否则手册里的跳转和 PDF 书签会失效：
+ * 1) 同名标题（「常见问题」「注意事项」这类在多章都会出现）会产出重复 id，HTML 非法且
+ *    锚点只能跳到第一个 → 用出现次数后缀去重；
+ * 2) 纯标点/emoji 标题（如 `## ✨`）过滤后是空字符串，会写出 `id=""` → 回退 `section-N`。
+ */
+const headingIds = new Map()
+let headingCount = 0
+function uniqueHeadingId(plain) {
+  headingCount += 1
+  const slug = plain
     .toLowerCase()
     .replace(/[^\w\u4e00-\u9fa5\- ]/g, '')
     .trim()
     .replace(/\s+/g, '-')
-  return `<h${depth} id="${id}">${text}</h${depth}>`
+  const base = slug || `section-${headingCount}`
+  const seen = headingIds.get(base) ?? 0
+  headingIds.set(base, seen + 1)
+  return seen === 0 ? base : `${base}-${seen + 1}`
+}
+
+body = body.replace(/<h([2-4])>(.*?)<\/h\1>/g, (_match, depth, text) => {
+  const plain = String(text).replace(/<[^>]+>/g, '')
+  return `<h${depth} id="${uniqueHeadingId(plain)}">${text}</h${depth}>`
 })
 
 const html = `<!doctype html>
@@ -185,9 +202,37 @@ const embedded = source
   .replace(/\n## 目录\n[\s\S]*?(?=\n## )/, '\n')
   .replace(/\]\(features\//g, '](manual/')
 fs.writeFileSync('src/assets/user-manual.md', embedded)
-for (const name of fs.readdirSync('docs/features')) {
-  if (!name.endsWith('.png')) continue
-  fs.copyFileSync(path.join('docs/features', name), path.join('public/manual', name))
+
+// 只复制正文真正引用的截图：整目录无差别复制会把没人引用的图片也打进渲染产物（安装包变大），
+// 而只认 .png 会让后来提交的 .jpg/.webp 静默 404。目录缺失时也不能抛裸 ENOENT 打断整个构建。
+const featuresDir = 'docs/features'
+const referencedShots = new Set(
+  [...source.matchAll(/features\/([^)\s"'<>#?]+)/g)].map((match) => match[1]).filter((name) => !name.endsWith('/')),
+)
+if (!fs.existsSync(featuresDir)) {
+  console.warn(`[manual] 找不到 ${featuresDir}，跳过截图同步。`)
+} else {
+  const missingShots = []
+  for (const name of [...referencedShots].sort()) {
+    const from = path.join(featuresDir, name)
+    if (!fs.existsSync(from)) {
+      missingShots.push(name)
+      continue
+    }
+    fs.copyFileSync(from, path.join('public/manual', name))
+  }
+  if (missingShots.length > 0) {
+    console.error(`[manual] 手册引用了 ${missingShots.length} 张不存在的截图：`)
+    for (const name of missingShots) console.error(`  ${path.join(featuresDir, name)}`)
+    process.exitCode = 1
+  }
+  const shotExt = /\.(?:png|jpe?g|webp|gif|svg|avif)$/i
+  const unused = fs
+    .readdirSync(featuresDir)
+    .filter((name) => shotExt.test(name) && !referencedShots.has(name))
+  if (unused.length > 0) {
+    console.warn(`[manual] ${featuresDir} 里有 ${unused.length} 张未被正文引用的截图，已跳过：${unused.join('、')}`)
+  }
 }
 
 fs.writeFileSync('docs/user-manual.html', html)
@@ -195,7 +240,8 @@ console.log('wrote docs/user-manual.html')
 
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const pdfPath = path.join(process.cwd(), 'docs/user-manual.pdf')
-const before = fs.existsSync(pdfPath) ? fs.statSync(pdfPath).mtimeMs : 0
+const statOf = (file) => (fs.existsSync(file) ? fs.statSync(file) : null)
+const before = statOf(pdfPath)
 const pdf = spawnSync(
   chrome,
   [
@@ -206,10 +252,20 @@ const pdf = spawnSync(
     `--print-to-pdf=${pdfPath}`,
     pathToFileURL(path.join(process.cwd(), 'docs/user-manual.html')).href,
   ],
-  { stdio: 'ignore' },
+  { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' },
 )
-const after = fs.existsSync(pdfPath) ? fs.statSync(pdfPath).mtimeMs : 0
-// Chrome 有时写完 PDF 后在退出阶段被 watchdog 终止，spawnSync 会返回非零；
-// 只要文件确实被刷新，就按成功处理。
-if (pdf.status === 0 || after > before) console.log('wrote docs/user-manual.pdf')
-else console.warn('PDF skipped: Chrome not available or print failed')
+const after = statOf(pdfPath)
+// 只看 mtime 变大不可靠：Chrome 中途被 kill 时可能已经创建了目标文件但内容被截断（甚至 0 字节），
+// 反过来在 mtime 精度粗的文件系统上，成功重写也可能是同一个时间戳。这里要求「文件非空」
+// 且确实是本次写出的（mtime 前进或体积变化）；真正的失败要置非零退出码，否则 CI 里 PDF 没产出也绿灯。
+const written = Boolean(after && after.size > 0 && (pdf.status === 0 || !before || after.mtimeMs > before.mtimeMs || after.size !== before.size))
+if (written) {
+  console.log(`wrote docs/user-manual.pdf (${Math.round(after.size / 1024)} KB)`)
+} else {
+  console.error('[manual] PDF 没有生成：Chrome 不可用或打印失败。')
+  if (pdf.error) console.error(`  执行 ${chrome} 失败：${pdf.error.message}`)
+  if (pdf.stderr?.trim()) console.error(pdf.stderr.trim())
+  if (pdf.signal) console.error(`  Chrome 被信号 ${pdf.signal} 终止`)
+  console.error('  可用 CHROME=/path/to/chrome 指定浏览器；HTML 已写出，PDF 需要手动打印。')
+  process.exitCode = 1
+}

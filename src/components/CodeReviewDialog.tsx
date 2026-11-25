@@ -1,6 +1,7 @@
 import { bridge } from '../lib/bridge.js'
-import { useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 
+import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { Markdown } from './Markdown.js'
@@ -27,14 +28,42 @@ export function CodeReviewDialog({
   onClose,
 }: CodeReviewDialogProps): JSX.Element | null {
   const [copied, setCopied] = useState(false)
+  const [copyError, setCopyError] = useState<string | null>(null)
+  const resetTimer = useRef<number | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'button')
+
+  // 计时器句柄必须自己收：关闭/卸载后再触发 setCopied 是对已卸载组件的写入，
+  // 连续点复制时多个计时器还会互相提前复位。重新打开时也要清掉上一轮的「已复制」。
+  useEffect(() => {
+    setCopied(false)
+    setCopyError(null)
+    return () => {
+      if (resetTimer.current !== null) {
+        window.clearTimeout(resetTimer.current)
+        resetTimer.current = null
+      }
+    }
+  }, [open])
+
   if (!open) return null
 
   async function copyReview(): Promise<void> {
     if (!review) return
-    await bridge.copyText(review)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1600)
+    try {
+      await bridge.copyText(review)
+      setCopyError(null)
+      setCopied(true)
+      if (resetTimer.current !== null) window.clearTimeout(resetTimer.current)
+      resetTimer.current = window.setTimeout(() => {
+        resetTimer.current = null
+        setCopied(false)
+      }, 1600)
+    } catch (err) {
+      // bridge.copyText 走 IPC：主进程剪贴板写失败时会 reject，之前是未捕获拒绝，
+      // 界面既不显示「已复制」也不报错，等于点了没反应。
+      setCopied(false)
+      setCopyError(`${t('复制失败')}：${messageOf(err)}`)
+    }
   }
 
   return (
@@ -68,6 +97,7 @@ export function CodeReviewDialog({
         </details>
 
         {error ? <div className="inline-error" role="alert">{error}</div> : null}
+        {copyError ? <div className="inline-error" role="alert">{copyError}</div> : null}
         {loading ? (
           <div className="code-review-loading">
             <span className="code-review-spinner" aria-hidden="true" />

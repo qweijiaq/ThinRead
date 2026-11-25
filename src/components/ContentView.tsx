@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type {
   BookSummary,
@@ -27,34 +27,38 @@ interface ContentViewProps {
 
 type StatusFilter = 'active' | ContentStatus | 'all'
 
+/**
+ * 这些表只存中文原文 key。模块级调用 `t()` 会把译文固化在 import 时刻，
+ * 切语言不会重算；渲染处本来就会再 `t()` 一次，两处叠加只会制造英文界面显示中文原文的错位。
+ */
 const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
-  { value: 'active', label: t('使用中') },
-  { value: 'adopted', label: t('已采用') },
-  { value: 'archived', label: t('已归档') },
-  { value: 'deleted', label: t('回收站') },
-  { value: 'all', label: t('全部（含回收站）') },
+  { value: 'active', label: '使用中' },
+  { value: 'adopted', label: '已采用' },
+  { value: 'archived', label: '已归档' },
+  { value: 'deleted', label: '回收站' },
+  { value: 'all', label: '全部（含回收站）' },
 ]
 
 const KIND_OPTIONS: Array<{ value: ContentKind | ''; label: string }> = [
-  { value: '', label: t('全部类型') },
-  { value: 'report', label: t('报告') },
-  { value: 'chat', label: t('对话') },
-  { value: 'quiz', label: t('出题') },
-  { value: 'notes', label: t('章节笔记') },
-  { value: 'format', label: t('AI 排版') },
-  { value: 'compose', label: t('整本成稿') },
-  { value: 'suggestion', label: t('整理建议') },
-  { value: 'pdf', label: t('PDF 页') },
-  { value: 'graph', label: t('人物关系图') },
+  { value: '', label: '全部类型' },
+  { value: 'report', label: '报告' },
+  { value: 'chat', label: '对话' },
+  { value: 'quiz', label: '出题' },
+  { value: 'notes', label: '章节笔记' },
+  { value: 'format', label: 'AI 排版' },
+  { value: 'compose', label: '整本成稿' },
+  { value: 'suggestion', label: '整理建议' },
+  { value: 'pdf', label: 'PDF 页' },
+  { value: 'graph', label: '人物关系图' },
 ]
 
 const PAGE_SIZE = 30
 
 const STATUS_LABEL: Record<ContentStatus, string> = {
-  draft: t('草稿'),
-  adopted: t('已采用'),
-  archived: t('已归档'),
-  deleted: t('已删除'),
+  draft: '草稿',
+  adopted: '已采用',
+  archived: '已归档',
+  deleted: '已删除',
 }
 
 function formatDate(value: string): string {
@@ -63,6 +67,32 @@ function formatDate(value: string): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${date.getFullYear()}-${month}-${day} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+interface ListFilters {
+  query: string
+  kind: ContentKind | ''
+  bookId: string
+  status: StatusFilter
+  favoriteOnly: boolean
+}
+
+/**
+ * 深链回来的条目是否仍然满足当前筛选（口径与主进程 `listContentPage` 一致：
+ * `active` 指 status 不属于 archived/deleted；query 只做包含匹配的近似）。
+ */
+function matchesFilters(item: ContentItem, filters: ListFilters): boolean {
+  if (filters.kind && item.kind !== filters.kind) return false
+  if (filters.bookId && item.bookId !== filters.bookId) return false
+  if (filters.favoriteOnly && !item.favorite) return false
+  if (filters.status === 'active') {
+    if (item.status === 'archived' || item.status === 'deleted') return false
+  } else if (filters.status !== 'all' && item.status !== filters.status) {
+    return false
+  }
+  const query = filters.query.trim().toLowerCase()
+  if (query && !`${item.title}\n${item.content}`.toLowerCase().includes(query)) return false
+  return true
 }
 
 function sourceLabel(item: ContentItem): string {
@@ -91,6 +121,9 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
   const [total, setTotal] = useState(0)
   const [undoToken, setUndoToken] = useState<string | null>(null)
   const [diffVersions, setDiffVersions] = useState<ContentItem[] | null>(null)
+  /** 深链补条目的 effect 只依赖 initialItemId，筛选值用 ref 取最新的，避免闭包读到旧的筛选项。 */
+  const filtersRef = useRef<ListFilters>({ query, kind, bookId, status, favoriteOnly })
+  filtersRef.current = { query, kind, bookId, status, favoriteOnly }
 
   const selected = useMemo(
     () => items.find((item) => item.id === selectedId) ?? items[0] ?? null,
@@ -144,13 +177,26 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
 
   useEffect(() => {
     if (!initialItemId) return
+    let cancelled = false
     setSelectedId(initialItemId)
-    void bridge.getContent(initialItemId).then((item) => {
-      if (!item) return
-      setItems((current) => (current.some((row) => row.id === item.id) ? current : [item, ...current]))
-    }).catch((err: unknown) => {
-      setError(`${t('加载这条生成内容失败')}：${err instanceof Error ? err.message : String(err)}`)
-    })
+    void bridge
+      .getContent(initialItemId)
+      .then((item) => {
+        // 取消保护：initialItemId 变了或组件卸载后，这条回落不能再往列表里塞东西。
+        if (cancelled || !item) return
+        // 只补「确实属于当前筛选」的条目：无条件 prepend 会让列表出现一行不该出现的记录，
+        // 用户接着归档/删除它时 total 还会被多减 1。它若不在第一页，多出的那一行只是显示层
+        // 的 31/30，分页总数仍以主进程的 total 为准。
+        if (!matchesFilters(item, filtersRef.current)) return
+        setItems((current) => (current.some((row) => row.id === item.id) ? current : [item, ...current]))
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setError(`${t('加载这条生成内容失败')}：${err instanceof Error ? err.message : String(err)}`)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [initialItemId])
 
   const refresh = useCallback(() => setRefreshTick((value) => value + 1), [])
@@ -275,7 +321,8 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     try {
       const result = await bridge.applyContent(item.id, action)
       setNotice(result.message)
-      setUndoToken(action === 'source' ? result.undoToken ?? null : null)
+      // 只有 source 应用会产生可撤销记录；其它操作拿不到 token，别把上一次的撤销入口清掉。
+      if (action === 'source') setUndoToken(result.undoToken ?? null)
       if (action === 'current') notifyContentCurrent({ tool: item.tool, scope: item.scope })
       if (action === 'source' && result.chapterId && item.bookId) onAppliedSource?.(item.bookId, result.chapterId)
       refresh()

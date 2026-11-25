@@ -90,22 +90,59 @@ if (!fs.existsSync(path.join(STATIC, 'index.json'))) {
   process.exit(1)
 }
 
+// 软链接校验要拿真实路径比较（statics 目录本身可能经过符号链接，如 /tmp → /private/tmp）。
+const STATIC_REAL = await fsp.realpath(STATIC).catch(() => STATIC)
+
+/**
+ * 判断 target 是否真的落在 dir 内。
+ * 不能用 `file.startsWith(STATIC)` 做字符串前缀比较：`storybook-static-backup/` 这类
+ * 兄弟目录同样以 storybook-static 开头，`/../storybook-static-backup/x` 会被放行。
+ */
+function isInside(dir, target) {
+  const relative = path.relative(dir, target)
+  if (relative === '') return true
+  if (path.isAbsolute(relative)) return false
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`)
+}
+
 const server = http.createServer(async (request, response) => {
-  const pathname = decodeURIComponent(new URL(request.url || '/', 'http://127.0.0.1').pathname)
-  const file = path.resolve(STATIC, `.${pathname}`)
-  if (!file.startsWith(STATIC)) {
-    response.writeHead(403)
+  // handler 是 async 的：非法百分号编码（`%zz`、结尾 `%`）会让 decodeURIComponent 抛 URIError，
+  // 畸形的 request.url 会让 new URL 抛错，异常会变成未处理 rejection 直接杀掉整个截图流程。
+  // 单个坏请求只该得到 400，不该中断脚本。
+  try {
+    const pathname = decodeURIComponent(new URL(request.url || '/', 'http://127.0.0.1').pathname)
+    const file = path.resolve(STATIC, `.${pathname}`)
+    if (!isInside(STATIC, file)) {
+      response.writeHead(403)
+      response.end()
+      return
+    }
+    // 目录内的软链接可以指向任意位置，解析真实路径后再判一次。
+    const realFile = await fsp.realpath(file).catch(() => null)
+    if (!realFile) {
+      response.writeHead(404)
+      response.end()
+      return
+    }
+    if (!isInside(STATIC_REAL, realFile)) {
+      response.writeHead(403)
+      response.end()
+      return
+    }
+    const body = await fsp.readFile(realFile).catch(() => null)
+    if (!body) {
+      response.writeHead(404)
+      response.end()
+      return
+    }
+    response.writeHead(200, { 'Content-Type': MIME[path.extname(realFile)] || 'application/octet-stream' })
+    response.end(body)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (!response.headersSent) response.writeHead(400)
     response.end()
-    return
+    console.warn(`[storybook-capture] 无法解析的静态请求 ${request.url}：${message}`)
   }
-  const body = await fsp.readFile(file).catch(() => null)
-  if (!body) {
-    response.writeHead(404)
-    response.end()
-    return
-  }
-  response.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' })
-  response.end(body)
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const address = server.address()
@@ -128,23 +165,43 @@ const child = spawn(electronPath, ['--force-device-scale-factor=1', path.join(RO
   env: electronEnv({ SB_URL: url, SB_OUT: outputDir, SB_STORIES: JSON.stringify(STORIES) }),
   stdio: 'inherit',
 })
-const code = await new Promise((resolve) => child.on('exit', (exitCode) => resolve(exitCode ?? 1)))
+// spawn 失败（electron 二进制缺失、权限、electronPath 为 undefined）只会发 'error'，不会有 'exit'：
+// 只监听 exit 会让这个 Promise 永远 pending，脚本连同 HTTP 服务器一起挂住，CI 里表现为超时。
+const code = await new Promise((resolve) => {
+  child.once('error', (error) => {
+    console.error(`[storybook-capture] 启动 Electron 失败：${error.message}`)
+    resolve(1)
+  })
+  child.once('exit', (exitCode, signal) => {
+    if (signal) console.error(`[storybook-capture] 截图进程被信号 ${signal} 终止（可能是内存不足）`)
+    resolve(exitCode ?? 1)
+  })
+})
 server.close()
 if (code !== 0) process.exit(code)
 
 if (CHECK) {
   let changed = 0
   for (const story of STORIES) {
-    const result = await comparePng(path.join(OUT, `${story}.png`), path.join(CURRENT, `${story}.png`))
-    if (result.sizeChanged || result.ratio > MAX_DIFF_RATIO) {
-      console.error(
-        `[storybook-capture] changed: ${story} (${(result.ratio * 100).toFixed(2)}% 像素不同，最大色差 ${result.maxDelta})`,
-      )
+    // 按 story 粒度兜住异常：子进程返回 0 但某个 story 没截图（加载失败被跳过）、
+    // 或者 PNG 损坏时，readFile/loadImage 抛出的异常不能变成顶层未捕获 rejection，
+    // 至少要知道是哪一张出问题。
+    try {
+      const result = await comparePng(path.join(OUT, `${story}.png`), path.join(CURRENT, `${story}.png`))
+      if (result.sizeChanged || result.ratio > MAX_DIFF_RATIO) {
+        console.error(
+          `[storybook-capture] changed: ${story} (${(result.ratio * 100).toFixed(2)}% 像素不同，最大色差 ${result.maxDelta})`,
+        )
+        changed++
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.error(`[storybook-capture] failed: ${story} 无法比对（${message}）；请确认本次截图是否生成。`)
       changed++
     }
   }
   if (changed > 0) {
-    console.error(`[storybook-capture] ${changed} 张截图超出差异阈值；本次截图保留在 ${CURRENT}`)
+    console.error(`[storybook-capture] ${changed} 张截图超出差异阈值或缺失；本次截图保留在 ${CURRENT}`)
     process.exit(1)
   }
   await fsp.rm(CURRENT, { recursive: true, force: true })

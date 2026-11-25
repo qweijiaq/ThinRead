@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { TrashedChapter } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
@@ -23,7 +23,27 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  /**
+   * 同步互斥锁。`busy` 是 state：`await confirmDialog()` 期间还停在 null，
+   * 同一帧里点两行（或连点两次）都会通过检查；而 finally 里无条件清锁，
+   * 先完成的那个会把进行中的第二个操作提前解锁，可能重复删除。
+   */
+  const busyRef = useRef<string | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'button')
+
+  function lock(id: string): boolean {
+    if (busyRef.current) return false
+    busyRef.current = id
+    setBusy(id)
+    return true
+  }
+
+  /** 只有锁还属于本次操作时才释放，别把后来者的锁清掉。 */
+  function unlock(id: string): void {
+    if (busyRef.current !== id) return
+    busyRef.current = null
+    setBusy((current) => (current === id ? null : current))
+  }
 
   useEffect(() => {
     if (!open) return
@@ -49,8 +69,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
   if (!open) return null
 
   async function restore(item: TrashedChapter): Promise<void> {
-    if (busy) return
-    setBusy(item.id)
+    if (!lock(item.id)) return
     setError(null)
     try {
       const chapter = await bridge.restoreTrashedChapter(item.id)
@@ -60,50 +79,61 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(null)
+      unlock(item.id)
     }
   }
 
   async function purge(item: TrashedChapter): Promise<void> {
-    if (busy) return
-    const confirmed = await confirmDialog({
-      title: t('彻底删除章节'),
-      message: `${t('彻底删除')}「${item.title}」${t('及其')} ${item.noteCount} ${t('条笔记？删除后无法恢复。')}`,
-      confirmLabel: t('彻底删除'),
-      danger: true,
-    })
-    if (!confirmed) return
-    setBusy(item.id)
-    setError(null)
+    // 确认框出现前就上锁：否则等待确认期间其它行仍然可点，能并发发起第二个操作。
+    if (!lock(item.id)) return
     try {
+      const confirmed = await confirmDialog({
+        title: t('彻底删除章节'),
+        message: `${t('彻底删除')}「${item.title}」${t('及其')} ${item.noteCount} ${t('条笔记？删除后无法恢复。')}`,
+        confirmLabel: t('彻底删除'),
+        danger: true,
+      })
+      if (!confirmed) return
+      setError(null)
       await bridge.purgeTrashedChapter(item.id)
       setChapters((current) => current.filter((entry) => entry.id !== item.id))
+      // 主进程会级联清掉这一章的笔记/书签/标记；不通知父组件的话，
+      // 书架卡片和章节列表里的计数会一直停在删除前的数字。
+      onChanged()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(null)
+      unlock(item.id)
     }
   }
 
   async function empty(): Promise<void> {
-    if (busy || chapters.length === 0) return
-    const confirmed = await confirmDialog({
-      title: t('清空章节回收站'),
-      message: `${t('彻底删除')} ${chapters.length} ${t('个章节及其笔记？删除后无法恢复。')}`,
-      confirmLabel: t('清空'),
-      danger: true,
-    })
-    if (!confirmed) return
-    setBusy('empty')
-    setError(null)
+    if (chapters.length === 0) return
+    const snapshot = chapters.map((item) => item.id).sort().join(',')
+    if (!lock('empty')) return
     try {
+      const confirmed = await confirmDialog({
+        title: t('清空章节回收站'),
+        message: `${t('彻底删除')} ${chapters.length} ${t('个章节及其笔记？删除后无法恢复。')}`,
+        confirmLabel: t('清空'),
+        danger: true,
+      })
+      if (!confirmed) return
+      setError(null)
+      // 确认框停留期间列表可能已经变化（别处恢复了/删了），先核对快照再整表清空。
+      const latest = await bridge.listTrashedChapters()
+      if (latest.map((item) => item.id).sort().join(',') !== snapshot) {
+        setChapters(latest)
+        setError(t('回收站内容刚刚发生了变化，已刷新列表，请重新确认后再清空。'))
+        return
+      }
       await bridge.emptyChapterTrash()
       setChapters([])
       onChanged()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(null)
+      unlock('empty')
     }
   }
 

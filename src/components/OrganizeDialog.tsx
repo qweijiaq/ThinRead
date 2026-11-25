@@ -75,6 +75,8 @@ export function OrganizeDialog({
 
   const ordered = [...chapters].sort((a, b) => a.idx - b.idx)
   const allSelected = ordered.length > 0 && ordered.every((chapter) => selected.has(chapter.id))
+  // 部分选中要能被读屏读出来：否则「全选」框在视觉和语义上都退化成「未选中」。
+  const someSelected = !allSelected && ordered.some((chapter) => selected.has(chapter.id))
 
   function toggle(chapterId: string): void {
     setSelected((current) => {
@@ -171,7 +173,11 @@ export function OrganizeDialog({
 
         <div className="organize-list">
           <div className="organize-row organize-row-head" onClick={toggleAll}>
-            <Checkbox checked={allSelected} onChange={toggleAll} ariaLabel={t('全选章节')} />
+            <Checkbox
+              checked={allSelected ? true : someSelected ? 'mixed' : false}
+              onChange={toggleAll}
+              ariaLabel={t('全选章节')}
+            />
             <span className="organize-title">{t('全部章节')}</span>
             <span className="organize-chars">{chapters.length} {t('节')}</span>
           </div>

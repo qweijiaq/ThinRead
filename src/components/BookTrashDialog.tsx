@@ -2,7 +2,7 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 
 import type { TrashedBook } from '../../shared/types.js'
-import { t } from '../lib/i18n.js'
+import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { SkeletonRows } from './Skeleton.js'
@@ -20,17 +20,29 @@ function deletedLabel(value: string): string {
 }
 
 export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogProps): JSX.Element | null {
+  // t() 是普通函数、不订阅语言变化：不调用 useLocale() 的话，对话框开着切语言不会重渲染。
+  useLocale()
   const [books, setBooks] = useState<TrashedBook[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'button')
+  // Esc 与遮罩、关闭按钮保持一致：恢复/删除还在跑时不许关掉对话框，
+  // 否则异步回调稍后 setState 打到已隐藏的组件上，失败提示会丢。
+  const dialogRef = useDialogFocus<HTMLDivElement>(
+    open,
+    () => {
+      if (!busy) onClose()
+    },
+    'button',
+  )
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
     setLoading(true)
     setError(null)
+    // 拉取期间先清空上一轮的列表：旧条目仍在渲染时，行内按钮不受 loading 限制，计数也是过期值。
+    setBooks([])
     void bridge
       .listTrashedBooks()
       .then((items) => {

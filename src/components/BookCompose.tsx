@@ -28,6 +28,17 @@ import { todayStamp } from '../lib/export.js'
 import { BOOK_GENRE_OPTIONS, bookGenreLabel } from '../lib/genres.js'
 import { Markdown } from './Markdown.js'
 
+/**
+ * 「用户取消」与「真失败」必须分开：取消要走中性提示，失败才是红色错误。
+ * 主进程目前用文案表示取消（electron/ai/book-compose.ts 的「合并已取消」、limiter/retry 的「请求已取消」），
+ * 这里按已知形态归类，不再只匹配单一字面量；彻底的做法是让主进程返回结构化错误码（boundary 外，另行处理）。
+ */
+function isCancellationError(err: unknown): boolean {
+  if (err instanceof Error && err.name === 'AbortError') return true
+  const message = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  return message.includes('取消') || message.includes('cancel') || message.includes('abort')
+}
+
 interface BookComposeProps {
   book: BookSummary
   chapters: ChapterMeta[]
@@ -94,6 +105,14 @@ export function BookCompose({
   const composeOptionsRef = useRef(composeOptions)
   const dirtyRef = useRef(false)
   const editingRef = useRef(false)
+  /** 合并/整本生成的同步互斥：state 在同一渲染帧里读到的还是旧值，挡不住双击连点。 */
+  const composeLockRef = useRef(false)
+  const generateLockRef = useRef(false)
+  const oneClickLockRef = useRef(false)
+  /** 订阅回调只在 book.id 变化时重建，靠这个 ref 调用「最近一次渲染」的 compose，避免过期闭包。 */
+  const composeRef = useRef<(force?: boolean) => Promise<void>>(async () => {})
+  /** 自动合并的延时任务：卸载或换书时要在 cleanup 里清掉。 */
+  const autoComposeTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     composeOptionsRef.current = composeOptions
@@ -314,7 +333,11 @@ export function BookCompose({
       if (autoComposeRef.current) {
         autoComposeRef.current = false
         if (!event.cancelled && event.failed.length === 0) {
-          window.setTimeout(() => void compose(true), 350)
+          if (autoComposeTimerRef.current !== null) window.clearTimeout(autoComposeTimerRef.current)
+          autoComposeTimerRef.current = window.setTimeout(() => {
+            autoComposeTimerRef.current = null
+            void composeRef.current(true)
+          }, 350)
         }
       }
     })
@@ -341,8 +364,18 @@ export function BookCompose({
       offCompose()
       offFormatProgress()
       offFormatDone()
+      // 卸载或换书后定时器不能再触发：否则会对已卸载的组件 setState，还会为上一本书发起合并 IPC。
+      if (autoComposeTimerRef.current !== null) {
+        window.clearTimeout(autoComposeTimerRef.current)
+        autoComposeTimerRef.current = null
+      }
+      autoComposeRef.current = false
     }
   }, [book.id])
+
+  useEffect(() => {
+    composeRef.current = compose
+  })
 
   async function formatBook(): Promise<void> {
     const result = await confirmOptionDialog({
@@ -376,8 +409,18 @@ export function BookCompose({
     }
   }
 
+  /**
+   * 取消请求本身失败时不要谎报「已取消」：主进程任务可能还在跑，
+   * 因此只在 IPC 成功后才回置状态，失败则把原因摆到界面上。
+   */
   async function cancelFormat(): Promise<void> {
-    await bridge.cancelFormat({ bookId: book.id })
+    try {
+      await bridge.cancelFormat({ bookId: book.id })
+    } catch (err) {
+      console.error('[book-compose] 取消排版失败', err)
+      setError(t('取消排版失败，任务可能仍在运行；可以稍后再试。'))
+      return
+    }
     setFormatting(false)
     setFormatProgress(null)
   }
@@ -395,6 +438,20 @@ export function BookCompose({
   }
 
   async function generateBook(
+    onlyMissing: boolean,
+    options?: { skipConfirm?: boolean },
+  ): Promise<boolean> {
+    // 同一帧内连点两次时 `generation.running` 还是 false：用 ref 同步占锁，避免并发发起两次整本生成。
+    if (generateLockRef.current) return false
+    generateLockRef.current = true
+    try {
+      return await runGenerateBook(onlyMissing, options)
+    } finally {
+      generateLockRef.current = false
+    }
+  }
+
+  async function runGenerateBook(
     onlyMissing: boolean,
     options?: { skipConfirm?: boolean },
   ): Promise<boolean> {
@@ -434,12 +491,21 @@ export function BookCompose({
 
   async function cancelGeneration(): Promise<void> {
     autoComposeRef.current = false
-    await bridge.cancelGeneration({ bookId: book.id })
+    try {
+      await bridge.cancelGeneration({ bookId: book.id })
+    } catch (err) {
+      console.error('[book-compose] 取消整本生成失败', err)
+      setError(t('取消失败，生成任务可能仍在运行；可以稍后再试。'))
+      return
+    }
     setGeneration((current) => ({ ...current, running: false }))
   }
 
   async function compose(force = false): Promise<void> {
-    if (composing || (!force && generatedChapters === 0)) return
+    // 双击「一键成稿」「重新合并全文」时，同一帧里 `composing` 读到的还是旧值 false，
+    // 单靠 state 挡不住，会并发发起两次合并、token 费用直接翻倍。
+    if (composeLockRef.current || (!force && generatedChapters === 0)) return
+    composeLockRef.current = true
     setComposing(true)
     setError(null)
     setNotice(null)
@@ -457,26 +523,47 @@ export function BookCompose({
       setNotice(t('整本成稿已生成并保存。'))
       await loadCompose()
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      if (message.includes('取消') || message.toLowerCase().includes('cancel')) setNotice(t('已取消合并。'))
-      else setError(message)
+      if (isCancellationError(err)) setNotice(t('已取消合并。'))
+      else setError(err instanceof Error ? err.message : String(err))
     } finally {
+      composeLockRef.current = false
       setComposing(false)
       setComposeProgress(null)
     }
   }
 
   async function cancelCompose(): Promise<void> {
-    await bridge.cancelBookCompose({ bookId: book.id })
+    try {
+      await bridge.cancelBookCompose({ bookId: book.id })
+    } catch (err) {
+      console.error('[book-compose] 取消合并失败', err)
+      setError(t('取消合并失败，任务可能仍在运行；可以稍后再试。'))
+      return
+    }
+    composeLockRef.current = false
     setComposing(false)
     setComposeProgress(null)
   }
 
   async function selectVersion(id: string): Promise<void> {
-    setSelectedVersion(id)
+    if (id === selectedVersion) return
+    if (dirty) {
+      const confirmed = await confirmDialog({
+        title: t('切换到历史版本'),
+        message: t('编辑器里有还没保存的修改，切换版本会丢掉这些修改。继续？'),
+        confirmLabel: t('丢弃修改并切换'),
+        danger: true,
+      })
+      // Select 是受控组件：不确认就不改 selectedVersion，下拉框会留在原版本上。
+      if (!confirmed) return
+    }
     const artifact = history.find((item) => item.id === id)
-    if (!artifact) return
+    if (!artifact) {
+      setError(t('找不到这个历史版本，列表可能已经刷新，请重新选择。'))
+      return
+    }
     const parsed = parseComposeArtifact(artifact)
+    setSelectedVersion(id)
     setResult(parsed)
     setArticle(parsed?.markdown ?? '')
     setEditing(false)
@@ -671,17 +758,24 @@ export function BookCompose({
   }
 
   async function oneClick(): Promise<void> {
-    if (composing || generation.running || loadingNotes) return
+    if (composeLockRef.current || generateLockRef.current || composing || generation.running || loadingNotes) return
     if (missing > 0) {
-      const confirmed = await confirmDialog({
-        title: t('一键成稿'),
-        message: `${t('本次会先补')} ${missing} ${t('节读薄稿，然后自动合并全文；章节生成和合并都会消耗 token，长书可能持续十几分钟。建议先跑一章确认质量。')}`,
-        confirmLabel: t('继续生成'),
-      })
-      if (!confirmed) return
-      autoComposeRef.current = true
-      setNotice(`${t('正在先补')} ${missing} ${t('节读薄稿，完成后会自动合并全文。')}`)
-      void generateBook(true, { skipConfirm: true })
+      // 确认框停留期间两个状态位都还是旧值，用 ref 占住，避免弹出两个确认框、跑两份生成。
+      if (oneClickLockRef.current) return
+      oneClickLockRef.current = true
+      try {
+        const confirmed = await confirmDialog({
+          title: t('一键成稿'),
+          message: `${t('本次会先补')} ${missing} ${t('节读薄稿，然后自动合并全文；章节生成和合并都会消耗 token，长书可能持续十几分钟。建议先跑一章确认质量。')}`,
+          confirmLabel: t('继续生成'),
+        })
+        if (!confirmed) return
+        autoComposeRef.current = true
+        setNotice(`${t('正在先补')} ${missing} ${t('节读薄稿，完成后会自动合并全文。')}`)
+        void generateBook(true, { skipConfirm: true })
+      } finally {
+        oneClickLockRef.current = false
+      }
       return
     }
     void compose()

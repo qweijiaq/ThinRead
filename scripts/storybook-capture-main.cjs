@@ -39,7 +39,9 @@ async function main() {
   window.setContentSize(1440, 1000)
   const files = stories.map((story) => [story, storyFile(out, story)])
   fs.mkdirSync(out, { recursive: true })
-  const manifest = {}
+  // 无原型对象：`manifest['__proto__'] = hash` 在普通对象字面量上会走原型 setter 而不是写入键，
+  // 基线哈希因此静默丢失。story id 来自外部（SB_STORIES），必须挡掉这个可能。
+  const manifest = Object.create(null)
   for (const [story, file] of files) {
     await window.loadURL(`${url}/iframe.html?id=${encodeURIComponent(story)}&viewMode=story`)
     await new Promise((resolve) => setTimeout(resolve, 1400))

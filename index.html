@@ -3,8 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ws://localhost:5173 http://localhost:5173;" />
-    <script src="/theme-init.js"></script>
+    <!--
+      script-src / object-src 显式写出来（数值上与 default-src 的回退一致，只是不再靠隐式继承）；
+      base-uri 与 form-action 没有回退指令，不写就是全放行，这里直接关掉。
+      表单在应用里全部走 preventDefault，form-action 'none' 不影响提交逻辑。
+      注意：frame-ancestors 在 <meta> 里会被浏览器忽略，只能在主进程的响应头里下发。
+      connect-src 里的 localhost:5173 是 `pnpm dev` 的 Vite HMR 端点：dev 与 prod 共用这一个
+      index.html，拆开需要由 vite.config.ts 的 transformIndexHtml 按 command 注入，未在本批边界内。
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ws://localhost:5173 http://localhost:5173;" />
+    <!-- 显式相对路径：不依赖 Vite（base: './'）对 public 资源绝对路径的重写。 -->
+    <script src="./theme-init.js"></script>
     <title>页边</title>
   </head>
   <body>

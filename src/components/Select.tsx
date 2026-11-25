@@ -1,5 +1,5 @@
 import { t } from '../lib/i18n.js'
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 
 export interface SelectOption {
@@ -46,6 +46,9 @@ export function Select({
   const searchRef = useRef<HTMLInputElement | null>(null)
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [activeIndex, setActiveIndex] = useState(0)
+  /** 选项的稳定 id：aria-activedescendant 必须能指向真实存在的节点。 */
+  const listId = useId()
+  const optionId = (index: number): string => `${listId}-option-${index}`
   const openedAtRef = useRef(0)
   /** 打开那一刻要聚焦的选项下标；只在弹层刚出现时用一次。 */
   const initialFocusIndexRef = useRef(0)
@@ -187,8 +190,9 @@ export function Select({
             <div
               ref={popoverRef}
               className="ui-select-popover"
-              role="listbox"
-              aria-label={ariaLabel}
+              // 弹层里除了选项还有搜索框和空态提示，直接标 listbox 会违反「listbox 的子元素只能是 option」，
+              // 屏幕阅读器会漏读或读错；语义放到下面只包裹选项的那一层。
+              role="presentation"
               style={{
                 left: position.left,
                 width: position.width,
@@ -227,51 +231,60 @@ export function Select({
                   />
                 </div>
               ) : null}
-              {filteredOptions.length === 0 ? (
-                <p className="ui-select-empty">{t('没有匹配的选项')}</p>
-              ) : null}
-              {filteredOptions.map((option, index) => (
-                <button
-                  key={`${option.value}-${index}`}
-                  ref={(node) => {
-                    optionRefs.current[index] = node
-                  }}
-                  type="button"
-                  role="option"
-                  aria-selected={option.value === value}
-                  className={`ui-select-option${option.value === value ? ' is-selected' : ''}${index === activeIndex ? ' is-active' : ''}`}
-                  disabled={option.disabled}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => choose(option)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'ArrowDown') {
-                      event.preventDefault()
-                      moveActive(1)
-                    } else if (event.key === 'ArrowUp') {
-                      event.preventDefault()
-                      moveActive(-1)
-                    } else if (event.key === 'Home') {
-                      event.preventDefault()
-                      setActiveIndex(0)
-                      optionRefs.current[0]?.focus()
-                    } else if (event.key === 'End') {
-                      event.preventDefault()
-                      setActiveIndex(filteredOptions.length - 1)
-                      optionRefs.current[filteredOptions.length - 1]?.focus()
-                    } else if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      choose(option)
-                    } else if (event.key === 'Escape') {
-                      event.preventDefault()
-                      setOpen(false)
-                      triggerRef.current?.focus()
-                    }
-                  }}
+              {filteredOptions.length === 0 ? <p className="ui-select-empty">{t('没有匹配的选项')}</p> : null}
+              {filteredOptions.length > 0 ? (
+                <div
+                  className="ui-select-list"
+                  role="listbox"
+                  aria-label={ariaLabel}
+                  // 搜索框获得焦点时高亮项不会跟着获得 DOM 焦点，靠 aria-activedescendant 让辅助技术看到活动项。
+                  aria-activedescendant={optionId(activeIndex)}
                 >
-                  <span>{option.label}</span>
-                  {option.value === value ? <span className="ui-select-check">✓</span> : null}
-                </button>
-              ))}
+                  {filteredOptions.map((option, index) => (
+                    <button
+                      key={`${option.value}-${index}`}
+                      id={optionId(index)}
+                      ref={(node) => {
+                        optionRefs.current[index] = node
+                      }}
+                      type="button"
+                      role="option"
+                      aria-selected={option.value === value}
+                      className={`ui-select-option${option.value === value ? ' is-selected' : ''}${index === activeIndex ? ' is-active' : ''}`}
+                      disabled={option.disabled}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={() => choose(option)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowDown') {
+                          event.preventDefault()
+                          moveActive(1)
+                        } else if (event.key === 'ArrowUp') {
+                          event.preventDefault()
+                          moveActive(-1)
+                        } else if (event.key === 'Home') {
+                          event.preventDefault()
+                          setActiveIndex(0)
+                          optionRefs.current[0]?.focus()
+                        } else if (event.key === 'End') {
+                          event.preventDefault()
+                          setActiveIndex(filteredOptions.length - 1)
+                          optionRefs.current[filteredOptions.length - 1]?.focus()
+                        } else if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          choose(option)
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault()
+                          setOpen(false)
+                          triggerRef.current?.focus()
+                        }
+                      }}
+                    >
+                      <span>{option.label}</span>
+                      {option.value === value ? <span className="ui-select-check">✓</span> : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>,
             document.body,
           )

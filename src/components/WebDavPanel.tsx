@@ -49,11 +49,61 @@ export function WebDavPanel(): JSX.Element {
       .catch(() => undefined)
   }, [])
 
+  /**
+   * 规范化并校验收入的 WebDAV 地址：去空白、去掉尾部斜杠（避免远端路径拼接出 `//`）。
+   * `http://` 会让用户名、密码（多为应用专用密码）以 Basic Auth 明文过网，而这份凭据还会落进设置，
+   * 因此必须显式确认；其它协议直接拒绝。返回 null 表示用户取消或地址不合法。
+   */
+  async function normalizeUrl(): Promise<string | null> {
+    const trimmed = url.trim().replace(/\/+$/, '')
+    if (!trimmed) return ''
+    let parsed: URL
+    try {
+      parsed = new URL(trimmed)
+    } catch {
+      setNotice(t('WebDAV 地址格式不对，请填写完整的 https:// 开头的地址。'))
+      return null
+    }
+    if (parsed.protocol === 'https:') return trimmed
+    if (parsed.protocol !== 'http:') {
+      setNotice(t('WebDAV 只支持 http 和 https 地址。'))
+      return null
+    }
+    const confirmed = await confirmDialog({
+      title: t('用不加密的 http 连接 WebDAV？'),
+      message: t(
+        'http 会把用户名和密码以明文形式发到网络上，容易被同一网络里的其他人截获；这份凭据还会保存到本机设置里。只有在确定网络可信时才继续，推荐改用 https。',
+      ),
+      confirmLabel: t('仍然使用 http'),
+      danger: true,
+    })
+    return confirmed ? trimmed : null
+  }
+
   async function saveAndTest(): Promise<void> {
     setBusy('test')
     setNotice(null)
+    let nextUrl: string | null = null
     try {
-      const next = await bridge.saveWebDavConfig({ url, username, password, remotePath, autoPushDaily, checkOnStartup })
+      nextUrl = await normalizeUrl()
+    } catch {
+      nextUrl = null
+    }
+    if (nextUrl === null) {
+      // 地址不合法、协议不支持，或用户在风险确认里取消：放掉 busy，配置保持原样。
+      setBusy(null)
+      return
+    }
+    setUrl(nextUrl)
+    try {
+      const next = await bridge.saveWebDavConfig({
+        url: nextUrl,
+        username,
+        password,
+        remotePath,
+        autoPushDaily,
+        checkOnStartup,
+      })
       setConfig(next)
       setPassword('')
       const result = await bridge.testWebDav()

@@ -17,6 +17,12 @@ interface LockState {
   cooldownUntil: number
 }
 
+interface LockError {
+  text: string
+  /** 冷却提示要在冷却结束时自动消失；密码错误、IPC 失败则保留到下一次提交。 */
+  kind: 'cooldown' | 'attempt' | 'io'
+}
+
 function readLockState(): LockState {
   try {
     const raw = localStorage.getItem(LOCK_STATE_KEY)
@@ -44,7 +50,7 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
   const [initial] = useState(readLockState)
   const [passcode, setPasscode] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<LockError | null>(null)
   const [failures, setFailures] = useState(initial.failures)
   const [cooldownUntil, setCooldownUntil] = useState(initial.cooldownUntil)
   const [now, setNow] = useState(() => Date.now())
@@ -52,7 +58,15 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
 
   useEffect(() => {
     if (cooldownUntil <= Date.now()) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    setNow(Date.now())
+    const timer = window.setInterval(() => {
+      const current = Date.now()
+      setNow(current)
+      if (current < cooldownUntil) return
+      window.clearInterval(timer)
+      // 冷却结束就撤掉「次数过多」的提示：此时输入框已经可以重新输入，留着过期报错会让人以为仍被锁。
+      setError((previous) => (previous?.kind === 'cooldown' ? null : previous))
+    }, 1000)
     return () => window.clearInterval(timer)
   }, [cooldownUntil])
 
@@ -62,7 +76,9 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
     setBusy(true)
     setError(null)
     try {
-      const ok = await onUnlock(passcode)
+      // 设置页保存密码时会 trim（electron/settings.ts 的 createAppLock(passcode.trim())），
+      // 所以校验通过后也必须用 trim 过的值去比对，否则粘贴带首尾空格的密码会白白消耗一次尝试额度。
+      const ok = await onUnlock(passcode.trim())
       if (!ok) {
         const next = failures + 1
         setPasscode('')
@@ -72,18 +88,29 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
           setCooldownUntil(until)
           setNow(Date.now())
           writeLockState({ failures: 0, cooldownUntil: until })
-          setError(`${t('尝试次数过多，请')} ${COOLDOWN_SECONDS} ${t('秒后再试。')}`)
+          setError({
+            text: `${t('尝试次数过多，请')} ${COOLDOWN_SECONDS} ${t('秒后再试。')}`,
+            kind: 'cooldown',
+          })
         } else {
           setFailures(next)
           writeLockState({ failures: next, cooldownUntil: 0 })
-          setError(`${t('密码不对，请再试一次。')}${MAX_ATTEMPTS - next <= 2 ? ` ${t('还可以尝试')} ${MAX_ATTEMPTS - next} ${t('次尝试。')}` : ''}`)
+          setError({
+            text: `${t('密码不对，请再试一次。')}${MAX_ATTEMPTS - next <= 2 ? ` ${t('还可以尝试')} ${MAX_ATTEMPTS - next} ${t('次尝试。')}` : ''}`,
+            kind: 'attempt',
+          })
         }
         inputRef.current?.focus()
       } else {
         writeLockState({ failures: 0, cooldownUntil: 0 })
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      // err 来自 IPC / SQLite，可能是英文技术字符串甚至带数据目录路径：原始信息只进日志，
+      // 锁屏界面（未解锁）统一展示固定文案。
+      console.error('[app-lock] 解锁失败', err)
+      setPasscode('')
+      setError({ text: t('解锁失败，请重试。'), kind: 'io' })
+      inputRef.current?.focus()
     } finally {
       setBusy(false)
     }
@@ -106,11 +133,20 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
           spellCheck={false}
           disabled={cooldown > 0}
         />
-        {error ? <div className="inline-error" role="alert">{error}</div> : null}
+        {error ? <div className="inline-error" role="alert">{error.text}</div> : null}
         <button type="submit" className="primary-button" disabled={busy || cooldown > 0 || !passcode.trim()}>
           {busy ? t('解锁中…') : cooldown > 0 ? `${t('请等待')} ${cooldown}s` : t('解锁')}
         </button>
-        <button type="button" className="text-button muted" onClick={() => void bridge.openDataDir()}>
+        <button
+          type="button"
+          className="text-button muted"
+          onClick={() => {
+            void bridge.openDataDir().catch((err: unknown) => {
+              console.error('[app-lock] 打开数据目录失败', err)
+              setError({ text: t('打开数据目录失败，请重试。'), kind: 'io' })
+            })
+          }}
+        >
           {t('打开数据目录')}
         </button>
       </form>

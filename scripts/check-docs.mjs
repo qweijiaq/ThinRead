@@ -1,9 +1,25 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const root = process.cwd()
+// 用脚本自身位置推仓库根，而不是 process.cwd()：从 scripts/ 里直接运行、或被 workspace
+// 子包调用时，cwd 不是仓库根，脚本会静默读到错误路径。
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const files = ['README.md', 'src/assets/user-manual.md']
 const errors = []
+
+/**
+ * 读不到文件不应该让脚本以原始堆栈崩掉：那样既没有「README.md 缺失」这类可操作提示，
+ * 后面的检查与汇总输出也全被跳过。统一把失败并入 errors。
+ */
+function readText(file) {
+  try {
+    return fs.readFileSync(path.join(root, file), 'utf8')
+  } catch (error) {
+    errors.push(`无法读取 ${file}：${error.code ?? error.message}`)
+    return null
+  }
+}
 
 const forbidden = [
   ['1.98 行高', '默认行高已经改成 1.86'],
@@ -14,14 +30,15 @@ const forbidden = [
 ]
 
 for (const file of files) {
-  const text = fs.readFileSync(path.join(root, file), 'utf8')
+  const text = readText(file)
+  if (text === null) continue
   for (const [needle, reason] of forbidden) {
     if (text.includes(needle)) errors.push(`${file}: 仍包含「${needle}」；${reason}`)
   }
 }
 
-const notesPanel = fs.readFileSync(path.join(root, 'src/components/NotesPanel.tsx'), 'utf8')
-if (notesPanel.includes('并列改列表')) errors.push('NotesPanel 仍提示「并列改列表」')
+const notesPanel = readText('src/components/NotesPanel.tsx')
+if (notesPanel?.includes('并列改列表')) errors.push('NotesPanel 仍提示「并列改列表」')
 
 if (errors.length > 0) {
   console.error('[check:docs] 失败')

@@ -1,8 +1,9 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { CitationMeta, CitationStyle } from '../../shared/types.js'
 import { citationExtension, citationFilename, formatCitation } from '../lib/citation.js'
+import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { Select } from './Select.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
@@ -31,12 +32,24 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
     doi: '',
   })
   const [status, setStatus] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  /** 只在 open 由 false→true 的那一刻重置，见下面 effect 的说明。 */
+  const wasOpenRef = useRef(false)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      wasOpenRef.current = false
+      return
+    }
+    if (wasOpenRef.current) return
+    wasOpenRef.current = true
     setStyle('apa')
     setMeta({ title, author, year: '', publisher: '', url: '', doi: '' })
     setStatus(null)
+    setBusy(false)
+    // 依赖里的 title/author 只是为了在「刚打开」这一帧拿到最新 props。
+    // 之前每次 props 变化都会整体重置：书籍元数据异步补全、切章、换选区都会把
+    // 用户已经填好的年份/出版社/DOI 清空，而用户多半正在补齐 DOI 准备导出。
   }, [author, open, title])
 
   const preview = useMemo(() => formatCitation(style, meta), [meta, style])
@@ -50,24 +63,35 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
   }
 
   async function copy(): Promise<void> {
+    if (busy) return
+    setBusy(true)
     try {
       await bridge.copyText(preview)
       setStatus(t('已复制引用'))
-    } catch {
-      setStatus(t('复制失败'))
+    } catch (error) {
+      setStatus(`${t('复制失败')}：${messageOf(error)}`)
+    } finally {
+      setBusy(false)
     }
   }
 
   async function exportFile(): Promise<void> {
+    // 系统保存面板是模态但非阻塞渲染进程的：连点会串行弹出多个面板、重复覆盖同一个文件。
+    if (busy) return
+    setBusy(true)
     try {
       const result = await bridge.saveTextFile(
         citationFilename(style, meta),
         preview,
         citationExtension(style),
       )
-      if (result.saved) setStatus(`${t('已导出到')} ${result.path ?? ''}`)
+      // 用户取消时主进程返回 { saved: false, path: null }：必须清掉上一次的提示，
+      // 否则界面上残留「已复制引用 / 已导出到 …」，会被当成这次也成功了。
+      setStatus(result.saved ? `${t('已导出到')} ${result.path ?? ''}` : t('已取消导出'))
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error))
+      setStatus(`${t('导出失败')}：${messageOf(error)}`)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -146,11 +170,11 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
         <div className="modal-footer">
           <span className="citation-status">{status ?? t('信息只保存在本次导出里，不会写回书籍。')}</span>
           <div className="modal-footer-actions">
-            <button type="button" className="ghost-button small" onClick={() => void copy()}>
+            <button type="button" className="ghost-button small" onClick={() => void copy()} disabled={busy}>
               {t('复制引用')}
             </button>
-            <button type="button" className="primary-button small" onClick={() => void exportFile()}>
-              {t('导出文件')}
+            <button type="button" className="primary-button small" onClick={() => void exportFile()} disabled={busy}>
+              {busy ? t('处理中…') : t('导出文件')}
             </button>
           </div>
         </div>

@@ -108,7 +108,11 @@ def is_noise_text(value: str) -> bool:
     text = value.strip()
     if not text or is_page_number(text):
         return True
-    if len(text) <= 20 and not re.search(r"[A-Za-z0-9\u4e00-\u9fff]", text):
+    # 「短行且没有任何文字」才算噪声（页码、装饰符号）。不能只把拉丁字母和 CJK 统一表意文字
+    # 当有效文字：纯假名标题（「はじめに」）、谚文、西里尔（「Введение」）、希腊文、泰文等
+    # 都落在 \u4e00-\u9fff 之外，会被当成噪声整行丢掉，属于导入内容丢失。
+    # `[^\W_]` = 除下划线外的任意 \w（Unicode 字母或数字），标点/符号仍然不算文字。
+    if len(text) <= 20 and not re.search(r"[^\W_]", text):
         return True
     return bool(re.fullmatch(r"[¡•■□◆◇●○▪▫·\-–—\s]+", text))
 
@@ -266,7 +270,19 @@ def main() -> int:
         result = converter.convert(str(pdf), page_range=page_range)
     else:
         result = converter.convert(str(pdf))
-    doc = result.document
+    # ConversionResult.document 是可选字段：PDF 加密、损坏或流水线内部失败时 convert() 会返回
+    # status=FAILURE 且 document=None。直接 doc.iterate_items() 会抛 AttributeError，
+    # 主进程只能把整段 traceback 当成「深度解析失败」展示给用户。这里给出可读原因 + 独立退出码。
+    doc = getattr(result, "document", None)
+    if doc is None:
+        status = getattr(result, "status", None)
+        reason = getattr(status, "value", status) or "未知原因"
+        print(
+            f"Docling 未能解析该 PDF（status={reason}）：可能是加密文档、文件损坏，"
+            "或版面模型运行失败。",
+            file=sys.stderr,
+        )
+        return 3
     pdf_doc = pdfium.PdfDocument(str(pdf))
 
     starts: list[dict] = []
