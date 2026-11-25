@@ -45,6 +45,15 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
     setVisited((current) => (current.has(toolId) ? current : new Set(current).add(toolId)))
   }, [toolId])
 
+  // 只做「失效校正」，不覆盖用户主动选择：`books` 首帧可能还是空的（数据在加载），
+  // 或用户在 Lab 页里把当前书删了/导入了新书，`bookId` 会长期停在 '' 或一个不存在的 id 上，
+  // 表现为单书工具的下拉框空着、章节永远拉不到，且界面没有任何提示。
+  useEffect(() => {
+    if (bookId && books.some((book) => book.id === bookId)) return
+    const next = books.find((book) => book.chapterCount > 0)?.id ?? books[0]?.id ?? ''
+    if (next !== bookId) setBookId(next)
+  }, [books, bookId])
+
   useEffect(() => {
     if (!bookId) {
       setChapters([])
@@ -52,6 +61,11 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
       return
     }
     let cancelled = false
+    // 立刻让旧书的章节状态失效：`openBook` 返回前的这段窗口里，各 pane 会拿着
+    // 「新书 + 旧 chapterId」去装配 scope（`labReportScope` 直接返回 `chapter:${chapterId}`），
+    // 报告来源与所选书不一致，`LabQuiz` 的 `key={chapterId}` 也不会重挂。
+    setChapters([])
+    setChapterId('')
     setChapterError(null)
     void bridge
       .openBook(bookId)

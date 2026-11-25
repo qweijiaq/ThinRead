@@ -897,6 +897,20 @@ export function getChapters(bookId: string): ChapterMeta[] {
   return rows.map(mapChapterMeta)
 }
 
+/**
+ * 已经有 HTML 译文的章节 id。
+ * `getChapters()` 只查元数据（不含 translated_html），「只处理还没有译文的章节」需要这份补充信息。
+ */
+export function listTranslatedChapterIds(bookId: string): Set<string> {
+  const rows = database()
+    .prepare(
+      `SELECT id FROM chapters
+       WHERE book_id = ? AND translated_html IS NOT NULL AND trim(translated_html) <> ''`,
+    )
+    .all(bookId) as unknown as Array<{ id: string }>
+  return new Set(rows.map((row) => row.id))
+}
+
 export function getChapter(chapterId: string): ChapterContent {
   const row = database().prepare('SELECT * FROM chapters WHERE id = ?').get(chapterId) as unknown as
     | ChapterRow

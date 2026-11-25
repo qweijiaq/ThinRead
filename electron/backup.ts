@@ -27,6 +27,9 @@ function unzipBackup(archivePath: string, onlyNames?: Set<string>): Record<strin
   }
   let expandedBytes = 0
   let oversized = false
+  // 超限成员不能静默丢弃：调用方会把它误判成「备份里没有这个文件」，
+  // v1 备份里超标的 books/* 还会导致恢复完成后书文件永久缺失却毫无提示。
+  const skippedOversized: string[] = []
   const files = unzipSync(new Uint8Array(fs.readFileSync(archivePath)), {
     filter(file) {
       if (onlyNames && !onlyNames.has(file.name)) return false
@@ -35,10 +38,21 @@ function unzipBackup(archivePath: string, onlyNames?: Set<string>): Record<strin
         oversized = true
         return false
       }
-      return file.originalSize <= MAX_BACKUP_FILE_BYTES
+      if (file.originalSize > MAX_BACKUP_FILE_BYTES) {
+        skippedOversized.push(file.name)
+        return false
+      }
+      return true
     },
   })
   if (oversized) throw new Error('备份解压后体积过大，暂不支持恢复。')
+  if (skippedOversized.length > 0) {
+    const listed = skippedOversized.slice(0, 3).join('、')
+    const suffix = skippedOversized.length > 3 ? ' 等' : ''
+    throw new Error(
+      `备份中有 ${skippedOversized.length} 个文件超过 512MB（${listed}${suffix}），无法完整恢复。请手动解压后单独处理。`,
+    )
+  }
   return files
 }
 
@@ -539,9 +553,31 @@ export function recoverCorruptDatabase(dataDir: string): {
       movedTo,
       error: error instanceof Error ? error.message : String(error),
     })
+    // restoreBackup 的失败分支会 initDatabase(dataDir)：调用到这里时损坏库已经被 rename 到
+    // movedTo，于是原位被新建出一个空库 —— 用户看到「书库空了」，随后的每日备份还会把
+    // 真正有用的历史备份轮换掉。这里删掉空库、把损坏库放回原位：宁可带病可读/明确报错，也不给空书库。
+    try {
+      closeDatabase()
+    } catch {
+      // 数据库可能已经在 restoreBackup 里关闭。
+    }
+    try {
+      if (fs.existsSync(dbFile) && fs.statSync(dbFile).size === 0) {
+        fs.rmSync(dbFile, { force: true })
+        fs.rmSync(`${dbFile}-wal`, { force: true })
+        fs.rmSync(`${dbFile}-shm`, { force: true })
+      }
+      if (!fs.existsSync(dbFile) && fs.existsSync(movedTo)) fs.renameSync(movedTo, dbFile)
+      logWarn('backup', '自动恢复失败，已把损坏数据库放回原位', { dbFile })
+    } catch (restoreError) {
+      logError('backup', '把损坏数据库放回原位失败', {
+        dbFile,
+        movedTo,
+        error: restoreError instanceof Error ? restoreError.message : String(restoreError),
+      })
+    }
     return {
       recovered: false,
-      movedTo,
       reason: error instanceof Error ? error.message : String(error),
     }
   }

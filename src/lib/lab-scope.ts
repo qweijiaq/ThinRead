@@ -59,8 +59,23 @@ const CHAT_SCOPE: Record<LabToolId, LabScopeKind> = {
 }
 
 function scopeKey(kind: LabScopeKind, bookIds: string[], chapterId: string): string {
-  if (kind === 'chapter') return `chapter:${chapterId}`
-  if (kind === 'books') return `books:${[...bookIds].sort().join(',')}`
+  // `chapterId` 为空（`LabReport` / `LabChat` 用 `request.chapterId ?? ''` 传进来）时仍然是
+  // `chapter:`，会与「任何同样没选章节」的历史产物串键。要换成显式哨兵（如 `chapter:none`）
+  // 必须同时改 `src/components/LabReport.tsx` 的 `attribution()`：它按 `chapter:` 前缀字面
+  // 截取 id 并交给 `onSave`，单独加哨兵会把 `none` 写成真实章节 id。见处理记录 #101。
+  if (kind === 'chapter') {
+    if (chapterId) return `chapter:${chapterId}`
+    return 'chapter:'
+  }
+  if (kind === 'books') {
+    // 去重 + 排序：`['a','a','b']` 与 `['b','a']` 必须落到同一个 scope，否则同一组书会被拆成
+    // 多条缓存与历史记录（`LabRequest.bookIds` 顺序由用户勾选顺序决定，本身不稳定）。
+    const ids = [...new Set(bookIds.map((id) => id.trim()).filter(Boolean))].sort()
+    // 空集合走单独分支并固定成 `books:`：`LabReport.attribution()` 会把它解析成「没有指定书」
+    // 再回落当前选择；这里显式返回而不是拼 `books:${''}`，让这条约定只有一处定义。
+    if (ids.length === 0) return 'books:'
+    return `books:${ids.join(',')}`
+  }
   return 'library'
 }
 

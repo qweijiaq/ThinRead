@@ -54,12 +54,52 @@ const FRIENDLY: FriendlyError[] = [
   },
 ]
 
+/** 抛出的东西完全不可读时的兜底文案（正常情况到不了这里）。 */
+const EMPTY_ERROR_ZH = '操作失败，但没有拿到错误信息。请重试；如果反复出现，请查看日志。'
+
+/**
+ * 从任意抛出物里取原始文案。
+ * 本文件是全应用统一的错误展示入口（App.tsx 与各 hooks/组件共 30+ 处调用），而抛出物并不
+ * 总是 `Error`：Electron IPC 在渲染侧 reject 出来的是纯对象（`{ message, code }`），第三方
+ * SDK 也可能 `Promise.reject('...')`。旧实现只认 `Error`、其余一律 `String(error)`，纯对象会
+ * 退化成 "[object Object]"、`null`/`undefined` 变成 "null"，真实原因被吞掉，下面的 FRIENDLY
+ * 规则也全部失效。
+ */
+function rawMessage(error: unknown): string {
+  if (typeof error === 'string') return error
+  if (error instanceof Error) return error.message || error.name
+  if (error && typeof error === 'object') {
+    const record = error as Record<string, unknown>
+    for (const key of ['message', 'error', 'reason', 'detail'] as const) {
+      const value = record[key]
+      if (typeof value === 'string' && value.trim()) return value
+      if (value instanceof Error && value.message) return value.message
+    }
+    try {
+      // 兜底给出结构化内容，至少能看出是什么对象；循环引用 / BigInt 会抛，落到下面的空串。
+      const json = JSON.stringify(error)
+      if (json && json !== '{}' && json !== '[]') return json
+    } catch {
+      // ignore
+    }
+    return ''
+  }
+  if (error === undefined || error === null) return ''
+  return String(error)
+}
+
 /** 去掉 Electron IPC 包装前缀，把常见技术错误翻译成下一步能做什么。 */
 export function messageOf(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error)
-  const message = raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  const raw = rawMessage(error)
+  const message = raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '').trim()
+  if (!message) return getLocale() === 'zh' ? EMPTY_ERROR_ZH : t(EMPTY_ERROR_ZH)
+  // 规则里大量形如 `invalid.*(api.?key)` 的 `.*` / `.{0,30}`，在没有 `s`(dotAll) 标志时会在
+  // 换行处停止。provider SDK 与 Electron IPC 转上来的消息经常是多行的（`Error: Request failed
+  // \n  status: 429`、JSON body 里的缩进），直接匹配会落到兜底分支、把技术堆栈原样抛给用户。
+  // 统一把空白折成单空格再匹配，等价于给所有规则加 `s` 且不改变返回给用户的原始 message。
+  const probe = message.replace(/\s+/g, ' ')
   for (const rule of FRIENDLY) {
-    if (rule.test.test(message)) return getLocale() === 'en' ? rule.en : rule.zh
+    if (rule.test.test(probe)) return getLocale() === 'en' ? rule.en : rule.zh
   }
   return getLocale() === 'zh' ? message : t(message)
 }

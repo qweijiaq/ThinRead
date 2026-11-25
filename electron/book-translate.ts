@@ -6,6 +6,7 @@ import {
   getBookTranslationInfo,
   getChapter,
   getChapters,
+  listTranslatedChapterIds,
   saveChapterTranslation,
 } from './db.js'
 import { getActiveSettings } from './settings.js'
@@ -45,12 +46,16 @@ function hasTranslation(chapter: ReturnType<typeof getChapter>): boolean {
 /** 全书翻译和任务中心使用同一套章节筛选规则。 */
 export function selectTranslatableChapters(bookId: string, options?: BookTranslationOptions) {
   const requested = options?.chapterIds ? new Set(options.chapterIds) : null
+  // `onlyMissing`（shared/types.ts 的「只处理还没有译文的章节」）此前从未被读取：
+  // 任务中心重试带着它调用时会被静默忽略，已有译文的章节被整章重翻，白烧一次 API 调用。
+  const translatedIds = options?.onlyMissing ? listTranslatedChapterIds(bookId) : null
   return getChapters(bookId).filter(
     (chapter) =>
       !chapter.hidden &&
       chapter.chars > 0 &&
       TRANSLATABLE_KINDS.has(chapter.kind) &&
-      (!requested || requested.has(chapter.id)),
+      (!requested || requested.has(chapter.id)) &&
+      (!translatedIds || !translatedIds.has(chapter.id)),
   )
 }
 

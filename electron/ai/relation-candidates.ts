@@ -124,6 +124,24 @@ function bump(counts: Map<string, number>, key: string, weight = 1): void {
 }
 
 /**
+ * 章节正文来自 `getChapter(id).text`，可能是 undefined/null（缺章、解析失败）。
+ * 一次性规整成字符串数组，避免元素级 TypeError 把整张关系图打挂。
+ */
+function normalizeTextList(values: readonly unknown[] | null | undefined): string[] {
+  if (!values) return []
+  const result: string[] = []
+  for (const value of values) {
+    if (typeof value === 'string' && value.length > 0) result.push(value)
+  }
+  return result
+}
+
+/** 分词器整词命中时，只收有姓氏/称号特征的词，避免普通词把候选名单淹掉。 */
+function looksLikeEntityWord(word: string): boolean {
+  return SURNAME_START.test(word) || TITLE_SUFFIX.test(word) || PERSON_ROLE.test(word)
+}
+
+/**
  * 全文章节 + 笔记的本地实体扫描。它不是最终事实来源，只把候选名单和原文片段交给模型核对，
  * 避免只抽主角、把司理理、四顾剑这类中后段配角或称号漏掉。
  *
@@ -138,7 +156,9 @@ export function extractCharacterCandidates(
 ): Array<{ name: string; count: number }> {
   const counts = new Map<string, number>()
   const rawCounts = new Map<string, number>()
-  const textLength = chapterTexts.reduce((sum, text) => sum + text.length, 0) + notes.reduce((sum, text) => sum + text.length, 0)
+  const texts = normalizeTextList(chapterTexts)
+  const noteTexts = normalizeTextList(notes)
+  const textLength = texts.reduce((sum, text) => sum + text.length, 0) + noteTexts.reduce((sum, text) => sum + text.length, 0)
 
   const addRaw = (value: string): void => {
     if (value.length >= 2 && value.length <= 5) bump(rawCounts, value)
@@ -180,17 +200,24 @@ export function extractCharacterCandidates(
           if (next.segment.length === 2 && run.length === 1) add(run + next.segment)
         }
       } else {
+        // 词库把名字整体切成一个词（范闲、苦荷、司理理这类）时，旧实现只把它当断点，
+        // 该实体既进不了 counts，rawCounts 也缺基线，后面的前缀裁剪判断随之失真。
+        // 这里补收：rawCounts 一律记账，counts 只收带姓氏/称号特征的词。
+        if (word.length >= 2 && word.length <= 5 && /^[一-鿿]+$/.test(word)) {
+          addRaw(word)
+          if (looksLikeEntityWord(word)) bump(counts, word)
+        }
         flush()
       }
     }
     flush()
   }
 
-  for (const text of chapterTexts) consume(text)
-  for (const text of notes) consume(text)
+  for (const text of texts) consume(text)
+  for (const text of noteTexts) consume(text)
 
   // 地点、组织、门派等：用后缀匹配补上 Segmenter 不会拆成人名的那部分。
-  for (const text of [...chapterTexts, ...notes]) {
+  for (const text of [...texts, ...noteTexts]) {
     const normalized = text.replace(/\s+/g, ' ')
     for (const match of normalized.matchAll(/[一-鿿]{2,}/g)) {
       const run = match[0]
@@ -218,7 +245,7 @@ export function extractCharacterCandidates(
   }
 
   const segmentWords = new Map<string, number>()
-  for (const text of chapterTexts) {
+  for (const text of texts) {
     for (const part of segmenter.segment(text)) {
       if (!part.isWordLike) continue
       const word = part.segment
@@ -275,7 +302,7 @@ export function candidateSnippets(
   const result: string[] = []
   let used = 0
   // 候选名可能有上百个，归一化在外面做一次即可，别对同一份正文重复 replace。
-  const normalizedTexts = chapterTexts.map((text) => text.replace(/\s+/g, ' '))
+  const normalizedTexts = normalizeTextList(chapterTexts).map((text) => text.replace(/\s+/g, ' '))
   for (const name of names) {
     const windows: string[] = []
     for (const normalized of normalizedTexts) {

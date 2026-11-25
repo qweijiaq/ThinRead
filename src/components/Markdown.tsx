@@ -20,11 +20,73 @@ function safeDecode(value: string): string {
   }
 }
 
+/**
+ * 标题锚点 slug。
+ * `src/components/Markdown.tsx` 给 h1~h6 生成 id 用它，`ManualView` 的目录跳转也用它，
+ * 两边必须是同一个函数，否则「目录能点、点了没反应」。
+ * 规则：去掉行内标记符号 → 空白与标点折叠成 `-` → 去掉首尾 `-`；英文统一小写。
+ */
+export function headingSlug(text: string): string {
+  const slug = text
+    .replace(/[`*_~[\]()#!>]+/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'section'
+}
+
+/** 把一段纯文本（不含代码）里的 wiki 链接换成标准 Markdown 链接；支持 `[[标题|别名]]`。 */
+function replaceWikiLinks(chunk: string): string {
+  return chunk.replace(/\[\[([^\]\n]+)\]\]/g, (match, inner: string) => {
+    const [rawTitle, ...aliasParts] = inner.split('|')
+    const title = (rawTitle ?? '').trim()
+    if (!title) return match
+    const alias = aliasParts.join('|').trim()
+    return `[${alias || title}](${WIKI_LINK_PREFIX}${encodeURIComponent(title)})`
+  })
+}
+
+/** 行内代码（`` `...` ``）原样保留，只处理它两侧的文字。 */
+function replaceOutsideInlineCode(line: string): string {
+  let result = ''
+  let last = 0
+  for (const match of line.matchAll(/`+[^`]*`+/g)) {
+    const start = match.index ?? 0
+    result += replaceWikiLinks(line.slice(last, start))
+    result += match[0]
+    last = start + match[0].length
+  }
+  return result + replaceWikiLinks(line.slice(last))
+}
+
+/**
+ * 预处理 `[[wiki]]` 链接。
+ * 逐行处理并跳过围栏代码块（``` / ~~~）与行内代码：本应用的正文大量来自网页、微信读书、
+ * Readwise、Kindle 剪藏，代码示例里出现 `[[ ]]`（Rust/PHP/模板语法）很常见；旧实现
+ * 对整篇原文做正则替换，会把这些代码悄悄改写成 `[title](#wiki:...)` 链接，属于内容失真。
+ */
 function preprocess(text: string): string {
-  return text.replace(
-    /\[\[([^\]\n]+)\]\]/g,
-    (_match, title: string) => `[${title}](${WIKI_LINK_PREFIX}${encodeURIComponent(title)})`,
-  )
+  let inFence = false
+  let fenceMarker = ''
+  return text
+    .split('\n')
+    .map((line) => {
+      const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+      if (fence) {
+        const marker = fence[1]!
+        if (!inFence) {
+          inFence = true
+          fenceMarker = marker
+        } else if (marker[0] === fenceMarker[0] && marker.length >= fenceMarker.length) {
+          inFence = false
+          fenceMarker = ''
+        }
+        return line
+      }
+      return inFence ? line : replaceOutsideInlineCode(line)
+    })
+    .join('\n')
 }
 
 function nodeText(node: ReactNode): string {
@@ -272,8 +334,11 @@ function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
               href={href}
               onClick={(event) => {
                 event.preventDefault()
-                const id = safeDecode(href.slice(1))
-                document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                const raw = safeDecode(href.slice(1))
+                // 手写的锚点通常直接抄标题原文（`#4. 接入模型`），而 id 是 slug 化的，
+                // 所以两级查找：先按原样，再按 slug。
+                const target = document.getElementById(raw) ?? document.getElementById(headingSlug(raw))
+                target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
               }}
             >
               {children}
@@ -286,6 +351,15 @@ function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
           </a>
         )
       },
+      // 标题补 slug id：没有它，站内锚点（`[跳到某节](#某节标题)`）的 `getElementById`
+      // 永远返回 null，而上面又 preventDefault 掉了浏览器默认跳转 —— 点击毫无反应。
+      // 同一篇里标题重名时 id 也会重名（取第一个），比引一个 rehype 插件进构建链更划算。
+      h1: ({ children }) => <h1 id={headingSlug(nodeText(children))}>{children}</h1>,
+      h2: ({ children }) => <h2 id={headingSlug(nodeText(children))}>{children}</h2>,
+      h3: ({ children }) => <h3 id={headingSlug(nodeText(children))}>{children}</h3>,
+      h4: ({ children }) => <h4 id={headingSlug(nodeText(children))}>{children}</h4>,
+      h5: ({ children }) => <h5 id={headingSlug(nodeText(children))}>{children}</h5>,
+      h6: ({ children }) => <h6 id={headingSlug(nodeText(children))}>{children}</h6>,
       pre: ({ children }) => {
         const source = mermaidSource(children)
         if (source !== null) return <MermaidDiagram source={source.trimEnd()} />

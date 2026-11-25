@@ -139,7 +139,25 @@ function collectBlocks(html: string) {
   return { $, root, blocks }
 }
 
-function batchBlocks(blocks: BlockText[]): number[][] {
+interface TranslateUnit {
+  blockIndex: number
+  text: string
+}
+
+/**
+ * 把块摊平成「翻译单元」：超过 MAX_CHUNK_CHARS 的单块先按句读切开。
+ * 否则一个 5 万字的长 `<p>` 会整块塞进一次请求，被 maxOutputTokens 截断 → JSON 解析失败
+ * → 逐段兜底也失败 → 该段落静默保留原文，用户看到「翻译完成」却没译。
+ */
+function buildUnits(blocks: BlockText[]): TranslateUnit[] {
+  const units: TranslateUnit[] = []
+  blocks.forEach((block, blockIndex) => {
+    for (const part of splitLongParagraph(block.text)) units.push({ blockIndex, text: part })
+  })
+  return units
+}
+
+function batchUnits(units: TranslateUnit[]): number[][] {
   const batches: number[][] = []
   let current: number[] = []
   let size = 0
@@ -149,18 +167,32 @@ function batchBlocks(blocks: BlockText[]): number[][] {
     current = []
     size = 0
   }
-  blocks.forEach((block, index) => {
+  units.forEach((unit, index) => {
     if (
       current.length > 0 &&
-      (current.length >= MAX_BATCH_BLOCKS || size + block.text.length > MAX_BATCH_CHARS)
+      (current.length >= MAX_BATCH_BLOCKS || size + unit.text.length > MAX_BATCH_CHARS)
     ) {
       flush()
     }
     current.push(index)
-    size += block.text.length
+    size += unit.text.length
   })
   flush()
   return batches
+}
+
+/** 拼回被切开的块：中文直接相接，拉丁字母/数字之间补一个空格，避免粘成 `wordanother`。 */
+function joinParts(parts: string[]): string {
+  let result = ''
+  for (const part of parts) {
+    if (!result) {
+      result = part
+      continue
+    }
+    const needsSpace = /[A-Za-z0-9]$/.test(result) && /^[A-Za-z0-9]/.test(part)
+    result += needsSpace ? ` ${part}` : part
+  }
+  return result
 }
 
 async function translateTexts(
@@ -225,17 +257,49 @@ async function translateTexts(
   throw lastError instanceof Error ? lastError : new Error('翻译没有返回可用结果')
 }
 
+/** 把 provider/SDK 的英文技术错误收敛成用户能读的一句话（原文过长时截断保留线索）。 */
+function userFacingReason(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '未知错误')
+  if (/401|403|invalid api key|unauthorized|authentication/i.test(raw)) {
+    return '模型服务鉴权失败，请检查 API Key 是否正确。'
+  }
+  if (/429|rate limit|quota/i.test(raw)) return '模型服务限流或额度不足，请稍后重试。'
+  if (/timeout|timed out|超时|aborted due to timeout/i.test(raw)) {
+    return '模型服务请求超时，请稍后重试。'
+  }
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|fetch failed|Failed to parse URL|network/i.test(raw)) {
+    return '无法连接模型服务，请检查网络与服务地址。'
+  }
+  return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw
+}
+
 async function translatePlainText(
   model: ReturnType<typeof createLanguageModel>,
   args: TranslateChapterArgs,
 ): Promise<TranslationResult> {
   const chunks = splitTranslationChunks(args.text.slice(0, 240_000))
   const translated: string[] = []
+  let failed = 0
+  let lastError: unknown = null
   for (let index = 0; index < chunks.length; index++) {
     if (args.signal.aborted) throw new Error('翻译已取消')
-    const [text] = await translateTexts(model, args, [chunks[index]!])
-    translated.push(text ?? chunks[index]!)
+    const chunk = chunks[index]!
+    try {
+      const [text] = await translateTexts(model, args, [chunk])
+      translated.push(text ?? chunk)
+    } catch (error) {
+      // 取消不能被当成「这块翻译失败」吞掉，否则半章会带着原文被当成成功落库。
+      if (args.signal.aborted) throw new Error('翻译已取消')
+      // 与 HTML 路径口径一致：单块失败保留原文继续，别让整章白跑。
+      failed += 1
+      lastError = error
+      translated.push(chunk)
+    }
     args.onProgress?.(index + 1, chunks.length)
+  }
+  // 一块都没翻成时别再假装成功：给一条中文可读的失败原因。
+  if (failed === chunks.length && chunks.length > 0) {
+    throw new Error(`整章翻译失败：${userFacingReason(lastError)}`)
   }
   const html = translated
     .flatMap((chunk) => chunk.split(/\n{2,}/))
@@ -259,34 +323,46 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
   const { $, root, blocks } = collectBlocks(sourceHtml)
   if (blocks.length === 0) return translatePlainText(model, args)
 
-  const batches = batchBlocks(blocks)
+  const units = buildUnits(blocks)
+  const batches = batchUnits(units)
+  // 一个块可能被切成多个单元，译文按块归位后再拼回。
+  const translatedParts: string[][] = blocks.map(() => [])
   let done = 0
   for (const batch of batches) {
     if (args.signal.aborted) throw new Error('翻译已取消')
-    const texts = batch.map((index) => blocks[index]!.text)
+    const texts = batch.map((index) => units[index]!.text)
     let translated: string[]
     try {
       translated = await translateTexts(model, args, texts)
     } catch {
+      // 用户取消不能被兜底吞掉：否则最后一批会带着原文「成功」落库，
+      // hasTranslation() 之后会跳过整章，用户再也拿不到完整译文。
+      if (args.signal.aborted) throw new Error('翻译已取消')
       // 整批失败时逐段兜底，至少保住能翻译的部分和结构。
       translated = []
       for (const text of texts) {
+        if (args.signal.aborted) throw new Error('翻译已取消')
         try {
           const [single] = await translateTexts(model, args, [text])
           translated.push(single ?? text)
         } catch {
+          if (args.signal.aborted) throw new Error('翻译已取消')
           translated.push(text)
         }
       }
     }
-    batch.forEach((blockIndex, offset) => {
-      const block = blocks[blockIndex]!
-      const text = translated[offset] ?? block.text
-      $(block.element as never).html(renderBlockText(text, block.codes))
+    batch.forEach((unitIndex, offset) => {
+      const unit = units[unitIndex]!
+      translatedParts[unit.blockIndex]!.push(translated[offset] ?? unit.text)
     })
     done += batch.length
-    args.onProgress?.(done, blocks.length)
+    args.onProgress?.(done, units.length)
   }
+  blocks.forEach((block, index) => {
+    const parts = translatedParts[index]!
+    const text = parts.length > 0 ? joinParts(parts) : block.text
+    $(block.element as never).html(renderBlockText(text, block.codes))
+  })
 
   const html = root.html() ?? ''
   return { html, text: htmlToText(html) }

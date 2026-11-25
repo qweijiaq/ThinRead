@@ -447,7 +447,8 @@ export function setAppLockPasscode(passcode: string | null): boolean {
     return false
   }
   if (!isUsablePasscode(passcode)) throw new Error('应用锁密码至少 4 个字符。')
-  settings().lock = createAppLock(passcode.trim())
+  // 归一化（trim）由 app-lock 内部统一处理，这里不再各做一份。
+  settings().lock = createAppLock(passcode)
   persist()
   return true
 }

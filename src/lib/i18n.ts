@@ -46,13 +46,25 @@ export function setLocale(next: Locale): void {
     return
   }
   locale = next
+  // 先落 DOM 再持久化：`localStorage.setItem` 会抛错（配额写满、storage 被禁用、隐私模式；
+  // node:test 里 `localStorage` 本身不存在，抛 ReferenceError），两者若共处同一个 try，
+  // `document.documentElement.lang` 就永远不会被赋值，UI 文案已是英文而 lang 仍是 zh-CN。
+  applyLang(next)
   try {
     localStorage.setItem(STORAGE_KEY, next)
   } catch {
-    // 本地存储不可用时只影响下次启动的语言。
+    // 持久化失败只影响「下次启动」的语言；本次的文案与 <html lang> 都已经生效。
   }
-  applyLang(next)
-  for (const listener of listeners) listener()
+  // 遍历前先拍快照：`Set` 的迭代器会反映迭代过程中的增删，某个监听器在处理里挂载/卸载组件
+  // 或再次切换语言时，会在本次循环里漏通知/重通知甚至递归。同时逐个隔离异常——语言切换属于
+  // 用户可见状态，一个监听器抛错不该让其余界面停在旧语言上且无法恢复。
+  for (const listener of [...listeners]) {
+    try {
+      listener()
+    } catch (error) {
+      console.error('i18n listener failed', error)
+    }
+  }
 }
 
 function subscribe(listener: () => void): () => void {
@@ -87,5 +99,11 @@ export function hasTranslation(key: string): boolean {
 /** 以中文原文为 key 查英文；未覆盖时回退中文，迁移可以逐文件进行。 */
 export function t(source: string): string {
   if (locale === 'zh') return source
-  return EN[source] ?? source
+  // `EN` 是 JSON import 出来的普通对象（带 `Object.prototype`）：直接下标会沿原型链取值，
+  // `t('constructor')` / `t('toString')` 会返回**函数**、`t('__proto__')` 返回
+  // `Object.prototype`，而 `??` 只挡 null/undefined，这些真值会被当成译文渲染进 DOM。
+  // 口径与 `hasTranslation()` 保持一致；译文为空串时同样回退中文原文（不再渲染空白文案）。
+  if (!hasTranslation(source)) return source
+  const translated: unknown = EN[source]
+  return typeof translated === 'string' && translated.trim() ? translated : source
 }

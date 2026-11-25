@@ -1,10 +1,15 @@
-import type { Note } from '../../shared/types.js'
+import type { DivergenceType, Note } from '../../shared/types.js'
 import { t } from './i18n.js'
 
-const DIVERGENCE_LABELS: Record<string, string> = {
-  boundary: t('边界'),
-  crossbook: t('跨书'),
-  transfer: t('触类'),
+/**
+ * 只存中文原文，翻译在渲染处做 `t()`：模块顶层调 `t()` 会把文案固化在「首次 import 时的
+ * 语言」上（`setLocale()` 不会重新求值本模块的常量），用户切到英文后导出的延伸标签仍是中文。
+ * 类型写成 `Record<DivergenceType, string>`，`shared/types.ts` 新增延伸类型时编译期就会报缺项。
+ */
+const DIVERGENCE_LABELS: Record<DivergenceType, string> = {
+  boundary: '边界',
+  crossbook: '跨书',
+  transfer: '触类',
 }
 
 export interface MarkdownExportArgs {
@@ -53,10 +58,16 @@ export function buildChapterMarkdown(args: MarkdownExportArgs): string {
       if (card.content.trim()) lines.push(card.content.trim())
       if (card.role) lines.push(`- **${t('在文中的作用')}**: ${card.role}`)
       if (card.quote) lines.push(`- **${t('原文依据')}**: ${card.quote}`)
-      if (card.divergences.length > 0) {
+      if (card.divergences?.length) {
         lines.push('', `**${t('延伸')}**`)
         for (const divergence of card.divergences) {
-          lines.push(`- ${t(DIVERGENCE_LABELS[divergence.type] ?? divergence.type)}: ${divergence.text}`)
+          // `type` 源自 AI 输出 / 数据库 JSON 字符串，可能是 `toString`、`constructor` 这类原型
+          // 属性名：直接下标取值会命中原型链上的函数（真值，`??` 挡不住），把
+          // `function toString() { [native code] }` 写进用户导出的 Markdown。先确认是自有属性。
+          const label = Object.hasOwn(DIVERGENCE_LABELS, divergence.type)
+            ? DIVERGENCE_LABELS[divergence.type]
+            : divergence.type
+          lines.push(`- ${t(label)}: ${divergence.text}`)
         }
       }
       return lines.join('\n')

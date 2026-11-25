@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { SettingsView, TtsStatus } from '../../shared/types.js'
 import { combineAudioSegments } from '../lib/audio-export.js'
+import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { chooseTtsVoice, parseListenScript } from '../lib/listen-script.js'
 import { estimateSpeechCost } from '../lib/tts-cost.js'
@@ -128,6 +129,18 @@ export function ListenPanel({
   const remoteVoice = (segmentSpeaker: 'A' | 'B' | null, segmentText: string): string =>
     chooseTtsVoice({ speaker: segmentSpeaker, text: segmentText, voiceA, voiceB, voiceEn })
 
+  /**
+   * 这一句实际走哪个引擎。主进程按 voice id 决定用千问还是本机语音，
+   * 所以用系统音色表反查：命中系统音色表就是本机合成，否则按千问算。
+   */
+  function engineLabel(segmentIndex: number): string {
+    const segment = segments[segmentIndex]
+    if (!segment) return t('语音合成')
+    const voice = remoteVoice(segment.speaker, segment.text)
+    const isSystem = (ttsStatus?.system.voices ?? []).some((item) => item.id === voice)
+    return isSystem ? t('系统语音') : t('千问 TTS')
+  }
+
   async function synthesizeSegment(segmentIndex: number): Promise<string> {
     const segment = segments[segmentIndex]
     if (!segment) throw new Error(t('找不到要合成的句子。'))
@@ -191,8 +204,27 @@ export function ListenPanel({
     setFullAudioDuration(0)
   }, [speed, voiceA, voiceB, voiceEn, gapSeconds])
 
+  /**
+   * 内容 / scope 变化时复位播放位置。
+   * 本组件在 App 里是常驻挂载（切章节只换 `text`/`scope`，不换组件），而 `initialResume`
+   * 只用于首帧 `useState`：不复位的话新章节分段更少时 `index` 会越界——footer 显示 `5/3`、
+   * 当前句为空、播放 effect 直接停播；`scope` 变了还会读到上一章的续听进度。
+   * 必须排在下面 `saveResumeIndex` 的 effect 之前：本 effect 里的 `initialResume` 是渲染期
+   * 就已算好的值（早于所有副作用），不会先被「旧 index 写到新 scope」污染。
+   */
   useEffect(() => {
-    saveResumeIndex(scope, index, segments.length)
+    setIndex(initialResume)
+    setPlaying(false)
+    setPaused(false)
+    setAudioLoading(false)
+    setError(null)
+    userPausedRef.current = false
+    setNotice(initialResume > 0 ? t('已从上次位置继续') : null)
+  }, [initialResume, segments])
+
+  useEffect(() => {
+    // 写入前 clamp：换章节的那一帧 `index` 还是旧值，越界的续听位置没有意义。
+    saveResumeIndex(scope, Math.min(index, Math.max(0, segments.length - 1)), segments.length)
   }, [scope, index, segments.length])
 
   useEffect(() => {
@@ -251,7 +283,7 @@ export function ListenPanel({
         player.onended = finishSegment
         player.onerror = () => {
           if (cancelled) return
-          setError(t('音频播放失败，请检查千问 TTS 配置后重试。'))
+          setError(t('音频播放失败，可以点播放重试；如果一直失败，请在设置里换一个音色。'))
           setPlaying(false)
           setAudioLoading(false)
         }
@@ -260,16 +292,25 @@ export function ListenPanel({
         let lastProgressAt = Date.now()
         let retried = false
         watchdog = window.setInterval(() => {
-          if (cancelled || player.paused || advanced) return
+          // `paused` 不能留在这一行 guard 里：留在里面时下面「被系统挂起后自动续播 / 超时提示」
+          // 的分支永远不成立（恒为 false），整段兜底是死代码。
+          if (cancelled || advanced) return
+          // 句尾判定必须排在 paused 之前：`ended` 的媒体元素本身就是 paused，
+          // 先走 paused 分支会对已经播完的句子再 `play()` 一次（从头重播）。
           if (player.ended || (Number.isFinite(player.duration) && player.duration > 0 && player.currentTime >= player.duration - 0.12)) {
             finishSegment()
             return
           }
-          if (player.paused && !userPausedRef.current) {
-            if (Date.now() - lastProgressAt > 2_000) {
-              void player.play().catch(() => undefined)
+          if (player.paused) {
+            if (userPausedRef.current) {
+              // 用户自己按的暂停：不干预，只把「最后有进展」的时间戳跟着走，
+              // 免得恢复播放时拿着几分钟前的旧时间戳立刻判成卡住。
+              lastProgressAt = Date.now()
+              return
             }
-            if (Date.now() - lastProgressAt > 8_000) {
+            const stagnant = Date.now() - lastProgressAt
+            if (stagnant > 2_000) void player.play().catch(() => undefined)
+            if (stagnant > 8_000) {
               setError(t('音频被系统暂停了，可以点播放继续。'))
               setPlaying(false)
               setPaused(true)
@@ -294,15 +335,23 @@ export function ListenPanel({
           setPaused(true)
         }, 500)
         setAudioLoading(false)
-        await player.play()
-        setPaused(false)
+        // 播放失败必须与合成失败分开报：自动播放策略、解码失败、媒体管线被系统打断
+        // 都从 `play()` 抛错，一律归因成「千问 TTS 不可用」会把播放侧问题误导成配置问题
+        // （只用系统语音的用户还会看到与自己无关的「千问」）。
+        try {
+          await player.play()
+          setPaused(false)
+        } catch (playErr) {
+          if (cancelled) return
+          setError(`${t('音频播放失败：')}${messageOf(playErr)}`)
+          setPlaying(false)
+          setAudioLoading(false)
+          setPaused(true)
+        }
       } catch (err) {
         if (cancelled) return
-        const message = (err instanceof Error ? err.message : String(err))
-          .replace(/^Error invoking remote method '[^']+':\s*/, '')
-          .replace(/^Error:\s*/, '')
         setAudioLoading(false)
-        setError(`${t('千问 TTS 不可用')}（${message}）`)
+        setError(`${engineLabel(index)}${t(' 合成失败')}（${messageOf(err)}）`)
         setPlaying(false)
       }
     })()

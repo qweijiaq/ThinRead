@@ -8,6 +8,10 @@ const MIN_LONG_SIDE = 1200
 const MAX_LONG_SIDE = 2400
 const GRAPH_PADDING = 140
 const PIXEL_RATIO = 2
+/** React Flow 的节点范围四周留白（比例，`getViewportForBounds` 的 padding 口径）。 */
+const FLOW_PADDING = 0.06
+/** 小图放大上限：超过 2 倍只是把几个节点糊满整张画布，没有信息增量。 */
+const MAX_FLOW_ZOOM = 2
 
 /** html-to-image 只复制 documentElement 上存在的属性，SVG 的 fill/stroke 必须显式带上。 */
 const SVG_STYLE_PROPERTIES = [
@@ -44,20 +48,30 @@ const SVG_STYLE_PROPERTIES = [
 function inlineSvgStyles(root: HTMLElement): () => void {
   const elements = root.querySelectorAll<SVGElement>('svg, svg *')
   const previous: Array<{ element: SVGElement; style: string | null }> = []
-  for (const element of elements) {
-    const computed = getComputedStyle(element)
-    const declarations = SVG_STYLE_PROPERTIES.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(';')
-    if (!declarations) continue
-    const style = element.getAttribute('style')
-    previous.push({ element, style })
-    element.setAttribute('style', `${style ? `${style};` : ''}${declarations}`)
-  }
-  return () => {
+  const restore = (): void => {
     for (const item of previous) {
       if (item.style === null) item.element.removeAttribute('style')
       else item.element.setAttribute('style', item.style)
     }
+    previous.length = 0
   }
+  try {
+    for (const element of elements) {
+      const computed = getComputedStyle(element)
+      const declarations = SVG_STYLE_PROPERTIES.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(';')
+      if (!declarations) continue
+      const style = element.getAttribute('style')
+      previous.push({ element, style })
+      element.setAttribute('style', `${style ? `${style};` : ''}${declarations}`)
+    }
+  } catch (error) {
+    // 遍历中途抛错（节点已被卸载导致 getComputedStyle 异常、内存不足等）时，必须先把已写入的
+    // 内联样式恢复再向上抛：否则实时画布的 fill/stroke 会被永久钉死在导出那一刻的计算值上，
+    // 之后切主题 / 深浅色都不再生效。
+    restore()
+    throw error
+  }
+  return restore
 }
 
 function styleProperties(): string[] {
@@ -113,8 +127,7 @@ async function composePaperBackground(
   return canvas.toDataURL('image/png')
 }
 
-function imageSize(nodes: Node[]): { width: number; height: number } {
-  const bounds = getNodesBounds(nodes)
+function imageSize(bounds: { width: number; height: number }): { width: number; height: number } {
   const longSide = Math.max(bounds.width, bounds.height) + GRAPH_PADDING * 2
   const aspect = Math.max(0.5, Math.min(3, bounds.width / Math.max(1, bounds.height)))
   const target = Math.round(Math.max(MIN_LONG_SIDE, Math.min(MAX_LONG_SIDE, longSide)))
@@ -135,12 +148,20 @@ export async function exportFlowImage(options: {
   if (!viewport) throw new Error(t('找不到地图画布。'))
 
   const bounds = getNodesBounds(options.nodes)
-  const { width, height } = imageSize(options.nodes)
-  const transform = getViewportForBounds(bounds, width, height, 0.2, 2, 0.06)
+  const { width, height } = imageSize(bounds)
+  // 以前这里传 minZoom = 0.2：`getViewportForBounds` 会把 zoom 夹到下限，而画布长边已被
+  // MAX_LONG_SIDE 截到 2400，节点范围很大时（长边 ≳ 2400 / 0.2 ≈ 12000px）zoom 不够小，
+  // 超出画布的部分会被 toPng 静默裁掉——用户拿到的图缺内容却没有任何提示。
+  // 下限改 0 后 zoom 精确取「刚好装下」的值：超大图整体偏小（PIXEL_RATIO=2 仍有 2 倍像素、
+  // 内容完整），而不是输出一张残图；上界仍保留 2，避免小图被放到失真。
+  const transform = getViewportForBounds(bounds, width, height, 0, MAX_FLOW_ZOOM, FLOW_PADDING)
   const { toPng } = await import('html-to-image')
-  const restoreSvgStyles = inlineSvgStyles(viewport)
+  let restoreSvgStyles: () => void = () => {}
   let dataUrl: string
   try {
+    // 放在 try 内：`inlineSvgStyles` 自己已做「出错先恢复」，这里再兜一层，保证无论哪一步抛错
+    // 都会执行 finally 里的恢复（之前它在 try 之外，抛错后内联样式永远摘不掉）。
+    restoreSvgStyles = inlineSvgStyles(viewport)
     dataUrl = await toPng(viewport, {
       cacheBust: true,
       includeStyleProperties: styleProperties(),

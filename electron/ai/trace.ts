@@ -38,7 +38,14 @@ function currentMonthCost(dataDir: string): number {
  * 只靠 10 秒 TTL 重算的话，读薄/成稿这种几秒内连发几十次的批量任务
  * 可以整段跑完都碰不到护栏；增量累加让「到上限即拒绝」成立。
  */
-function addSpent(meta: TraceMeta, usage: { inputTokens?: number | undefined; outputTokens?: number | undefined } | null | undefined): void {
+function addSpent(
+  meta: TraceMeta,
+  usage: {
+    inputTokens?: number | undefined
+    outputTokens?: number | undefined
+    inputTokenDetails?: { cacheReadTokens?: number | undefined; cacheWriteTokens?: number | undefined } | undefined
+  } | null | undefined,
+): void {
   if (!budgetCache || !usage) return
   if (meta.aggregate || meta.cached) return
   let pricing: ReturnType<typeof getAiPricing>
@@ -48,7 +55,10 @@ function addSpent(meta: TraceMeta, usage: { inputTokens?: number | undefined; ou
     return
   }
   const price = meta.model ? priceOf(pricing, meta.model, meta.provider) : null
-  budgetCache.spent += estimateTokenCost(usage.inputTokens ?? 0, usage.outputTokens ?? 0, price)
+  budgetCache.spent += estimateTokenCost(usage.inputTokens ?? 0, usage.outputTokens ?? 0, price, {
+    read: usage.inputTokenDetails?.cacheReadTokens,
+    write: usage.inputTokenDetails?.cacheWriteTokens,
+  })
 }
 
 /**

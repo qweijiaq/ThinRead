@@ -1205,8 +1205,6 @@
   "留空复用 A": "Leave blank to reuse A",
   "千问 TTS · 阿里云百炼 · 按字符计费，文本会发送到该服务。": "Qwen TTS · Alibaba Cloud Bailian · billed per character; text is sent to this service.",
   "千问 TTS 还没有配置；请到右上角设置填写 Key，或先配置阿里云百炼主 Key。": "Qwen TTS is not configured. Add a key in Settings, or configure an Alibaba Cloud Bailian key first.",
-  "千问 TTS 不可用": "Qwen TTS is unavailable",
-  "音频播放失败，请检查千问 TTS 配置后重试。": "Audio playback failed. Check the Qwen TTS configuration and try again.",
   "音频被系统暂停了，可以点播放继续。": "Audio was paused by the system. Press play to continue.",
   "音频播放卡住了，已暂停；可以点播放继续。": "Audio stalled and was paused. Press play to continue.",
   "千问 TTS 还没有配置，请到设置里填写 Key（或先配置阿里云百炼主 Key）。": "Qwen TTS is not configured. Add a key in Settings, or configure an Alibaba Cloud Bailian key first.",
@@ -2149,5 +2147,18 @@
   "取消识别失败": "Could not cancel the analysis",
   "已批改": "Checked",
   "保存题目作答失败": "Could not save your answers",
-  "取消出题失败": "Could not cancel quiz generation"
+  "取消出题失败": "Could not cancel quiz generation",
+  "操作失败，但没有拿到错误信息。请重试；如果反复出现，请查看日志。": "The action failed but no error details were returned. Retry; if it keeps happening, check the logs.",
+  "读取已有结果失败：": "Could not load the existing result: ",
+  "读取历史结果失败：": "Could not load result history: ",
+  "结果已生成，但写入历史失败（切走后会丢失）：": "The result was generated but could not be written to history (it will be lost when you switch away): ",
+  "复制失败：": "Copy failed: ",
+  "这份结果来自另一个书/章节，会按它生成时的归属保存。": "This result came from another book/chapter and will be saved under its original source.",
+  "取消失败：": "Cancel failed: ",
+  "音频播放失败：": "Audio playback failed: ",
+  " 合成失败": " synthesis failed",
+  "系统语音": "System voice",
+  "语音合成": "Speech synthesis",
+  "音频播放失败，可以点播放重试；如果一直失败，请在设置里换一个音色。": "Audio playback failed. Press play to retry; if it keeps failing, pick another voice in Settings.",
+  "没有定位到这一节，已回到内容顶部：": "Could not locate this section; scrolled back to the top: "
 }

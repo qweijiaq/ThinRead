@@ -43,6 +43,14 @@ function formatWords(value: number): string {
 
 type LibrarySort = 'recent' | 'title' | 'progress' | 'chars'
 
+/** 卡片整块可点，但点在可交互后代上时必须让位（不依赖子元素各自 stopPropagation）。 */
+const INTERACTIVE_SELECTOR =
+  'button, a[href], input, select, textarea, label, [role="button"], [role="listbox"], [role="option"], [role="combobox"], [role="menuitem"], [role="link"], [contenteditable="true"]'
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(INTERACTIVE_SELECTOR) !== null
+}
+
 /** 封面按可视区域加载：书多时不再一次性把所有 base64 封面读进渲染层。 */
 function BookCover({ book }: { book: BookSummary }): JSX.Element {
   const [src, setSrc] = useState<string | null>(null)
@@ -386,29 +394,44 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
       ) : null}
       <div className="book-grid">
         {visibleBooks.map((book) => (
+          // 卡片根节点是普通容器，不再是 `role="button"`：button 是叶子角色，
+          // 里面嵌着状态下拉和 4 个操作按钮时，读屏只会朗读外层按钮、内部操作全部不可发现，
+          // 且内部控件获得焦点后按空格/回车还可能触发外层卡片的默认行为。
+          // 键盘/读屏路径改由标题上的真实按钮承担；整卡点击只作为鼠标侧的便利入口。
           <article
             key={book.id}
             className="book-card"
-            role="button"
-            tabIndex={0}
-            onClick={() => onOpen(book.id)}
-            onKeyDown={(event) => {
-              if (event.target !== event.currentTarget) return
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault()
-                onOpen(book.id)
-              }
+            onClick={(event) => {
+              // 只处理「点在卡片空白处」：点击来自任何可交互后代时不动。
+              // 这样新增子控件不必依赖自己 stopPropagation 也不会误触发打开书籍。
+              if (event.target !== event.currentTarget && isInteractiveTarget(event.target)) return
+              onOpen(book.id)
             }}
           >
             <BookCover book={book} />
             <div className="book-body">
-              <h3>{book.title}</h3>
+              <h3>
+                <button
+                  type="button"
+                  className="book-title-button"
+                  // 唯一一处「打开书籍」的可聚焦控件；内联样式只为让它看起来仍是标题
+                  // （`src/styles/` 不在本线改动边界内，无法新增 class 规则）。
+                  style={{
+                    font: 'inherit',
+                    color: 'inherit',
+                    background: 'none',
+                    border: 0,
+                    padding: 0,
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => onOpen(book.id)}
+                >
+                  {book.title}
+                </button>
+              </h3>
               <p className="book-author">{book.author || t('未知作者')}</p>
-              <div
-                className="book-status-row"
-                onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
-              >
+              <div className="book-status-row">
                 <span className="book-status-label">{t('状态')}</span>
                 <Select
                   className="book-status-select"

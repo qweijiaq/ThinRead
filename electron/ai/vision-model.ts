@@ -53,9 +53,19 @@ function presetBaseUrl(provider: ProviderId): string {
   return PROVIDER_PRESETS.find((item) => item.id === provider)?.baseUrl ?? ''
 }
 
-function modelMatches(available: string[], candidate: string): boolean {
-  const needle = candidate.toLowerCase()
-  return available.some((model) => model.toLowerCase() === needle)
+/** 服务商模型名大小写不统一（`GPT-4o` / `gpt-4o` / `Qwen3-VL-Plus`），比较一律归一。 */
+function sameModel(left: string | undefined, right: string | undefined): boolean {
+  if (typeof left !== 'string' || typeof right !== 'string') return false
+  return left.trim().toLowerCase() === right.trim().toLowerCase()
+}
+
+/**
+ * 返回 `/models` 里**实际存在**的那个 id，而不是候选表里的小写字面量：
+ * 把 `qwen3-vl-plus` 发给只认 `Qwen3-VL-Plus` 的 Chat Completions 会「找到模型却仍然报错」。
+ */
+function matchListedModel(available: string[], candidate: string): string | null {
+  const needle = candidate.trim().toLowerCase()
+  return available.find((model) => model.trim().toLowerCase() === needle) ?? null
 }
 
 /**
@@ -74,7 +84,7 @@ export async function resolveVisionModel(exclude?: { provider: ProviderId; model
     active.provider !== 'demo' &&
     active.apiKey &&
     supportsVision(activeConfig) &&
-    !(exclude?.provider === active.provider && exclude.model === active.model)
+    !(exclude?.provider === active.provider && sameModel(exclude.model, active.model))
   ) {
     return { config: activeConfig, provider: active.provider, model: active.model, fallback: false }
   }
@@ -92,11 +102,12 @@ export async function resolveVisionModel(exclude?: { provider: ProviderId; model
     if (!baseUrl) continue
     const listed = await listProviderModels({ provider, baseUrl, apiKey })
     if (listed.models.length === 0) continue
-    const model = candidates.find(
-      (candidate) =>
-        modelMatches(listed.models, candidate) &&
-        !(exclude?.provider === provider && exclude.model === candidate),
-    )
+    // 排除项也要大小写归一：排除的正是刚刚报「不支持图片」的那个模型，
+    // 比对失败就等于白回退一次；命中的模型 id 以服务商返回的写法为准。
+    const model = candidates
+      .filter((candidate) => !(exclude?.provider === provider && sameModel(exclude.model, candidate)))
+      .map((candidate) => matchListedModel(listed.models, candidate))
+      .find((matched): matched is string => Boolean(matched))
     if (!model) continue
     return {
       config: { provider, baseUrl, model, apiKey },

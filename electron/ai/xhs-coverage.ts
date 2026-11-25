@@ -22,6 +22,24 @@ const XHS_COVERAGE_PROMPT_VERSION = 'xhs-coverage-v2'
 const MAX_CHAPTER_CHARS = 10_000
 const MAX_TOTAL_CHARS = 36_000
 
+/**
+ * provider/SDK 的英文错误（401、429、TimeoutError、`fetch failed`）会原样进对话框，
+ * 这里收敛成一句可读中文；预算拦截这类已经是中文的业务错误保持原样。
+ */
+function readableError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '未知错误')
+  if (/本月 AI 预算|已取消|还没有配置 API Key/.test(raw)) return raw
+  if (/401|403|invalid api key|unauthorized|authentication/i.test(raw)) {
+    return '模型服务鉴权失败，请检查 API Key 是否正确。'
+  }
+  if (/429|rate limit|quota/i.test(raw)) return '模型服务限流或额度不足，请稍后重试。'
+  if (/timeout|timed out|aborted/i.test(raw)) return '模型服务请求超时，请稍后重试。'
+  if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|fetch failed|Failed to parse URL|network/i.test(raw)) {
+    return '无法连接模型服务，请检查网络与服务地址。'
+  }
+  return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw
+}
+
 function cleanJson(text: string): unknown {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] ?? text
   const start = fenced.indexOf('{')
@@ -85,35 +103,41 @@ export async function auditXhsCoverage(args: {
     .map((chapter) => `## ${chapter.title}\n${chapter.text}`)
     .join('\n\n')
   const model = createLanguageModel(args.config)
-  const result = await tracedGenerateText(
-    {
-      step: 'xhs-coverage',
-      provider: args.config.provider,
-      model: args.config.model,
-      promptVersion: XHS_COVERAGE_PROMPT_VERSION,
-    },
-    {
-      model,
-      system:
-        '你是严谨的阅读编辑。只根据用户提供的章节正文和已有卡片，找出正文中存在、但卡片没有覆盖到的明确知识点。不要为了凑数制造观点，不要把例子、铺垫、重复表述当成新知识点。',
-      prompt: [
-        `书：${args.bookTitle}`,
-        '',
-        '已有卡片：',
-        cardLines,
-        '',
-        '章节正文：',
-        chapterText,
-        '',
-        '请输出 JSON：',
-        '{"missing":[{"chapterTitle":"章节名","point":"一句具体的漏点","evidence":"正文中的短引用"}]}',
-        '没有明显漏点时返回 {"missing":[]}。最多列出 20 条；每条 point 不超过 80 字，evidence 不超过 80 字。',
-      ].join('\n'),
-      maxOutputTokens: 4_000,
-      maxRetries: 1,
-      abortSignal: AbortSignal.timeout(120_000),
-    },
-  )
+  let result: Awaited<ReturnType<typeof tracedGenerateText>>
+  try {
+    result = await tracedGenerateText(
+      {
+        step: 'xhs-coverage',
+        provider: args.config.provider,
+        model: args.config.model,
+        promptVersion: XHS_COVERAGE_PROMPT_VERSION,
+      },
+      {
+        model,
+        system:
+          '你是严谨的阅读编辑。只根据用户提供的章节正文和已有卡片，找出正文中存在、但卡片没有覆盖到的明确知识点。不要为了凑数制造观点，不要把例子、铺垫、重复表述当成新知识点。',
+        prompt: [
+          `书：${args.bookTitle}`,
+          '',
+          '已有卡片：',
+          cardLines,
+          '',
+          '章节正文：',
+          chapterText,
+          '',
+          '请输出 JSON：',
+          '{"missing":[{"chapterTitle":"章节名","point":"一句具体的漏点","evidence":"正文中的短引用"}]}',
+          '没有明显漏点时返回 {"missing":[]}。最多列出 20 条；每条 point 不超过 80 字，evidence 不超过 80 字。',
+        ].join('\n'),
+        maxOutputTokens: 4_000,
+        maxRetries: 1,
+        abortSignal: AbortSignal.timeout(120_000),
+      },
+    )
+  } catch (error) {
+    // 429/401/超时/预算拦截都会从这里冒出来；直接透传会把英文技术原文糊到对话框里。
+    throw new Error(`覆盖检查失败：${readableError(error)}`)
+  }
   const parsed = cleanJson(result.text)
   const parsedMissing = parsed && typeof parsed === 'object' ? (parsed as { missing?: unknown }).missing : undefined
   if (!Array.isArray(parsedMissing)) {

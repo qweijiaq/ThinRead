@@ -11,6 +11,8 @@ import { tracedGenerateText, traceStreamUsage } from './trace.js'
 const TUTOR_PROMPT_VERSION = 'tutor-v2'
 const MAX_ANSWER_TOKENS = 1_200
 const ANSWER_DEADLINE_MS = 90_000
+// 归一化（去空白/标点）后的最短引用长度：太短的片段总能命中，算不上「原文依据」。
+const MIN_VERIFIED_QUOTE_CHARS = 10
 
 /**
  * 只有「服务商不支持结构化输出」才值得再发一次普通请求。
@@ -207,7 +209,8 @@ export async function evaluateExplanation(
       }
       const output = await stream.output
       traceStreamUsage(traceMeta, startedAt, await stream.usage)
-      return output
+      // 与非流式分支走同一套归一化：schema 只声明 string[]，空串/超长列表要在这里收。
+      return normalizeFeynman(output)
     } catch (error) {
       traceStreamUsage(traceMeta, startedAt, undefined, error)
       if (emitted || !isStructuredStreamUnsupported(error)) throw error
@@ -226,6 +229,12 @@ export async function evaluateExplanation(
   })
   const parsed = parseJsonObject(response.text)
   if (!parsed) throw new Error('模型返回的理解检查无法解析，请重试。')
+  return normalizeFeynman(parsed)
+}
+
+/** 流式与非流式两条路径共用的结果归一化，避免同一份 FeynmanResult 两种口径。 */
+function normalizeFeynman(raw: unknown): FeynmanResult {
+  const parsed = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   return {
     feedback: typeof parsed.feedback === 'string' ? parsed.feedback.trim() : '',
     covered: stringList(parsed.covered),
@@ -293,9 +302,14 @@ function normalizeCitations(raw: unknown, chapterText: string): ChatCitation[] {
   const citations: ChatCitation[] = []
   for (const item of raw) {
     const quote = typeof item === 'string' ? item.trim() : ''
-    if (!quote || quote.length < 3 || seen.has(quote)) continue
-    seen.add(quote)
-    citations.push({ quote, verified: chapter.includes(normalizeForMatch(quote)) })
+    if (!quote) continue
+    // 去重键与「是否命中原文」用同一份归一化结果：大小写、全半角引号、标点差异
+    // 不该把同一条引用算成两条，也不该挤占 3 条上限。
+    const key = normalizeForMatch(quote)
+    // 归一化后太短的片段几乎必然在正文里命中，会把幻觉引用标成 verified。
+    if (key.length < MIN_VERIFIED_QUOTE_CHARS || seen.has(key)) continue
+    seen.add(key)
+    citations.push({ quote, verified: chapter.includes(key) })
     if (citations.length >= 3) break
   }
   return citations

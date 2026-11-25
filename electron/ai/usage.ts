@@ -19,6 +19,22 @@ interface TraceLine {
   ok?: boolean
 }
 
+/**
+ * token 计数来自 trace JSON（外部可控）：NaN/Infinity/负数一律归零，
+ * 否则 `Infinity` 会经 `totalTokens += …` 冲进汇总并让费用估算失去意义。
+ */
+function countOf(value: unknown): number {
+  const count = Number(value)
+  if (!Number.isFinite(count) || count <= 0) return 0
+  return Math.floor(count)
+}
+
+/** 价格字段同样只认有限数；非有限数按 0 处理，绝不把 NaN 扩散进汇总。 */
+function finitePrice(value: unknown): number {
+  const price = Number(value)
+  return Number.isFinite(price) && price > 0 ? price : 0
+}
+
 function dateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
@@ -28,6 +44,18 @@ function dateKey(date: Date): string {
 function traceDateKey(name: string): string | null {
   const match = name.match(/^(\d{4})(\d{2})(\d{2})\.jsonl$/)
   return match ? `${match[1]}-${match[2]}-${match[3]}` : null
+}
+
+/**
+ * `entry.at` 可能是手工改过的日志、旧格式或写入异常的时间戳。
+ * 解析失败要返回 null 而不是 `"NaN-NaN-NaN"`——后者不是 null，会让 `?? fileDay` 回退失效，
+ * 还会因字符串比较把它判成「未来日期」而整行丢弃，token 与费用凭空消失。
+ */
+function entryDayKey(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null
+  const date = value instanceof Date ? value : new Date(value as string | number)
+  if (Number.isNaN(date.getTime())) return null
+  return dateKey(date)
 }
 
 function emptyRow(): AiUsageRow {
@@ -68,10 +96,35 @@ export function priceOf(pricing: AiModelPricing, model: string, provider?: strin
   return key ? validPrice(pricing[key]) : null
 }
 
-/** 价格按人民币 / 百万 token 填写；没有价格时返回 0，不猜测。 */
-export function estimateTokenCost(inputTokens: number, outputTokens: number, price: AiModelPrice | null): number {
+// 提示词缓存的计价比例（相对输入价）：Anthropic 的 cache read 约 0.1x、cache write 约 1.25x。
+// 缓存读取如果不打折，会按输入全价重复计费；月度预算护栏直接吃这个总额，会误伤用户。
+const CACHE_READ_PRICE_RATIO = 0.1
+const CACHE_WRITE_PRICE_RATIO = 1.25
+
+/**
+ * 价格按人民币 / 百万 token 填写；没有价格时返回 0，不猜测。
+ * `cache.read` / `cache.write` 是 `inputTokens` 的子集，单独计价后从全价输入里剔除。
+ */
+export function estimateTokenCost(
+  inputTokens: number,
+  outputTokens: number,
+  price: AiModelPrice | null,
+  cache: { read?: number | undefined; write?: number | undefined } = {},
+): number {
   if (!price) return 0
-  return (inputTokens / 1_000_000) * price.inputPerMTokens + (outputTokens / 1_000_000) * price.outputPerMTokens
+  const input = countOf(inputTokens)
+  const output = countOf(outputTokens)
+  const inputPrice = finitePrice(price.inputPerMTokens)
+  const outputPrice = finitePrice(price.outputPerMTokens)
+  const read = Math.min(input, countOf(cache.read))
+  const write = Math.min(input - read, countOf(cache.write))
+  const plainInput = Math.max(0, input - read - write)
+  const cost =
+    (plainInput / 1_000_000) * inputPrice +
+    (read / 1_000_000) * inputPrice * CACHE_READ_PRICE_RATIO +
+    (write / 1_000_000) * inputPrice * CACHE_WRITE_PRICE_RATIO +
+    (output / 1_000_000) * outputPrice
+  return Number.isFinite(cost) ? cost : 0
 }
 
 /**
@@ -87,6 +140,7 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
   const start = new Date(today)
   start.setDate(start.getDate() - span + 1)
   const startKey = dateKey(start)
+  const todayKey = dateKey(today)
   const daysMap = new Map<string, AiUsageRow>()
   const models = new Map<string, AiUsageRow>()
   const steps = new Map<string, AiUsageRow>()
@@ -125,13 +179,13 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
       } catch {
         continue
       }
-      const day = (entry.at ? dateKey(new Date(entry.at)) : fileDay) ?? fileDay
-      if (!day || day < startKey || day > dateKey(today)) continue
+      const day = entryDayKey(entry.at) ?? fileDay
+      if (!day || day < startKey || day > todayKey) continue
       const model = entry.model?.trim() || '未知模型'
 
       // 本地缓存命中：不产生调用，只记录省下的 token 和估算金额。
       if (entry.cached) {
-        const cachedTokens = Math.max(0, Math.floor(Number(entry.cachedTokens) || 0))
+        const cachedTokens = countOf(entry.cachedTokens)
         const price = priceOf(pricing, model, entry.provider)
         const savings = price ? (cachedTokens / 1_000_000) * price.inputPerMTokens : 0
         const dayRow = daysMap.get(day) ?? emptyRow()
@@ -159,14 +213,17 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
       // 汇总行只包含子步骤已经计过的 token，跳过以免双计。
       if (entry.aggregate) continue
 
-      const inputTokens = Math.max(0, Math.floor(Number(entry.inputTokens) || 0))
-      const outputTokens = Math.max(0, Math.floor(Number(entry.outputTokens) || 0))
-      const tokens = Math.max(
-        0,
-        Math.floor(Number(entry.totalTokens) || inputTokens + outputTokens),
-      )
+      const inputTokens = countOf(entry.inputTokens)
+      const outputTokens = countOf(entry.outputTokens)
+      const cacheReadTokens = countOf(entry.cacheReadTokens)
+      const cacheWriteTokens = countOf(entry.cacheWriteTokens)
+      const tokens = Math.max(0, countOf(entry.totalTokens) || inputTokens + outputTokens)
       const price = priceOf(pricing, model, entry.provider)
-      const cost = estimateTokenCost(inputTokens, outputTokens, price)
+      // 提示词缓存是 inputTokens 的子集，按折扣价单独计价，不再重复收输入全价。
+      const cost = estimateTokenCost(inputTokens, outputTokens, price, {
+        read: cacheReadTokens,
+        write: cacheWriteTokens,
+      })
       const failed = entry.ok === false ? 1 : 0
       const dayRow = daysMap.get(day) ?? emptyRow()
       dayRow.calls += 1

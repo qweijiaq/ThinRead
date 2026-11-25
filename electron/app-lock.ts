@@ -5,16 +5,30 @@ export interface AppLockRecord {
   hash: string
 }
 
+/**
+ * 口令归一化只有一个入口：设置时 `settings.ts` 传的是 `passcode.trim()`，
+ * 解锁时渲染层传的是**用户原始输入**（粘贴/输入法常带首尾空格）。
+ * 两边不统一就会出现「设置成功却永远解锁失败」，只能手改 settings.json 才能救回来。
+ */
+export function normalizePasscode(passcode: unknown): string {
+  return typeof passcode === 'string' ? passcode.trim() : ''
+}
+
 export function createAppLock(passcode: string): AppLockRecord {
+  const normalized = normalizePasscode(passcode)
+  // 空串/纯空格不该生成一条「看起来合法」的锁记录，否则别的调用路径会形成绕过。
+  if (!isUsablePasscode(normalized)) throw new Error('应用锁密码至少 4 个字符。')
   const salt = crypto.randomBytes(16).toString('hex')
-  const hash = crypto.scryptSync(passcode, salt, 64).toString('hex')
+  const hash = crypto.scryptSync(normalized, salt, 64).toString('hex')
   return { salt, hash }
 }
 
-export function verifyAppLock(passcode: string, record: AppLockRecord | null | undefined): boolean {
+export function verifyAppLock(passcode: unknown, record: AppLockRecord | null | undefined): boolean {
   if (!record?.salt || !record.hash) return false
+  const normalized = normalizePasscode(passcode)
+  if (!normalized) return false
   try {
-    const actual = crypto.scryptSync(passcode, record.salt, 64)
+    const actual = crypto.scryptSync(normalized, record.salt, 64)
     const expected = Buffer.from(record.hash, 'hex')
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
   } catch {

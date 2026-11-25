@@ -1820,8 +1820,16 @@ function textOfValue(value: unknown): string {
   return ''
 }
 
+// 只剥「列表标记」本身，不无差别吞掉数字与点号：
+// 「2008年，金融危机…」不能被裁成「年，…」，「3.1 系统动力学」也不能丢掉「3.1」。
+// 标记 = 项目符号（- * •）、有序号（1. / 1) / 1、，要求后面跟空白），
+// 或括号序号（(1) / （1），括号本身是标记，可不带空白）。
+const BULLET_MARKER = /^\s*(?:[-*•]+\s+|\d+[.)、]\s+|[（(]\d+[)）]\s*)/
+const BULLET_MARKER_COMPACT = /^\s*(?:[（(]\d+[)）]|\d+[)）])\s*/
+
 function stripBullet(value: string): string {
-  return value.replace(/^[-*•\d.、\s]+/, '').trim()
+  const marker = BULLET_MARKER.exec(value) ?? BULLET_MARKER_COMPACT.exec(value)
+  return (marker ? value.slice(marker[0].length) : value).trim()
 }
 
 export function cleanPoint(value: string): string {

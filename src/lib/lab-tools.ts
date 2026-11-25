@@ -38,7 +38,8 @@ export const LAB_TOOLS: LabTool[] = [
     description: '让一位或两位作者回答你的质疑，或让两位作者互相回应。',
     kind: 'chat',
     books: 'multi',
-    questionLabel: '你想问作者什么？',
+    // 不设 `questionLabel`：`LabView` 只在 `kind === 'report' && tool.question` 时渲染提问框，
+    // chat 分支走 `LabChat`（它自带「继续追问…」输入框），这里的文案永远不会出现在界面上。
   },
   {
     id: 'devils-advocate',
