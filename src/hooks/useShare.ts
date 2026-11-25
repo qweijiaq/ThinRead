@@ -74,17 +74,31 @@ export interface ShareState {
   openBookXhs(): void
 }
 
-function libraryNoteToShareNote(note: LibraryNote): ShareNote {
+/**
+ * `ShareNote` 的字段映射只留这一份：书名/章节名从参数传入，因为「当前章笔记」的书名来自
+ * `book`、章节名要在 `chapterTitles` 里查，而 `LibraryNote` 自带这两个字段。
+ * 以前这里和 `shareNote` 里各写一遍同样的八个字段，`ShareNote` 增删字段时漏改一处就会出现
+ * 卡片渲染不一致（例如新增 `role`/`importance` 只能生效一半）。
+ */
+function toShareNote(
+  note: Pick<Note, 'kind' | 'title' | 'content' | 'quote' | 'tags'> & { id: string },
+  bookTitle: string,
+  chapterTitle: string | null,
+): ShareNote {
   return {
     id: note.id,
     title: noteDisplayTitle(note),
     content: note.content,
     quote: note.quote,
     tags: note.tags,
-    bookTitle: note.bookTitle,
-    chapterTitle: note.chapterTitle,
+    bookTitle,
+    chapterTitle,
     kind: note.kind,
   }
+}
+
+function libraryNoteToShareNote(note: LibraryNote): ShareNote {
+  return toShareNote(note, note.bookTitle, note.chapterTitle)
 }
 
 /** 分享卡和小红书图文的入口：构造分享目标，不直接渲染图片。 */
@@ -101,20 +115,17 @@ export function useShare(options: ShareOptions): ShareState {
   const shareNote = useCallback(
     (note: Note) => {
       if (!book) return
-      setShareTarget({
-        note: {
-          id: note.id,
-          title: noteDisplayTitle(note),
-          content: note.content,
-          quote: note.quote,
-          tags: note.tags,
-          bookTitle: book.title,
-          chapterTitle: note.chapterId ? (chapterTitles[note.chapterId] ?? null) : null,
-          kind: note.kind,
-        },
-      })
+      // 书名一律取 `note` 自己的归属：`book` 只是「当前打开的书」，一旦这里被用于跨书笔记
+      // （相关推荐、全库笔记列表），直接沿用 `book.title` 会把卡片标成错误的书名。
+      // 明确报错而不是静默 return：没弹出卡片却什么都没提示，看起来像点击丢了。
+      if (note.bookId !== book.id) {
+        notify({ kind: 'error', text: t('这条笔记不属于当前打开的书，无法分享。') })
+        return
+      }
+      const chapterTitle = note.chapterId ? (chapterTitles[note.chapterId] ?? null) : null
+      setShareTarget({ note: toShareNote(note, book.title, chapterTitle) })
     },
-    [book, chapterTitles],
+    [book, chapterTitles, notify],
   )
 
   const shareLibraryNote = useCallback((note: LibraryNote) => {

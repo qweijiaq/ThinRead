@@ -92,10 +92,24 @@ export function XhsCarouselDialog({
     setSupplements([])
     setTitle('')
     setTitleTouched(false)
-    const request =
-      scope === 'chapter' && selectedChapterId
-        ? bridge.listNotes(bookId, selectedChapterId)
-        : bridge.listNotes(bookId)
+    // `scope === 'chapter'` 但章节不可用（`chapterOptions` 被 hidden / 0 字过滤空，或外部传入的
+    // `chapterId` 不在可选项里）时不能退回 `listNotes(bookId)` 全书笔记：`planXhsCarousel` 仍会收到
+    // `scope: 'chapter'` + `chapterTitle: null`，排出来的是整本书的卡片却挂着「这一章」的标题。
+    // 这里直接停住并要求用户选章（或切到「整本书」），不静默降级成全书内容。
+    if (scope === 'chapter' && !selectedChapter) {
+      setLoading(false)
+      setError(
+        chapterOptions.length === 0
+          ? t('这本书还没有可排版的章节，请改用整本书。')
+          : t('请选择要排版的章节。'),
+      )
+      return () => {
+        cancelled = true
+      }
+    }
+    const request = scope === 'chapter' && selectedChapterId
+      ? bridge.listNotes(bookId, selectedChapterId)
+      : bridge.listNotes(bookId)
     request
       .then((items) => {
         if (cancelled) return
@@ -110,7 +124,11 @@ export function XhsCarouselDialog({
     return () => {
       cancelled = true
     }
-  }, [bookId, selectedChapter?.title, selectedChapterId, bookTitle, scope])
+    // 依赖只留「内容身份」：`bookTitle` 与 `selectedChapter?.title` 在 effect 体内根本没用过，
+    // 却会在章节改名 / 书名状态变化时把 `title`、`titleTouched`、`notice`、`audit`、`supplements`、
+    // `plan`、`previews` 全部重置（用户手写的封面标题和刚加入的补漏卡被静默丢弃）。
+    // `chapterOptions` 是 `chapters` 的 memo，用来判断「这一章」是否真的可排版（见上面的守卫）。
+  }, [bookId, chapterOptions, scope, selectedChapterId])
 
   /**
    * 封面标题 / 署名做 320ms 防抖后再提交给排版：布局 effect 一旦重跑就会整册重新

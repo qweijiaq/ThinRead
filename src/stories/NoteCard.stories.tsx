@@ -6,6 +6,14 @@ import { NoteCard } from '../components/NoteCard.js'
 import { noteCardBacklinks, noteCardNote } from './fixtures.js'
 
 const noop = fn()
+/**
+ * `onUpdate` / `onDelete` 的契约是 `Promise<void>`，而 `fn()` 的默认实现返回 `undefined`
+ * （Mock 类型是 any，TS 不会报错所以缺陷被掩盖）。NoteCard 在卸载清理里直接
+ * `void onUpdateRef.current(...).catch(...)`，返回 undefined 时会抛
+ * `TypeError: Cannot read properties of undefined (reading 'catch')`，「最后一笔保存」的错误兜底也随之失效。
+ * 每个 handler 各建一个 spy，Actions 面板才能分清是谁被调用。
+ */
+const asyncNoop = fn(async () => {})
 
 const meta = {
   title: '笔记 / NoteCard',
@@ -24,8 +32,9 @@ const meta = {
     allNotes: [noteCardNote],
     focusKey: 0,
     expanding: false,
-    onUpdate: noop,
-    onDelete: noop,
+    // 各建一个 spy：共用同一个 spy 时无法从 Actions 面板区分是保存还是删除被调用。
+    onUpdate: asyncNoop,
+    onDelete: fn(async () => {}),
     onShare: noop,
     onExpand: noop,
     onJumpQuote: noop,

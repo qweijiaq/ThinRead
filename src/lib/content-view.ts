@@ -1,4 +1,4 @@
-import { t } from '../lib/i18n.js'
+import { countUnit, t } from '../lib/i18n.js'
 import type { ContentItem, ContentKind } from '../../shared/types.js'
 
 /**
@@ -135,7 +135,16 @@ export function contentToMarkdown(item: ContentItem): string {
       if (note) return note
       // 没有移除内容时不要输出「本次排版移除了 0 处内容。」，交给下面的原文回退。
       if (Array.isArray(parsed.removed) && parsed.removed.length > 0) {
-        return `${t('本次排版移除了 ')}${parsed.removed.length}${t(' 处内容。')}`
+        const count = parsed.removed.length
+        // 整句 + `{count}` 占位符：原来拆成「本次排版移除了 」+ 数字 + 「 处内容。」三段翻译，
+        // 英文语序（"This run removed N items."）根本拼不出来，key 里还带首尾空格
+        // （词典少写一个空格就静默回退中文）。单复数交给 countUnit：中文恒用复数那一份。
+        const template = countUnit(
+          count,
+          t('本次排版移除了 {count} 处内容。'),
+          t('本次排版移除了 1 处内容。'),
+        )
+        return template.replace('{count}', String(count))
       }
     } catch {
       // 旧格式直接显示原文。

@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
 
 import type { ChapterMeta } from '../../shared/types.js'
 import type { BookmarkView } from '../lib/bookmarks.js'
@@ -78,9 +78,17 @@ export function ChapterList({
 }: ChapterListProps): JSX.Element {
   useLocale()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const visible = chapters.filter((chapter) => !chapter.hidden)
-  const hiddenCount = chapters.length - visible.length
-  const blocks = buildBlocks(visible)
+  // `progress={book.progress}` 随阅读滚动持续变化，父组件的回调又都是内联箭头函数，
+  // 所以侧栏每滚一下就重渲染一次。不缓存的话 `filter` + 全量分组（`buildBlocks`）会跟着重跑，
+  // 千章级别的 EPUB/PDF 是明显的重复开销；`chapters` 引用不变时这两个结果也一定不变。
+  const { visible, hiddenCount, blocks } = useMemo(() => {
+    const shown = chapters.filter((chapter) => !chapter.hidden)
+    return {
+      visible: shown,
+      hiddenCount: chapters.length - shown.length,
+      blocks: buildBlocks(shown),
+    }
+  }, [chapters])
   /**
    * ChapterList 实例在切书时会被复用（父组件没有按书重挂载），而分篇 key 只有 `partIndex:partTitle`、
    * 不含书的标识，A 书的折叠状态会串到 B 书的同名分篇上。

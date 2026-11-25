@@ -32,9 +32,14 @@ export interface DoclingParseResult {
   pageCount: number
 }
 
-const statusCache = new Map<string, Promise<DoclingStatus>>()
+const statusCache = new Map<string, { promise: Promise<DoclingStatus>; expiresAt: number }>()
 const STATUS_TIMEOUT_MS = 20_000
 const PARSE_TIMEOUT_MS = 30 * 60 * 1000
+/**
+ * 检测失败（没装好、Python 探测超时、机器休眠中途失败）不能永久缓存：
+ * 用户装好 docling 之后不该被迫重启应用。失败结果只缓存一分钟，成功结果缓存到进程结束。
+ */
+const STATUS_FAILURE_TTL_MS = 60_000
 
 /**
  * 模型下载源。官方源在国内经常拉不动，所以没指定时用社区镜像 hf-mirror.com；
@@ -80,16 +85,30 @@ async function runProcess(
     let stdout = ''
     let stderr = ''
     let lineBuffer = ''
-    const onAbort = (): void => {
-      stderr += '\n已取消深度解析'
+    let timer: NodeJS.Timeout | null = null
+    let forceKillTimer: NodeJS.Timeout | null = null
+    /**
+     * 取消与超时共用同一条终止路径：SIGTERM 之后 1.5s 升级到 SIGKILL。
+     * Docling 走到超时，往往正是主进程卡死/忽略 SIGTERM 的场景；只发 SIGTERM 会让
+     * 子进程(以及它 fork 的 worker）继续烧 CPU/显存、继续往即将被删除的 tempDir 里写文件。
+     * 升级定时器 `unref()`，既不拖住事件循环，也不会因为提前 finish 而漏掉 SIGKILL。
+     */
+    const terminate = (reason: string): void => {
+      stderr += reason
+      if (forceKillTimer) return
       child.kill('SIGTERM')
-      setTimeout(() => child.kill('SIGKILL'), 1_500)
+      forceKillTimer = setTimeout(() => child.kill('SIGKILL'), 1_500)
+      forceKillTimer.unref()
+    }
+    const onAbort = (): void => {
+      terminate('\n已取消深度解析')
       finish(-1)
     }
     const finish = (code: number): void => {
       if (settled) return
       settled = true
       signal?.removeEventListener('abort', onAbort)
+      if (timer) clearTimeout(timer)
       resolve({ code, stdout, stderr })
     }
     if (signal?.aborted) {
@@ -113,25 +132,24 @@ async function runProcess(
     child.stderr.on('data', (chunk: Buffer) => {
       stderr += chunk.toString()
     })
-    const timer = setTimeout(() => {
-      child.kill()
-      stderr += '\n解析超时'
+    timer = setTimeout(() => {
+      terminate('\n解析超时')
       finish(-1)
     }, timeoutMs)
     child.on('error', (error) => {
-      clearTimeout(timer)
       stderr += `\n${error.message}`
       finish(-1)
     })
     // Docling 可能留下持有 stdout 管道的子进程；exit 比 close 更适合判断主进程结束。
     child.on('exit', (code) => {
-      setTimeout(() => {
-        clearTimeout(timer)
-        finish(code ?? -1)
-      }, 300)
+      // 主进程已经退出：SIGKILL 升级定时器没有意义了，清掉避免句柄泄漏。
+      if (forceKillTimer) {
+        clearTimeout(forceKillTimer)
+        forceKillTimer = null
+      }
+      setTimeout(() => finish(code ?? -1), 300)
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
       finish(code ?? -1)
     })
   })
@@ -158,17 +176,28 @@ async function detectDocling(dataDir: string): Promise<DoclingStatus> {
   }
 }
 
-/** 检测 Docling 是否可用；结果按数据目录缓存，避免每次打开导入框都启动 Python。 */
+/** 检测 Docling 是否可用；可用结果按数据目录缓存，避免每次打开导入框都启动 Python。 */
 export function getDoclingStatus(dataDir: string): Promise<DoclingStatus> {
   const key = path.resolve(dataDir)
   const cached = statusCache.get(key)
-  if (cached) return cached
-  const next = detectDocling(dataDir).catch((error: unknown) => ({
-    available: false,
-    error: error instanceof Error ? error.message : String(error),
-  }))
-  statusCache.set(key, next)
-  return next
+  if (cached && cached.expiresAt > Date.now()) return cached.promise
+  // 检测期间用 Infinity 占位：并发调用共用同一次探测，不会同时启动多个 Python。
+  const entry: { promise: Promise<DoclingStatus>; expiresAt: number } = {
+    promise: detectDocling(dataDir).catch((error: unknown) => ({
+      available: false,
+      error: error instanceof Error ? error.message : String(error),
+    })),
+    expiresAt: Number.POSITIVE_INFINITY,
+  }
+  statusCache.set(key, entry)
+  void entry.promise
+    .then((status) => {
+      // Promise 已被替换（clearDoclingStatusCache 或过期重探）时不要把结果写回旧条目。
+      if (statusCache.get(key) !== entry) return
+      entry.expiresAt = status.available ? Number.POSITIVE_INFINITY : Date.now() + STATUS_FAILURE_TTL_MS
+    })
+    .catch(() => undefined)
+  return entry.promise
 }
 
 export function clearDoclingStatusCache(): void {

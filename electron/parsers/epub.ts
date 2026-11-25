@@ -49,6 +49,36 @@ const SECTION_PATTERN = /^(第\s*[0-9一二三四五六七八九十百千零两]
 
 type DomNode = any
 
+interface ManifestItem {
+  href: string
+  mediaType: string
+}
+
+const HTML_MEDIA_TYPES = new Set(['application/xhtml+xml', 'text/html', 'application/html+xml'])
+
+function isHtmlDocument(item: ManifestItem): boolean {
+  if (HTML_MEDIA_TYPES.has(item.mediaType)) return true
+  // 很多自制 EPUB 省略 media-type 或写成非标准值，扩展名是可靠的第二判据。
+  return /\.x?html?$/i.test(item.href)
+}
+
+/** 封面/扉页/目录/导航文档不算正文。 */
+const NON_CONTENT_FILE = /^(?:cover|cover-?page|title-?page|toc|nav)\.x?html?$/i
+
+/**
+ * spine 全是指不到的 idref 时的兜底：按文件名排序（保留大体阅读顺序，`chapter2` 在
+ * `chapter10` 之前），跳过 `META-INF/` 与封面，并遵守 MAX_CHAPTERS 上限。
+ * 原来的写法直接用 zip 条目顺序且没有上限，构造的 EPUB 能塞进上千个 html 条目。
+ */
+function fallbackHtmlTargets(files: Record<string, Uint8Array>, coverHref: string): string[] {
+  return Object.keys(files)
+    .filter((name) => /\.x?html?$/i.test(name))
+    .filter((name) => !name.startsWith('META-INF/') && name !== coverHref)
+    .filter((name) => !NON_CONTENT_FILE.test(name.slice(name.lastIndexOf('/') + 1)))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    .slice(0, MAX_CHAPTERS)
+}
+
 function decode(bytes: Uint8Array): string {
   return new TextDecoder('utf-8').decode(bytes)
 }
@@ -397,14 +427,19 @@ export function parseEpub(buffer: Buffer, sourceName: string): ParsedBook {
     .text()
     .trim()
 
-  const manifest = new Map<string, string>()
+  const manifest = new Map<string, ManifestItem>()
   $opf('manifest')
     .find('item')
     .each((_, element) => {
       const item = $opf(element)
       const id = item.attr('id')
       const href = item.attr('href')
-      if (id && href) manifest.set(id, resolveHref(opfPath, href))
+      if (id && href) {
+        manifest.set(id, {
+          href: resolveHref(opfPath, href),
+          mediaType: (item.attr('media-type') ?? '').trim().toLowerCase(),
+        })
+      }
     })
 
   let coverHref = ''
@@ -415,7 +450,7 @@ export function parseEpub(buffer: Buffer, sourceName: string): ParsedBook {
     })
     .first()
     .attr('content')
-  if (coverMetaId) coverHref = manifest.get(coverMetaId) ?? ''
+  if (coverMetaId) coverHref = manifest.get(coverMetaId)?.href ?? ''
   if (!coverHref) {
     $opf('manifest')
       .find('item')
@@ -428,20 +463,28 @@ export function parseEpub(buffer: Buffer, sourceName: string): ParsedBook {
       })
   }
 
-  const spine: string[] = []
+  const spine: Array<{ idref: string; linear: boolean }> = []
   $opf('spine')
     .find('itemref')
     .each((_, element) => {
-      const idref = $opf(element).attr('idref')
-      if (idref) spine.push(idref)
+      const itemref = $opf(element)
+      const idref = itemref.attr('idref')
+      // `linear="no"` 是 EPUB 规范里的「非正文」标记（页封面、备注等），不能当章节。
+      const linear = (itemref.attr('linear') ?? '').trim().toLowerCase() !== 'no'
+      if (idref) spine.push({ idref, linear })
     })
 
-  const htmlTargets = spine
-    .map((idref) => manifest.get(idref))
-    .filter((target): target is string => Boolean(target))
-    .slice(0, MAX_CHAPTERS)
+  const htmlTargets: string[] = []
+  for (const ref of spine) {
+    if (!ref.linear) continue
+    const item = manifest.get(ref.idref)
+    // 只解析真正的 (X)HTML 文档：媒体类型缺失时按扩展名兜底，避免把图片/字体/CSS 当成正文。
+    if (!item || !isHtmlDocument(item)) continue
+    htmlTargets.push(item.href)
+    if (htmlTargets.length >= MAX_CHAPTERS) break
+  }
 
-  const targets = htmlTargets.length > 0 ? htmlTargets : Object.keys(files).filter((name) => /\.x?html?$/i.test(name))
+  const targets = htmlTargets.length > 0 ? htmlTargets : fallbackHtmlTargets(files, coverHref)
 
   const imageBudget = { used: 0 }
 const chapters: NewChapter[] = []

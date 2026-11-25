@@ -9,12 +9,20 @@ import type { LabToolId } from '../../shared/types.js'
 export type LabScopeKind = 'chapter' | 'books' | 'library'
 
 /**
- * 每个工具的作用域必须显式列出。以前这里是 `if (...) return ...; return 'all'`：
- * 新增工具若忘了声明就会静默落到全局 scope，直接复用别的书/章节生成的报告
- * （用户看到错误内容且极难排查）。改成 `Record<LabToolId, ...>` 后，只要 `LabToolId`
- * 新增成员而这里漏了，编译期就会报错，兜底不再是「放开到全局」。
+ * 每个工具的作用域必须显式列出，报告与对话共用同一份粒度。
+ *
+ * 以前这里是 `if (...) return ...; return 'all'`：新增工具若忘了声明就会静默落到全局
+ * scope，直接复用别的书/章节生成的报告（用户看到错误内容且极难排查）。改成
+ * `Record<LabToolId, ...>` 后，只要 `LabToolId` 新增成员而这里漏了，编译期就会报错，
+ * 兜底不再是「放开到全局」。
+ *
+ * 报告侧与对话侧**曾经是两张表**（`REPORT_SCOPE` / `CHAT_SCOPE`），担心同一工具在两边需要
+ * 不同粒度。实测 19 个工具在两个维度上逐条相同，两张表只会让「改一张忘另一张」变成新的
+ * 漂移源——同一个工具的报告缓存键与会话历史键一旦不同粒度，Chat 与 Report 就共享不了上下文
+ * （换一本书后旧对话仍留在 `library` 级）。这里收敛成一张表；将来真需要区分时，
+ * 再按 `{ report, chat }` 显式拆开并说明理由，而不是留两份逐字重复的副本。
  */
-const REPORT_SCOPE: Record<LabToolId, LabScopeKind> = {
+const TOOL_SCOPE: Record<LabToolId, LabScopeKind> = {
   'margin-note': 'chapter',
   'adaptive-quiz': 'chapter',
   'argument-map': 'chapter',
@@ -34,28 +42,6 @@ const REPORT_SCOPE: Record<LabToolId, LabScopeKind> = {
   'concept-merge': 'library',
   'card-dedupe': 'library',
   'pdf-page': 'library',
-}
-
-const CHAT_SCOPE: Record<LabToolId, LabScopeKind> = {
-  'author-roundtable': 'books',
-  'devils-advocate': 'chapter',
-  'book-club': 'chapter',
-  'library-research': 'library',
-  'weekly-review': 'library',
-  'annual-report': 'library',
-  'view-timeline': 'library',
-  'knowledge-gaps': 'library',
-  'concept-merge': 'library',
-  'card-dedupe': 'library',
-  'pdf-page': 'library',
-  'margin-note': 'chapter',
-  'adaptive-quiz': 'chapter',
-  'argument-map': 'chapter',
-  'chapter-annotations': 'chapter',
-  'fact-check': 'chapter',
-  podcast: 'chapter',
-  'cross-book-synthesis': 'books',
-  'reading-path': 'books',
 }
 
 function scopeKey(kind: LabScopeKind, bookIds: string[], chapterId: string): string {
@@ -86,9 +72,9 @@ export function labReportScope(
   chapterId: string,
   _question: string,
 ): string {
-  return scopeKey(REPORT_SCOPE[tool], bookIds, chapterId)
+  return scopeKey(TOOL_SCOPE[tool], bookIds, chapterId)
 }
 
 export function labChatScope(tool: LabToolId, bookIds: string[], chapterId: string): string {
-  return scopeKey(CHAT_SCOPE[tool], bookIds, chapterId)
+  return scopeKey(TOOL_SCOPE[tool], bookIds, chapterId)
 }

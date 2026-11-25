@@ -244,10 +244,29 @@ const screenshotArg = process.argv.find((arg) => arg.startsWith('--screenshot=')
 const screenshotPath = screenshotArg ? screenshotArg.slice('--screenshot='.length) : null
 
 /**
- * 同一个数据目录只允许一个实例写入，否则两个进程会各自持有 SQLite 连接。
- * 测试、截图和 --data-dir 隔离运行不参与锁，避免互相抢。
+ * 一次性 CLI 模式：跑完就退出、不需要常驻窗口。这些模式即使已经有窗口在跑也必须真的执行
+ * （否则脚本既不打 PASSED 也不打 FAILED，以退出码 0 结束，调用方无法分辨「跑过了」还是「根本没跑」）。
+ * `--seed-demo` 不在此列：它要给已有窗口准备数据，参与单实例锁。
  */
-const isolatedRun = Boolean(dataDirArg) || isSmoke || isRealE2e || isRealEval
+const cliRun =
+  Boolean(writeSampleArg) ||
+  Boolean(writeDiagnosticsArg) ||
+  Boolean(importArg) ||
+  Boolean(screenshotArg) ||
+  Boolean(execFileArg) ||
+  openFirst ||
+  dumpDom ||
+  isSmoke ||
+  isRealE2e ||
+  isRealNotesE2e ||
+  isRealEval ||
+  isRealBookEval
+
+/**
+ * 同一个数据目录只允许一个实例写入，否则两个进程会各自持有 SQLite 连接。
+ * 一次性 CLI 与 --data-dir 隔离运行不参与锁，避免互相抢。
+ */
+const isolatedRun = Boolean(dataDirArg) || cliRun
 const hasSingleInstanceLock = isolatedRun ? true : app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) app.quit()
 
@@ -299,6 +318,9 @@ async function seedDemoLibrary(): Promise<void> {
 }
 
 function ensureWindowVisible(window: BrowserWindow): void {
+  // 定时器（启动后的延迟检查）可能在窗口已经关闭之后才跑；此处兜底避免
+  // `Object has been destroyed` 变成主进程未捕获异常、把正常关窗变成一次「崩溃」。
+  if (window.isDestroyed()) return
   const bounds = window.getBounds()
   const displays = screen.getAllDisplays()
   const fullyVisible = displays.some((display) => {
@@ -381,7 +403,8 @@ function createWindow(): void {
     window.focus()
     window.moveTop()
     app.focus({ steal: true })
-    setTimeout(() => ensureWindowVisible(window), 350)
+    // 窗口可能在 show() 后立刻被关掉（红点 / Cmd+W / 自动化脚本），定时器必须在 closed 里清掉。
+    let initialVisibilityTimer: NodeJS.Timeout | null = setTimeout(() => ensureWindowVisible(window), 350)
     let visibilityTimer: NodeJS.Timeout | null = null
     const scheduleVisibilityCheck = (): void => {
       if (visibilityTimer) clearTimeout(visibilityTimer)
@@ -401,6 +424,10 @@ function createWindow(): void {
     window.on('closed', () => {
       clearInterval(startupVisibilityInterval)
       if (visibilityTimer) clearTimeout(visibilityTimer)
+      if (initialVisibilityTimer) {
+        clearTimeout(initialVisibilityTimer)
+        initialVisibilityTimer = null
+      }
     })
   })
 
@@ -591,7 +618,13 @@ async function runIsolated(
 }
 
 app.whenReady().then(async () => {
-  if (!hasSingleInstanceLock) return
+  if (!hasSingleInstanceLock) {
+    // 一次性 CLI 模式已在 isolatedRun 里排除，走到这里只会是「用户又启动了一个窗口」。
+    // 不再静默 return：给出可解释的一行信息与固定退出码，脚本/自动化能看出是被单实例挡掉的。
+    console.error('[single-instance] 已有页边实例在运行，本次启动已退出。')
+    app.exit(2)
+    return
+  }
   if (writeSampleArg) {
     let exitCode = 0
     try {

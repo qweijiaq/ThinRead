@@ -16,6 +16,19 @@ function base64ToBytes(base64: string): Uint8Array {
   return bytes
 }
 
+/**
+ * 浮点采样 → 16-bit PCM 的唯一实现，WAV 与 MP3 共用。
+ *
+ * 限幅用 `[-1, 1]`，负半轴乘 `0x8000`、正半轴乘 `0x7fff`（Int16 的对称范围），
+ * 并显式 `Math.round`。以前 `encodeWav` 依赖 `DataView.setInt16` 的「向零截断」、
+ * `encodeMp3` 自己 `Math.round`，同一段音频导出成 WAV 与 MP3 的幅度存在系统性微小差异，
+ * 后续任一侧加抖动/归一化都容易被漏改。
+ */
+function toPcm16(sample: number): number {
+  const clamped = Math.max(-1, Math.min(1, sample))
+  return Math.round(clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff)
+}
+
 /** 16-bit PCM WAV；听读导出统一成单声道，文件体积可控。 */
 export function encodeWav(samples: Float32Array, sampleRate: number): ArrayBuffer {
   const buffer = new ArrayBuffer(44 + samples.length * 2)
@@ -38,8 +51,7 @@ export function encodeWav(samples: Float32Array, sampleRate: number): ArrayBuffe
   view.setUint32(40, samples.length * 2, true)
   let offset = 44
   for (let index = 0; index < samples.length; index++) {
-    const sample = Math.max(-1, Math.min(1, samples[index] ?? 0))
-    view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
+    view.setInt16(offset, toPcm16(samples[index] ?? 0), true)
     offset += 2
   }
   return buffer
@@ -54,8 +66,7 @@ export function encodeMp3(samples: Float32Array, sampleRate: number, bitRate = 6
   for (let offset = 0; offset < samples.length; offset += blockSize) {
     const length = Math.min(blockSize, samples.length - offset)
     for (let index = 0; index < length; index++) {
-      const sample = Math.max(-1, Math.min(1, samples[offset + index] ?? 0))
-      pcm[index] = Math.round(sample < 0 ? sample * 0x8000 : sample * 0x7fff)
+      pcm[index] = toPcm16(samples[offset + index] ?? 0)
     }
     const buffer = encoder.encodeBuffer(length === blockSize ? pcm : pcm.subarray(0, length))
     if (buffer.length > 0) chunks.push(new Uint8Array(buffer))

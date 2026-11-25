@@ -6,6 +6,7 @@ import readline from 'node:readline'
 
 import type { OcrImportOptions, OcrProgress } from '../../shared/types.js'
 import type { NewChapter } from '../db.js'
+import { logWarn } from '../logger.js'
 
 const MAX_OCR_PAGES = 300
 const PAGES_PER_CHAPTER = 10
@@ -57,12 +58,28 @@ const OCR_AD_TERMS = [
   '学员',
 ]
 
+/**
+ * 广告页通常很短；长正文页里也会自然出现「课程 / 学员 / 点击链接」这些词（教材、教辅、通识书），
+ * 所以命中阈值随正文长度提高，只有短页才用 3 个词的宽松阈值。
+ */
+function adTermThreshold(length: number): number {
+  if (length >= 1200) return 6
+  if (length >= 400) return 5
+  return 3
+}
+
 export function isOcrNoisePage(text: string): boolean {
   const compact = text.replace(/\s+/g, '')
+  if (compact.length === 0) return true
   if (/图书在版编目|ISBN\s*97[89]|版权所有|出版发行/.test(compact)) return true
   const hits = OCR_AD_TERMS.filter((term) => compact.includes(term)).length
-  if (hits >= 3) return true
-  return /(培训班|网校|招生|报名)/.test(compact) && /(微信|QQ|扫码|学费|课程|电话)/.test(compact)
+  if (hits >= adTermThreshold(compact.length)) return true
+  // 强广告组合（招生 + 联系方式）在长页里也可能是正文举例，同样要求页面不长。
+  return (
+    compact.length < 1200 &&
+    /(培训班|网校|招生|报名)/.test(compact) &&
+    /(微信|QQ|扫码|学费|课程|电话)/.test(compact)
+  )
 }
 
 export interface ScannedPdfResult {
@@ -91,8 +108,11 @@ export function buildOutlineChapters(
   const chapters: NewChapter[] = []
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!
-    const end = index + 1 < entries.length ? entries[index + 1]!.page - 1 : pageCount
-    if (end < entry.page) continue
+    if (entry.page > pageCount) continue
+    // 父章节与第一个小节常排在同一页（`第1章 p.5` + `1.1 p.5`）：按「下一章页码 - 1」算会得到 4，
+    // 整条父章节就被丢掉了。end 至少覆盖自己所在页。
+    const nextPage = index + 1 < entries.length ? entries[index + 1]!.page - 1 : pageCount
+    const end = Math.max(entry.page, nextPage)
     const text = pages
       .filter((page) => page.page >= entry.page && page.page <= end)
       .map((page) => `[第 ${page.page} 页]\n${page.text}`)
@@ -202,6 +222,13 @@ export async function parseScannedPdf(
             return
           }
           if (typeof parsed.page !== 'number' || typeof parsed.text !== 'string') return
+          // 主进程侧硬上限：Swift 侧的 MAX_OCR_PAGES 参数一旦被忽略（或 meta 没带 rangePages），
+          // 这里就成了唯一拦得住「几十 MB 逐页文本 + 无限时长」的地方。
+          if (pages.length >= MAX_OCR_PAGES) {
+            killScriptTree(child)
+            reject(new Error(`这次 OCR 超过 ${MAX_OCR_PAGES} 页上限，已停止，请缩小页码范围后再导入。`))
+            return
+          }
           pages.push({ page: parsed.page, text: parsed.text })
           onProgress?.({ current: pages.length, total: rangePages, page: parsed.page })
         } catch {
@@ -228,7 +255,19 @@ export async function parseScannedPdf(
 
   if (pages.length === 0) throw new Error('没有从扫描版 PDF 中识别出页面。')
   pages.sort((a, b) => a.page - b.page)
-  const usable = pages.filter((page) => !isOcrNoisePage(page.text))
+  const usable: Array<{ page: number; text: string }> = []
+  const droppedPages: number[] = []
+  for (const page of pages) {
+    if (isOcrNoisePage(page.text)) droppedPages.push(page.page)
+    else usable.push(page)
+  }
+  if (droppedPages.length > 0) {
+    // 被当广告/版权页剔除的页不会进入数据库，至少要在日志里留下痕迹与页码。
+    logWarn('pdf-ocr:noise-filter', `剔除了 ${droppedPages.length} 页广告/版权页`, {
+      dropped: droppedPages.length,
+      pages: droppedPages,
+    })
+  }
   if (usable.length === 0) throw new Error('扫描版 PDF 没有识别出可阅读的正文，请换一份清晰度更高的文件。')
   const sourceText = usable.map((page) => `[第 ${page.page} 页]\n${page.text}`).join('\n\n').trim()
   const chapters: NewChapter[] = []

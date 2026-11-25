@@ -25,7 +25,7 @@ import { parsePdfWithVision } from './parsers/pdf-vision.js'
 import { extractPdfCover } from './parsers/pdf-cover.js'
 import { parseScannedPdf } from './parsers/pdf-ocr.js'
 import { getActiveSettings } from './settings.js'
-import { groupHighlights, parseHighlightsFile } from './parsers/highlights.js'
+import { groupHighlights, noteBody, parseHighlightsFile } from './parsers/highlights.js'
 import type { HighlightEntry } from './parsers/highlights.js'
 import { chaptersFromHtml, isReferenceHeading, splitTextIntoChapters } from './parsers/text-book.js'
 import { stripReferencesFromChapters } from './references.js'
@@ -403,15 +403,17 @@ export async function importHighlightEntries(
   const addNotes = (bookId: string, chapterId: string | null, groupEntries: typeof entries): number => {
     let added = 0
     for (const entry of groupEntries) {
+      // 同一段划线重复导出时合并出来的多条备注都要带上，不能只留第一条。
+      const notes = noteBody(entry)
       const content = entry.text
-        ? `${entry.text}${entry.note ? `\n\n笔记：${entry.note}` : ''}`
-        : entry.note
+        ? `${entry.text}${notes ? `\n\n笔记：${notes}` : ''}`
+        : notes
       if (!content.trim()) continue
       createNote({
         bookId,
         chapterId,
         kind: 'highlight',
-        title: (entry.text || entry.note).replace(/\s+/g, ' ').trim().slice(0, 56),
+        title: (entry.text || notes).replace(/\s+/g, ' ').trim().slice(0, 56),
         content,
         quote: entry.text || null,
         tags: entry.tags,
@@ -426,8 +428,9 @@ export async function importHighlightEntries(
       .map((entry, index) => {
         const parts = [`## 划线 ${index + 1}`]
         if (entry.location) parts.push(`位置：${entry.location}`)
-        parts.push(entry.text || entry.note)
-        if (entry.text && entry.note) parts.push(`笔记：${entry.note}`)
+        const notes = noteBody(entry)
+        parts.push(entry.text || notes)
+        if (entry.text && notes) parts.push(`笔记：${notes}`)
         return parts.join('\n\n')
       })
       .join('\n\n')

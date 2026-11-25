@@ -9,10 +9,162 @@ import type { BackgroundTask, TaskFailure, TaskRetry } from '../components/TaskC
 import type { ToastState } from './useToast.js'
 
 const TASKS_KEY = 'reading-notes-background-tasks'
+/** 任务中心最多同时展示几条任务（`slice(0, TASK_LIMIT)` 与落盘共用同一个口径）。 */
+const TASK_LIMIT = 6
+/** 失败摘要里最多列出几个章节名，其余用「等」收尾。 */
+const FAILURE_SUMMARY_LIMIT = 3
+/** 任务列表写 localStorage 的防抖时长。 */
+const PERSIST_DEBOUNCE_MS = 300
 
 function failureSummary(failures: TaskFailure[]): string {
-  const titles = failures.slice(0, 3).map((failure) => `「${failure.title}」`)
+  const titles = failures.slice(0, FAILURE_SUMMARY_LIMIT).map((failure) => `「${failure.title}」`)
   return `${t('失败')} ${failures.length} ${t('节：')}${titles.join('、')}${failures.length > titles.length ? ` ${t('等')}` : ''}`
+}
+
+/**
+ * 单章任务标题前缀与整本任务标题的唯一来源。
+ *
+ * 存的是中文原文（i18n key），**不要**在模块作用域调 `t()`：`t()` 读的是模块级 locale，
+ * import 那一刻求值会把当时的语言永久固化。`compose` 只有单章形态（成稿标题直接拼书名）。
+ */
+const SINGLE_CHAPTER_PREFIX: Record<BackgroundTaskRecord['kind'], string> = {
+  notes: '读薄',
+  format: '排版',
+  compose: '成稿',
+  translate: '翻译',
+}
+
+/**
+ * 整本任务的标题。
+ *
+ * `translate` 必须是「整本翻译」：`onBookTranslationProgress` 用的是这个文案，同一个任务 id
+ * （`translate:${bookId}`）如果在两条路径下标题不同，一次 `refreshDurableTasks()` 之后
+ * 标题就会突变。
+ */
+const BULK_TITLE: Record<BackgroundTaskRecord['kind'], string> = {
+  notes: '整本生成',
+  format: '整本 AI 排版',
+  compose: '成稿',
+  translate: '整本翻译',
+}
+
+/** 成稿语气：白名单集中一处，`normalizeComposeOptions` 与 `composeOptionsOf` 共用。 */
+function normalizeVoice(value: unknown): BookComposeOptions['voice'] {
+  if (value === 'sharp') return 'sharp'
+  if (value === 'personal') return 'personal'
+  return 'calm'
+}
+
+/** 成稿篇幅：只认 `'full'`，其余（含脏值）按紧凑处理。 */
+function normalizeLength(value: unknown): BookComposeOptions['length'] {
+  return value === 'full' ? 'full' : 'tight'
+}
+
+/**
+ * 后台任务收尾时的三种结局。整本生成 / 翻译 / 排版三个 done 监听器共用，
+ * 用来替代原来那三层嵌套三元（`cancelled ? … : failed ? … : …`）。
+ */
+type BulkOutcome = 'cancelled' | 'failed' | 'done'
+
+function bulkOutcome(cancelled: boolean, failedCount: number, error?: string | null): BulkOutcome {
+  if (cancelled) return 'cancelled'
+  if (failedCount > 0 || error) return 'failed'
+  return 'done'
+}
+
+function bulkStatusOf(outcome: BulkOutcome): BackgroundTask['status'] {
+  switch (outcome) {
+    case 'cancelled':
+      return 'cancelled'
+    case 'failed':
+      return 'error'
+    case 'done':
+      return 'done'
+  }
+}
+
+/**
+ * 桌面通知正文。
+ * `hasFatalError` 指整本级别的致命错误（目前只有整本翻译有），与「某些章节失败」分开表述：
+ * 原来整本翻译在 `failed.length > 0` 时任务状态已经是 error，桌面通知却说「已完成」。
+ */
+function bulkNotifyBody(outcome: BulkOutcome, hasFatalError: boolean): string {
+  switch (outcome) {
+    case 'cancelled':
+      return t('已取消')
+    case 'failed':
+      return hasFatalError ? t('失败') : t('有章节失败')
+    case 'done':
+      return t('已完成')
+  }
+}
+
+/**
+ * 整本任务完成时的任务中心补丁。三个 done 监听器原来各自拼一遍
+ * 「状态三元 + done 求和 + 跳过 N 节 + failures/retry」，改文案要改三处。
+ *
+ * `verb` 是成功分支的动作名（`新生成` / `完成`），传中文 key 而不是译文，
+ * 由 `t()` 在渲染时求值。
+ */
+function bulkDonePatch(spec: {
+  prefix: 'notes' | 'translate' | 'format'
+  kind: TaskRetry['kind']
+  bookId: string
+  outcome: BulkOutcome
+  /** 本次成功的章节数（不同事件字段名不同：generated / translated / formatted）。 */
+  completed: number
+  skipped: number
+  failed: TaskFailure[]
+  /** 致命错误文案（整本翻译才有）；非空时 detail 直接用它。 */
+  error?: string | null
+  verb: string
+}): { id: string; update: Partial<BackgroundTask> } {
+  const failureCount = spec.failed.length
+  const skippedPart = spec.skipped > 0 ? ` · ${t('跳过')} ${spec.skipped} ${t('节')}` : ''
+  const failedPart = failureCount > 0 ? ` · ${failureSummary(spec.failed)}` : ''
+  let detail: string
+  if (spec.outcome === 'cancelled') detail = t('已取消')
+  else if (spec.error) detail = spec.error
+  else detail = `${t(spec.verb)} ${spec.completed} ${t('节')}${skippedPart}${failedPart}`
+  return {
+    id: `${spec.prefix}:${spec.bookId}`,
+    update: {
+      status: bulkStatusOf(spec.outcome),
+      done: spec.completed + spec.skipped + failureCount,
+      detail,
+      failures: spec.failed,
+      retry:
+        failureCount > 0
+          ? { kind: spec.kind, bookId: spec.bookId, chapterIds: spec.failed.map((failure) => failure.chapterId) }
+          : undefined,
+    },
+  }
+}
+
+/** 整本任务进行中的详情行：`第三章 · 正在生成第 2/5 张卡片`。 */
+function bulkProgressDetail(title: string | undefined, message: string | undefined): string {
+  if (!title) return t('正在准备')
+  return message ? `${title} · ${message}` : title
+}
+
+/** 任务中心里的整本任务：进度事件与恢复路径共用同一个形状。 */
+function bulkRunningTask(spec: {
+  id: string
+  kind: BackgroundTask['kind']
+  title: string
+  detail: string
+  done: number
+  total: number
+}): BackgroundTask {
+  return {
+    id: spec.id,
+    kind: spec.kind,
+    title: spec.title,
+    detail: spec.detail,
+    done: spec.done,
+    total: spec.total,
+    status: 'running',
+  }
 }
 
 const TASK_KINDS = new Set<BackgroundTask['kind']>(['notes', 'format', 'compose', 'translate', 'import'])
@@ -41,10 +193,7 @@ function normalizeFailure(value: unknown): TaskFailure | null {
 function normalizeComposeOptions(value: unknown): BookComposeOptions | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value as { length?: unknown; voice?: unknown }
-  return {
-    length: raw.length === 'full' ? 'full' : 'tight',
-    voice: raw.voice === 'sharp' ? 'sharp' : raw.voice === 'personal' ? 'personal' : 'calm',
-  }
+  return { length: normalizeLength(raw.length), voice: normalizeVoice(raw.voice) }
 }
 
 function normalizeFormatOptions(value: unknown): FormatChapterOptions | undefined {
@@ -121,7 +270,7 @@ function loadBackgroundTasks(): BackgroundTask[] {
       .map(normalizeTask)
       .filter((task): task is BackgroundTask => task !== null)
       .filter((task) => shouldRestoreTask(task.status))
-      .slice(0, 6)
+      .slice(0, TASK_LIMIT)
   } catch {
     return []
   }
@@ -131,10 +280,7 @@ function composeOptionsOf(record: BackgroundTaskRecord): BookComposeOptions | un
   const raw = record.meta?.composeOptions
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const value = raw as { length?: unknown; voice?: unknown }
-  return {
-    length: value.length === 'full' ? 'full' : 'tight',
-    voice: value.voice === 'sharp' ? 'sharp' : value.voice === 'personal' ? 'personal' : 'calm',
-  }
+  return { length: normalizeLength(value.length), voice: normalizeVoice(value.voice) }
 }
 
 function formatOptionsOf(record: BackgroundTaskRecord): FormatChapterOptions | undefined {
@@ -143,107 +289,103 @@ function formatOptionsOf(record: BackgroundTaskRecord): FormatChapterOptions | u
   return { skipReferences: (raw as { skipReferences?: unknown }).skipReferences === true }
 }
 
-function taskFromRecord(record: BackgroundTaskRecord): BackgroundTask {
-  const failed = record.failures
-  const singleChapter =
-    (record.id.startsWith('ai-notes:') ||
-      record.id.startsWith('ai-format:') ||
-      record.id.startsWith('ai-translate:')) &&
-    record.targets.length === 1
-  const chapterTarget = singleChapter ? record.targets[0] : undefined
+/** 单章 AI 任务在 background_tasks 里以 `ai-<kind>:<chapterId>` 落盘，且只有一个 target。 */
+function singleChapterTarget(record: BackgroundTaskRecord): BackgroundTaskRecord['targets'][number] | undefined {
+  const isSingleChapterJob =
+    record.id.startsWith('ai-notes:') ||
+    record.id.startsWith('ai-format:') ||
+    record.id.startsWith('ai-translate:')
+  return isSingleChapterJob && record.targets.length === 1 ? record.targets[0] : undefined
+}
+
+/** 恢复出来的任务标题：`读薄 · 第三章` / `整本生成` / `成稿 · 书名`。 */
+function titleOf(record: BackgroundTaskRecord, chapterTarget: BackgroundTaskRecord['targets'][number] | undefined): string {
+  // 成稿任务在 DB 里只有一个 target，且这个 target 是书本身，标题直接拼书名。
+  if (record.kind === 'compose') return `${t(SINGLE_CHAPTER_PREFIX.compose)} · ${record.targets[0]?.title ?? ''}`
+  if (chapterTarget) return `${t(SINGLE_CHAPTER_PREFIX[record.kind])} · ${chapterTarget.title}`
+  return t(BULK_TITLE[record.kind])
+}
+
+/** 恢复出来的任务详情：暂停原因 / 失败章节数 / 完成进度。 */
+function detailOf(
+  record: BackgroundTaskRecord,
+  chapterTarget: BackgroundTaskRecord['targets'][number] | undefined,
+): string {
+  const progress = `${record.done}/${record.total} ${t('节')}`
+  if (record.status === 'paused') {
+    if (record.kind === 'compose') return t('应用重启，任务已暂停；继续会重新生成成稿')
+    return chapterTarget
+      ? t('应用重启，任务已暂停；继续会重新处理这一章')
+      : t('应用重启，任务已暂停；继续会跳过已完成章节')
+  }
+  if (record.status === 'error') return `${t('失败')} ${record.failures.length} ${t('节，可继续重试')}`
+  if (record.status === 'done') return `${t('完成')} ${progress}`
+  return `${t('已完成')} ${progress}`
+}
+
+/** 「继续」按钮要带的重试参数：暂停时重跑全部 target，失败时只重跑失败章节。 */
+function retryOf(
+  record: BackgroundTaskRecord,
+  chapterTarget: BackgroundTaskRecord['targets'][number] | undefined,
+): TaskRetry | undefined {
+  if (record.kind === 'compose') {
+    if (record.status !== 'paused' && record.status !== 'error') return undefined
+    return { kind: 'compose', bookId: record.bookId, chapterIds: [], composeOptions: composeOptionsOf(record) }
+  }
   const retryIds =
     record.status === 'paused'
       ? record.targets.map((target) => target.id)
-      : failed.map((failure) => failure.chapterId)
-  const title =
-    record.kind === 'compose'
-      ? `${t('成稿')} · ${record.targets[0]?.title ?? ''}`
-      : chapterTarget
-        ? `${record.kind === 'notes' ? t('读薄') : record.kind === 'format' ? t('排版') : t('翻译')} · ${chapterTarget.title}`
-        : record.kind === 'notes'
-          ? t('整本生成')
-          : record.kind === 'format'
-            ? t('整本 AI 排版')
-            : t('翻译')
-  const detail =
-    record.status === 'paused'
-      ? record.kind === 'compose'
-        ? t('应用重启，任务已暂停；继续会重新生成成稿')
-        : chapterTarget
-          ? t('应用重启，任务已暂停；继续会重新处理这一章')
-          : t('应用重启，任务已暂停；继续会跳过已完成章节')
-      : record.status === 'error'
-        ? `${t('失败')} ${failed.length} ${t('节，可继续重试')}`
-        : record.status === 'done'
-          ? `${t('完成')} ${record.done}/${record.total} ${t('节')}`
-          : `${t('已完成')} ${record.done}/${record.total} ${t('节')}`
-  const retry: TaskRetry | undefined =
-    record.kind === 'compose'
-      ? record.status === 'paused' || record.status === 'error'
-        ? {
-            kind: 'compose',
-            bookId: record.bookId,
-            chapterIds: [],
-            composeOptions: composeOptionsOf(record),
-          }
-        : undefined
-      : retryIds.length > 0
-        ? {
-            kind: record.kind,
-            bookId: record.bookId,
-            chapterIds: retryIds,
-            ...(chapterTarget ? { chapterId: chapterTarget.id } : {}),
-            ...(record.kind === 'format' && chapterTarget
-              ? { formatOptions: formatOptionsOf(record) }
-              : {}),
-          }
-        : undefined
+      : record.failures.map((failure) => failure.chapterId)
+  if (retryIds.length === 0) return undefined
+  return {
+    kind: record.kind,
+    bookId: record.bookId,
+    chapterIds: retryIds,
+    ...(chapterTarget ? { chapterId: chapterTarget.id } : {}),
+    ...(record.kind === 'format' && chapterTarget ? { formatOptions: formatOptionsOf(record) } : {}),
+  }
+}
+
+function taskFromRecord(record: BackgroundTaskRecord): BackgroundTask {
+  const chapterTarget = singleChapterTarget(record)
   return {
     id: record.id,
     kind: record.kind,
-    title,
-    detail,
+    title: titleOf(record, chapterTarget),
+    detail: detailOf(record, chapterTarget),
     done: record.done,
     total: record.total,
     status: record.status,
-    failures: failed,
-    retry,
+    failures: record.failures,
+    retry: retryOf(record, chapterTarget),
+  }
+}
+
+/** 失败重试参数：成稿按整本重跑，其余按单章重跑（排版要带上排版选项）。 */
+function retryFromAiJob(job: AiJobSnapshot): TaskRetry | undefined {
+  if (job.status !== 'error' || !job.error) return undefined
+  if (job.kind === 'compose') {
+    return { kind: 'compose', bookId: job.bookId, chapterIds: [], composeOptions: job.composeOptions }
+  }
+  return {
+    kind: job.kind,
+    bookId: job.bookId,
+    chapterIds: [job.chapterId],
+    chapterId: job.chapterId,
+    ...(job.kind === 'format' ? { formatOptions: job.formatOptions } : {}),
   }
 }
 
 function taskFromAiJob(job: AiJobSnapshot): BackgroundTask {
-  const prefix =
-    job.kind === 'notes'
-      ? t('读薄')
-      : job.kind === 'format'
-        ? t('排版')
-        : job.kind === 'translate'
-          ? t('翻译')
-          : t('成稿')
-  const title = `${prefix} · ${job.title}`
+  // 单章 AI 任务的标题前缀与恢复路径共用 `SINGLE_CHAPTER_PREFIX`（两份手写映射很容易漂移）。
+  const title = `${t(SINGLE_CHAPTER_PREFIX[job.kind])} · ${job.title}`
   const failed =
     job.status === 'error' && job.error
       ? // TaskFailure.title 会被任务中心渲染成粗体、并被 failureSummary 拼进「」，这里必须是
         // 章节名（job.title），用上面拼好的「读薄 · 第三章」会出现前缀重复。
         [{ chapterId: job.chapterId, title: job.title, message: job.error }]
       : undefined
-  const retry: TaskRetry | undefined =
-    failed && job.kind === 'compose'
-      ? {
-          kind: 'compose',
-          bookId: job.bookId,
-          chapterIds: [],
-          composeOptions: job.composeOptions,
-        }
-      : failed
-        ? {
-            kind: job.kind,
-            bookId: job.bookId,
-            chapterIds: [job.chapterId],
-            chapterId: job.chapterId,
-            ...(job.kind === 'format' ? { formatOptions: job.formatOptions } : {}),
-          }
-        : undefined
+  const retry = retryFromAiJob(job)
   return {
     id: job.id,
     kind: job.kind,
@@ -294,8 +436,17 @@ export function useTasks(options: {
     return true
   }
 
+  /**
+   * 窗口是否在前台。集中一处判断 `document` 是否存在：
+   * 三个 done 监听器原来直接写 `document.hasFocus()`，在没有 DOM 的环境（node 测试、
+   * SSR 预渲染）会抛 `ReferenceError`，而 `desktopNotify` 自己却做了 `typeof` 守卫。
+   */
+  function isWindowFocused(): boolean {
+    return typeof document !== 'undefined' && document.hasFocus()
+  }
+
   function desktopNotify(title: string, body: string): void {
-    if (typeof document !== 'undefined' && document.hasFocus()) return
+    if (isWindowFocused()) return
     void bridge.notifyDesktop(title, body).catch(() => undefined)
   }
 
@@ -313,7 +464,7 @@ export function useTasks(options: {
         if (index >= 0) next[index] = task
         else next.unshift(task)
       }
-      return next.slice(0, 6)
+      return next.slice(0, TASK_LIMIT)
     })
   }, [])
 
@@ -337,7 +488,7 @@ export function useTasks(options: {
         if (index >= 0) next[index] = task
         else next.unshift(task)
       }
-      return next.slice(0, 6)
+      return next.slice(0, TASK_LIMIT)
     })
   }, [])
 
@@ -357,7 +508,7 @@ export function useTasks(options: {
     function upsert(task: BackgroundTask): void {
       setTasks((current) => {
         const exists = current.some((item) => item.id === task.id)
-        return exists ? current.map((item) => (item.id === task.id ? task : item)) : [task, ...current].slice(0, 6)
+        return exists ? current.map((item) => (item.id === task.id ? task : item)) : [task, ...current].slice(0, TASK_LIMIT)
       })
     }
     function patch(id: string, update: Partial<BackgroundTask>): void {
@@ -390,90 +541,92 @@ export function useTasks(options: {
     })
 
     const offNotesProgress = bridge.onBookGenerationProgress((event) => {
-      upsert({
-        id: `notes:${event.bookId}`,
-        kind: 'notes',
-        title: t('整本生成'),
-        detail: event.title ? `${event.title}${event.message ? ` · ${event.message}` : ''}` : t('正在准备'),
-        done: event.done,
-        total: event.total,
-        status: 'running',
-      })
+      upsert(
+        bulkRunningTask({
+          id: `notes:${event.bookId}`,
+          kind: 'notes',
+          title: t('整本生成'),
+          detail: bulkProgressDetail(event.title, event.message),
+          done: event.done,
+          total: event.total,
+        }),
+      )
     })
     const offNotesDone = bridge.onBookGenerationDone((event) => {
-      patch(`notes:${event.bookId}`, {
-        status: event.cancelled ? 'cancelled' : event.failed.length > 0 ? 'error' : 'done',
-        done: event.generated + event.skipped + event.failed.length,
-        detail: event.cancelled
-          ? t('已取消')
-          : `${t('新生成')} ${event.generated} ${t('节')}${event.skipped > 0 ? ` · ${t('跳过')} ${event.skipped} ${t('节')}` : ''}${event.failed.length > 0 ? ` · ${failureSummary(event.failed)}` : ''}`,
-        failures: event.failed,
-        retry:
-          event.failed.length > 0
-            ? { kind: 'notes', bookId: event.bookId, chapterIds: event.failed.map((failure) => failure.chapterId) }
-            : undefined,
+      const outcome = bulkOutcome(event.cancelled, event.failed.length)
+      const done = bulkDonePatch({
+        prefix: 'notes',
+        kind: 'notes',
+        bookId: event.bookId,
+        outcome,
+        completed: event.generated,
+        skipped: event.skipped,
+        failed: event.failed,
+        verb: '新生成',
       })
-      if (!document.hasFocus()) desktopNotify(t('整本生成'), event.cancelled ? t('已取消') : event.failed.length > 0 ? t('有章节失败') : t('已完成'))
+      patch(done.id, done.update)
+      desktopNotify(t('整本生成'), bulkNotifyBody(outcome, false))
       refreshDurableTasks()
     })
     const offTranslateProgress = bridge.onBookTranslationProgress((event) => {
-      upsert({
-        id: `translate:${event.bookId}`,
-        kind: 'translate',
-        title: t('整本翻译'),
-        detail: event.message
-          ? `${event.title} · ${event.message}`
-          : event.title
-            ? `${t('正在翻译')} ${event.title}`
-            : t('正在准备'),
-        done: event.done,
-        total: event.total,
-        status: 'running',
-      })
+      // 翻译的详情行形态不同（没有 message 时要显示「正在翻译 第三章」），单独拼。
+      let detail = t('正在准备')
+      if (event.message) detail = `${event.title} · ${event.message}`
+      else if (event.title) detail = `${t('正在翻译')} ${event.title}`
+      upsert(
+        bulkRunningTask({
+          id: `translate:${event.bookId}`,
+          kind: 'translate',
+          title: t('整本翻译'),
+          detail,
+          done: event.done,
+          total: event.total,
+        }),
+      )
     })
     const offTranslateDone = bridge.onBookTranslationDone((event) => {
-      patch(`translate:${event.bookId}`, {
-        status: event.cancelled ? 'cancelled' : event.failed.length > 0 || event.error ? 'error' : 'done',
-        done: event.translated + event.skipped + event.failed.length,
-        detail: event.cancelled
-          ? t('已取消')
-          : event.error
-            ? event.error
-            : `${t('完成')} ${event.translated} ${t('节')}${event.skipped > 0 ? ` · ${t('跳过')} ${event.skipped} ${t('节')}` : ''}${event.failed.length > 0 ? ` · ${failureSummary(event.failed)}` : ''}`,
-        failures: event.failed,
-        retry:
-          event.failed.length > 0
-            ? { kind: 'translate', bookId: event.bookId, chapterIds: event.failed.map((failure) => failure.chapterId) }
-            : undefined,
+      const outcome = bulkOutcome(event.cancelled, event.failed.length, event.error)
+      const done = bulkDonePatch({
+        prefix: 'translate',
+        kind: 'translate',
+        bookId: event.bookId,
+        outcome,
+        completed: event.translated,
+        skipped: event.skipped,
+        failed: event.failed,
+        error: event.error,
+        verb: '完成',
       })
-      if (!document.hasFocus()) desktopNotify(t('整本翻译'), event.cancelled ? t('已取消') : event.error ? t('失败') : t('已完成'))
+      patch(done.id, done.update)
+      desktopNotify(t('整本翻译'), bulkNotifyBody(outcome, Boolean(event.error)))
       refreshDurableTasks()
     })
     const offFormatProgress = bridge.onBookFormatProgress((event) => {
-      upsert({
-        id: `format:${event.bookId}`,
-        kind: 'format',
-        title: t('整本 AI 排版'),
-        detail: event.title ? `${event.title}${event.message ? ` · ${event.message}` : ''}` : t('正在准备'),
-        done: event.done,
-        total: event.total,
-        status: 'running',
-      })
+      upsert(
+        bulkRunningTask({
+          id: `format:${event.bookId}`,
+          kind: 'format',
+          title: t('整本 AI 排版'),
+          detail: bulkProgressDetail(event.title, event.message),
+          done: event.done,
+          total: event.total,
+        }),
+      )
     })
     const offFormatDone = bridge.onBookFormatDone((event) => {
-      patch(`format:${event.bookId}`, {
-        status: event.cancelled ? 'cancelled' : event.failed.length > 0 ? 'error' : 'done',
-        done: event.formatted + event.skipped + event.failed.length,
-        detail: event.cancelled
-          ? t('已取消')
-          : `${t('完成')} ${event.formatted} ${t('节')}${event.skipped > 0 ? ` · ${t('跳过')} ${event.skipped} ${t('节')}` : ''}${event.failed.length > 0 ? ` · ${failureSummary(event.failed)}` : ''}`,
-        failures: event.failed,
-        retry:
-          event.failed.length > 0
-            ? { kind: 'format', bookId: event.bookId, chapterIds: event.failed.map((failure) => failure.chapterId) }
-            : undefined,
+      const outcome = bulkOutcome(event.cancelled, event.failed.length)
+      const done = bulkDonePatch({
+        prefix: 'format',
+        kind: 'format',
+        bookId: event.bookId,
+        outcome,
+        completed: event.formatted,
+        skipped: event.skipped,
+        failed: event.failed,
+        verb: '完成',
       })
-      if (!document.hasFocus()) desktopNotify(t('整本 AI 排版'), event.cancelled ? t('已取消') : event.failed.length > 0 ? t('有章节失败') : t('已完成'))
+      patch(done.id, done.update)
+      desktopNotify(t('整本 AI 排版'), bulkNotifyBody(outcome, false))
       refreshDurableTasks()
     })
     const offOcrProgress = bridge.onOcrProgress((event) => {
@@ -524,11 +677,11 @@ export function useTasks(options: {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        localStorage.setItem(TASKS_KEY, JSON.stringify(tasks.slice(0, 6)))
+        localStorage.setItem(TASKS_KEY, JSON.stringify(tasks.slice(0, TASK_LIMIT)))
       } catch {
         // 本地任务历史只是辅助信息，存储失败不影响当前任务。
       }
-    }, 300)
+    }, PERSIST_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
   }, [tasks])
 

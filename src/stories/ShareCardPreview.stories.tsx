@@ -1,7 +1,34 @@
+import type { JSX } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+
+import type { ShareCardInput } from '../lib/share-card.js'
 
 import { ShareCardPreview } from './ShareCardPreview.js'
 import { shareInputs } from './fixtures.js'
+
+/** 两个「全部模板」story 共用的网格样式（原来同一份样式抄了两遍）。 */
+const gridStyle = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+  gap: 28,
+  alignItems: 'start',
+  width: 'min(1400px, 100%)',
+} as const
+
+/**
+ * 卡片宽度从 story 的 args 取（meta 里 `width` 是 180–480 的 range 控件）。
+ * 原来两个「全部模板」story 的 `render` 完全忽略 args、把宽度写死成 260，
+ * 拖动 Controls 滑块毫无反应，对使用者是个死控件。
+ */
+function AllTemplatesGrid({ inputs, width }: { inputs: ShareCardInput[]; width: number }): JSX.Element {
+  return (
+    <div style={gridStyle}>
+      {inputs.map((input) => (
+        <ShareCardPreview key={`${input.template}-${input.theme}`} input={input} width={width} />
+      ))}
+    </div>
+  )
+}
 
 const meta = {
   title: '分享 / ShareCardPreview',
@@ -80,42 +107,32 @@ export const DeckInk: Story = {
 
 export const AllTemplates: Story = {
   name: '全部模板 (paper)',
-  render: () => (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-        gap: 28,
-        alignItems: 'start',
-        width: 'min(1400px, 100%)',
-      }}
-    >
-      <ShareCardPreview input={shareInputs.quotePaper} width={260} />
-      <ShareCardPreview input={shareInputs.knowledgePaper} width={260} />
-      <ShareCardPreview input={shareInputs.condensedPaper} width={260} />
-      <ShareCardPreview input={shareInputs.bookPaper} width={260} />
-      <ShareCardPreview input={shareInputs.deckPaper} width={260} />
-    </div>
+  render: (args) => (
+    <AllTemplatesGrid
+      inputs={[
+        shareInputs.quotePaper,
+        shareInputs.knowledgePaper,
+        shareInputs.condensedPaper,
+        shareInputs.bookPaper,
+        shareInputs.deckPaper,
+      ]}
+      width={args.width ?? 260}
+    />
   ),
 }
 
 export const AllTemplatesInk: Story = {
   name: '全部模板 (ink)',
-  render: () => (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-        gap: 28,
-        alignItems: 'start',
-        width: 'min(1400px, 100%)',
-      }}
-    >
-      <ShareCardPreview input={shareInputs.quoteInk} width={260} />
-      <ShareCardPreview input={shareInputs.knowledgeInk} width={260} />
-      <ShareCardPreview input={shareInputs.condensedInk} width={260} />
-      <ShareCardPreview input={shareInputs.bookInk} width={260} />
-      <ShareCardPreview input={shareInputs.deckInk} width={260} />
-    </div>
+  render: (args) => (
+    <AllTemplatesGrid
+      inputs={[
+        shareInputs.quoteInk,
+        shareInputs.knowledgeInk,
+        shareInputs.condensedInk,
+        shareInputs.bookInk,
+        shareInputs.deckInk,
+      ]}
+      width={args.width ?? 260}
+    />
   ),
 }

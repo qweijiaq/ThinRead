@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 
 import en from './locales/en.json'
 
@@ -77,6 +77,23 @@ export function useLocale(): Locale {
 }
 
 /**
+ * 组件里需要的「取文案 + 订阅语言变化」二合一。
+ *
+ * `t()` 只读模块级 `locale`，**自己不会触发重渲染**：组件必须在某处订阅 `useLocale()`
+ * 才会在切语言后重新渲染。此前这个契约只写在文档里、靠人记——仓库里有几十个文件只
+ * `import { t }`，切语言后必须靠父组件重挂载才「碰巧」正确。在组件里用 `useT()`
+ * 就不可能漏掉订阅这一半。
+ *
+ * 返回值的身份是稳定的（`useCallback` 依赖为空）：`t()` 每次调用都按当前 locale 求值，
+ * 订阅只负责让组件重渲染，所以不需要把 locale 放进依赖里，也不会让下游 memo 失效。
+ */
+export function useT(): (source: string) => string {
+  // 只为订阅：locale 变化 → 组件重渲染 → 渲染期重新调用 t() 拿到新译文。
+  useLocale()
+  return useCallback((source: string) => t(source), [])
+}
+
+/**
  * 英文词典先覆盖应用外壳（顶栏、通用按钮）。
  * 其余界面仍是中文；迁移方式是把中文字面量换成 t('原文')，未命中时自动回退中文。
  */
@@ -96,7 +113,15 @@ export function hasTranslation(key: string): boolean {
   return Object.prototype.hasOwnProperty.call(EN, key)
 }
 
-/** 以中文原文为 key 查英文；未覆盖时回退中文，迁移可以逐文件进行。 */
+/**
+ * 以中文原文为 key 查英文；未覆盖时回退中文，迁移可以逐文件进行。
+ *
+ * **契约：在 React 组件里调用本函数前，该组件必须已经订阅语言变化**
+ * （用 `useLocale()`，或直接用 `useT()`）。`t()` 只读模块级 `locale`，本身不会触发任何
+ * 重渲染——漏了订阅的界面在切语言后会停在旧语言，直到父组件因为别的状态变化重挂载才
+ * 「碰巧」变对。非组件环境（工具函数、画布绘制、事件回调）不受此约束，它们本来就在
+ * 渲染时被重新调用。
+ */
 export function t(source: string): string {
   if (locale === 'zh') return source
   // `EN` 是 JSON import 出来的普通对象（带 `Object.prototype`）：直接下标会沿原型链取值，

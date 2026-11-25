@@ -17,8 +17,15 @@ export function XhsPagePreview({ plan, pageIndex, theme = 'paper', width = 280 }
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas) {
+      // 早退也要清错误：上一次渲染置的错误（例如 pageIndex 越界）会一直挂在 figcaption 上，
+      // 让后续的视觉检查以为是这一次画错了。
+      setError(null)
+      return
+    }
     try {
+      // `renderXhsPage` 目前是纯同步的（画完就返回），所以同步 try/catch 足够；
+      // 如果哪天改成返回 Promise，这里的 rejection 不会被捕获，届时必须改成 await + catch。
       renderXhsPage(canvas, plan, pageIndex, theme)
       setError(null)
     } catch (err) {

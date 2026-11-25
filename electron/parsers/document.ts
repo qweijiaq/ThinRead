@@ -20,9 +20,49 @@ function coreField(xml: string, tag: string): string {
   return match ? decodeXml(match[1]!.trim()) : ''
 }
 
-function isHeadingStyle(style: string): boolean {
-  return /heading|title|标题|题目/i.test(style)
+/**
+ * 只认真正的章标题样式：`Heading 1`…`Heading 6`、`Heading1`、`标题 1`。
+ * 原来的 `/heading|title|标题|题目/i` 会把 `Subtitle` / `副标题` / `TOCTitle` / `Title Page`
+ * 也算成标题，书名页的副标题、题记就会被切成独立「章节」。
+ */
+const HEADING_STYLE = /^(?:heading|标题)\s*([1-6])?$/i
+
+function headingLevel(style: string): number {
+  const match = HEADING_STYLE.exec(style.trim())
+  if (!match) return 0
+  // 无编号的 `Heading` / `标题` 视为一级标题。
+  return match[1] ? Number(match[1]) : 1
 }
+
+/**
+ * 段落内除 `<w:t>` 之外的排版标记：制表位、软换行、不换行连字符、软连字符。
+ * 原来只抓 `<w:t>` 再直接 join('')，同一段落里的多个 run 会被粘成一串（诗歌、韵文、
+ * 带制表位的姓名/表格类文本），属于对导入正文的静默篡改。
+ */
+const PARAGRAPH_TOKEN =
+  /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*?(?:\/>|>[\s\S]*?<\/w:tab>)|<w:(?:br|cr)\b[^>]*?(?:\/>|>[\s\S]*?<\/w:(?:br|cr)>)|<w:noBreakHyphen\b[^>]*?(?:\/>|>[\s\S]*?<\/w:noBreakHyphen>)|<w:softHyphen\b[^>]*?(?:\/>|>[\s\S]*?<\/w:softHyphen)>/g
+
+function paragraphText(raw: string): string {
+  const parts: string[] = []
+  for (const match of raw.matchAll(PARAGRAPH_TOKEN)) {
+    const token = match[0]
+    if (match[1] !== undefined) {
+      parts.push(decodeXml(match[1]))
+    } else if (/^<w:tab\b/i.test(token)) {
+      parts.push('\t')
+    } else if (/^<w:(?:br|cr)\b/i.test(token)) {
+      parts.push('\n')
+    } else if (/^<w:noBreakHyphen\b/i.test(token)) {
+      parts.push('-')
+    }
+    // 软连字符（w:softHyphen）是排版提示，不产生字符。
+  }
+  return parts.join('').replace(/\u00a0/g, ' ').trim()
+}
+
+/** Word 的目录域（TOC field）会以普通段落残留成正文；整段跳过。 */
+const TOC_INSTRUCTION = /<w:instrText[^>]*>\s*TOC\b|<w:fldSimple\b[^>]*w:instr="\s*TOC\b/i
+const FIELD_END = /<w:fldChar[^>]*w:fldCharType="end"/i
 
 /** 只用到这两个条目；其余（尤其 `word/media/` 里的原图）解压只会占内存。 */
 const DOCX_WANTED_ENTRIES = new Set(['word/document.xml', 'docProps/core.xml'])
@@ -50,15 +90,21 @@ export function parseDocx(buffer: Buffer, sourceName: string, options: ChapterSp
     : ''
 
   const blocks: string[] = []
+  let inTocField = false
   for (const raw of xml.split(/<\/w:p>/)) {
+    // 目录域的内容是页码罗列，不是正文；域的 begin/instrText/end 可能分在多个段落里。
+    if (TOC_INSTRUCTION.test(raw)) inTocField = true
+    if (inTocField) {
+      if (FIELD_END.test(raw)) inTocField = false
+      continue
+    }
     const style = raw.match(/<w:pStyle[^>]*w:val="([^"]+)"/)?.[1] ?? ''
-    const text = [...raw.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)]
-      .map((match) => decodeXml(match[1] ?? ''))
-      .join('')
-      .replace(/ /g, ' ')
-      .trim()
+    const text = paragraphText(raw)
     if (!text) continue
-    blocks.push(isHeadingStyle(style) ? `## ${text}` : text)
+    const level = headingLevel(style)
+    // 按 Heading1~Heading6 的真实层级映射，`chaptersFromHtml` / `HEADING_PATTERN` 才能区分卷/章/节；
+    // 超过 4 级的样式退成 4 个 `#`（HEADING_PATTERN 只认 #{1,4}，多写的 `#` 会残留在正文里）。
+    blocks.push(level > 0 ? `${'#'.repeat(Math.min(level, 4))} ${text}` : text)
   }
 
   const body = blocks.join('\n\n').trim()

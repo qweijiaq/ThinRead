@@ -34,6 +34,13 @@ export function CompareModelDialog({
   const busyRef = useRef(busy)
   busyRef.current = busy
 
+  /**
+   * 依赖按「内容」而不是数组引用：`suggestions` 由 App.tsx 每次渲染现算
+   * （`settings.provider !== 'demo' ? … : []`，且有内联 `[]` 默认值），引用每次都变。
+   * 直接把它放进依赖，父组件每重渲染一次就会重跑 `listAiModels()` 的 IPC 并
+   * `setAvailableModels` 一个新数组，反过来再触发一轮重渲染。
+   */
+  const suggestionsKey = suggestions.join('\u0000')
   useEffect(() => {
     let cancelled = false
     void bridge
@@ -46,7 +53,7 @@ export function CompareModelDialog({
     return () => {
       cancelled = true
     }
-  }, [suggestions])
+  }, [suggestionsKey])
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()

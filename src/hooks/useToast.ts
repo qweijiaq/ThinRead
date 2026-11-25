@@ -13,6 +13,7 @@ export interface ToastState {
 
 const PLAIN_MS = 5200
 const ACTION_MS = 9000
+/** 排队上限：超出后丢弃最早排队的提示（而不是丢掉刚发生的那一条）。 */
 const PENDING_LIMIT = 4
 
 /**
@@ -23,6 +24,32 @@ const PENDING_LIMIT = 4
 interface ToastQueue {
   current: ToastState | null
   pending: ToastState[]
+}
+
+/**
+ * 排队规则（唯一一份）：可撤销提示还在显示时，普通信息提示只排队、不顶掉它；
+ * 错误提示仍然会立刻抢占。
+ *
+ * 定时器到点弹下一条也走这里定义的同一个判定，`action` 提示不会被后来的普通提示挤掉
+ * 这条不变量只有一处实现。
+ */
+function shouldQueueBehind(current: ToastState | null, next: ToastState | null): next is ToastState {
+  return Boolean(current?.action) && next?.kind === 'info' && !next.action
+}
+
+/** 入队并执行丢弃策略：超出 `PENDING_LIMIT` 时丢掉最早的排队提示。 */
+function enqueue(pending: ToastState[], next: ToastState): ToastState[] {
+  return [...pending, next].slice(-PENDING_LIMIT)
+}
+
+/**
+ * 当前提示到点：把排队里的下一条顶上来，其余继续排队。
+ * 这里不需要再跑 `shouldQueueBehind`——只看「当前是否有可撤销提示」的那条规则在
+ * `current` 为 null 时恒为 false，排队项一定直接成为当前提示。
+ */
+function advanceQueue(state: ToastQueue): ToastQueue {
+  const [queued, ...rest] = state.pending
+  return { current: queued ?? null, pending: rest }
 }
 
 /**
@@ -38,9 +65,9 @@ export function useToast(): [ToastState | null, Dispatch<SetStateAction<ToastSta
     setQueue((state) => {
       const next = typeof value === 'function' ? value(state.current) : value
       if (next === state.current) return state
-      // 可撤销提示还在显示时，普通信息提示排队；错误提示仍然立即显示。
-      if (state.current?.action && next?.kind === 'info' && !next.action) {
-        return { current: state.current, pending: [...state.pending, next].slice(-PENDING_LIMIT) }
+      // 规则见 `shouldQueueBehind` / `enqueue`：排队判定与丢弃策略只此一份。
+      if (shouldQueueBehind(state.current, next)) {
+        return { current: state.current, pending: enqueue(state.pending, next) }
       }
       // 替换或关闭当前提示时，排队中的提示已经失去上下文，直接丢掉。
       return { current: next, pending: [] }
@@ -50,12 +77,8 @@ export function useToast(): [ToastState | null, Dispatch<SetStateAction<ToastSta
   const current = queue.current
   useEffect(() => {
     if (!current) return
-    const timer = window.setTimeout(() => {
-      setQueue((state) => {
-        const [queued, ...rest] = state.pending
-        return { current: queued ?? null, pending: rest }
-      })
-    }, current.action ? ACTION_MS : PLAIN_MS)
+    // 到点推进也交给同一个 state updater（`advanceQueue`），不再另写一遍弹出逻辑。
+    const timer = window.setTimeout(() => setQueue(advanceQueue), current.action ? ACTION_MS : PLAIN_MS)
     return () => window.clearTimeout(timer)
   }, [current])
 

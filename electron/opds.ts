@@ -26,6 +26,52 @@ function formatOf(type: string, href: string): 'EPUB' | 'PDF' | '其他' {
 }
 
 /**
+ * `new URL()` 遇到畸形 href（`urn:uuid:…`、`>`、带空格/控制字符的相对路径）会抛 TypeError。
+ * 目录由服务端提供，单个脏条目不该让整页解析失败，所以统一包一层：解析不了就当作「没有这个链接」。
+ */
+function safeResolve(base: URL, href: string | undefined): string | null {
+  if (!href || !href.trim()) return null
+  try {
+    const resolved = new URL(href.trim(), base)
+    // `urn:` / `javascript:` / `data:` 这类链接解析得出来但下载不了，留着只会在下载阶段报错。
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null
+    return resolved.toString()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 下载地址经常长成 `/download?file=book.pdf` 或 `/get?id=123`，只看 pathname 判断不出来；
+ * 目录阶段已经识别过一次格式（`entry.format`），这里做同一件事并复用它当兜底。
+ */
+const EBOOK_MIME_TO_EXTENSION: Record<string, '.epub' | '.pdf'> = {
+  'application/epub+zip': '.epub',
+  'application/epub': '.epub',
+  'application/pdf': '.pdf',
+  'application/x-pdf': '.pdf',
+}
+/** 明确不是电子书的类型：登录页/错误页/CAPTCHA 返回 200 + text/html 时不能硬当 EPUB 解析。 */
+const NON_EBOOK_MIME = /^(?:text\/|image\/|audio\/|video\/|application\/(?:json|javascript|xhtml\+xml|xml)\b)/
+
+function extensionFor(type: string, target: URL, catalogFormat?: OpdsEntry['format']): '.epub' | '.pdf' {
+  const mime = (type.split(';')[0] ?? '').trim().toLowerCase()
+  const known = EBOOK_MIME_TO_EXTENSION[mime]
+  if (known) return known
+  if (mime && NON_EBOOK_MIME.test(mime)) {
+    throw new Error(
+      `这个 OPDS 链接返回的不是可导入的电子书（Content-Type：${mime}）。可能是需要登录、目录已失效或链接指向了网页，请回到目录页重试。`,
+    )
+  }
+  // 服务端只给了 octet-stream / 空类型：退回 URL 的路径 + 查询串，再退回目录阶段识别出的格式。
+  const hinted = formatOf('', `${target.pathname} ${target.search}`)
+  if (hinted === 'PDF') return '.pdf'
+  if (hinted === 'EPUB') return '.epub'
+  if (catalogFormat === 'PDF') return '.pdf'
+  return '.epub'
+}
+
+/**
  * Basic 头只是 base64，不是加密。https 上可以放心附加；本机/局域网的 http 服务
  * （Calibre、自建 OPDS）是常见用法，凭证不出用户自己的网络，也放行；
  * 公网 http 上附带账号口令等于明文送给中间人，直接拒绝并给出可操作的提示。
@@ -106,7 +152,8 @@ export async function listOpds(url: string, auth?: OpdsAuth): Promise<OpdsPage> 
       links.find((item) => /\.(epub|pdf)(\?|$)/i.test($(item).attr('href') ?? ''))
     const href = link ? $(link).attr('href') : ''
     if (!title || !href) return
-    const target = new URL(href, base).toString()
+    const target = safeResolve(base, href)
+    if (!target) return
     const type = link ? $(link).attr('type') ?? '' : ''
     const format = formatOf(type, href)
     if (format === '其他') return
@@ -116,18 +163,19 @@ export async function listOpds(url: string, auth?: OpdsAuth): Promise<OpdsPage> 
   const nextHref = $('link[rel="next"]').first().attr('href')
   let searchTemplate: string | null = null
   const searchHref = $('link[rel="search"]').first().attr('href')
-  if (searchHref) {
+  const searchUrl = safeResolve(base, searchHref)
+  if (searchUrl) {
     try {
-      const searchUrl = new URL(searchHref, base)
-      const description = await fetch(searchUrl, {
-        headers: { Accept: 'application/opensearchdescription+xml, application/xml', ...authHeader(searchUrl, auth) },
+      const resolvedSearch = new URL(searchUrl)
+      const description = await fetch(resolvedSearch, {
+        headers: { Accept: 'application/opensearchdescription+xml, application/xml', ...authHeader(resolvedSearch, auth) },
         signal: AbortSignal.timeout(15_000),
       })
       if (description.ok) {
         const descriptionXml = await description.text()
         const descriptionDoc = cheerio.load(descriptionXml, { xmlMode: true })
         const template = descriptionDoc('Url').first().attr('template')
-        if (template) searchTemplate = new URL(template, searchUrl).toString()
+        if (template) searchTemplate = safeResolve(resolvedSearch, template)
       }
     } catch {
       // 搜索描述读取失败时仍然可以浏览目录。
@@ -135,7 +183,8 @@ export async function listOpds(url: string, auth?: OpdsAuth): Promise<OpdsPage> 
   }
   return {
     entries,
-    next: nextHref ? new URL(nextHref, base).toString() : null,
+    // 翻页链接同样来自服务端：解析失败时视为「没有下一页」，已经解析出的条目不能因此整页丢掉。
+    next: safeResolve(base, nextHref),
     searchTemplate,
   }
 }
@@ -153,8 +202,7 @@ export async function importOpdsBook(entry: OpdsEntry, dataDir: string, auth?: O
   const declared = Number(response.headers.get('content-length'))
   if (Number.isFinite(declared) && declared > MAX_BYTES) throw new Error(oversizeMessage())
   const buffer = await readBodyWithLimit(response)
-  const type = response.headers.get('content-type') ?? ''
-  const extension = /pdf/i.test(type) || /\.pdf(\?|$)/i.test(url.pathname) ? '.pdf' : '.epub'
+  const extension = extensionFor(response.headers.get('content-type') ?? '', url, entry.format)
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'thinread-opds-'))
   const file = path.join(dir, `opds-${Date.now()}${extension}`)
   try {

@@ -162,26 +162,39 @@ export interface CodeAssistClick {
   language: string
 }
 
-/** 代码块「检查 / 理解」按钮的事件委托；不是这两个按钮时返回 null。 */
+/**
+ * `data-code-action` → 动作名的映射表。
+ *
+ * 原来是一串嵌套三元 + 兜底 `'review'`：新增按钮时忘了加分支就会静默走成「检查」。
+ * 现在选择器、映射表都从同一份键派生，未知取值直接返回 null（不产生动作），
+ * 与「不是这三个按钮就不接管点击」的语义一致。
+ */
+const CODE_ASSIST_ACTIONS = { review: 'review', explain: 'explain', fix: 'fix' } as const
+
+const CODE_ASSIST_SELECTOR = `[data-code-action="${Object.keys(CODE_ASSIST_ACTIONS).join('"], [data-code-action="')}"]`
+
+function codeAssistActionOf(value: string | undefined): CodeAssistClick['action'] | null {
+  if (!value) return null
+  return Object.prototype.hasOwnProperty.call(CODE_ASSIST_ACTIONS, value)
+    ? CODE_ASSIST_ACTIONS[value as keyof typeof CODE_ASSIST_ACTIONS]
+    : null
+}
+
+/** 代码块「检查 / 理解」按钮的事件委托；不是这三个按钮时返回 null。 */
 export function handleCodeAssistClick(event: MouseEvent, root: HTMLElement): CodeAssistClick | null {
   const target = event.target
   if (!(target instanceof HTMLElement)) return null
-  const action = target.closest<HTMLElement>(
-    '[data-code-action="review"], [data-code-action="explain"], [data-code-action="fix"]',
-  )
-  if (!action || !root.contains(action)) return null
-  const wrapper = action.closest<HTMLElement>('.code-block')
+  const button = target.closest<HTMLElement>(CODE_ASSIST_SELECTOR)
+  if (!button || !root.contains(button)) return null
+  const action = codeAssistActionOf(button.dataset.codeAction)
+  if (!action) return null
+  const wrapper = button.closest<HTMLElement>('.code-block')
   const pre = wrapper?.querySelector('pre')
   if (!wrapper || !pre) return null
   event.preventDefault()
   event.stopPropagation()
   return {
-    action:
-      action.dataset.codeAction === 'explain'
-        ? 'explain'
-        : action.dataset.codeAction === 'fix'
-          ? 'fix'
-          : 'review',
+    action,
     code: pre.textContent ?? '',
     language: wrapper.dataset.language ?? '',
   }

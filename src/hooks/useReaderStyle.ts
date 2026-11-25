@@ -1,7 +1,7 @@
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { DEFAULT_READER_STYLE, type ReaderStyle } from '../../shared/types.js'
+import { DEFAULT_READER_STYLE, READER_THEMES, type ReaderStyle } from '../../shared/types.js'
 import { reportRendererError } from '../lib/report-error.js'
 
 const THEME_KEY = 'reading-notes-theme'
@@ -29,10 +29,17 @@ export function withMigratedTypography(style: ReaderStyle): ReaderStyle {
   }
 }
 
+/**
+ * localStorage 里读到的主题必须和 `READER_THEMES` 对齐：白名单从常量派生，
+ * 新增主题时只改 `shared/types.ts` 一处，不用回头同步这里（漏同步会让用户存的主题
+ * 被判成非法并回落默认值，看起来像「重启后主题被重置」）。
+ */
+const READER_THEME_SET: ReadonlySet<string> = new Set(READER_THEMES)
+
 function loadStoredTheme(): ReaderStyle['theme'] {
   try {
     const stored = localStorage.getItem(THEME_KEY)
-    if (stored === 'paper' || stored === 'plain' || stored === 'warm' || stored === 'folio' || stored === 'night') return stored
+    if (stored !== null && READER_THEME_SET.has(stored)) return stored as ReaderStyle['theme']
   } catch {
     // localStorage 不可用时使用默认主题。
   }
@@ -76,7 +83,7 @@ const SAVE_RETRY_MS = 2000
  * 写库失败不会静默丢弃：会重排一次重试，并把错误交给 reportRendererError 落日志。
  */
 export function useReaderStyle(bookId: string | null): ReaderStyleState {
-  const [appTheme, setAppTheme] = useState<ReaderStyle['theme']>(loadStoredTheme)
+  const [appTheme, setAppThemeState] = useState<ReaderStyle['theme']>(loadStoredTheme)
   const [readerStyle, setReaderStyle] = useState<ReaderStyle>(DEFAULT_READER_STYLE)
   const styleSaveTimer = useRef<number | null>(null)
   // 记录“还没落盘的那一次改动”，带上它属于哪本书；这样切书时不会把新书的样式写进旧书。
@@ -87,6 +94,19 @@ export function useReaderStyle(bookId: string | null): ReaderStyleState {
     style: DEFAULT_READER_STYLE,
   })
   const retryCount = useRef(0)
+
+  /**
+   * 主题只有一个入口：同时改 `appTheme`（负责 `<html>` class 与 localStorage）和
+   * `readerStyle.theme`（负责正文渲染与按书持久化）。
+   *
+   * 原来只改前者，调用方必须自己记得再 `setReaderStyle({ theme })` 一次（`App.tsx` 的
+   * `changeAppTheme` 就是手写这两步）；任何一处漏改——例如打开书时只用 `appTheme` 覆写排版——
+   * 都会让 state 和实际渲染出来的主题不一致。已一致时返回原对象，不额外触发一次防抖写库。
+   */
+  const setAppTheme = useCallback((theme: ReaderStyle['theme']) => {
+    setAppThemeState(theme)
+    setReaderStyle((current) => (current.theme === theme ? current : { ...current, theme }))
+  }, [])
 
   useEffect(() => {
     document.documentElement.className = `theme-${appTheme}`

@@ -3,9 +3,16 @@ export interface HighlightEntry {
   author: string
   text: string
   note: string
+  /** 同一段划线在导出里重复出现、且各自带了不同备注时，后来条目的备注放这里（`note` 保留首次出现的值）。 */
+  extraNotes?: string[]
   tags: string[]
   location: string
   url: string
+}
+
+/** 划线的全部备注（`note` + 合并来的 `extraNotes`），导入时拼进笔记正文。 */
+export function noteBody(entry: HighlightEntry): string {
+  return [entry.note, ...(entry.extraNotes ?? [])].filter(Boolean).join('\n\n')
 }
 
 export interface HighlightGroup {
@@ -29,6 +36,10 @@ function parseCsv(text: string): string[][] {
         } else {
           quoted = false
         }
+      } else if (char === '\r') {
+        // 双引号字段里的 CRLF / CR 统一成 \n：否则备注里的控制字符会原样写进 SQLite 再显示到界面上。
+        if (text[index + 1] === '\n') index++
+        field += '\n'
       } else {
         field += char
       }
@@ -39,8 +50,10 @@ function parseCsv(text: string): string[][] {
     } else if (char === ',') {
       row.push(field)
       field = ''
-    } else if (char === '\n') {
-      row.push(field.replace(/\r$/, ''))
+    } else if (char === '\n' || char === '\r') {
+      // 经典 Mac / 部分老导出工具只用 \r 换行；只认 \n 会把整份 CSV 当成一行。
+      if (char === '\r' && text[index + 1] === '\n') index++
+      row.push(field)
       if (row.some((cell) => cell.trim())) rows.push(row)
       row = []
       field = ''
@@ -48,7 +61,7 @@ function parseCsv(text: string): string[][] {
       field += char
     }
   }
-  row.push(field.replace(/\r$/, ''))
+  row.push(field)
   if (row.some((cell) => cell.trim())) rows.push(row)
   return rows
 }
@@ -70,13 +83,22 @@ function parseReadwiseCsv(text: string): HighlightEntry[] {
   if (rows.length < 2) return []
   const headers = rows[0]!.map(normalizeHeader)
   const indexOf = (...names: string[]): number => headers.findIndex((header) => names.includes(header))
+  // 别名覆盖 Readwise 网页端导出的 "Highlighted text (original)" 与 "Start Location" 一类新表头。
   const titleIndex = indexOf('title', 'book title', 'book', '书名', '标题')
   const authorIndex = indexOf('author', 'book author', '作者')
-  const highlightIndex = indexOf('highlight', 'text', 'content', 'highlighted text', '划线', '内容')
-  const noteIndex = indexOf('note', 'notes', '备注', '笔记')
+  const highlightIndex = indexOf(
+    'highlight',
+    'text',
+    'content',
+    'highlighted text',
+    'highlighted text (original)',
+    '划线',
+    '内容',
+  )
+  const noteIndex = indexOf('note', 'notes', 'note (original)', '备注', '笔记')
   const tagsIndex = indexOf('tags', 'tag', '标签')
-  const locationIndex = indexOf('location', 'page', '位置', '页码')
-  const urlIndex = indexOf('url', 'source', '链接')
+  const locationIndex = indexOf('location', 'start location', 'page', '位置', '页码')
+  const urlIndex = indexOf('url', 'source', 'highlight url', '链接')
   if (highlightIndex < 0 || titleIndex < 0) return []
   const entries: HighlightEntry[] = []
   for (const row of rows.slice(1)) {
@@ -143,21 +165,64 @@ function parseKindle(text: string, fallbackTitle: string): HighlightEntry[] {
   return entries
 }
 
-/** 自动识别 Readwise CSV 和 Kindle My Clippings.txt。 */
+/**
+ * 自动识别 Readwise CSV 和 Kindle My Clippings.txt。
+ * 文件名后缀/表头特征只能给出「先试哪个」，选错时（My Clippings 被改名成 .csv、
+ * 表头是没覆盖到的别名）不能直接返回空：主解析为空就换另一个解析器再试一次。
+ */
 export function parseHighlightsFile(text: string, filename: string): HighlightEntry[] {
   const clean = text.replace(/^﻿/, '')
   const firstLine = clean.split(/\r?\n/, 1)[0] ?? ''
   const isCsv = /\.csv$/i.test(filename) || (firstLine.includes(',') && /highlight|title|author|book/i.test(firstLine))
-  const parsed = isCsv
-    ? parseReadwiseCsv(clean)
-    : parseKindle(clean, filename.replace(/\.(?:txt|csv)$/i, ''))
-  const seen = new Set<string>()
-  return parsed.filter((entry) => {
-    const key = `${entry.title}\u0000${entry.author}\u0000${entry.text || entry.note}\u0000${entry.location}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return Boolean(entry.text || entry.note)
-  })
+  const fallbackTitle = filename.replace(/\.(?:txt|csv)$/i, '')
+  const primary = isCsv ? parseReadwiseCsv(clean) : parseKindle(clean, fallbackTitle)
+  const parsed = primary.length > 0 ? primary : isCsv ? parseKindle(clean, fallbackTitle) : parseReadwiseCsv(clean)
+  return mergeDuplicates(parsed)
+}
+
+/** 同一本书同一段划线重复出现时，把后来条目的备注/标签/链接合并进已保留的那条，而不是整条丢掉。 */
+function mergeDuplicates(entries: HighlightEntry[]): HighlightEntry[] {
+  const seen = new Map<string, HighlightEntry>()
+  for (const entry of entries) {
+    if (!entry.text && !entry.note) continue
+    const key = dedupeKey(entry)
+    const existing = seen.get(key)
+    if (!existing) {
+      seen.set(key, { ...entry, tags: [...entry.tags] })
+      continue
+    }
+    mergeNote(existing, entry.note)
+    existing.tags = [...new Set([...existing.tags, ...entry.tags])]
+    if (!existing.url) existing.url = entry.url
+    if (!existing.location) existing.location = entry.location
+    if (!existing.text) existing.text = entry.text
+  }
+  return [...seen.values()]
+}
+
+/**
+ * 备注合并：首条为空就补上；首条已有备注且与后来者不同，就放进 `extraNotes` 而不是丢掉。
+ * 直接覆盖或直接丢弃都会让用户在某次重新导出里编辑过的备注凭空消失。
+ */
+function mergeNote(target: HighlightEntry, incoming: string): void {
+  if (!incoming) return
+  if (!target.note) {
+    target.note = incoming
+    return
+  }
+  if (target.note === incoming || target.note.includes(incoming)) return
+  const extras = target.extraNotes ?? (target.extraNotes = [])
+  if (!extras.includes(incoming)) extras.push(incoming)
+}
+
+/**
+ * 缺 location 的导出（部分工具不写位置列）里，同书同文的短划线可能对应不同备注，
+ * 这时把 note 也算作 key，避免误合并。
+ */
+function dedupeKey(entry: HighlightEntry): string {
+  const body = entry.text || entry.note
+  const extra = entry.location ? '' : entry.note
+  return [entry.title, entry.author, body, entry.location, extra].join('\u0000')
 }
 
 export function groupHighlights(entries: HighlightEntry[]): HighlightGroup[] {

@@ -16,6 +16,7 @@ import {
   type PdfPageText,
 } from './pdf-chapters.js'
 import { readOutlineStarts, renderPdfPages, readRenderedImages, type PdfDocument } from './pdf.js'
+import { logWarn } from '../logger.js'
 
 type PdfJs = {
   getDocument(options: Record<string, unknown>): { promise: Promise<PdfDocument> }
@@ -42,15 +43,10 @@ export async function renderPdfPagesWithCanvas(
   signal?: AbortSignal,
 ): Promise<number[]> {
   const imported = (await import('@napi-rs/canvas')) as unknown as {
-    createCanvas: (width: number, height: number) => {
-      width: number
-      height: number
-      getContext(type: '2d'): Record<string, unknown> & { fillStyle: string; fillRect(x: number, y: number, w: number, h: number): void }
-      toBuffer(type: 'image/jpeg', quality?: number): Buffer
-    }
-    default?: { createCanvas: unknown }
+    createCanvas?: unknown
+    default?: { createCanvas?: unknown }
   }
-  const { createCanvas } = imported
+  const createCanvas = resolveCreateCanvas(imported)
   await fsp.rm(imageDir, { recursive: true, force: true })
   await fsp.mkdir(imageDir, { recursive: true })
   const written: number[] = []
@@ -70,11 +66,44 @@ export async function renderPdfPagesWithCanvas(
         written.push(pageNumber)
       }
       page.cleanup?.()
-    } catch {
-      // 单页栅格化失败时跳过，交给失败页兜底。
+    } catch (error) {
+      // 原来这里是空 catch：失败全部被吞掉，只在上层留下「PDF 页面渲染失败」这条误导性提示。
+      logWarn('pdf-vision:render', 'PDF 页面栅格化失败，已跳过该页', {
+        page: pageNumber,
+        error: error instanceof Error ? error.message : String(error),
+      })
     }
   }
   return written
+}
+
+type CanvasFactory = (width: number, height: number) => {
+  width: number
+  height: number
+  getContext(type: '2d'): Record<string, unknown> & { fillStyle: string; fillRect(x: number, y: number, w: number, h: number): void }
+  toBuffer(type: 'image/jpeg', quality?: number): Buffer
+}
+
+/**
+ * `@napi-rs/canvas` 是 ESM/CJS 混合包：不同打包配置下具名导出可能拿不到，只剩 `default.createCanvas`。
+ * 以前直接解构，拿到 undefined 之后每页都抛 TypeError 又被空 catch 吞掉，最后只报「所有页都渲染失败」。
+ */
+function resolveCreateCanvas(imported: {
+  createCanvas?: unknown
+  default?: { createCanvas?: unknown }
+}): CanvasFactory {
+  const candidate =
+    typeof imported.createCanvas === 'function'
+      ? imported.createCanvas
+      : typeof imported.default?.createCanvas === 'function'
+        ? imported.default.createCanvas
+        : null
+  if (!candidate) {
+    throw new Error(
+      'PDF 页面渲染组件（@napi-rs/canvas）加载失败：找不到 createCanvas。请重新安装应用后再试。',
+    )
+  }
+  return candidate as CanvasFactory
 }
 
 export interface VisionPdfOptions {

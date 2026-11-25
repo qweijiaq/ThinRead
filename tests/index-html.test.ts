@@ -13,6 +13,7 @@ const root = process.cwd()
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8')
 const themeInit = fs.readFileSync(path.join(root, 'public', 'theme-init.js'), 'utf8')
 const themeHook = fs.readFileSync(path.join(root, 'src', 'hooks', 'useReaderStyle.ts'), 'utf8')
+const sharedTypes = fs.readFileSync(path.join(root, 'shared', 'types.ts'), 'utf8')
 
 const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1] ?? ''
 
@@ -39,7 +40,13 @@ test('theme-init.js 与渲染层共用同一个主题 key', () => {
 
 test('theme-init.js 认得的主题 id 与渲染层一致', () => {
   const initThemes = (/\/\^\(([^)]+)\)\$\/\.test/.exec(themeInit)?.[1] ?? '').split('|').sort()
-  const hookThemes = [...themeHook.matchAll(/stored === '([a-z]+)'/g)].map((match) => match[1]).sort()
+  // 渲染层的唯一来源是 shared/types.ts 的 READER_THEMES（useReaderStyle 从它派生校验）。
+  const sharedThemes = (/READER_THEMES\s*=\s*\[([^\]]+)\]/.exec(sharedTypes)?.[1] ?? '')
+    .split(',')
+    .map((item) => item.trim().replace(/^'|'$/g, ''))
+    .filter(Boolean)
+    .sort()
   assert.ok(initThemes.length > 0, 'theme-init.js 里找不到主题白名单')
-  assert.deepEqual(initThemes, hookThemes)
+  assert.ok(sharedThemes.length > 0, 'shared/types.ts 里找不到 READER_THEMES')
+  assert.deepEqual(initThemes, sharedThemes)
 })

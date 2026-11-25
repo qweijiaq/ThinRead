@@ -78,7 +78,9 @@ export function exportNotesMarkdown(directory: string, filter: LibraryFilter = {
   const root = path.join(directory, `ThinRead-notes-${stamp()}`)
   fs.mkdirSync(root, { recursive: true })
   const authors = new Map<string, string>()
-  const used = new Set<string>()
+  // `index.md` 在循环之后无条件写出；先把名字占住，否则书名叫「index」的笔记会被静默覆盖
+  // （macOS 默认 APFS 大小写不敏感，`Index.md` 同样会撞上）。
+  const used = new Set<string>(['index.md'])
   const files: Array<{ file: string; title: string }> = []
 
   for (const note of notes) {
@@ -106,7 +108,13 @@ export function exportNotesMarkdown(directory: string, filter: LibraryFilter = {
     `导出时间：${new Date().toLocaleString('zh-CN')}`,
     `笔记数量：${files.length}`,
     '',
-    ...files.map((item) => `- [${item.title.replace(/[[\]]/g, '\\$&')}](${encodeURIComponent(item.file)})`),
+    // 链接目标用尖括号包裹：文件名里的 `(` `)` 不会被提前闭合（重名去重必然产生 ` (2)`），
+    // `sanitizeFileName` 已经清掉了 `<` `>`，所以这里不会破坏尖括号语法。
+    // 标题先把换行/制表符压成空格，否则一条笔记标题就能把列表结构撑断。
+    ...files.map((item) => {
+      const title = item.title.replace(/\s+/g, ' ').replace(/[[\]]/g, '\\$&')
+      return `- [${title}](<${item.file}>)`
+    }),
     '',
   ].join('\n')
   fs.writeFileSync(path.join(root, 'index.md'), index, 'utf8')

@@ -2,6 +2,7 @@ import type {
   BookSummary,
   ChapterContent,
   KnowledgeMapData,
+  LibraryNote,
   Note,
   ReaderMark,
   ReaderStyle,
@@ -398,6 +399,17 @@ export const xhsNotes: Note[] = [
     tags: ['秩序', '选择'],
   },
 ]
+
+/**
+ * `LibraryNote` = `Note` + 书名/章节名。`xhsNotes` 只有 `bookId`/`chapterId`，不能直接当
+ * `listLibraryNotes()` 的返回值：KnowledgeMap 的节点详情面板读的是 `note.bookTitle` /
+ * `note.chapterTitle`，缺字段时那两行会渲染成空白，story 也就验收不了「边选择 + 节点详情」这条链路。
+ */
+export const libraryNotes: LibraryNote[] = xhsNotes.map((note) => ({
+  ...note,
+  bookTitle: '页边样书',
+  chapterTitle: note.chapterId ? note.section ?? '第三段 · 慢一点，也没关系' : null,
+}))
 
 export const knowledgeMapFixture: KnowledgeMapData = {
   nodes: [

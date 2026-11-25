@@ -30,7 +30,12 @@ export function ShareCardPreview({ input, width = 320, className = '' }: ShareCa
       }
     }
     draw()
-    void document.fonts.ready.then(draw)
+    // 字体加载完再画一次（首画可能用的是回退字体）。`document.fonts` 在 jsdom / SSR 预渲染下是
+    // undefined，原来直接在 try 之外取 `.ready`，会抛 `TypeError: Cannot read properties of undefined`，
+    // 整个 story 崩掉且走不到 setError；`.then(draw)` 的 rejection 也没有人接。两处都补上。
+    if (typeof document !== 'undefined' && document.fonts) {
+      void document.fonts.ready.then(draw, () => undefined)
+    }
     return () => {
       cancelled = true
     }

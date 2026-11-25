@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react'
 
 import type { ChapterFlag, ChapterSuggestion, ClassifyResult } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
+import { t } from '../lib/i18n.js'
 
 import type { ToastState } from './useToast.js'
 
@@ -86,12 +87,25 @@ export function useOrganize(options: OrganizeOptions): OrganizeState {
     }
   }, [bookId])
 
-  const applyChapterFlags = useCallback(
-    async (flags: ChapterFlag[]) => {
-      if (!bookId) return
+  /**
+   * 「应用标记」和「删除章节」共用的收口：bookId 守卫、IPC、刷新书架、失败提示只有一份实现，
+   * 以后改错误处理不会漏改另一处。
+   *
+   * 没有 bookId 时给出可见错误，而不是静默 return：整理面板上点「应用标记」原来什么都不做、
+   * 也不提示，看起来像已经成功了。
+   */
+  const runBookMutation = useCallback(
+    async (mutate: () => Promise<void>) => {
+      if (!bookId) {
+        notify({ kind: 'error', text: t('还没有打开的书，无法应用改动。') })
+        return
+      }
+      // 先记下调用时刻的书：`await` 期间用户可能已经切书，要刷新的是被真正改动的那一本，
+      // 而不是刷新当前这本（它没有被改动）。原来直接用闭包里的 bookId 读起来像「刷新旧书」。
+      const target = bookId
       try {
-        await bridge.applyChapterFlags(flags)
-        await refreshBook(bookId)
+        await mutate()
+        await refreshBook(target)
       } catch (err) {
         notify({ kind: 'error', text: messageOf(err) })
       }
@@ -99,17 +113,14 @@ export function useOrganize(options: OrganizeOptions): OrganizeState {
     [bookId, notify, refreshBook],
   )
 
+  const applyChapterFlags = useCallback(
+    (flags: ChapterFlag[]) => runBookMutation(() => bridge.applyChapterFlags(flags)),
+    [runBookMutation],
+  )
+
   const deleteChapterList = useCallback(
-    async (chapterIds: string[]) => {
-      if (!bookId) return
-      try {
-        await bridge.deleteChapters(chapterIds)
-        await refreshBook(bookId)
-      } catch (err) {
-        notify({ kind: 'error', text: messageOf(err) })
-      }
-    },
-    [bookId, notify, refreshBook],
+    (chapterIds: string[]) => runBookMutation(() => bridge.deleteChapters(chapterIds)),
+    [runBookMutation],
   )
 
   return {

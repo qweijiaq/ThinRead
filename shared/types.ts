@@ -113,6 +113,18 @@ export interface ChapterContent extends ChapterMeta {
   translatedAt: string | null
 }
 
+/**
+ * 阅读主题的唯一来源：类型、localStorage 校验、主题选择器都从这里派生。
+ *
+ * 以前 `useReaderStyle.loadStoredTheme` 里写的是 `stored === 'paper' || …` 的硬编码白名单、
+ * 而 `stored` 的类型是 `string`，TypeScript 完全不检查这些字面量是否仍属于
+ * `ReaderStyle['theme']`：新增主题时忘了同步那一行，用户存的合法主题会被判成非法并回落默认值，
+ * 表现为「重启后主题被重置」。改成 `as const` 数组 + 派生类型后，漏同步会直接在编译期暴露。
+ */
+export const READER_THEMES = ['paper', 'plain', 'warm', 'folio', 'night'] as const
+
+export type ReaderTheme = (typeof READER_THEMES)[number]
+
 export interface ReaderStyle {
   fontFamily: 'serif' | 'sans'
   fontSize: number
@@ -121,7 +133,7 @@ export interface ReaderStyle {
   letterSpacing: number
   fontWeight: number
   indent: boolean
-  theme: 'paper' | 'plain' | 'warm' | 'folio' | 'night'
+  theme: ReaderTheme
   /** 正文版心最大宽度（px）。 */
   maxWidth: number
 }
