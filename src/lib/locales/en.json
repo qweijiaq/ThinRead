@@ -928,6 +928,7 @@
   "用当前模型改写成 3 条更适合分享的要点。": "Ask the current model for three share-friendly points.",
   "文案已优化，可继续手动修改。": "Copy rewritten. You can keep editing.",
   "正在排版…": "Rendering…",
+  "预览图生成失败，请重试。": "Could not render the preview. Please try again.",
   "复制中…": "Copying…",
   "复制图片": "Copy image",
   "保存 PNG": "Save PNG",

@@ -97,7 +97,18 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
   const [tags, setTags] = useState<string[]>(note?.tags ?? [])
   const [hideSource, setHideSource] = useState(false)
   const [hideTags, setHideTags] = useState(false)
+  /**
+   * 预览图存的是 `URL.createObjectURL(blob)`，不是 `canvas.toDataURL` 的 base64（#197）：
+   * deck 模板最多 12 条笔记的长图，base64 可达数 MB，每敲一个字符（防抖 80ms 后）都要
+   * 同步 PNG 编码 + 写入 state + 整棵弹窗重渲染。改成异步 `toBlob` 后编码不占主线程，
+   * 旧 URL 在被替换/卸载时 revoke，内存也不再随编辑次数增长。
+   *
+   * `previewStale` 表示「当前展示的图不对应当前编辑内容」：重排过程中为 true，
+   * 期间导出的按钮必须禁用，否则用户会把上一版图片当成这一版导出去。
+   */
   const [preview, setPreview] = useState('')
+  const [previewStale, setPreviewStale] = useState(true)
+  const previewUrlRef = useRef('')
   const [points, setPoints] = useState<string[] | null>(null)
   const [optimizing, setOptimizing] = useState(false)
   const [busy, setBusy] = useState<'copy' | 'save' | 'text' | null>(null)
@@ -152,7 +163,13 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     // 换对象后上一份「隐藏出处/标签」和旧预览都不该残留。
     setHideSource(false)
     setHideTags(false)
+    // 换了分享对象，上一份预览立刻作废：旧图不能继续展示，object URL 也一并释放。
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current)
+      previewUrlRef.current = ''
+    }
     setPreview('')
+    setPreviewStale(true)
     draftBaselineRef.current = {
       key: draftSubjectKey,
       signature: JSON.stringify([nextTitle, nextBody, nextQuote, nextSource, nextTags]),
@@ -173,6 +190,11 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
       aliveRef.current = false
       // 卸载后迟到的模型结果不能再写回组件状态（#151）。
       optimizeTokenRef.current++
+      // 未卸载的那条 object URL 也要释放，否则每次开关弹窗都漏一张长图。
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current)
+        previewUrlRef.current = ''
+      }
     }
   }, [])
 
@@ -218,6 +240,8 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
 
   useEffect(() => {
     let cancelled = false
+    // 一进重排就先标记 stale：在拿到新图之前，「复制图片 / 保存 PNG」不可用（#197）。
+    setPreviewStale(true)
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
@@ -226,9 +250,22 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
           const canvas = canvasRef.current
           if (!canvas) return
           renderShareCard(canvas, input)
-          setPreview(canvas.toDataURL('image/png'))
+          const blob = await new Promise<Blob | null>((resolve) => {
+            canvas.toBlob((value) => resolve(value), 'image/png')
+          })
+          if (cancelled) return
+          if (!blob) {
+            setError(t('预览图生成失败，请重试。'))
+            return
+          }
+          const url = URL.createObjectURL(blob)
+          // 替换前 revoke 掉上一条 object URL，否则编辑过程中每版预览都留在内存里。
+          if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current)
+          previewUrlRef.current = url
+          setPreview(url)
+          setPreviewStale(false)
         } catch (err) {
-          if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+          if (!cancelled) setError(messageOf(err))
         }
       })()
     }, 80)
@@ -238,12 +275,32 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     }
   }, [input])
 
+  /**
+   * 导出时才取 data URL：`bridge.copyImage` / `saveImage` 只接受 data URL，
+   * 而预览期已经不再常驻一份数 MB 的 base64。canvas 里就是当前预览那份像素，
+   * 点击时同步编码一次即可（不再随输入重复编码）。
+   */
+  function previewDataUrl(): string | null {
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    try {
+      return canvas.toDataURL('image/png')
+    } catch {
+      return null
+    }
+  }
+
   async function copyImage(): Promise<void> {
-    if (!preview || busy) return
+    if (!preview || previewStale || busy) return
+    const dataUrl = previewDataUrl()
+    if (!dataUrl) {
+      setError(t('预览图生成失败，请重试。'))
+      return
+    }
     setBusy('copy')
     setError(null)
     try {
-      await bridge.copyImage(preview)
+      await bridge.copyImage(dataUrl)
       setNotice(t('图片已复制，可以直接粘贴到聊天窗口或编辑器。'))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -253,11 +310,16 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
   }
 
   async function saveImage(): Promise<void> {
-    if (!preview || busy) return
+    if (!preview || previewStale || busy) return
+    const dataUrl = previewDataUrl()
+    if (!dataUrl) {
+      setError(t('预览图生成失败，请重试。'))
+      return
+    }
     setBusy('save')
     setError(null)
     try {
-      const result = await bridge.saveImage(preview, shareFilename(input))
+      const result = await bridge.saveImage(dataUrl, shareFilename(input))
       if (result.saved) setNotice(`${t('已保存到')} ${result.path}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -343,10 +405,20 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
               {preview ? <img src={preview} alt={t('分享卡预览')} /> : <span className="muted">{t('正在排版…')}</span>}
             </div>
             <div className="share-preview-actions">
-              <button type="button" className="primary-button small" onClick={() => void copyImage()} disabled={!preview || busy !== null}>
+              <button
+                type="button"
+                className="primary-button small"
+                onClick={() => void copyImage()}
+                disabled={!preview || previewStale || busy !== null}
+              >
                 {busy === 'copy' ? t('复制中…') : t('复制图片')}
               </button>
-              <button type="button" className="ghost-button small" onClick={() => void saveImage()} disabled={!preview || busy !== null}>
+              <button
+                type="button"
+                className="ghost-button small"
+                onClick={() => void saveImage()}
+                disabled={!preview || previewStale || busy !== null}
+              >
                 {busy === 'save' ? t('保存中…') : t('保存 PNG')}
               </button>
               <button type="button" className="ghost-button small" onClick={() => void copyText()} disabled={busy !== null}>

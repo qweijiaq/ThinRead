@@ -10,8 +10,9 @@
  *
  * 契约：步骤失败一律变成真实异常（must → throw），这样 main.ts 的 catch 会
  * 打印 `[screenshot] failed`、以 exit 1 退出、且**不写截图**——调用方无法忽略。
- * 提示条（.inline-notice/.toast/.update-banner）只隐藏不删除（它们是 React 托管的节点），
- * 且出现失败类文案时直接抛异常，避免把报错页截成一张「成功」的干净图。
+ * 提示条（OVERLAY_SELECTORS = .inline-notice/.toast）只隐藏不删除（它们是 React 托管的节点），
+ * 且出现失败类文案时直接抛异常，避免把报错页截成一张「成功」的干净图；`clearOverlaysTwice()`
+ * 负责「隐藏 → 等重渲染 → 再隐藏」这段原本在各脚本里逐字重复的收尾。
  */
 
 export const SHOT_HELPER_BEGIN = '// --- shots helper begin（唯一副本：scripts/shots/_helpers.js）---'
@@ -23,6 +24,13 @@ const qa = (selector) => Array.from(document.querySelectorAll(selector))
 const textOf = (element) => ((element && element.textContent) || '').trim()
 /** 截图过程中收集到的提示条文本：失败提示直接抛异常，普通提示随结果返回便于排查。 */
 const notices = []
+/**
+ * 会被清场的提示条/横幅选择器。集中在这里维护：它们与渲染层 JSX 的 className 强耦合，
+ * 散成各脚本里的字符串时，组件类名一改就只剩静默失效（脚本不报错、截图照样「成功」）。
+ * 不要再往里加渲染层根本不存在的类名：原来的 .update-banner 就是死选择器
+ * （全仓只有 .inline-notice 与 .toast），留着只会让人误以为横幅也被处理了。
+ */
+const OVERLAY_SELECTORS = '.inline-notice,.toast'
 /** 在 scope 下的 button 里按文案找目标；zh/en 文案都传进来，避免绑定单一语言。 */
 const findButton = (scope, texts) => {
   const wanted = texts.map((item) => item.toLowerCase())
@@ -76,7 +84,7 @@ const FAILURE_NOTICE = /失败|错误|出错|异常|无法|error|failed|exceptio
  */
 const clearOverlays = () => {
   const texts = []
-  qa('.inline-notice,.toast,.update-banner').forEach((element) => {
+  qa(OVERLAY_SELECTORS).forEach((element) => {
     const text = textOf(element)
     if (text) {
       texts.push(text)
@@ -90,6 +98,15 @@ const clearOverlays = () => {
     element.style.setProperty('display', 'none', 'important')
   })
   return texts
+}
+/**
+ * 第一次隐藏后页面可能因为状态更新重渲染出新的提示条，所以「隐藏 → 等一拍 → 再隐藏」。
+ * 原来这段顺序在各截图脚本里逐字重复三行，且等待时长各写各的；收拢成一个带名字的调用。
+ */
+const clearOverlaysTwice = async (ms) => {
+  clearOverlays()
+  await sleep(ms || 400)
+  clearOverlays()
 }
 /** 打开书架里第一本真实书籍：跳过加载中的骨架卡片（.sk-book-card），并确认进入阅读页。 */
 const openFirstBook = async (timeout) => {

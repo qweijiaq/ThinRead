@@ -21,7 +21,10 @@
   --note-highlight: #6a5c88;
   --note-thought: #536a7c;
   --hover: rgba(27, 26, 23, 0.045);
-  --reader-bg: #f7f5f0;
+  /* 阅读区底色默认等同纸面。这里写成别名而不是字面量：自定义属性的 var() 在
+     computed-value time 解析，各主题只覆盖 --paper 就能同步跟上，不必在每个主题块
+     里重复一遍（重复写死时调色漏改一处就会出现阅读区与外壳背景不一致）。 */
+  --reader-bg: var(--paper);
 
   /* 共同的尺度与节奏 */
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Helvetica Neue', sans-serif;
@@ -64,7 +67,6 @@ html.theme-plain {
   --note-highlight: #6a5c88;
   --note-thought: #52687a;
   --hover: rgba(20, 21, 23, 0.04);
-  --reader-bg: #ffffff;
 }
 
 html.theme-warm {
@@ -88,7 +90,6 @@ html.theme-warm {
   --note-highlight: #7c6478;
   --note-thought: #5e6f78;
   --hover: rgba(31, 28, 23, 0.045);
-  --reader-bg: #f6efe3;
 }
 
 html.theme-folio {
@@ -112,7 +113,6 @@ html.theme-folio {
   --note-highlight: #6a5c88;
   --note-thought: #536a7c;
   --hover: rgba(23, 24, 26, 0.045);
-  --reader-bg: #f6f6f4;
 }
 
 * {

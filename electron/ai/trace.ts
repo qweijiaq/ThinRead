@@ -8,6 +8,14 @@ import { aiLimiter } from './limiter.js'
 import { estimateTokenCost, priceOf, readAiUsage } from './usage.js'
 
 let traceDir: string | null = null
+/**
+ * 目录只在 initAiTrace 里建一次。原来每条 trace 都 `mkdirSync(..., { recursive: true })`，
+ * 一次读薄/成稿会连发几十次，等于在主进程事件循环上白跑几十次同步系统调用。
+ * 这里仍保留「未就绪就补一次」的兜底：目录被外部删掉时不至于整段 trace 静默丢失。
+ */
+let traceDirReady = false
+/** 当天的 trace 文件名：`traceFile()` 每次都要拼日期字符串，按日缓存即可。 */
+let traceFileCache: { day: string; file: string } | null = null
 /** 预算护栏按「数据目录」读 ai-traces；由 initAiTrace 直接记住，不靠 trace 目录反推。 */
 let traceDataDir: string | null = null
 
@@ -146,7 +154,15 @@ async function withHardTimeout<T>(
 export function initAiTrace(dataDir: string): void {
   traceDataDir = dataDir
   traceDir = path.join(dataDir, 'ai-traces')
+  traceFileCache = null
   budgetCache = null
+  try {
+    fs.mkdirSync(traceDir, { recursive: true })
+    traceDirReady = true
+  } catch {
+    // 数据目录不可写时不让初始化失败：写入路径会按「未就绪」再试一次。
+    traceDirReady = false
+  }
   pruneOldTraces(traceDir)
 }
 
@@ -167,8 +183,9 @@ function pruneOldTraces(dir: string): void {
 
 function traceFile(): string {
   const now = new Date()
-  const date = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
-  return path.join(traceDir!, `${date}.jsonl`)
+  const day = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
+  if (traceFileCache?.day !== day) traceFileCache = { day, file: path.join(traceDir!, `${day}.jsonl`) }
+  return traceFileCache.file
 }
 
 function usageFields(usage: {
@@ -191,7 +208,10 @@ function usageFields(usage: {
 export function traceAiStep(entry: AiTraceEntry): void {
   if (!traceDir) return
   try {
-    fs.mkdirSync(traceDir, { recursive: true })
+    if (!traceDirReady) {
+      fs.mkdirSync(traceDir, { recursive: true })
+      traceDirReady = true
+    }
     fs.appendFileSync(
       traceFile(),
       `${JSON.stringify({

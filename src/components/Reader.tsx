@@ -132,10 +132,21 @@ interface TextPoint {
   offset: number
 }
 
-function findQuoteRange(root: HTMLElement, quote: string): Range | null {
+/**
+ * 一章正文的「去空白归一化文本 + 每个字符对应的 DOM 位置」。
+ *
+ * 建索引是一次 O(章节字符数) 的 TreeWalker 遍历；把索引和查找拆开，是为了让
+ * 「一章几十条标注」的场景只遍历一次 DOM（见下方 marks effect），而不是每条标注一遍。
+ */
+interface QuoteIndex {
+  normalized: string
+  points: TextPoint[]
+}
+
+function buildQuoteIndex(root: HTMLElement): QuoteIndex {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const points: TextPoint[] = []
-  let normalized = ''
+  const chunks: string[] = []
   let node = walker.nextNode()
   while (node) {
     const text = node.textContent ?? ''
@@ -143,21 +154,31 @@ function findQuoteRange(root: HTMLElement, quote: string): Range | null {
       const char = text[index]!
       if (/\s/.test(char)) continue
       points.push({ node: node as Text, offset: index })
-      normalized += char.toLowerCase()
+      chunks.push(char.toLowerCase())
     }
     node = walker.nextNode()
   }
+  // 逐字符 `+=` 在长章节里会产生大量中间字符串；先收集再一次性 join。
+  return { normalized: chunks.join(''), points }
+}
+
+function findQuoteInIndex(index: QuoteIndex, quote: string): Range | null {
   const needle = quote.replace(/\s+/g, '').toLowerCase().slice(0, 40)
   if (needle.length < 4) return null
-  const at = normalized.indexOf(needle)
+  const at = index.normalized.indexOf(needle)
   if (at < 0) return null
-  const start = points[at]
-  const end = points[at + needle.length - 1]
+  const start = index.points[at]
+  const end = index.points[at + needle.length - 1]
   if (!start || !end) return null
   const range = document.createRange()
   range.setStart(start.node, start.offset)
   range.setEnd(end.node, end.offset + 1)
   return range
+}
+
+/** 单次查找（跳转定位等一次性场景）：建索引的开销无法摊薄，直接走一遍。 */
+function findQuoteRange(root: HTMLElement, quote: string): Range | null {
+  return findQuoteInIndex(buildQuoteIndex(root), quote)
 }
 
 type MoreMenuIcon = 'pdf' | 'echo' | 'summary' | 'copy' | 'link' | 'cite' | 'focus' | 'rename' | 'translate'
@@ -857,8 +878,24 @@ export function Reader({
     const names = ['reader-mark-highlight', 'reader-mark-underline', 'reader-mark-strikethrough']
     names.forEach((name) => css.highlights!.delete(name))
     const groups = new Map<ReaderMarkStyle, Range[]>()
+    // 索引建一次、查找复用：原先是每条标注都 TreeWalker 遍历整章 + 逐字符 push，
+    // 复杂度 O(标注数 × 章节字符数)，几十条标注的长章节在该 effect 每次重跑时都会卡主线程。
+    const index = marks.length > 0 ? buildQuoteIndex(root) : null
+    const cache = new Map<string, Range | null>()
     for (const mark of marks) {
-      const range = findQuoteRange(root, mark.quote)
+      const key = mark.quote
+      let range: Range | null
+      if (cache.has(key)) {
+        // 多条标注共用同一段引文时只查一次；`Range` 会被 Highlight 持有，
+        // 不同样式的 Highlight 不能共享同一个实例，命中缓存后再克隆一份。
+        const cached = cache.get(key) ?? null
+        range = cached ? cached.cloneRange() : null
+      } else if (!index) {
+        range = null
+      } else {
+        range = findQuoteInIndex(index, key)
+        cache.set(key, range)
+      }
       if (!range) continue
       const list = groups.get(mark.style) ?? []
       list.push(range)

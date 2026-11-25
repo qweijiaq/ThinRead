@@ -51,34 +51,80 @@ function bigrams(value: string): Set<string> {
   return result
 }
 
-function similarity(left: string, right: string): number {
-  const a = normalize(left)
-  const b = normalize(right)
-  if (!a || !b) return 0
-  const shorterLength = Math.min([...a].length, [...b].length)
-  if (shorterLength >= MIN_CONTAINMENT_LENGTH && (a.includes(b) || b.includes(a))) return 1
-  const first = bigrams(a)
-  const second = bigrams(b)
+/**
+ * 归一化 + bigram 集合的预处理结果。
+ *
+ * 逐句核对是「句子数 × 卡片数」的两两比对：本章几十张卡片的 quote/content/title 在每一句上
+ * 都会被重新 `normalize`（带 `\p{P}\p{S}` 的正则）并重建两个 bigram `Set`，上百句 × 上百卡
+ * 就是上万次 Set 构建，全部同步在主线程。预处理一次、比对时只做集合求交后，成本降为
+ * O(卡片数 + 句子数) 次归一化。
+ */
+interface PreparedText {
+  norm: string
+  /** 归一化后的字符数，避免每次比对都 `[...norm].length` 展开一遍。 */
+  chars: number
+  bigrams: Set<string>
+}
+
+function prepare(value: string): PreparedText {
+  const norm = normalize(value)
+  return { norm, chars: [...norm].length, bigrams: bigrams(norm) }
+}
+
+function diceScore(a: PreparedText, b: PreparedText): number {
+  if (!a.norm || !b.norm) return 0
+  const shorterLength = Math.min(a.chars, b.chars)
+  if (shorterLength >= MIN_CONTAINMENT_LENGTH && (a.norm.includes(b.norm) || b.norm.includes(a.norm))) return 1
+  const first = a.bigrams
+  const second = b.bigrams
   if (first.size === 0 || second.size === 0) return 0
+  const small = Math.min(first.size, second.size)
+  const large = Math.max(first.size, second.size)
+  // 长度剪枝：Dice 的上界就是 2×min/(min+max)。上界都过不了阈值时结果只会是「不命中」，
+  // 直接返回 0 与逐 bigram 求交后再比阈值等价，省掉长文本上的整轮集合遍历。
+  if ((2 * small) / (small + large) < MATCH_THRESHOLD) return 0
   let overlap = 0
   for (const item of first) if (second.has(item)) overlap++
   return (2 * overlap) / (first.size + second.size)
 }
 
-function bestEvidence(sentence: string, notes: Note[]): EvidenceMatch | null {
-  let best: EvidenceMatch | null = null
+/** 一张卡片预处理后的三个打分文本；没有原文摘录的卡片提前被过滤掉。 */
+interface PreparedNote {
+  note: Note
+  quote: string
+  quoteText: PreparedText
+  contentText: PreparedText
+  titleText: PreparedText
+}
+
+function prepareNotes(notes: Note[]): PreparedNote[] {
+  const prepared: PreparedNote[] = []
   for (const note of notes) {
     const quote = note.quote?.trim()
     // 没有原文摘录的卡片不参与打分：它给不出「回到原文」的位置。
     if (!quote) continue
-    const quoteScore = similarity(sentence, quote)
-    const contentScore = similarity(sentence, note.content) * CONTENT_WEIGHT
-    const titleScore = similarity(sentence, note.title) * TITLE_WEIGHT
+    prepared.push({
+      note,
+      quote,
+      quoteText: prepare(quote),
+      contentText: prepare(note.content),
+      titleText: prepare(note.title),
+    })
+  }
+  return prepared
+}
+
+function bestEvidence(sentence: PreparedText, notes: PreparedNote[]): EvidenceMatch | null {
+  let best: EvidenceMatch | null = null
+  for (const entry of notes) {
+    const quoteScore = diceScore(sentence, entry.quoteText)
+    const contentScore = diceScore(sentence, entry.contentText) * CONTENT_WEIGHT
+    const titleScore = diceScore(sentence, entry.titleText) * TITLE_WEIGHT
     const score = Math.max(quoteScore, contentScore, titleScore)
     if (score < MATCH_THRESHOLD) continue
     if (best && score <= best.score) continue
     best = {
-      note,
+      note: entry.note,
       score,
       viaQuote: quoteScore >= MATCH_THRESHOLD && quoteScore >= contentScore && quoteScore >= titleScore,
     }
@@ -115,23 +161,28 @@ function quoteSnippet(value: string): string {
  * 这是辅助阅读，不是判定器；未匹配只代表需要人工看一眼。
  */
 export function SentenceCheck({ content, evidenceNotes, onJumpQuote }: SentenceCheckProps): JSX.Element {
-  const rows = useMemo<SentenceRow[]>(
-    () =>
-      splitSentences(content).map((item) => ({
-        ...item,
-        match: item.heading ? null : bestEvidence(item.text, evidenceNotes),
-      })),
-    [content, evidenceNotes],
-  )
-  const checked = rows.filter((row) => !row.heading)
-  // 只统计真正的原文依据：标题/正文相近的只算「可能相关」，混进分子会让这个面板夸大支撑度。
-  const matched = checked.filter((row) => row.match?.viaQuote).length
+  // 统计（checked/matched）也放进同一个 memo：原先每次渲染都会把整份 rows 再 filter 两遍，
+  // 而这个面板的父组件（NoteCard）在阅读时高频重渲染。
+  const { rows, checkedCount, matchedCount } = useMemo(() => {
+    const preparedNotes = prepareNotes(evidenceNotes)
+    const built = splitSentences(content).map<SentenceRow>((item) => ({
+      ...item,
+      match: item.heading ? null : bestEvidence(prepare(item.text), preparedNotes),
+    }))
+    const checkedRows = built.filter((row) => !row.heading)
+    return {
+      rows: built,
+      checkedCount: checkedRows.length,
+      // 只统计真正的原文依据：标题/正文相近的只算「可能相关」，混进分子会让这个面板夸大支撑度。
+      matchedCount: checkedRows.filter((row) => row.match?.viaQuote).length,
+    }
+  }, [content, evidenceNotes])
 
   return (
     <div className="sentence-check">
       <div className="sentence-check-summary">
         <span>{t('逐句核对')}</span>
-        <span className="muted">{t('已找到依据')} {matched}/{checked.length} {t('句')}</span>
+        <span className="muted">{t('已找到依据')} {matchedCount}/{checkedCount} {t('句')}</span>
       </div>
       <p className="sentence-check-hint">
         {t('按本章已有卡片的原文依据做近似匹配；未匹配不等于没有依据，建议回到原文确认。')}

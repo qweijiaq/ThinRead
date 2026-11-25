@@ -53,6 +53,24 @@ function presetBaseUrl(provider: ProviderId): string {
   return PROVIDER_PRESETS.find((item) => item.id === provider)?.baseUrl ?? ''
 }
 
+/**
+ * `/models` 列表的短 TTL 缓存。补贴图/成稿会连续理解多张图片，每次都把所有服务商的
+ * 模型列表重新拉一遍纯属浪费；失败结果（空列表）也缓存，本地服务没启动时不必每张图
+ * 都走满 15 秒超时。
+ */
+const MODEL_LIST_TTL_MS = 60_000
+const modelListCache = new Map<string, { at: number; models: string[] }>()
+
+async function cachedProviderModels(provider: ProviderId, baseUrl: string, apiKey: string): Promise<string[]> {
+  const key = `${provider}|${baseUrl}|${apiKey ? 'keyed' : 'anon'}`
+  const cached = modelListCache.get(key)
+  if (cached && Date.now() - cached.at < MODEL_LIST_TTL_MS) return cached.models
+  const listed = await listProviderModels({ provider, baseUrl, apiKey })
+  if (modelListCache.size > 64) modelListCache.clear()
+  modelListCache.set(key, { at: Date.now(), models: listed.models })
+  return listed.models
+}
+
 /** 服务商模型名大小写不统一（`GPT-4o` / `gpt-4o` / `Qwen3-VL-Plus`），比较一律归一。 */
 function sameModel(left: string | undefined, right: string | undefined): boolean {
   if (typeof left !== 'string' || typeof right !== 'string') return false
@@ -93,6 +111,7 @@ export async function resolveVisionModel(exclude?: { provider: ProviderId; model
   // 当前模型不是视觉模型时，不优先当前服务商；按候选价格从低到高找。
   const order = PROVIDER_ORDER.filter((provider) => configured.has(provider))
 
+  const planned: Array<{ provider: ProviderId; baseUrl: string; apiKey: string; candidates: string[] }> = []
   for (const provider of order) {
     const candidates = VISION_CANDIDATES[provider] ?? []
     if (candidates.length === 0) continue
@@ -100,18 +119,30 @@ export async function resolveVisionModel(exclude?: { provider: ProviderId; model
     if (!apiKey) continue
     const baseUrl = provider === active.provider ? active.baseUrl : presetBaseUrl(provider)
     if (!baseUrl) continue
-    const listed = await listProviderModels({ provider, baseUrl, apiKey })
-    if (listed.models.length === 0) continue
+    planned.push({ provider, baseUrl, apiKey, candidates })
+  }
+
+  // 串行 await 的最坏情况是 11 × 15s ≈ 165s 才报「没有找到可用的视觉模型」，
+  // 而这段在 chapters:understand-image 的 IPC 调用链上，界面只能干等。
+  // 各服务商的 /models 彼此独立，并发拉一遍后再按 order 的优先级挑选。
+  const listedModels = await Promise.all(
+    planned.map((entry) => cachedProviderModels(entry.provider, entry.baseUrl, entry.apiKey)),
+  )
+
+  for (let index = 0; index < planned.length; index++) {
+    const entry = planned[index]!
+    const models = listedModels[index] ?? []
+    if (models.length === 0) continue
     // 排除项也要大小写归一：排除的正是刚刚报「不支持图片」的那个模型，
     // 比对失败就等于白回退一次；命中的模型 id 以服务商返回的写法为准。
-    const model = candidates
-      .filter((candidate) => !(exclude?.provider === provider && sameModel(exclude.model, candidate)))
-      .map((candidate) => matchListedModel(listed.models, candidate))
+    const model = entry.candidates
+      .filter((candidate) => !(exclude?.provider === entry.provider && sameModel(exclude.model, candidate)))
+      .map((candidate) => matchListedModel(models, candidate))
       .find((matched): matched is string => Boolean(matched))
     if (!model) continue
     return {
-      config: { provider, baseUrl, model, apiKey },
-      provider,
+      config: { provider: entry.provider, baseUrl: entry.baseUrl, model, apiKey: entry.apiKey },
+      provider: entry.provider,
       model,
       fallback: true,
     }

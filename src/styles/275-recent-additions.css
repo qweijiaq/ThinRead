@@ -1,7 +1,13 @@
 /* ─── 书架：1080 宽度下给卡片正文留出足够空间 ───────────── */
+/* 本层最后加载（见 src/styles.css），无条件写 .book-grid 会以同特异性覆盖掉
+   250-visual-upgrade.css 的 @media (max-width: 1200px) 收窄规则，让「1080 专用」
+   变成全宽度生效；内容宽度 < 340px 的分栏/小窗口里还会被 auto-fill 撑出一条
+   340px 轨道横向溢出。所以：只在 ≤1200px 生效，并给轨道留 100% 上限兜底。 */
 
-.book-grid {
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+@media (max-width: 1200px) {
+  .book-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  }
 }
 
 /* ─── 命中区下限：图标按钮与复选框至少 24px ─────────────── */

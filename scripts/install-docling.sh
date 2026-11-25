@@ -74,17 +74,42 @@ if [[ ! -x "$VENV_DIR/bin/pip" ]]; then
   exit 1
 fi
 
-"$VENV_DIR/bin/pip" install --upgrade pip || fail_install "升级 pip 失败"
-"$VENV_DIR/bin/pip" install docling || fail_install "pip install docling 失败"
+# docling-parse.py 依赖 docling 2.x 的内部 API（HeadingHierarchyOptions / PdfPipelineOptions /
+# PdfFormatOption 这几个 datamodel 路径随时可能在大版本里搬家），所以固定上限：不固定时 pip 会
+# 装到未验证的新大版本，安装脚本「成功」，真正解析 PDF 时才抛 ImportError/AttributeError，
+# 用户白等一次深度解析。要试新版用 DOCLING_SPEC 覆盖，例如
+#   DOCLING_SPEC='docling>=3,<4' bash scripts/install-docling.sh
+DOCLING_SPEC="${DOCLING_SPEC:-docling>=2.0,<3}"
 
-# 装完立刻自检：venv 位置和应用侧的查找路径不一致时，用户只会看到「请安装 Docling」。
+"$VENV_DIR/bin/pip" install --upgrade pip || fail_install "升级 pip 失败"
+"$VENV_DIR/bin/pip" install "$DOCLING_SPEC" || fail_install "pip install $DOCLING_SPEC 失败"
+
+# 装完立刻自检，而且要用 docling-parse.py 真正 import 的那几个符号去验收：
+# 只 `import docling` 的话，内部 API 被挪走时依然「自检通过」，直到解析 PDF 才炸。
+# 另外也覆盖 venv 位置与应用侧查找路径不一致的情况（用户只会看到「请安装 Docling」）。
 VENV_PYTHON="$VENV_DIR/bin/python"
-if [[ ! -x "$VENV_PYTHON" ]] || ! "$VENV_PYTHON" -c 'import docling' >/dev/null 2>&1; then
-  echo "安装失败：$VENV_PYTHON 无法导入 docling。" >&2
-  echo "可以手动指定解释器：export THINREAD_DOCLING_PYTHON=/path/to/python" >&2
+DOCLING_ACCEPTANCE='
+import pypdfium2  # noqa: F401
+from docling.datamodel.base_models import InputFormat  # noqa: F401
+from docling.datamodel.pipeline_options import HeadingHierarchyOptions, PdfPipelineOptions  # noqa: F401
+from docling.document_converter import DocumentConverter, PdfFormatOption  # noqa: F401
+import docling
+print(getattr(docling, "__version__", "unknown"))
+'
+if [[ ! -x "$VENV_PYTHON" ]]; then
+  echo "安装失败：$VENV_PYTHON 不存在（虚拟环境不完整）。" >&2
+  exit 1
+fi
+if ! DOCLING_VERSION="$("$VENV_PYTHON" -c "$DOCLING_ACCEPTANCE" 2>&1)"; then
+  echo "安装失败：$VENV_PYTHON 无法导入 docling-parse.py 需要的模块。" >&2
+  echo "  验收命令：$VENV_PYTHON -c '<docling/pypdfium2/HeadingHierarchyOptions 等符号>'" >&2
+  echo "  $DOCLING_VERSION" >&2
+  echo "多半是装到了不兼容的大版本：请重跑本脚本（默认 $DOCLING_SPEC），" >&2
+  echo "或显式指定已验证的版本，例如 DOCLING_SPEC='docling==2.28.0' bash scripts/install-docling.sh" >&2
+  echo "也可以手动指定解释器：export THINREAD_DOCLING_PYTHON=/path/to/python" >&2
   exit 1
 fi
 
-echo "完成（$VENV_PYTHON）。重启页边后，在 PDF 导入或重新解析时勾选「Docling 深度解析」。"
+echo "完成（docling ${DOCLING_VERSION}，$VENV_PYTHON）。重启页边后，在 PDF 导入或重新解析时勾选「Docling 深度解析」。"
 echo "如果页边仍显示未安装 Docling，请设置：export THINREAD_DOCLING_PYTHON=$VENV_PYTHON"
 echo "如果下载模型超时，可以在运行前设置：export HF_ENDPOINT=https://hf-mirror.com"

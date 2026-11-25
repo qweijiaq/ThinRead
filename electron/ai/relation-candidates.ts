@@ -81,7 +81,11 @@ const ROLE_COMPOUND =
 const TITLE_SUFFIX = /(?:帝|王|皇|剑|仙|神|魔|佛|圣|尊|君|公|侯|伯|爷|叔|兄|妹|姐|姑|娘|主)$/
 const STRONG_TITLE = /(?:帝|剑|王|皇|主)$/
 const PERSON_ROLE = /(?:公主|皇子|太子|王爷|侯爷|公爷|大人|将军|国师|宗师|先生|公子|姑娘|小姐|少爷|夫人|娘娘|皇后|太后|殿下|陛下|长老|掌门|宗主)/
-const PLACE_SUFFIX = /(?:院|城|国|楼|阁|宫|府|州|郡|县|山|河|江|湖|岛|关|门|教|派|帮|会|盟|族|军|司|部|殿|庙|堂|庄|园|营|寨|谷|峰|岭|原|京)$/
+// 后缀字符集是「地点扫描」的热路径过滤器：候选子串是否地名只取决于最后一个字，
+// 先用 Set 做 O(1) 判断，命中率极低时才去跑正则与 isChineseNameLike。
+const PLACE_SUFFIX_CHARS_SOURCE = '院城国楼阁宫府州郡县山河江湖岛关门派帮会盟族军司部殿庙堂庄园营寨谷峰岭原京'
+const PLACE_SUFFIX_CHARS = new Set([...PLACE_SUFFIX_CHARS_SOURCE])
+const PLACE_SUFFIX = new RegExp(`(?:${[...PLACE_SUFFIX_CHARS_SOURCE].join('|')})$`)
 // 地点/组织名里不该夹着“坐在”“站在”这类动作；否则会把整句切成地名。
 const PLACE_INTERNAL_STOP = /[的了着过是在有和与就都也又很最更不没这那他她我你您们个些把被给让从向对到为以而但却只已所其此之于等吗呢吧啊呀哦嗯说看望向走站坐点摇笑问答应微才定便将要会然地来去]/
 const TECHNIQUE_SUFFIX = /(?:法|术|功|诀|掌|拳|步|阵|经|书|图|谱|曲)$/
@@ -169,8 +173,11 @@ export function extractCharacterCandidates(
   }
 
   const segmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' })
-  const consume = (text: string): void => {
-    const normalized = text.replace(/\s+/g, ' ')
+  // 归一化正文算一次就够：consume 与下面的地点扫描用的是同一份结果。
+  const normalizedTexts = [...texts, ...noteTexts].map((text) => text.replace(/\s+/g, ' '))
+  // 整词统计直接复用 consume 已经展开的 parts，不再对正文跑第三遍 Segmenter（只有章节正文参与）。
+  const segmentWords = new Map<string, number>()
+  const consume = (normalized: string, collectWords = false): void => {
     const parts = [...segmenter.segment(normalized)]
     let run = ''
     const flush = (): void => {
@@ -206,6 +213,7 @@ export function extractCharacterCandidates(
         if (word.length >= 2 && word.length <= 5 && /^[一-鿿]+$/.test(word)) {
           addRaw(word)
           if (looksLikeEntityWord(word)) bump(counts, word)
+          if (collectWords && word.length <= 4) bump(segmentWords, word)
         }
         flush()
       }
@@ -213,17 +221,19 @@ export function extractCharacterCandidates(
     flush()
   }
 
-  for (const text of texts) consume(text)
-  for (const text of noteTexts) consume(text)
+  for (let index = 0; index < normalizedTexts.length; index++) {
+    consume(normalizedTexts[index] ?? '', index < texts.length)
+  }
 
   // 地点、组织、门派等：用后缀匹配补上 Segmenter 不会拆成人名的那部分。
-  for (const text of [...texts, ...noteTexts]) {
-    const normalized = text.replace(/\s+/g, ' ')
+  for (const normalized of normalizedTexts) {
     for (const match of normalized.matchAll(/[一-鿿]{2,}/g)) {
       const run = match[0]
-      for (let start = 0; start < run.length; start++) {
-        for (let len = 2; len <= 5 && start + len <= run.length; len++) {
-          const value = run.slice(start, start + len)
+      for (let end = 1; end < run.length; end++) {
+        // 后缀只可能是子串的最后一个字：不是地名尾字就直接跳过这段的 4 次正则。
+        if (!PLACE_SUFFIX_CHARS.has(run[end] ?? '')) continue
+        for (let len = 2; len <= 5 && end - len + 1 >= 0; len++) {
+          const value = run.slice(end - len + 1, end + 1)
           if (!PLACE_SUFFIX.test(value)) continue
           addRaw(value)
           if (isChineseNameLike(value, true)) bump(counts, value)
@@ -241,15 +251,6 @@ export function extractCharacterCandidates(
         const sub = value.slice(start, start + len)
         longerSupport.set(sub, Math.max(longerSupport.get(sub) ?? 0, count))
       }
-    }
-  }
-
-  const segmentWords = new Map<string, number>()
-  for (const text of texts) {
-    for (const part of segmenter.segment(text)) {
-      if (!part.isWordLike) continue
-      const word = part.segment
-      if (word.length >= 2 && word.length <= 4) bump(segmentWords, word)
     }
   }
 

@@ -375,6 +375,13 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
   const maxDay = Math.max(1, ...month.days.map((day) => day.seconds))
   const maxBook = Math.max(1, ...summary.books.map((book) => book.seconds))
   const maxYearMonth = Math.max(1, ...year.months.map((item) => item.seconds))
+  // 年度对比图的两组柱子共用同一根基线，最大值只需算一次。
+  // 原先写在 `year.months.map` 的循环体里，12 次迭代每次都重新遍历 24 个月（#198）。
+  const maxCompareMonth = Math.max(
+    1,
+    ...year.months.map((item) => item.seconds),
+    ...previousYear.months.map((item) => item.seconds),
+  )
   const cards = [
     { label: t('今日'), value: summary.todaySeconds },
     { label: t('本周'), value: summary.weekSeconds },
@@ -694,16 +701,17 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         <div className="stats-compare-chart">
           {year.months.map((item, index) => {
             const previous = previousYear.months[index]?.seconds ?? 0
-            const max = Math.max(
-              1,
-              ...year.months.map((month) => month.seconds),
-              ...previousYear.months.map((month) => month.seconds),
-            )
             return (
               <div key={item.month} className="stats-compare-month">
                 <div className="stats-compare-bars">
-                  <span className="current" style={{ height: `${Math.max(2, (item.seconds / max) * 100)}%` }} />
-                  <span className="previous" style={{ height: `${Math.max(2, (previous / max) * 100)}%` }} />
+                  <span
+                    className="current"
+                    style={{ height: `${Math.max(2, (item.seconds / maxCompareMonth) * 100)}%` }}
+                  />
+                  <span
+                    className="previous"
+                    style={{ height: `${Math.max(2, (previous / maxCompareMonth) * 100)}%` }}
+                  />
                 </div>
                 <small>{index + 1}</small>
               </div>

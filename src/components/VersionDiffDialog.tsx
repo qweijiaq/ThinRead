@@ -2,7 +2,7 @@ import { useMemo, useState, type JSX } from 'react'
 
 import type { ContentItem } from '../../shared/types.js'
 import { contentToMarkdown } from '../lib/content-view.js'
-import { t } from '../lib/i18n.js'
+import { t, useLocale } from '../lib/i18n.js'
 import { diffStats, diffText } from '../lib/text-diff.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { Select } from './Select.js'
@@ -31,9 +31,26 @@ export function VersionDiffDialog({ current, versions, onClose }: VersionDiffDia
    */
   const [otherId, setOtherId] = useState<string | null>(null)
   const other = others.find((item) => item.id === (otherId ?? '')) ?? others[0] ?? null
+  /**
+   * 依赖收到「内容字段」而不是对象引用（#200）：父组件 `ContentView` 的 `selected` 是
+   * `items.find(...)` 派生的，列表每次刷新都产新对象引用，即使正文一字未改也会重跑
+   * `contentToMarkdown` + O(n×m) 的 LCS（`diffText` 允许到 4M 单元格），对话框打开期间
+   * 会被后台刷新周期性冻结。`contentToMarkdown` 只读 `kind`/`content`（并调用 `t()`，所以
+   * 语言也进依赖），先 memo 成字符串，再拿字符串当 diff 的依赖。
+   */
+  const locale = useLocale()
+  const currentMarkdown = useMemo(
+    () => contentToMarkdown(current),
+    [current.kind, current.content, locale],
+  )
+  const otherMarkdown = useMemo(
+    () => (other ? contentToMarkdown(other) : ''),
+    [other?.kind, other?.content, locale],
+  )
+  const hasOther = other !== null
   const lines = useMemo(
-    () => (other ? diffText(contentToMarkdown(other), contentToMarkdown(current)) : []),
-    [current, other],
+    () => (hasOther ? diffText(otherMarkdown, currentMarkdown) : []),
+    [hasOther, otherMarkdown, currentMarkdown],
   )
   const stats = useMemo(() => diffStats(lines), [lines])
 

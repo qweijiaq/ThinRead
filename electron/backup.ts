@@ -16,9 +16,14 @@ const BACKUP_DIR = 'backups'
 const BLOBS_DIR = 'blobs'
 const ARCHIVE_PATTERN = /^backup-[A-Za-z0-9-]+\.zip$/
 // 备份是本地文件，也要防止异常压缩包把主进程内存打满。
+// 两个上限都是「主进程真的同时持有」的量级：`unzipSync` 会把所有通过 filter 的成员
+// **同时**解压进内存，另外还压着 `readFileSync` 读进来的整份压缩包。
+// 原来的 2GB 总量上限起不到保护作用——主进程在逼近 2GB 之前就已经 OOM 了，
+// 恢复/自包含导出还会再多持有一份，所以收到与单文件、压缩包同级的 512MB。
 const MAX_BACKUP_ARCHIVE_BYTES = 512 * 1024 * 1024
 const MAX_BACKUP_FILE_BYTES = 512 * 1024 * 1024
-const MAX_BACKUP_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+const MAX_BACKUP_TOTAL_MB = 512
+const MAX_BACKUP_TOTAL_BYTES = MAX_BACKUP_TOTAL_MB * 1024 * 1024
 
 function unzipBackup(archivePath: string, onlyNames?: Set<string>): Record<string, Uint8Array> {
   const stat = fs.statSync(archivePath)
@@ -45,7 +50,7 @@ function unzipBackup(archivePath: string, onlyNames?: Set<string>): Record<strin
       return true
     },
   })
-  if (oversized) throw new Error('备份解压后体积过大，暂不支持恢复。')
+  if (oversized) throw new Error(`备份解压后超过 ${MAX_BACKUP_TOTAL_MB}MB，暂不支持恢复。`)
   if (skippedOversized.length > 0) {
     const listed = skippedOversized.slice(0, 3).join('、')
     const suffix = skippedOversized.length > 3 ? ' 等' : ''
@@ -90,18 +95,30 @@ function timestamp(date: Date): string {
 }
 
 function hashFile(file: string): string {
+  return hashFileWithSize(file).hash
+}
+
+/**
+ * 一次顺序读同时算出 sha256 与字节数。
+ * 以前是 `hashFile()` 读一遍、`statSync()` 再取一次 size：两次读之间文件被改写
+ * （同步/自动备份正好在导入大文件）就会写出 size 与 hash 不匹配的 manifest，
+ * 恢复时必然校验失败。现在两者出自同一遍读取，且少一次 stat。
+ */
+function hashFileWithSize(file: string): { hash: string; size: number } {
   const hash = crypto.createHash('sha256')
   const fd = fs.openSync(file, 'r')
+  let size = 0
   try {
     const buffer = Buffer.allocUnsafe(1024 * 1024)
     let read = 0
     while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
       hash.update(buffer.subarray(0, read))
+      size += read
     }
   } finally {
     fs.closeSync(fd)
   }
-  return hash.digest('hex')
+  return { hash: hash.digest('hex'), size }
 }
 
 /** 把 books/ 下的文件写入内容寻址的 blob 存储，返回 manifest 和本次引用到的哈希。 */
@@ -130,13 +147,13 @@ function storeBookFiles(
         continue
       }
       if (!entry.isFile()) continue
-      const hash = hashFile(fullPath)
-      const size = fs.statSync(fullPath).size
+      const { hash, size } = hashFileWithSize(fullPath)
       manifest[`books/${nextRelative.split(path.sep).join('/')}`] = { hash, size }
       hashes.add(hash)
       const blob = path.join(blobs, hash)
       if (!fs.existsSync(blob)) {
-        const temp = `${blob}.tmp`
+        // 临时名带上 pid：多实例（或上一次崩溃留下同名 tmp）时不会互相覆盖半截文件。
+        const temp = `${blob}.${process.pid}.tmp`
         fs.copyFileSync(fullPath, temp)
         fs.renameSync(temp, blob)
       }

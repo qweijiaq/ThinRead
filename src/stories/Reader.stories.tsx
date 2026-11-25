@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { fn } from 'storybook/test'
+import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { Reader } from '../components/Reader.js'
 import type { ReaderStyle } from '../../shared/types.js'
@@ -109,5 +109,79 @@ export const Loading: Story = {
     loading: true,
     echoes: [],
     marks: [],
+  },
+}
+
+/**
+ * 可选 props 的覆盖面（#204）。
+ *
+ * meta.args 只填了必填项，于是字号加减、章节切换/页码、PDF 原文入口、专注模式、阅读小结、
+ * 全书翻译进度这些分支在 Storybook 里从来没渲染过 —— 它们恰恰是只在真实 Electron 里
+ * 才会被点到的那部分 UI。下面几条 story 把可选 props 打开，并用 play 断言入口真的出现。
+ */
+export const ChapterNav: Story = {
+  name: '章节导航 + 自动下一章',
+  args: {
+    chapterIndex: 2,
+    chapterTotal: 12,
+    onPrevChapter: noop,
+    onNextChapter: noop,
+  },
+}
+
+export const FocusMode: Story = {
+  name: '专注模式',
+  args: {
+    focusMode: true,
+    onToggleFocus: noop,
+  },
+}
+
+export const TranslationCompare: Story = {
+  name: '译文对照',
+  args: {
+    bookForeign: true,
+    bookTranslation: { foreign: true, language: 'English', ratio: 0.92, total: 12, translated: 4 },
+    hasTranslation: true,
+    showTranslation: true,
+    translatedHtml:
+      '<p>So-called freedom is not doing whatever you want, but knowing what is worth doing — and then actually doing it.</p>',
+  },
+}
+
+export const ReaderTools: Story = {
+  name: '阅读工具 + 更多菜单',
+  args: {
+    chapterIndex: 2,
+    chapterTotal: 12,
+    onPrevChapter: noop,
+    onNextChapter: noop,
+    onAdjustStyle: noop,
+    onToggleFocus: noop,
+    onSaveSummary: async () => undefined,
+    pdfBookId: 'book-thinread-demo',
+    pdfBookTitle: '页边样书（PDF）',
+    bookForeign: true,
+    bookTranslation: { foreign: true, language: 'English', ratio: 0.92, total: 12, translated: 4 },
+    bookTranslationRunning: true,
+    bookTranslationProgress: {
+      bookId: 'book-thinread-demo',
+      title: '页边样书',
+      done: 3,
+      total: 12,
+      translated: 3,
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    // 字号加减：只有传了 onAdjustStyle 才渲染。
+    await expect(canvas.getByRole('button', { name: /增大字号|Increase font size/ })).toBeVisible()
+    // 章节页码在 kicker 里。
+    await expect(canvas.getByText(/3 \/ 12/)).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: /更多|More/ }))
+    const menu = await canvas.findByRole('menu')
+    await expect(within(menu).getByText(/阅读小结|Reading summary/)).toBeVisible()
+    await expect(within(menu).getByText(/原版 PDF|Original PDF/)).toBeVisible()
+    await expect(within(menu).getByText(/翻译全书中|Translating the book/)).toBeVisible()
   },
 }

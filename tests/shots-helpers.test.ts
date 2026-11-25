@@ -68,7 +68,7 @@ test('截图脚本用多语言文案找按钮，而不是只写中文', () => {
 })
 
 /**
- * 提示条（.inline-notice/.toast/.update-banner）由渲染层 React 托管：
+ * 提示条（.inline-notice/.toast，见脚本里的 OVERLAY_SELECTORS）由渲染层 React 托管：
  * 直接 `element.remove()` 会让状态再变时 React 对已移除节点执行 removeChild 抛 NotFoundError，
  * 且会把「成书报错」这类失败证据一起抹掉，把报错页洗成一张干净的成功截图。
  * 这里用假 DOM 真跑一遍 helper，锁住「只隐藏不删除」和「失败提示直接抛异常」两条契约。
@@ -81,8 +81,8 @@ interface FakeOverlay {
   remove: () => void
 }
 
-function runHelperWithOverlays(texts: string[]) {
-  const overlays: FakeOverlay[] = texts.map((text) => {
+function runHelperWithOverlays(texts: string[], lateTexts: string[] = []) {
+  const makeOverlay = (text: string): FakeOverlay => {
     const overlay: FakeOverlay = {
       textContent: text,
       dataset: {},
@@ -98,17 +98,32 @@ function runHelperWithOverlays(texts: string[]) {
       },
     }
     return overlay
-  })
+  }
+  const overlays = texts.map(makeOverlay)
+  // 第二轮才被重渲染出来的提示条：clearOverlaysTwice 必须也能清掉它们。
+  const lateOverlays = lateTexts.map(makeOverlay)
+  let rounds = 0
   const document = {
     querySelector: () => null,
-    querySelectorAll: (selector: string) => (selector === '.inline-notice,.toast,.update-banner' ? overlays : []),
+    querySelectorAll: (selector: string) => {
+      if (selector !== '.inline-notice,.toast') return []
+      rounds += 1
+      return rounds === 1 ? overlays : overlays.concat(lateOverlays)
+    },
   }
   // 从任意一个截图脚本取内联块（上面的用例已经断言它们与 _helpers.js 完全一致）。
   const block = extractBlock(readText(shotFiles[0]!), shotFiles[0]!)
   const context = vm.createContext({ document, setTimeout, Error, RegExp, Array, Promise, console })
-  vm.runInContext(`${block}\n;globalThis.__clearOverlays = clearOverlays`, context, { filename: 'shots-helper.js' })
-  const clear = (context as unknown as { __clearOverlays: () => string[] }).__clearOverlays
-  return { overlays, clear }
+  vm.runInContext(
+    `${block}\n;globalThis.__clearOverlays = clearOverlays;globalThis.__clearOverlaysTwice = clearOverlaysTwice`,
+    context,
+    { filename: 'shots-helper.js' },
+  )
+  const exposed = context as unknown as {
+    __clearOverlays: () => string[]
+    __clearOverlaysTwice: (ms?: number) => Promise<unknown>
+  }
+  return { overlays, lateOverlays, clear: exposed.__clearOverlays, clearTwice: exposed.__clearOverlaysTwice }
 }
 
 test('clearOverlays 只隐藏提示条，不删除 React 托管的节点', () => {
@@ -128,4 +143,28 @@ test('clearOverlays 遇到失败提示时抛异常，不把报错页截成成功
   const { overlays, clear } = runHelperWithOverlays(['这本书还没有读薄稿，无法成书'])
   assert.throws(() => clear(), /页面出现失败提示/, '失败类提示必须变成真实异常')
   assert.equal(overlays[0]!.removed, false, '抛异常时也不该摘除节点')
+})
+
+test('清场选择器集中成 OVERLAY_SELECTORS，且不再包含渲染层没有的死选择器', () => {
+  const block = extractBlock(readText(shotFiles[0]!), shotFiles[0]!)
+  assert.ok(
+    block.includes("const OVERLAY_SELECTORS = '.inline-notice,.toast'"),
+    '清场选择器必须是集中维护的 OVERLAY_SELECTORS 常量',
+  )
+  assert.ok(
+    !block.includes("'.inline-notice,.toast,.update-banner'"),
+    '.update-banner 在渲染层没有对应元素（全仓只有 .inline-notice / .toast），是永远不会命中的死选择器',
+  )
+})
+
+test('clearOverlaysTwice 会把重渲染后新出现的提示条也清掉', async () => {
+  const { overlays, lateOverlays, clearTwice } = runHelperWithOverlays(['已保存'], ['刚出现的保存提示'])
+  await clearTwice(10)
+  assert.equal(overlays[0]!.dataset.shotHidden, '1')
+  assert.deepEqual(
+    (lateOverlays[0]!.style as unknown as { applied: string[] }).applied,
+    ['display:none!important'],
+    '第二轮重渲染出的提示条必须同样隐藏（旧实现靠各脚本自己写两遍 clearOverlays）',
+  )
+  assert.equal(lateOverlays[0]!.dataset.shotHidden, '1')
 })

@@ -5,6 +5,13 @@ const qa = (selector) => Array.from(document.querySelectorAll(selector))
 const textOf = (element) => ((element && element.textContent) || '').trim()
 /** 截图过程中收集到的提示条文本：失败提示直接抛异常，普通提示随结果返回便于排查。 */
 const notices = []
+/**
+ * 会被清场的提示条/横幅选择器。集中在这里维护：它们与渲染层 JSX 的 className 强耦合，
+ * 散成各脚本里的字符串时，组件类名一改就只剩静默失效（脚本不报错、截图照样「成功」）。
+ * 不要再往里加渲染层根本不存在的类名：原来的 .update-banner 就是死选择器
+ * （全仓只有 .inline-notice 与 .toast），留着只会让人误以为横幅也被处理了。
+ */
+const OVERLAY_SELECTORS = '.inline-notice,.toast'
 /** 在 scope 下的 button 里按文案找目标；zh/en 文案都传进来，避免绑定单一语言。 */
 const findButton = (scope, texts) => {
   const wanted = texts.map((item) => item.toLowerCase())
@@ -58,7 +65,7 @@ const FAILURE_NOTICE = /失败|错误|出错|异常|无法|error|failed|exceptio
  */
 const clearOverlays = () => {
   const texts = []
-  qa('.inline-notice,.toast,.update-banner').forEach((element) => {
+  qa(OVERLAY_SELECTORS).forEach((element) => {
     const text = textOf(element)
     if (text) {
       texts.push(text)
@@ -73,6 +80,15 @@ const clearOverlays = () => {
   })
   return texts
 }
+/**
+ * 第一次隐藏后页面可能因为状态更新重渲染出新的提示条，所以「隐藏 → 等一拍 → 再隐藏」。
+ * 原来这段顺序在各截图脚本里逐字重复三行，且等待时长各写各的；收拢成一个带名字的调用。
+ */
+const clearOverlaysTwice = async (ms) => {
+  clearOverlays()
+  await sleep(ms || 400)
+  clearOverlays()
+}
 /** 打开书架里第一本真实书籍：跳过加载中的骨架卡片（.sk-book-card），并确认进入阅读页。 */
 const openFirstBook = async (timeout) => {
   const card = await waitFor(() => q('.book-card:not(.sk-book-card)'), timeout || 8000)
@@ -83,21 +99,28 @@ const openFirstBook = async (timeout) => {
 }
 // --- shots helper end ---
 
+/**
+ * 成书页截图：书架 → TopBar「成书」→ 等成书页挂载 → 清提示条。
+ * 任一步失败都带着「已完成步骤」抛错：main.ts 会打印 [screenshot] failed、exit 1、且不写截图。
+ */
 ;(async () => {
   const steps = []
-  await openFirstBook()
-  steps.push('open-book')
+  try {
+    await openFirstBook()
+    steps.push('open-book')
 
-  const composeButton = await waitFor(() => findButton('.topbar-nav', ['成书', 'Compose']), 8000)
-  must(assertAndClick('open-compose', composeButton, 'TopBar 没有「成书」入口（.topbar-nav）'))
-  steps.push('open-compose')
+    const composeButton = await waitFor(() => findButton('.topbar-nav', ['成书', 'Compose']), 8000)
+    must(assertAndClick('open-compose', composeButton, 'TopBar 没有「成书」入口（.topbar-nav）'))
+    steps.push('open-compose')
 
-  // 成书页是懒挂载的（加载期间文案是「正在加载成书页…」），必须等真实节点出现。
-  const head = await waitFor(() => q('.compose-head'), 20000)
-  must({ ok: Boolean(head), step: 'open-compose', hint: '20s 内没有出现成书页（.compose-head）' })
+    // 成书页是懒挂载的（加载期间文案是「正在加载成书页…」），必须等真实节点出现。
+    const head = await waitFor(() => q('.compose-head'), 20000)
+    must({ ok: Boolean(head), step: 'open-compose', hint: '20s 内没有出现成书页（.compose-head）' })
 
-  clearOverlays()
-  await sleep(400)
-  clearOverlays()
-  return { ok: true, notices: notices, steps: steps }
+    await clearOverlaysTwice(400)
+    return { ok: true, notices: notices, steps: steps }
+  } catch (error) {
+    // 已完成的步骤是排障的关键：main.ts 只打印异常本身，这里把进度补进消息里。
+    throw new Error('[shots] compose 在已完成 [' + steps.join(' → ') + '] 之后失败：' + (error && error.message ? error.message : error))
+  }
 })()

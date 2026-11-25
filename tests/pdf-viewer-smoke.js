@@ -9,26 +9,33 @@
     }
     throw new Error(`等待超时：${message}`)
   }
+  /**
+   * 只在给定容器里按文案找按钮，中英两版都传进来（en.json: 更多→More、原版 PDF→Original PDF）。
+   * 原来那个 `document.querySelectorAll('button')` 的全局查找永远不会命中：「原版 PDF」只渲染在
+   * `.reader-more-menu` 里（Reader.tsx:1293 起，菜单未展开时 DOM 里根本没有这个节点），
+   * 属于死分支；而且全局范围一旦撞到隐藏节点/重复副本，就会点到不可见元素，
+   * 后面等 `.pdf-viewer` 超时也看不出原因。
+   */
+  const findButton = (scope, texts) => {
+    const wanted = texts.map((text) => text.toLowerCase())
+    return [...document.querySelectorAll(`${scope} button`)].find(
+      (button) => wanted.indexOf((button.textContent ?? '').trim().toLowerCase()) !== -1,
+    ) || null
+  }
   // 用 waitFor 的返回值点击：原来丢弃返回值后又 re-query 一次，两次查询之间列表重渲染
   // 就可能点到已卸载的节点（或直接 null.click()）。
   const card = await waitFor(() => document.querySelector('.book-card'), '书架书籍')
   // PDF 封面依赖 macOS PDFKit/Swift，CI 环境可能没有；没有封面时书架会显示文字封面。
   card.click()
   await waitFor(() => document.querySelector('.reader article'), '打开 PDF 阅读器')
-  let pdfButton = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '原版 PDF')
-  if (!pdfButton) {
-    const moreButton = [...document.querySelectorAll('.chapter-head-actions button')].find(
-      (button) => button.textContent.trim() === '更多',
-    )
-    if (moreButton) {
-      moreButton.click()
-      pdfButton = await waitFor(
-        () => [...document.querySelectorAll('.reader-more-menu button')].find((button) => button.textContent.trim() === '原版 PDF'),
-        '更多菜单里的原版 PDF',
-      )
-    }
-  }
-  if (!pdfButton) throw new Error('找不到原版 PDF 按钮')
+  // 入口在章节头部「更多」菜单里：先开菜单，再在菜单里找。
+  const moreButton = await waitFor(() => findButton('.chapter-head-actions', ['更多', 'More']), '章节头部的「更多」按钮')
+  moreButton.click()
+  const pdfButton = await waitFor(
+    () => findButton('.reader-more-menu', ['原版 PDF', 'Original PDF']),
+    '更多菜单里的原版 PDF',
+    5000,
+  )
   pdfButton.click()
   const viewer = await waitFor(() => document.querySelector('.pdf-viewer'), '打开原版查看器')
   // 未渲染的 <canvas> 默认尺寸就是 300×150，所以 `canvas.width > 100` 永远成立（空过）。

@@ -6,6 +6,7 @@ import { app } from 'electron'
 import { zipSync } from 'fflate'
 
 import { getDataHealth, getSchemaVersion, listBooks } from './db.js'
+import { readTailBytes } from './fs-tail.js'
 import { logDir, logInfo, readRecentLogs } from './logger.js'
 import { getSettingsView } from './settings.js'
 
@@ -72,11 +73,15 @@ function collectTraces(dataDir: string): Record<string, Uint8Array> {
     const fileDay = match ? new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00`).getTime() : NaN
     if (Number.isFinite(fileDay) && fileDay < cutoff) break
     const file = path.join(dir, name)
+    // 预算已用尽：再读也只会得到 0 字节条目。
+    const want = Math.min(fileSize(file) ?? 0, MAX_TRACE_BYTES - used)
+    if (want <= 0) break
     try {
-      const buffer = fs.readFileSync(file)
-      const slice = buffer.length > MAX_TRACE_BYTES - used ? buffer.subarray(buffer.length - (MAX_TRACE_BYTES - used)) : buffer
-      files[`ai-traces/${name}`] = new Uint8Array(slice)
-      used += slice.length
+      // 只读尾部 want 字节，而不是 readFileSync 整个文件再切片：重度使用日的 jsonl
+      // 能到几十 MB，整读会让主进程瞬时分配同等量级的 Buffer（切片还会再复制一份）。
+      // 首行可能是残缺 JSON——诊断包里已经有用这种半行的先例，这里与原来切片的行为一致。
+      files[`ai-traces/${name}`] = new Uint8Array(readTailBytes(file, want))
+      used += want
     } catch {
       // 跳过坏文件。
     }

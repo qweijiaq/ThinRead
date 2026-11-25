@@ -15,6 +15,21 @@ import {
   type XhsTheme,
 } from '../lib/xhs-carousel.js'
 
+/** 释放一批预览图的对象 URL。重建、清空、卸载都要走它，避免长图 base64/blob 常驻。 */
+function revokeUrls(urls: readonly string[]): void {
+  for (const url of urls) URL.revokeObjectURL(url)
+}
+
+/** 只在导出/复制的那一刻把 blob 转成 data URL（`bridge.saveImage/copyImage` 只接受 data URL）。 */
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+    reader.onerror = () => reject(reader.error ?? new Error('blob read failed'))
+    reader.readAsDataURL(blob)
+  })
+}
+
 interface XhsCarouselDialogProps {
   bookId: string
   bookTitle: string
@@ -67,7 +82,17 @@ export function XhsCarouselDialog({
     }
   })
   const [plan, setPlan] = useState<XhsCarouselPlan | null>(null)
+  /**
+   * 预览图是 `URL.createObjectURL(blob)`，不再是整页尺寸（1080×1440）的 PNG dataURL（#201）。
+   *
+   * 原来每页都把 base64 常驻在 state 里，几十页就是数十 MB 字符串，切主题重建时旧数组只是被
+   * 覆盖、不会被释放；下方的 `xhs-thumbs` 又把这些全尺寸 dataURL 再塞进一批 `<img>`。
+   * 现在：大图与缩略图共用同一个对象 URL（同一资源只解码一次），重建/清空/卸载时统一 revoke，
+   * 原始 blob 留在 `pageBlobsRef` 里供导出时按需转 data URL。
+   */
   const [previews, setPreviews] = useState<string[]>([])
+  const previewUrlsRef = useRef<string[]>([])
+  const pageBlobsRef = useRef<Blob[]>([])
   const [index, setIndex] = useState(0)
   const [busy, setBusy] = useState<'save-all' | 'save-one' | 'copy' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -77,6 +102,24 @@ export function XhsCarouselDialog({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
 
+  /** 换一套预览图：先释放上一批对象 URL，再把新的 url/blob 记到 ref 与 state 里。 */
+  function replacePreviews(urls: string[], blobs: Blob[]): void {
+    revokeUrls(previewUrlsRef.current)
+    previewUrlsRef.current = urls
+    pageBlobsRef.current = blobs
+    setPreviews(urls)
+  }
+
+  // 关闭弹窗时释放最后一批预览图：几十张长图的对象 URL 不 revoke 会一直占着内存。
+  useEffect(
+    () => () => {
+      revokeUrls(previewUrlsRef.current)
+      previewUrlsRef.current = []
+      pageBlobsRef.current = []
+    },
+    [],
+  )
+
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -84,7 +127,7 @@ export function XhsCarouselDialog({
     setActionError(null)
     setNotes([])
     setPlan(null)
-    setPreviews([])
+    replacePreviews([], [])
     // 换范围/换章节才算换了一套内容：页码归零，改标题/署名时不再跳回第 1 页。
     setIndex(0)
     setNotice(null)
@@ -178,7 +221,7 @@ export function XhsCarouselDialog({
 
   useEffect(() => {
     if (!plan || plan.totalCards === 0 || plan.pages.length === 0) {
-      setPreviews([])
+      replacePreviews([], [])
       return
     }
     let cancelled = false
@@ -187,20 +230,32 @@ export function XhsCarouselDialog({
       if (cancelled) return
       const canvas = canvasRef.current
       if (!canvas) return
+      const urls: string[] = []
+      const blobs: Blob[] = []
+      let committed = false
       try {
-        const urls: string[] = []
         for (let pageIndex = 0; pageIndex < plan.pages.length; pageIndex++) {
           if (cancelled) return
           renderXhsPage(canvas, plan, pageIndex, theme)
-          urls.push(canvas.toDataURL('image/png'))
+          const blob = await new Promise<Blob | null>((resolve) => {
+            canvas.toBlob((value) => resolve(value), 'image/png')
+          })
+          if (cancelled) return
+          if (!blob) throw new Error(t('预览图生成失败，请重试。'))
+          urls.push(URL.createObjectURL(blob))
+          blobs.push(blob)
           // 长书可能有几十页；分帧渲染，避免一次占满主线程。
           if (pageIndex % 2 === 0) await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)))
         }
         if (cancelled) return
-        setPreviews(urls)
+        committed = true
+        replacePreviews(urls, blobs)
         setIndex((current) => Math.min(current, Math.max(0, urls.length - 1)))
       } catch (err) {
         if (!cancelled) setActionError(err instanceof Error ? err.message : String(err))
+      } finally {
+        // 半途取消/失败时，已经建出来的对象 URL 必须立刻释放，否则每次换主题都漏一批长图。
+        if (!committed) revokeUrls(urls)
       }
     })()
     return () => {
@@ -332,10 +387,15 @@ export function XhsCarouselDialog({
     setActionError(null)
     setNotice(null)
     try {
-      const result = await bridge.saveImages(
-        previews.map((dataUrl, pageIndex) => ({ dataUrl, name: xhsPageFilename(plan, pageIndex) })),
-        `${plan.title}${t(' - 小红书')}`,
+      // 只在保存这一刻才把 blob 转 data URL（主进程接口只收 data URL）；原先这份 base64
+      // 是常驻在 state 里的，现在退化成保存期间的一次性峰值。
+      const images = await Promise.all(
+        pageBlobsRef.current.map(async (blob, pageIndex) => ({
+          dataUrl: await blobToDataUrl(blob),
+          name: xhsPageFilename(plan, pageIndex),
+        })),
       )
+      const result = await bridge.saveImages(images, `${plan.title}${t(' - 小红书')}`)
       if (result.saved) setNotice(`${t('已保存')} ${result.count} ${t('张到')} ${result.path}`)
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
@@ -345,12 +405,13 @@ export function XhsCarouselDialog({
   }
 
   async function saveCurrent(): Promise<void> {
-    if (!plan || !currentPreview || busy) return
+    const blob = pageBlobsRef.current[index]
+    if (!plan || !blob || busy) return
     setBusy('save-one')
     setActionError(null)
     setNotice(null)
     try {
-      const result = await bridge.saveImage(currentPreview, xhsPageFilename(plan, index))
+      const result = await bridge.saveImage(await blobToDataUrl(blob), xhsPageFilename(plan, index))
       if (result.saved) setNotice(`${t('已保存到')} ${result.path}`)
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
@@ -360,12 +421,13 @@ export function XhsCarouselDialog({
   }
 
   async function copyCurrent(): Promise<void> {
-    if (!currentPreview || busy) return
+    const blob = pageBlobsRef.current[index]
+    if (!blob || busy) return
     setBusy('copy')
     setActionError(null)
     setNotice(null)
     try {
-      await bridge.copyImage(currentPreview)
+      await bridge.copyImage(await blobToDataUrl(blob))
       setNotice(`${t('第')} ${index + 1} ${t('张已复制。')}`)
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))

@@ -74,6 +74,11 @@ function replayStatus(status: number, file: string): number {
   return value
 }
 
+/** 流式（SSE）响应：录制会把它整段缓冲，回放也还原不了增量时序。 */
+function isStreamingResponse(response: Response): boolean {
+  return (response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')
+}
+
 export function installFetchReplay(options: { recordDir?: string; replayDir?: string }): void {
   if (!originalFetch) originalFetch = globalThis.fetch
   const base = originalFetch
@@ -108,7 +113,12 @@ export function installFetchReplay(options: { recordDir?: string; replayDir?: st
     }
 
     const response = await base(input, init)
-    if (recordDir) {
+    if (recordDir && isStreamingResponse(response)) {
+      // 流式响应（SSE）不能走 clone().text()：那会等整段生成结束才返回真实响应，
+      // 首字节延迟变成「整段生成完成」，UI 长时间收不到 delta。而 SSE 帧也无法在回放时
+      // 还原增量时序，所以记录模式明确跳过并留痕，而不是阻塞真实请求。
+      console.warn('[ai-replay] 跳过流式响应录制（text/event-stream）', key)
+    } else if (recordDir) {
       let temp: string | null = null
       try {
         const text = await response.clone().text()

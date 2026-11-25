@@ -829,6 +829,24 @@ export interface LabArtifact {
 
 export type ContentKind = 'report' | 'chat' | 'quiz' | 'notes' | 'format' | 'compose' | 'suggestion' | 'pdf' | 'graph' | 'other'
 
+/**
+ * 合法 kind 的运行时列表，与上面的联合类型一一对应。
+ * 数据库迁移（`electron/db.ts` 的 lab_artifact_versions 回填）需要这份清单做批量 UPDATE 的条件，
+ * 以前在迁移里内联成字面量数组，与类型和 `contentKindForTool()` 三处硬编码，加一个 kind 就会漂移。
+ */
+export const CONTENT_KINDS: readonly ContentKind[] = [
+  'report',
+  'chat',
+  'quiz',
+  'notes',
+  'format',
+  'compose',
+  'suggestion',
+  'pdf',
+  'graph',
+  'other',
+]
+
 export type ContentStatus = 'draft' | 'adopted' | 'archived' | 'deleted'
 
 export interface ContentItem extends LabArtifact {

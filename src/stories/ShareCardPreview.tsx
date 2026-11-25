@@ -15,6 +15,15 @@ interface ShareCardPreviewProps {
 export function ShareCardPreview({ input, width = 320, className = '' }: ShareCardPreviewProps): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [error, setError] = useState<string | null>(null)
+  /**
+   * 依赖收成「内容签名」而不是 `input` 对象引用（#202）。
+   *
+   * 调用方（story args / 父组件）几乎每次都传新的对象字面量，依赖对象引用会让下面的 effect
+   * 随每次 render 重跑，而它一次要画两遍 1080×1440 的全量 canvas（首画 + 字体就绪后的补画），
+   * 纯属重复栅格化。签名相同 = 画出来的像素相同，effect 不必重跑；effect 内部仍用最新的
+   * `input`（签名变化时它一定是这次 render 的值）。
+   */
+  const signature = JSON.stringify(input)
 
   useEffect(() => {
     let cancelled = false
@@ -39,7 +48,8 @@ export function ShareCardPreview({ input, width = 320, className = '' }: ShareCa
     return () => {
       cancelled = true
     }
-  }, [input])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature])
 
   return (
     <figure className={`share-card-preview ${className}`.trim()} style={{ margin: 0, width }}>

@@ -224,23 +224,35 @@ export function mergeBooks(
     let nextIdx =
       (conn.prepare('SELECT COALESCE(MAX(idx), -1) AS max_idx FROM chapters WHERE book_id = ?').get(target.id) as { max_idx: number })
         .max_idx + 1
+    // 语句都提出循环外：每本书、每章都重新 prepare 同一条 SQL，等于让 SQLite 反复编译。
+    const chapterIdsOf = conn.prepare('SELECT id FROM chapters WHERE book_id = ? ORDER BY idx')
+    const moveChapter = conn.prepare('UPDATE chapters SET book_id = ?, idx = ? WHERE id = ?')
+    const moveNotesOfChapter = conn.prepare('UPDATE notes SET book_id = ? WHERE chapter_id = ?')
+    const moveNotesOfBook = conn.prepare('UPDATE notes SET book_id = ? WHERE book_id = ?')
+    const moveNoteTrash = conn.prepare('UPDATE note_trash SET book_id = ? WHERE book_id = ?')
+    const moveChapterTrash = conn.prepare('UPDATE chapter_trash SET book_id = ? WHERE book_id = ?')
+    // 这三张表按 book_id 级联删除，章节已搬到目标书，book_id 也要跟着改，否则 DELETE 会连带清掉划线/书签/阅读位置。
+    const moveReaderMarks = conn.prepare('UPDATE reader_marks SET book_id = ? WHERE book_id = ?')
+    const moveBookmarks = conn.prepare('UPDATE bookmarks SET book_id = ? WHERE book_id = ?')
+    const moveReadingPositions = conn.prepare('UPDATE reading_positions SET book_id = ? WHERE book_id = ?')
+    const deleteBook = conn.prepare('DELETE FROM books WHERE id = ?')
+    // 存在性检查用 `SELECT 1`：getBookSummary 会在事务里跑整段聚合 CTE（全表扫 chapters + notes），
+    // 每本源书一次，合并多本大书时开销被放大得很明显。
+    const bookExists = conn.prepare('SELECT 1 AS found FROM books WHERE id = ?')
     for (const sourceId of ids.slice(1)) {
-      if (!getBookSummary(sourceId)) continue
-      const chapters = conn
-        .prepare('SELECT id FROM chapters WHERE book_id = ? ORDER BY idx')
-        .all(sourceId) as unknown as Array<{ id: string }>
+      if (!bookExists.get(sourceId)) continue
+      const chapters = chapterIdsOf.all(sourceId) as unknown as Array<{ id: string }>
       for (const chapter of chapters) {
-        conn.prepare('UPDATE chapters SET book_id = ?, idx = ? WHERE id = ?').run(target.id, nextIdx++, chapter.id)
-        conn.prepare('UPDATE notes SET book_id = ? WHERE chapter_id = ?').run(target.id, chapter.id)
+        moveChapter.run(target.id, nextIdx++, chapter.id)
+        moveNotesOfChapter.run(target.id, chapter.id)
       }
-      conn.prepare('UPDATE notes SET book_id = ? WHERE book_id = ?').run(target.id, sourceId)
-      conn.prepare('UPDATE note_trash SET book_id = ? WHERE book_id = ?').run(target.id, sourceId)
-      conn.prepare('UPDATE chapter_trash SET book_id = ? WHERE book_id = ?').run(target.id, sourceId)
-      // 这三张表按 book_id 级联删除，章节已搬到目标书，book_id 也要跟着改，否则 DELETE 会连带清掉划线/书签/阅读位置。
-      conn.prepare('UPDATE reader_marks SET book_id = ? WHERE book_id = ?').run(target.id, sourceId)
-      conn.prepare('UPDATE bookmarks SET book_id = ? WHERE book_id = ?').run(target.id, sourceId)
-      conn.prepare('UPDATE reading_positions SET book_id = ? WHERE book_id = ?').run(target.id, sourceId)
-      conn.prepare('DELETE FROM books WHERE id = ?').run(sourceId)
+      moveNotesOfBook.run(target.id, sourceId)
+      moveNoteTrash.run(target.id, sourceId)
+      moveChapterTrash.run(target.id, sourceId)
+      moveReaderMarks.run(target.id, sourceId)
+      moveBookmarks.run(target.id, sourceId)
+      moveReadingPositions.run(target.id, sourceId)
+      deleteBook.run(sourceId)
     }
     conn
       .prepare('UPDATE books SET title = ?, author = ?, last_opened_at = ? WHERE id = ?')
@@ -1096,6 +1108,36 @@ export function replaceBookChapters(
   }>
 
   const created: Array<{ id: string; title: string; text: string; hidden: boolean; kind: ChapterKind }> = []
+  /**
+   * 章节正文的归一化缓存。同一章会被「每条笔记 + 每条划线 + 每个书签 + 每个阅读位置」
+   * 反复探测，每次都重跑 `normalize(chapter.text)`（toLowerCase + 两轮正则）就是
+   * O(笔记数 × 章节数 × 章节长度) 的重复计算，且同步跑在主进程里。这里按章节 id 惰性缓存，
+   * 一章最多归一化一次；惰性也保证只用得上的章节才产生副本。
+   */
+  const normalizedTexts = new Map<string, string>()
+  const normalizedText = (chapter: { id: string; text: string }): string => {
+    const cached = normalizedTexts.get(chapter.id)
+    if (cached !== undefined) return cached
+    const value = normalize(chapter.text)
+    normalizedTexts.set(chapter.id, value)
+    return value
+  }
+
+  // 语句编译一次就够：原来每条笔记/划线/书签都在循环里重新 prepare 同一条 SQL。
+  const setNoteChapter = conn.prepare('UPDATE notes SET chapter_id = ? WHERE id = ?')
+  const insertMark = conn.prepare(
+    'INSERT OR REPLACE INTO reader_marks (id, book_id, chapter_id, quote, style, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+  const insertBookmark = conn.prepare(
+    `INSERT OR REPLACE INTO bookmarks
+     (id, book_id, chapter_id, scroll_ratio, scroll_top, page, label, quote, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+  const insertPosition = conn.prepare(
+    `INSERT OR REPLACE INTO reading_positions
+     (chapter_id, book_id, scroll_ratio, scroll_top, page, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  )
 
   conn.exec('BEGIN IMMEDIATE')
   try {
@@ -1132,29 +1174,12 @@ export function replaceBookChapters(
       })
     })
 
-    for (const note of oldNotes) {
-      let targetId: string | null = null
-      if (note.quote) {
-        const needle = normalize(note.quote).slice(0, 40)
-        if (needle.length >= 6) {
-          targetId = created.find((chapter) => normalize(chapter.text).includes(needle))?.id ?? null
-        }
-      }
-      if (!targetId && note.chapter_title) {
-        const oldTitle = note.chapter_title
-        targetId =
-          created.find((chapter) => chapter.title === oldTitle)?.id ??
-          created.find((chapter) => chapter.title.includes(oldTitle) || oldTitle.includes(chapter.title))?.id ??
-          null
-      }
-      conn.prepare('UPDATE notes SET chapter_id = ? WHERE id = ?').run(targetId, note.id)
-    }
-
+    /** 引用原文优先、找不到再退回章节标题：笔记/划线/书签/阅读位置共用一套归属口径。 */
     const resolveChapter = (needleText: string | null, oldTitle: string | null): string | null => {
       if (needleText) {
         const needle = normalize(needleText).slice(0, 40)
         if (needle.length >= 6) {
-          const hit = created.find((chapter) => normalize(chapter.text).includes(needle))?.id
+          const hit = created.find((chapter) => normalizedText(chapter).includes(needle))?.id
           if (hit) return hit
         }
       }
@@ -1166,26 +1191,20 @@ export function replaceBookChapters(
       )
     }
 
+    for (const note of oldNotes) {
+      setNoteChapter.run(resolveChapter(note.quote, note.chapter_title), note.id)
+    }
+
     for (const mark of oldMarks) {
       const targetId = resolveChapter(mark.quote, mark.chapter_title)
       // 找不到对应位置就别硬挂到别的章上。
       if (!targetId) continue
-      conn
-        .prepare(
-          'INSERT OR REPLACE INTO reader_marks (id, book_id, chapter_id, quote, style, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        )
-        .run(mark.id, bookId, targetId, mark.quote, mark.style, mark.created_at)
+      insertMark.run(mark.id, bookId, targetId, mark.quote, mark.style, mark.created_at)
     }
     for (const bookmark of oldBookmarks) {
       const targetId = resolveChapter(bookmark.quote, bookmark.chapter_title)
       if (!targetId) continue
-      conn
-        .prepare(
-          `INSERT OR REPLACE INTO bookmarks
-           (id, book_id, chapter_id, scroll_ratio, scroll_top, page, label, quote, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
+      insertBookmark.run(
           bookmark.id,
           bookId,
           targetId,
@@ -1200,20 +1219,14 @@ export function replaceBookChapters(
     for (const position of oldPositions) {
       const targetId = resolveChapter(null, position.chapter_title)
       if (!targetId) continue
-      conn
-        .prepare(
-          `INSERT OR REPLACE INTO reading_positions
-           (chapter_id, book_id, scroll_ratio, scroll_top, page, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          targetId,
-          bookId,
-          position.scroll_ratio,
-          position.scroll_top,
-          position.page,
-          position.updated_at,
-        )
+      insertPosition.run(
+        targetId,
+        bookId,
+        position.scroll_ratio,
+        position.scroll_top,
+        position.page,
+        position.updated_at,
+      )
     }
 
     const first =

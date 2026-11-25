@@ -33,6 +33,12 @@ function demoSummary(args: SessionSummaryArgs): SessionSummary {
   }
 }
 
+/** 整份小结（含可能的一次重试）的总墙钟预算，与 trace 的单次超时区分开。 */
+const SUMMARY_BUDGET_MS = 120_000
+/** 剩余预算低于这个值就不值得再整包重发一次：几乎肯定来不及拿到完整输出。 */
+const MIN_RETRY_BUDGET_MS = 20_000
+const TRUNCATED_NOTICE = '> 模型输出上限把这份小结截断了，可以点「重新生成」再试一次。'
+
 /** 根据当前章节和本次阅读时长生成一份可保存的阅读小结。 */
 export async function generateSessionSummary(args: SessionSummaryArgs): Promise<SessionSummary> {
   if (args.demo) return demoSummary(args)
@@ -65,14 +71,14 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
   ].join('\n')
 
   const providerOptions = nonThinkingProviderOptions(args.config)
-  const run = (maxOutputTokens: number) =>
+  const run = (maxOutputTokens: number, timeoutMs: number) =>
     tracedGenerateText(
       {
         step: 'reader-summary',
         provider: args.config.provider,
         model: args.config.model,
         promptVersion: 'reader-summary-v2',
-        timeoutMs: 120_000,
+        timeoutMs,
       },
       {
         model: createLanguageModel(args.config),
@@ -87,9 +93,22 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
     )
 
   // 900 token 会把三节小结截断；先给足空间，若仍被截断再重试一次更大的上限。
-  let result = await run(2_400)
+  // 但重试要把整章正文 + 笔记整包重发（输入 token 直接翻倍），而 trace 的预算护栏只按单次调用算，
+  // 120s 的单次超时叠加后最坏墙钟是 240s（渲染层只能一直转圈）。所以重试必须同时满足
+  // 「没被取消」和「总预算还够」，否则把第一次的结果当兜底返回并标注可能被截断。
+  const startedAt = Date.now()
+  let result = await run(2_400, SUMMARY_BUDGET_MS)
   if (result.finishReason === 'length') {
-    result = await run(4_000)
+    const remaining = SUMMARY_BUDGET_MS - (Date.now() - startedAt)
+    if (args.signal?.aborted || remaining < MIN_RETRY_BUDGET_MS) {
+      const truncated = stripMarkdownFence(result.text)
+      if (!truncated) throw new Error('模型没有返回阅读小结。')
+      return {
+        title: `阅读小结 · ${args.chapterTitle}`,
+        markdown: `${truncated}\n\n${TRUNCATED_NOTICE}`,
+      }
+    }
+    result = await run(4_000, Math.min(SUMMARY_BUDGET_MS, remaining))
     if (result.finishReason === 'length') {
       throw new Error('阅读小结被截断，请重试或换一个模型。')
     }

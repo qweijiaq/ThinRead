@@ -8,6 +8,7 @@ import { artifactSource, contentAsMarkdown, contentKindForTool, getContent } fro
 import { getBookStyle, getChapter, listBooks, saveBookStyle, saveChapterFormat } from './db-books.js'
 import { createNote, getNote, listChapterNotes, listNotes, parseNoteReport, replaceAiNotes, saveNoteReport } from './db-notes.js'
 import { migrateWeeklyReviewNotes } from './db-reading.js'
+import { CONTENT_KINDS } from '../shared/types.js'
 import { logWarn } from './logger.js'
 import { markInterruptedBackgroundTasksPaused, pruneBackgroundTasks } from './tasks.js'
 export { closeDatabase }
@@ -508,15 +509,19 @@ function migrateLabArtifactMetadata(conn: DatabaseSync): void {
     if (!columns.has(name)) conn.exec(`ALTER TABLE lab_artifact_versions ADD COLUMN ${name} ${ddl}`)
   }
   conn.exec("UPDATE lab_artifact_versions SET kind = tool WHERE kind IS NULL OR kind = ''")
-  const kindRows = conn.prepare('SELECT id, tool, kind FROM lab_artifact_versions').all() as unknown as Array<{
-    id: string
-    tool: string
-    kind: string | null
-  }>
-  const validKinds = new Set(['report', 'chat', 'quiz', 'notes', 'format', 'compose', 'suggestion', 'pdf', 'graph', 'other'])
-  const updateKind = conn.prepare('UPDATE lab_artifact_versions SET kind = ? WHERE id = ?')
-  for (const row of kindRows) {
-    if (!validKinds.has(row.kind ?? '')) updateKind.run(contentKindForTool(row.tool), row.id)
+  // 原来是把整张表 (id, tool, kind) 取出来逐行判断、逐行 prepare+run：历史 tool 名
+  // （chapter-notes、book-compose…）几乎都不等于合法 kind，实际效果是每行都被写两次，
+  // 启动路径的事务里对整表做 N 次语句编译。改成按 tool 去重后每种 tool 一条 UPDATE，
+  // 语句数只与 tool 种类有关，与行数无关。
+  const kindPlaceholders = CONTENT_KINDS.map(() => '?').join(', ')
+  const staleTools = conn
+    .prepare(
+      `SELECT DISTINCT tool FROM lab_artifact_versions WHERE kind IS NULL OR kind NOT IN (${kindPlaceholders})`,
+    )
+    .all(...CONTENT_KINDS) as unknown as Array<{ tool: string | null }>
+  const updateKindByTool = conn.prepare('UPDATE lab_artifact_versions SET kind = ? WHERE tool IS ?')
+  for (const row of staleTools) {
+    updateKindByTool.run(contentKindForTool(String(row.tool ?? '')), row.tool ?? null)
   }
   conn.exec("UPDATE lab_artifact_versions SET updated_at = created_at WHERE updated_at IS NULL OR updated_at = ''")
   conn.exec(

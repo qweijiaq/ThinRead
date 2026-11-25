@@ -10,6 +10,8 @@ const MAX_CHUNK_CHARS = 6_000
 const MAX_BATCH_CHARS = 5_000
 const MAX_BATCH_BLOCKS = 24
 const REQUEST_TIMEOUT_MS = 120_000
+/** 逐段兜底里连续失败到这么多段就熔断，别把不可重试的错误放大成几十次请求。 */
+const MAX_CONSECUTIVE_FALLBACK_FAILURES = 3
 const BLOCK_SELECTOR = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,td,th,dt,dd,caption'
 
 export interface TranslateChapterArgs {
@@ -257,6 +259,19 @@ async function translateTexts(
   throw lastError instanceof Error ? lastError : new Error('翻译没有返回可用结果')
 }
 
+/**
+ * 不可重试的失败：鉴权、权限、额度用尽，以及用户主动取消。
+ * 这类错误在「逐段兜底」里重试没有意义——每一段都会以同样方式失败，
+ * 一本小说上万段就是上万次注定失败的付费请求。识别出来后直接中断整章。
+ */
+function isFatalAiError(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AbortError') return true
+  const raw = error instanceof Error ? error.message : String(error ?? '')
+  return /401|403|invalid api key|invalid_api_key|unauthorized|authentication|permission|insufficient[_ ]?quota|quota exceeded|billing/i.test(
+    raw,
+  )
+}
+
 /** 把 provider/SDK 的英文技术错误收敛成用户能读的一句话（原文过长时截断保留线索）。 */
 function userFacingReason(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '未知错误')
@@ -280,6 +295,7 @@ async function translatePlainText(
   const chunks = splitTranslationChunks(args.text.slice(0, 240_000))
   const translated: string[] = []
   let failed = 0
+  let consecutiveFailures = 0
   let lastError: unknown = null
   for (let index = 0; index < chunks.length; index++) {
     if (args.signal.aborted) throw new Error('翻译已取消')
@@ -287,9 +303,16 @@ async function translatePlainText(
     try {
       const [text] = await translateTexts(model, args, [chunk])
       translated.push(text ?? chunk)
+      consecutiveFailures = 0
     } catch (error) {
       // 取消不能被当成「这块翻译失败」吞掉，否则半章会带着原文被当成成功落库。
       if (args.signal.aborted) throw new Error('翻译已取消')
+      // 不可重试的失败没有「下一块会好」的可能，继续跑只是刷失败请求。
+      if (isFatalAiError(error)) throw new Error(`整章翻译中止：${userFacingReason(error)}`)
+      consecutiveFailures += 1
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FALLBACK_FAILURES) {
+        throw new Error(`整章翻译中止：连续 ${consecutiveFailures} 块都失败（${userFacingReason(error)}）`)
+      }
       // 与 HTML 路径口径一致：单块失败保留原文继续，别让整章白跑。
       failed += 1
       lastError = error
@@ -334,19 +357,29 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
     let translated: string[]
     try {
       translated = await translateTexts(model, args, texts)
-    } catch {
+    } catch (error) {
       // 用户取消不能被兜底吞掉：否则最后一批会带着原文「成功」落库，
       // hasTranslation() 之后会跳过整章，用户再也拿不到完整译文。
       if (args.signal.aborted) throw new Error('翻译已取消')
+      // 鉴权/额度这类不可重试失败：逐段兜底只会把同一个错误放大 24 倍，直接中断整章。
+      if (isFatalAiError(error)) throw new Error(`整章翻译中止：${userFacingReason(error)}`)
       // 整批失败时逐段兜底，至少保住能翻译的部分和结构。
       translated = []
+      let consecutiveFailures = 0
       for (const text of texts) {
         if (args.signal.aborted) throw new Error('翻译已取消')
         try {
           const [single] = await translateTexts(model, args, [text])
           translated.push(single ?? text)
-        } catch {
+          consecutiveFailures = 0
+        } catch (error) {
           if (args.signal.aborted) throw new Error('翻译已取消')
+          if (isFatalAiError(error)) throw new Error(`整章翻译中止：${userFacingReason(error)}`)
+          // 连续多段都翻不出来时，多半不是单段运气问题：熔断比继续刷请求更省钱也更快给出原因。
+          consecutiveFailures += 1
+          if (consecutiveFailures >= MAX_CONSECUTIVE_FALLBACK_FAILURES) {
+            throw new Error(`整章翻译中止：连续 ${consecutiveFailures} 段都失败（${userFacingReason(error)}）`)
+          }
           translated.push(text)
         }
       }

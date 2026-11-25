@@ -193,15 +193,22 @@ export function mergeSnapshotDatabase(
       ])
       // 列交集为空时拼出来的是非法 SQL（INSERT INTO t () VALUES ()），直接跳过这一分区。
       if (bookCols.length && chapterCols.length) {
-        const bookRows = source.prepare('SELECT * FROM books').all() as unknown as Array<Record<string, unknown>>
+        // 只取交集列：`SELECT *` 会把用不到的列（大字段、后续版本新增列）一起物化成 JS 对象。
+        const bookRows = source.prepare(`SELECT ${bookCols.join(', ')} FROM books`).all() as unknown as Array<
+          Record<string, unknown>
+        >
         const insertBook = conn.prepare(
           `INSERT INTO books (${bookCols.join(', ')}) VALUES (${bookCols.map(() => '?').join(', ')})`,
         )
-        const chapterRows = source.prepare('SELECT * FROM chapters ORDER BY book_id, idx').all() as unknown as Array<
-          Record<string, unknown>
-        >
         const insertChapter = conn.prepare(
           `INSERT INTO chapters (${chapterCols.join(', ')}) VALUES (${chapterCols.map(() => '?').join(', ')})`,
+        )
+        // 按书分批读：`SELECT * FROM chapters` 会把 text / html / formatted_html /
+        // translated_text / translated_html 整库一次性物化成 JS 数组，几千章 × 上百 KB
+        // 就是几百 MB 常驻内存 + 长时间阻塞主进程。逐本取只需容纳最大的那一本，
+        // 而且只有新导入的书才需要章节（下面就是用 result.newBooks 驱动的）。
+        const chapterRowsOf = source.prepare(
+          `SELECT ${chapterCols.join(', ')} FROM chapters WHERE book_id = ? ORDER BY idx`,
         )
         conn.exec('BEGIN IMMEDIATE')
         try {
@@ -225,14 +232,15 @@ export function mergeSnapshotDatabase(
             result.books += 1
             result.newBooks.push(bookId)
           }
-          for (const row of chapterRows) {
-            const bookId = String(row.book_id ?? '')
-            if (!result.newBooks.includes(bookId)) continue
-            const chapterId = String(row.id ?? '')
-            if (!chapterId) continue
-            insertChapter.run(...chapterCols.map((col) => sqlValue(row[col])))
-            chapters.add(chapterId)
-            result.chapters += 1
+          for (const bookId of result.newBooks) {
+            const chapterRows = chapterRowsOf.all(bookId) as unknown as Array<Record<string, unknown>>
+            for (const row of chapterRows) {
+              const chapterId = String(row.id ?? '')
+              if (!chapterId) continue
+              insertChapter.run(...chapterCols.map((col) => sqlValue(row[col])))
+              chapters.add(chapterId)
+              result.chapters += 1
+            }
           }
         conn.exec('COMMIT')
       } catch (error) {
@@ -250,7 +258,9 @@ export function mergeSnapshotDatabase(
         'author', 'edited', 'tags', 'color', 'created_at', 'updated_at', 'section', 'importance', 'expansion', 'role',
       ])
       if (cols.length) {
-        const rows = source.prepare('SELECT * FROM notes').all() as unknown as Array<Record<string, unknown>>
+        const rows = source.prepare(`SELECT ${cols.join(', ')} FROM notes`).all() as unknown as Array<
+          Record<string, unknown>
+        >
         const find = conn.prepare('SELECT updated_at FROM notes WHERE id = ?')
         const insert = conn.prepare(`INSERT INTO notes (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
         const update = conn.prepare(
@@ -291,7 +301,9 @@ export function mergeSnapshotDatabase(
         'id', 'book_id', 'page', 'x', 'y', 'width', 'height', 'note', 'color', 'created_at', 'updated_at',
       ])
       if (cols.length) {
-        const rows = source.prepare('SELECT * FROM pdf_annotations').all() as unknown as Array<Record<string, unknown>>
+        const rows = source.prepare(`SELECT ${cols.join(', ')} FROM pdf_annotations`).all() as unknown as Array<
+          Record<string, unknown>
+        >
         const find = conn.prepare('SELECT updated_at FROM pdf_annotations WHERE id = ?')
         const insert = conn.prepare(
           `INSERT INTO pdf_annotations (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
@@ -391,7 +403,9 @@ export function mergeSnapshotDatabase(
         'id', 'book_id', 'chapter_id', 'scroll_ratio', 'scroll_top', 'page', 'label', 'quote', 'created_at',
       ])
       if (cols.length) {
-        const rows = source.prepare('SELECT * FROM bookmarks').all() as unknown as Array<Record<string, unknown>>
+        const rows = source.prepare(`SELECT ${cols.join(', ')} FROM bookmarks`).all() as unknown as Array<
+          Record<string, unknown>
+        >
         const exists = conn.prepare('SELECT 1 FROM bookmarks WHERE id = ?')
         // 不能用 `INSERT OR IGNORE`：它连 NOT NULL / CHECK / 外键冲突一起忽略，
         // 被丢掉的书签既不计入 bookmarks 也不计入 skipped，用户完全感知不到同步少了数据。

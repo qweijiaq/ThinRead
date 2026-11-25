@@ -5,6 +5,13 @@ const qa = (selector) => Array.from(document.querySelectorAll(selector))
 const textOf = (element) => ((element && element.textContent) || '').trim()
 /** 截图过程中收集到的提示条文本：失败提示直接抛异常，普通提示随结果返回便于排查。 */
 const notices = []
+/**
+ * 会被清场的提示条/横幅选择器。集中在这里维护：它们与渲染层 JSX 的 className 强耦合，
+ * 散成各脚本里的字符串时，组件类名一改就只剩静默失效（脚本不报错、截图照样「成功」）。
+ * 不要再往里加渲染层根本不存在的类名：原来的 .update-banner 就是死选择器
+ * （全仓只有 .inline-notice 与 .toast），留着只会让人误以为横幅也被处理了。
+ */
+const OVERLAY_SELECTORS = '.inline-notice,.toast'
 /** 在 scope 下的 button 里按文案找目标；zh/en 文案都传进来，避免绑定单一语言。 */
 const findButton = (scope, texts) => {
   const wanted = texts.map((item) => item.toLowerCase())
@@ -58,7 +65,7 @@ const FAILURE_NOTICE = /失败|错误|出错|异常|无法|error|failed|exceptio
  */
 const clearOverlays = () => {
   const texts = []
-  qa('.inline-notice,.toast,.update-banner').forEach((element) => {
+  qa(OVERLAY_SELECTORS).forEach((element) => {
     const text = textOf(element)
     if (text) {
       texts.push(text)
@@ -73,6 +80,15 @@ const clearOverlays = () => {
   })
   return texts
 }
+/**
+ * 第一次隐藏后页面可能因为状态更新重渲染出新的提示条，所以「隐藏 → 等一拍 → 再隐藏」。
+ * 原来这段顺序在各截图脚本里逐字重复三行，且等待时长各写各的；收拢成一个带名字的调用。
+ */
+const clearOverlaysTwice = async (ms) => {
+  clearOverlays()
+  await sleep(ms || 400)
+  clearOverlays()
+}
 /** 打开书架里第一本真实书籍：跳过加载中的骨架卡片（.sk-book-card），并确认进入阅读页。 */
 const openFirstBook = async (timeout) => {
   const card = await waitFor(() => q('.book-card:not(.sk-book-card)'), timeout || 8000)
@@ -83,34 +99,40 @@ const openFirstBook = async (timeout) => {
 }
 // --- shots helper end ---
 
+/**
+ * 小红书图文卡截图：书架 → 章节头「小红书」→ 翻到下一张（校验页码真的变了）→ 清提示条。
+ */
 ;(async () => {
   const steps = []
-  await openFirstBook()
-  steps.push('open-book')
+  try {
+    await openFirstBook()
+    steps.push('open-book')
 
-  const xhsButton = await waitFor(() => findButton('.chapter-head-actions', ['小红书', 'Xiaohongshu']), 8000)
-  must(assertAndClick('open-xhs', xhsButton, '章节头部没有「小红书」按钮（.chapter-head-actions）'))
-  steps.push('open-xhs')
+    const xhsButton = await waitFor(() => findButton('.chapter-head-actions', ['小红书', 'Xiaohongshu']), 8000)
+    must(assertAndClick('open-xhs', xhsButton, '章节头部没有「小红书」按钮（.chapter-head-actions）'))
+    steps.push('open-xhs')
 
-  // 翻页按钮在 .xhs-pager 里（.xhs-preview-actions 只有「复制当前页」「保存当前页」），
-  // 文案是 t('下一张') / Next —— 旧脚本在错误的容器里找「下一页」，永远点不到。
-  const nextButton = await waitFor(() => {
-    const buttons = qa('.xhs-pager button')
-    return buttons.filter((button) => /下一张|next/i.test(textOf(button)))[0] || null
-  }, 8000)
-  must({ ok: Boolean(nextButton), step: 'wait-pager', hint: '.xhs-pager 里没有「下一张」按钮（图文弹窗未打开或只有一页）' })
-  const pageBefore = textOf(q('.xhs-pager span'))
-  must(assertAndClick('click-next', nextButton, '.xhs-pager 的「下一张」按钮'))
-  // 页码没变就等于没翻页：旧脚本正是这样静默通过并返回 {ok:true} 的。
-  const pageAfter = await waitFor(() => {
-    const current = textOf(q('.xhs-pager span'))
-    return current && current !== pageBefore ? current : null
-  }, 4000)
-  must({ ok: Boolean(pageAfter), step: 'click-next', hint: '点击后页码没有变化（' + pageBefore + '），翻页未生效' })
-  steps.push('click-next')
+    // 翻页按钮在 .xhs-pager 里（.xhs-preview-actions 只有「复制当前页」「保存当前页」），
+    // 文案是 t('下一张') / Next —— 旧脚本在错误的容器里找「下一页」，永远点不到。
+    const nextButton = await waitFor(() => {
+      const buttons = qa('.xhs-pager button')
+      return buttons.filter((button) => /下一张|next/i.test(textOf(button)))[0] || null
+    }, 8000)
+    must({ ok: Boolean(nextButton), step: 'wait-pager', hint: '.xhs-pager 里没有「下一张」按钮（图文弹窗未打开或只有一页）' })
+    const pageBefore = textOf(q('.xhs-pager span'))
+    must(assertAndClick('click-next', nextButton, '.xhs-pager 的「下一张」按钮'))
+    // 页码没变就等于没翻页：旧脚本正是这样静默通过并返回 {ok:true} 的。
+    const pageAfter = await waitFor(() => {
+      const current = textOf(q('.xhs-pager span'))
+      return current && current !== pageBefore ? current : null
+    }, 4000)
+    must({ ok: Boolean(pageAfter), step: 'click-next', hint: '点击后页码没有变化（' + pageBefore + '），翻页未生效' })
+    steps.push('click-next')
 
-  clearOverlays()
-  await sleep(700)
-  clearOverlays()
-  return { ok: true, notices: notices, steps: steps, page: pageAfter }
+    await clearOverlaysTwice(700)
+    return { ok: true, notices: notices, steps: steps, page: pageAfter }
+  } catch (error) {
+    // 已完成的步骤是排障的关键：main.ts 只打印异常本身，这里把进度补进消息里。
+    throw new Error('[shots] xhs 在已完成 [' + steps.join(' → ') + '] 之后失败：' + (error && error.message ? error.message : error))
+  }
 })()

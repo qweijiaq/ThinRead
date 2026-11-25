@@ -269,6 +269,23 @@ const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/M
 const pdfPath = path.join(process.cwd(), 'docs/user-manual.pdf')
 const statOf = (file) => (fs.existsSync(file) ? fs.statSync(file) : null)
 const before = statOf(pdfPath)
+
+/**
+ * headless Chrome 打印完成后并不总会自己退出（文件下方那条 watchdog 注释就是为此写的）。
+ * spawnSync 不设 timeout 时会把构建脚本连同调用它的 CI / `pnpm verify` 一起挂死，
+ * 所以这里给硬上限；超时用 SIGKILL（SIGTERM 可能被打印中的 Chrome 忽略）。
+ */
+const DEFAULT_CHROME_TIMEOUT_MS = 120_000
+const chromeTimeoutMs = (() => {
+  const raw = (process.env.CHROME_TIMEOUT_MS || '').trim()
+  if (!raw) return DEFAULT_CHROME_TIMEOUT_MS
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    console.warn(`[manual] 忽略非法的 CHROME_TIMEOUT_MS=${raw}，改用默认 ${DEFAULT_CHROME_TIMEOUT_MS}ms`)
+    return DEFAULT_CHROME_TIMEOUT_MS
+  }
+  return Math.floor(parsed)
+})()
 const pdf = spawnSync(
   chrome,
   [
@@ -279,7 +296,7 @@ const pdf = spawnSync(
     `--print-to-pdf=${pdfPath}`,
     pathToFileURL(path.join(process.cwd(), 'docs/user-manual.html')).href,
   ],
-  { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' },
+  { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: chromeTimeoutMs, killSignal: 'SIGKILL' },
 )
 const after = statOf(pdfPath)
 // 只看 mtime 变大不可靠：Chrome 中途被 kill 时可能已经创建了目标文件但内容被截断（甚至 0 字节），
@@ -290,6 +307,10 @@ if (written) {
   console.log(`wrote docs/user-manual.pdf (${Math.round(after.size / 1024)} KB)`)
 } else {
   console.error('[manual] PDF 没有生成：Chrome 不可用或打印失败。')
+  if (pdf.error?.code === 'ETIMEDOUT') {
+    console.error(`  Chrome 在 ${chromeTimeoutMs}ms 内没有退出，已被 SIGKILL（可用 CHROME_TIMEOUT_MS 调整）。`)
+    console.error('  手册 HTML 已写出，可手动打印成 PDF；或设置 CHROME=/path/to/chrome 换一个浏览器。')
+  }
   if (pdf.error) console.error(`  执行 ${chrome} 失败：${pdf.error.message}`)
   if (pdf.stderr?.trim()) console.error(pdf.stderr.trim())
   if (pdf.signal) console.error(`  Chrome 被信号 ${pdf.signal} 终止`)

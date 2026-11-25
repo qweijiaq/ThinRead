@@ -1227,9 +1227,12 @@ export function normalizeCards(raw: unknown, chapterText: string): Card[] {
   const list = Array.isArray(raw)
     ? raw
     : listOfValues(pickField(obj, ['cards', 'points', 'knowledgePoints', 'knowledge_points', '知识点']))
+  // 整章归一化正文与句子索引只建一次，后面每张卡片（最多 80 张）复用：
+  // 否则 bestEvidence / findSupportingSentence 每张卡片都要重新切句、重跑 normalizeForMatch。
+  const index = buildChapterIndex(chapterText)
   const cards: Card[] = []
   for (const item of list) {
-    const card = cardFromValue(item, chapterText)
+    const card = cardFromValue(item, chapterText, index)
     if (card) cards.push(card)
   }
   return cards
@@ -1259,7 +1262,7 @@ function dedupeAudit(items: AuditMissing[]): AuditMissing[] {
   return result
 }
 
-function cardFromValue(value: unknown, chapterText: string): Card | null {
+function cardFromValue(value: unknown, chapterText: string, index?: ChapterSentenceIndex): Card | null {
   if (typeof value === 'string') {
     const point = cleanPoint(value)
     return point
@@ -1283,13 +1286,13 @@ function cardFromValue(value: unknown, chapterText: string): Card | null {
   const section = textOfValue(pickField(value, ['section', 'chapter', '小节']))
   if (section && cleanPoint(section) === point) return null
   const rawEvidence = textOfValue(pickField(value, ['evidence', 'quote', 'source', '依据', 'citation'])).slice(0, 400)
-  const matched = rawEvidence ? bestEvidence(rawEvidence, chapterText) : ''
+  const matched = rawEvidence ? bestEvidence(rawEvidence, chapterText, index) : ''
   // findSupportingSentence 的返回值必然来自章节原文（verifyQuote 恒为真），
   // 但它只是「由知识点反查出来的近似句」，不能打上「已校验的作者原话」标记。
-  const evidence = matched || findSupportingSentence(point, chapterText)
+  const evidence = matched || findSupportingSentence(point, chapterText, index)
   // 「已校验」只认模型给出的引文本身逐字命中原文，模糊命中保留引文但不标为已验证。
   const evidenceVerified =
-    Boolean(rawEvidence.trim()) && verifyQuote(rawEvidence.trim().replace(/^[“”"'‘’「」『』]+|[“”"'‘’「」『』]+$/g, ''), chapterText)
+    Boolean(rawEvidence.trim()) && verifyQuote(rawEvidence.trim().replace(/^[“”\"'‘’「」『』]+|[“”\"'‘’「」『』]+$/g, ''), chapterText, index)
   const importanceValue = Number(pickField(value, ['importance', 'weight', 'score', 'priority']) ?? 3)
   return {
     point,
@@ -1842,57 +1845,76 @@ export function cleanPoint(value: string): string {
   return ''
 }
 
-/** 找出原文里与模型引文最接近的整句；找不到就返回空，绝不保留改写过的“假引用”。 */
-/** 当模型引文是改写时，用知识点本身去找原文里最接近的整句；找不到就不给引用。 */
-export function findSupportingSentence(point: string, chapterText: string): string {
-  const needle = normalizeForMatch(point)
-  if (needle.length < 8) return ''
-  const grams = new Set<string>()
-  for (let index = 0; index < needle.length - 1; index++) grams.add(needle.slice(index, index + 2))
-  if (grams.size === 0) return ''
+/**
+ * 章节句子索引：整章归一化正文 + 已切句并归一化的句子表。
+ * 一次卡片归一化要跑几十次引文校验，每次重算都是「正则清洗整章 + 重新切句」，
+ * 所以由调用方建一次、按引用传下去；`grams` 只给需要 bigram 的路径按需填充。
+ */
+interface ChapterSentenceIndex {
+  normalizedText: string
+  sentences: Array<{ raw: string; normalized: string; grams: Set<string> | null }>
+}
+
+function buildChapterIndex(chapterText: string): ChapterSentenceIndex {
   const sentences = chapterText
     .split(/(?<=[。！？!?])|\n+/)
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence.length >= 8 && sentence.length <= 260)
+    .map((raw) => ({ raw, normalized: normalizeForMatch(raw), grams: null as Set<string> | null }))
+  return { normalizedText: normalizeForMatch(chapterText), sentences }
+}
+
+/** 找出原文里与模型引文最接近的整句；找不到就返回空，绝不保留改写过的“假引用”。 */
+/** 当模型引文是改写时，用知识点本身去找原文里最接近的整句；找不到就不给引用。 */
+export function findSupportingSentence(
+  point: string,
+  chapterText: string,
+  index?: ChapterSentenceIndex,
+): string {
+  const needle = normalizeForMatch(point)
+  if (needle.length < 8) return ''
+  const grams = new Set<string>()
+  for (let at = 0; at < needle.length - 1; at++) grams.add(needle.slice(at, at + 2))
+  if (grams.size === 0) return ''
+  const { sentences } = index ?? buildChapterIndex(chapterText)
   let best = ''
   let bestScore = 0
   for (const sentence of sentences) {
-    const hay = normalizeForMatch(sentence)
-    const hayGrams = new Set<string>()
-    for (let index = 0; index < hay.length - 1; index++) hayGrams.add(hay.slice(index, index + 2))
+    if (!sentence.grams) {
+      const hayGrams = new Set<string>()
+      for (let at = 0; at < sentence.normalized.length - 1; at++) hayGrams.add(sentence.normalized.slice(at, at + 2))
+      sentence.grams = hayGrams
+    }
+    const hayGrams = sentence.grams
     let hits = 0
     for (const gram of grams) if (hayGrams.has(gram)) hits++
     const score = hits / Math.sqrt(grams.size * Math.max(1, hayGrams.size))
     if (hits >= 4 && score > bestScore) {
       bestScore = score
-      best = sentence
+      best = sentence.raw
     }
   }
   return bestScore >= 0.25 ? best : ''
 }
 
-export function bestEvidence(quote: string, chapterText: string): string {
+export function bestEvidence(quote: string, chapterText: string, index?: ChapterSentenceIndex): string {
   const trimmed = quote.trim().replace(/^[“”"'‘’「」『』]+|[“”"'‘’「」『』]+$/g, '').trim()
   if (!trimmed) return ''
-  if (verifyQuote(trimmed, chapterText)) return trimmed
+  if (verifyQuote(trimmed, chapterText, index)) return trimmed
   const needle = normalizeForMatch(trimmed)
   if (needle.length < 6) return ''
-  const sentences = chapterText
-    .split(/(?<=[。！？!?])|\n+/)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length >= 8 && sentence.length <= 260)
+  const { sentences } = index ?? buildChapterIndex(chapterText)
   const grams = new Set<string>()
-  for (let index = 0; index < needle.length - 1; index++) grams.add(needle.slice(index, index + 2))
+  for (let at = 0; at < needle.length - 1; at++) grams.add(needle.slice(at, at + 2))
   let best = ''
   let bestScore = 0
   for (const sentence of sentences) {
-    const hay = normalizeForMatch(sentence)
     let hits = 0
-    for (const gram of grams) if (hay.includes(gram)) hits++
+    for (const gram of grams) if (sentence.normalized.includes(gram)) hits++
     const score = grams.size > 0 ? hits / grams.size : 0
     if (score > bestScore) {
       bestScore = score
-      best = sentence
+      best = sentence.raw
     }
   }
   return bestScore >= 0.72 ? best : ''
@@ -1956,10 +1978,10 @@ function normalizeForMatch(value: string): string {
 }
 
 /** 引用必须能在本章正文里找到，找不到就不给“已校验”标记。 */
-export function verifyQuote(quote: string, chapterText: string): boolean {
+export function verifyQuote(quote: string, chapterText: string, index?: ChapterSentenceIndex): boolean {
   const needle = normalizeForMatch(quote)
   if (needle.length < 6) return false
-  const haystack = normalizeForMatch(chapterText)
+  const haystack = index?.normalizedText ?? normalizeForMatch(chapterText)
   // 必须整段命中；只匹配前 24 字会把“前半句真、后半句编”的引用误判为已校验。
   return haystack.includes(needle)
 }

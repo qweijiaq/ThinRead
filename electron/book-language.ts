@@ -30,6 +30,17 @@ const MAX_CJK_FOR_NO_CJK_BOOK = 200
  */
 const SCRIPT_DOMINANCE = 1
 
+/** 只给「其它文字」分支用的字母判定；ASCII/CJK/假名/谚文/西里尔都在下面的范围判断里搞定。 */
+const OTHER_LETTER = /\p{L}/u
+
+/**
+ * 单次遍历统计各字符集。
+ *
+ * 原来是 6 次全局 `match`：每次都要为正则结果分配一个最长 30_000 元素的数组
+ * （一章约 15 万次临时对象），而 `getBookTranslationInfo` 会把整本书所有章节的正文
+ * 一次性传进来、同步跑在主进程 IPC 链上，几百上千章的书就是明显的分配风暴与卡顿。
+ * 按码点遍历 + 范围比较后只剩计数器自增与一块 `slice`。
+ */
 function count(text: string): {
   cjk: number
   kana: number
@@ -39,14 +50,32 @@ function count(text: string): {
   other: number
 } {
   const sample = text.slice(0, SAMPLE_PER_CHAPTER)
-  const cjk = (sample.match(/[\u3400-\u9fff]/g) ?? []).length
-  const kana = (sample.match(/[\u3040-\u30ff]/g) ?? []).length
-  const hangul = (sample.match(/[\uac00-\ud7af]/g) ?? []).length
-  const cyrillic = (sample.match(/[\u0400-\u04ff]/g) ?? []).length
-  const latin = (sample.match(/[A-Za-z]/g) ?? []).length
+  let cjk = 0
+  let kana = 0
+  let hangul = 0
+  let cyrillic = 0
+  let latin = 0
   // 阿拉伯文、希伯来文、希腊文、泰文、天城文等：用「全部字母 − 已统计字母」求得，
   // 免得每加一种文字都要补一条正则。
-  const letters = (sample.match(/\p{L}/gu) ?? []).length
+  let letters = 0
+  for (const char of sample) {
+    const code = char.codePointAt(0) ?? 0
+    if (code >= 0x3400 && code <= 0x9fff) {
+      cjk += 1
+    } else if (code >= 0x3040 && code <= 0x30ff) {
+      kana += 1
+    } else if (code >= 0xac00 && code <= 0xd7af) {
+      hangul += 1
+    } else if (code >= 0x0400 && code <= 0x04ff) {
+      cyrillic += 1
+    } else if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)) {
+      latin += 1
+    } else if (!OTHER_LETTER.test(char)) {
+      // 数字、标点、空白、符号：不是字母，不参与 other。
+      continue
+    }
+    letters += 1
+  }
   return { cjk, kana, hangul, cyrillic, latin, other: Math.max(0, letters - cjk - kana - hangul - cyrillic - latin) }
 }
 

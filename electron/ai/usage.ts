@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { readTailText } from '../fs-tail.js'
+
 import type { AiModelPrice, AiModelPricing, AiUsageRow, AiUsageSummary } from '../../shared/types.js'
 
 interface TraceLine {
@@ -56,6 +58,54 @@ function entryDayKey(value: unknown): string | null {
   const date = value instanceof Date ? value : new Date(value as string | number)
   if (Number.isNaN(date.getTime())) return null
   return dateKey(date)
+}
+
+/**
+ * 单个 trace 文件的上限。异常膨胀（或被外部写坏）的日志不该把「读用量」变成内存峰值：
+ * 超限只读尾部 `MAX_TRACE_FILE_BYTES`，残缺首行按行解析时自然被丢掉。
+ */
+const MAX_TRACE_FILE_BYTES = 8 * 1024 * 1024
+
+/**
+ * 按 (文件名, mtime, size) 缓存解析结果。预算护栏 `currentMonthCost()` 会在每次模型调用前
+ * 走一遍汇总，没有缓存时每 10 秒就要把整月 jsonl 全部重读重解析一遍；有了缓存，
+ * 只有真正被追加过的文件才会重新解析。条目上限只是防长跑进程无界增长。
+ */
+const MAX_PARSE_CACHE_FILES = 400
+const parseCache = new Map<string, TraceLine[]>()
+
+function parseTraceLines(file: string, name: string): TraceLine[] | null {
+  let stat: fs.Stats
+  try {
+    stat = fs.statSync(file)
+  } catch {
+    return null
+  }
+  if (!stat.isFile()) return null
+  const cacheKey = `${name}|${stat.mtimeMs}|${stat.size}`
+  const cached = parseCache.get(cacheKey)
+  if (cached) return cached
+  let text = ''
+  try {
+    text =
+      stat.size > MAX_TRACE_FILE_BYTES
+        ? readTailText(file, MAX_TRACE_FILE_BYTES)
+        : fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  const lines: TraceLine[] = []
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      lines.push(JSON.parse(line) as TraceLine)
+    } catch {
+      // 半行写入（进程被杀）或手工编辑坏的行：跳过，不因为一行坏数据丢掉整个文件。
+    }
+  }
+  if (parseCache.size >= MAX_PARSE_CACHE_FILES) parseCache.clear()
+  parseCache.set(cacheKey, lines)
+  return lines
 }
 
 function emptyRow(): AiUsageRow {
@@ -165,20 +215,9 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
   for (const name of names) {
     const fileDay = traceDateKey(name)
     if (fileDay && fileDay < startKey) continue
-    let text = ''
-    try {
-      text = fs.readFileSync(path.join(dir, name), 'utf8')
-    } catch {
-      continue
-    }
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue
-      let entry: TraceLine
-      try {
-        entry = JSON.parse(line) as TraceLine
-      } catch {
-        continue
-      }
+    const entries = parseTraceLines(path.join(dir, name), name)
+    if (!entries) continue
+    for (const entry of entries) {
       const day = entryDayKey(entry.at) ?? fileDay
       if (!day || day < startKey || day > todayKey) continue
       const model = entry.model?.trim() || '未知模型'

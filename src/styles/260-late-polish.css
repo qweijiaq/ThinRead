@@ -555,7 +555,8 @@ html.theme-night {
   --note-highlight: #b3a2d6;
   --note-thought: #8fb0c8;
   --hover: rgba(255, 255, 255, 0.06);
-  --reader-bg: #15171a;
+  /* --reader-bg 不在这里重复：010-foundation.css 的 :root 里它是 var(--paper) 别名，
+     本块覆盖 --paper 后别名自动跟随。 */
 }
 html.theme-night .code-block {
   --code-bg: #1d1b18;

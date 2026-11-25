@@ -260,17 +260,32 @@ function contextBlock(context: TutorContext, query: string): string {
     .join('\n\n')
 }
 
-/** 多轮只保留最近 4 轮原文，更早的压成一句摘要，避免上下文随对话线性增长。 */
+/** 「更早对话摘要」整段的总字符预算；只截单条挡不住条目数线性增长。 */
+const OLDER_DIGEST_MAX_CHARS = 1_200
+
+/** 多轮只保留最近 4 条消息原文，更早的压成一段有长度上限的摘要，避免上下文随对话线性增长。 */
 function conversationDigest(history: ChatTurn[]): string[] {
   if (history.length === 0) return []
+  // 4 条消息 ≈ 2 轮对话（一问一答）：注释以前写「4 轮」，与 slice(-4) 的实际语义不符。
   const recent = history.slice(-4)
   const older = history.slice(0, -4)
   const lines: string[] = []
   if (older.length > 0) {
+    // 每条截到 90 字只挡住了单条，条目数仍随历史线性增长（100 条更早消息 ≈ 9500 字符），
+    // 与「避免上下文线性增长」的目的矛盾。这里再按总预算从最近的往前取，
+    // 取不下的部分明确标出条数，而不是无声吞掉。
+    const parts: string[] = []
+    let used = 0
+    for (let index = older.length - 1; index >= 0; index--) {
+      const turn = older[index]!
+      const piece = `${turn.role === 'user' ? '读者' : '助手'}：${turn.content.replace(/\s+/g, ' ').slice(0, 90)}`
+      if (used + piece.length > OLDER_DIGEST_MAX_CHARS) break
+      parts.unshift(piece)
+      used += piece.length + 3
+    }
+    const omitted = older.length - parts.length
     lines.push(
-      `更早对话摘要：${older
-        .map((turn) => `${turn.role === 'user' ? '读者' : '助手'}：${turn.content.replace(/\s+/g, ' ').slice(0, 90)}`)
-        .join(' | ')}`,
+      `更早对话摘要${omitted > 0 ? `（更早的 ${omitted} 条已略）` : ''}：${parts.join(' | ')}`,
     )
   }
   for (const turn of recent) {
