@@ -15,21 +15,43 @@ function loadLocale(): Locale {
   }
 }
 
+/** `<html lang>` 的取值只有这一处定义，避免 loadLocale / setLocale 各写一遍而漂移。 */
+function langAttribute(value: Locale): string {
+  return value === 'en' ? 'en' : 'zh-CN'
+}
+
+/**
+ * 把语言反映到 `<html lang>`。
+ * 必须在模块初始化时也调一次：`setLocale` 开头有 `next === locale` 短路，冷启动时读到的
+ * 已是英文的用户因此永远不会触发赋值，`lang` 会一直停在 index.html 里硬编码的 zh-CN
+ * （读屏发音、拼写检查、字体回退/断词规则都会用错语言）。
+ * `document` 守卫是因为单元测试在 node:test 下直接 import 本模块。
+ */
+function applyLang(value: Locale): void {
+  if (typeof document === 'undefined') return
+  document.documentElement.lang = langAttribute(value)
+}
+
 let locale: Locale = loadLocale()
+applyLang(locale)
 
 export function getLocale(): Locale {
   return locale
 }
 
 export function setLocale(next: Locale): void {
-  if (next === locale) return
+  if (next === locale) {
+    // 即使是同一个语言，也顺手纠正一次 lang，避免首屏 HTML 的属性残留。
+    applyLang(locale)
+    return
+  }
   locale = next
   try {
     localStorage.setItem(STORAGE_KEY, next)
-    document.documentElement.lang = next === 'en' ? 'en' : 'zh-CN'
   } catch {
     // 本地存储不可用时只影响下次启动的语言。
   }
+  applyLang(next)
   for (const listener of listeners) listener()
 }
 

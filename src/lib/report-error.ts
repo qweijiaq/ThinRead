@@ -22,8 +22,11 @@ export function reportRendererError(
     const api = bridge as
       | { logRendererError?: (value: RendererErrorReport) => Promise<void> }
       | undefined
-    void api?.logRendererError?.(report)
+    // `void` 只丢弃 Promise，并不捕获 rejection：handler 抛错、channel 未注册（旧 preload）、
+    // 窗口已销毁时都会 reject，而 rejection 会触发 main.tsx 的 unhandledrejection 监听，
+    // 那个监听又调用本函数 → 错误上报回环，瞬间刷爆本地日志。
+    void api?.logRendererError?.(report)?.catch?.(() => undefined)
   } catch {
-    // 忽略：不能在错误上报里再制造一个错误。
+    // 忽略：不能在错误上报里再制造一个错误（同步抛错，如 bridge Proxy 取不到 window.api）。
   }
 }

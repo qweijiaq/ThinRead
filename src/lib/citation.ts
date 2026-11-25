@@ -9,8 +9,27 @@ function trimTrailingDot(value: string): string {
   return value.replace(/[.。]+$/, '')
 }
 
+/**
+ * BibTeX 特殊字符的转义表。反斜杠必须一起处理：值里出现 `C:\dir` 或末尾单个 `\` 时，
+ * 不转义反斜杠会让后面拼上的 `}` 被它转义掉，产出大括号不平衡的 .bib 文件
+ * （BibTeX / Zotero 直接解析失败）。`&` `%` `#` `_` 不转义会让 bibtex 编译报错，
+ * 其中 `%` 还会把后面的内容当注释吃掉。
+ *
+ * 一次性正则替换而不是多次 replace：`\textbackslash{}` 结果里带大括号，
+ * 分步替换会被后一步再转义一遍。
+ */
+const BIBTEX_ESCAPES: Record<string, string> = {
+  '\\': '\\textbackslash{}',
+  '{': '\\{',
+  '}': '\\}',
+  '&': '\\&',
+  '%': '\\%',
+  '#': '\\#',
+  '_': '\\_',
+}
+
 function bibtexEscape(value: string): string {
-  return value.replace(/[{}]/g, (char) => `\\${char}`)
+  return value.replace(/[\\{}&%#_]/g, (char) => BIBTEX_ESCAPES[char] ?? char)
 }
 
 function citationKey(meta: CitationMeta): string {

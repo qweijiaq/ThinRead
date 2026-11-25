@@ -1,6 +1,5 @@
 import type { Note } from '../../shared/types.js'
 import { t } from './i18n.js'
-import { noteDisplayTitle, titleRepeatsContent } from './note-display.js'
 
 const DIVERGENCE_LABELS: Record<string, string> = {
   boundary: t('边界'),
@@ -18,6 +17,25 @@ export interface MarkdownExportArgs {
   includeCards: boolean
 }
 
+/** 标题行必须保持单行且简短：换行会破坏 Markdown 结构，`#` 开头会被当成新的标题层级。 */
+function oneLineHeading(value: string, max = 60): string {
+  const flat = value
+    .replace(/\s+/g, ' ')
+    .replace(/^[#>\s]+/, '')
+    .trim()
+  if (!flat) return ''
+  return flat.length > max ? `${flat.slice(0, max).trimEnd()}…` : flat
+}
+
+/** 卡片标题为空时用正文首句充当标题，正文本身仍然完整输出。 */
+function leadingSentence(value: string, max = 40): string {
+  const flat = value.replace(/\s+/g, ' ').trim()
+  const match = /^[^。！？!?；;.]{1,80}[。！？!?；;.]?/.exec(flat)
+  const sentence = (match?.[0] ?? flat).trim()
+  if (!sentence) return ''
+  return sentence.length > max ? `${sentence.slice(0, max).trimEnd()}…` : sentence
+}
+
 /** 导出给博客用的读薄稿；卡片只在显式要求时附在文末。 */
 export function buildChapterMarkdown(args: MarkdownExportArgs): string {
   const blocks: string[] = [
@@ -28,10 +46,11 @@ export function buildChapterMarkdown(args: MarkdownExportArgs): string {
 
   if (args.includeCards && args.cards.length > 0) {
     const cards = args.cards.map((card, index) => {
-      const repeats = titleRepeatsContent(card)
-      const heading = repeats ? noteDisplayTitle(card) : card.title
+      // 标题始终单行、简短：以前标题与正文重复（含空标题）时会把整段正文压成一行塞进 `###`，
+      // 正文又不再输出，导出后段落/列表结构全部丢失，还把标题层级撑坏。
+      const heading = oneLineHeading(card.title) || leadingSentence(card.content) || t('未命名')
       const lines = [`### ${index + 1}. ${heading}`]
-      if (!repeats) lines.push(card.content.trim())
+      if (card.content.trim()) lines.push(card.content.trim())
       if (card.role) lines.push(`- **${t('在文中的作用')}**: ${card.role}`)
       if (card.quote) lines.push(`- **${t('原文依据')}**: ${card.quote}`)
       if (card.divergences.length > 0) {

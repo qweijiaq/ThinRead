@@ -20,25 +20,35 @@ export const EMPTY_GENERATION: GenerationView = {
 
 export function parseComposeArtifact(artifact: LabArtifact | null): BookComposeResult | null {
   if (!artifact) return null
+  let parsed: unknown = null
+  let structured = false
   try {
-    const parsed = JSON.parse(artifact.content) as Partial<BookComposeResult>
-    if (typeof parsed.markdown === 'string' && parsed.markdown.trim()) {
+    parsed = JSON.parse(artifact.content)
+    structured = Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed)
+  } catch {
+    // 旧版本只存了 Markdown 正文，解析失败即视为纯文本。
+    structured = false
+  }
+  if (structured) {
+    const record = parsed as Partial<BookComposeResult>
+    if (typeof record.markdown === 'string' && record.markdown.trim()) {
       return {
-        title: typeof parsed.title === 'string' ? parsed.title : artifact.title,
-        markdown: parsed.markdown,
-        sourceChapters: Number(parsed.sourceChapters) || 0,
-        sourceChars: Number(parsed.sourceChars) || 0,
-        outputChars: Number(parsed.outputChars) || parsed.markdown.length,
-        durationMs: Number(parsed.durationMs) || 0,
-        usage: parsed.usage,
-        promptVersion: typeof parsed.promptVersion === 'string' ? parsed.promptVersion : undefined,
-        model: typeof parsed.model === 'string' ? parsed.model : '',
-        createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : artifact.createdAt,
-        options: parsed.options ?? { length: 'tight', voice: 'calm' },
+        title: typeof record.title === 'string' ? record.title : artifact.title,
+        markdown: record.markdown,
+        sourceChapters: Number(record.sourceChapters) || 0,
+        sourceChars: Number(record.sourceChars) || 0,
+        outputChars: Number(record.outputChars) || record.markdown.length,
+        durationMs: Number(record.durationMs) || 0,
+        usage: record.usage,
+        promptVersion: typeof record.promptVersion === 'string' ? record.promptVersion : undefined,
+        model: typeof record.model === 'string' ? record.model : '',
+        createdAt: typeof record.createdAt === 'string' ? record.createdAt : artifact.createdAt,
+        options: record.options ?? { length: 'tight', voice: 'calm' },
       }
     }
-  } catch {
-    // 旧版本只存了 Markdown 正文。
+    // 结构化数据但缺少正文（写入中断、字段被裁剪）：返回 null 让界面走「该版本无正文」，
+    // 绝不能把 JSON 原文当 Markdown 交给编辑器 —— 用户点保存就会把它写成新的正文版本。
+    return null
   }
   return {
     title: artifact.title,

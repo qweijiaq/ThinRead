@@ -4,13 +4,34 @@ import type { ChapterMeta, ReadingPlanDay } from '../../shared/types.js'
 export const CHARS_PER_MINUTE = 400
 
 export function readingPlanDateKey(date = new Date()): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  const safe = Number.isNaN(date.getTime()) ? new Date() : date
+  return `${safe.getFullYear()}-${String(safe.getMonth() + 1).padStart(2, '0')}-${String(safe.getDate()).padStart(2, '0')}`
 }
 
+/**
+ * 解析 `YYYY-MM-DD`，非法输入返回 null。
+ * 以前直接 `Number(part)` + `(month || 1)`：空串/非补零/非法格式会得到 NaN 日期，
+ * `readingPlanDateKey` 于是返回 `NaN-NaN-NaN`，计划里每天的日期都一样且非法，
+ * 还会被 `saveReadingPlan` 持久化；`month === 0` 这类明显非法值也被静默当成 1 月。
+ */
+function parseReadingPlanDateKey(dateKey: string): Date | null {
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dateKey.trim())
+  if (!match) return null
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (!Number.isFinite(year) || month < 1 || month > 12 || day < 1 || day > 31) return null
+  const date = new Date(year, month - 1, day)
+  // 回读校验挡住 2 月 30 日这类「会被 Date 自动进位」的非法日期。
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null
+  return date
+}
+
+/** 在 `dateKey` 上加减天数。输入非法时以今天为基准，避免把 `NaN-NaN-NaN` 传下去。 */
 export function addReadingPlanDays(dateKey: string, offset: number): string {
-  const [year, month, day] = dateKey.split('-').map((part) => Number(part))
-  const date = new Date(year, (month || 1) - 1, (day || 1) + offset)
-  return readingPlanDateKey(date)
+  const base = parseReadingPlanDateKey(dateKey) ?? new Date()
+  const delta = Number.isFinite(offset) ? Math.trunc(offset) : 0
+  return readingPlanDateKey(new Date(base.getFullYear(), base.getMonth(), base.getDate() + delta))
 }
 
 export function readingPlanMinutes(chars: number): number {

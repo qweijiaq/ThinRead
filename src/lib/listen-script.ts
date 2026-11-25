@@ -29,8 +29,7 @@ function cleanSpokenText(value: string): string {
 const NON_DIALOGUE_LINE =
   /^(?:#{1,6}\s|[-*_]{3,}$|\||>|[-*+]\s|\d+\.\s|[（(【\[]|本期|参考|嘉宾|时间轴|制作|剪辑|音乐|BGM|片头|片尾|开场|结束|完$|THE END|Shownotes|简介|标题|封面)/i
 
-function isContinuation(line: string, current: string): boolean {
-  if (!current) return false
+function isContinuation(line: string): boolean {
   if (NON_DIALOGUE_LINE.test(line)) return false
   if (SPEAKER_LINE.test(line)) return false
   return true
@@ -121,10 +120,12 @@ export function parseListenScript(source: string): ListenSegment[] {
       continue
     }
     // 只接受“上一句还没说完”的折行；其余一律视为标题、旁白、shownotes 或舞台说明，不朗读。
-    if (!current || !isContinuation(line, current.text)) continue
+    // 注意 current.text 为空也要接住：`A：` 独占一行、正文在下一行是很常见的转写格式，
+    // 以前会被判定成「不是续行」直接丢掉，整段对白静默消失。
+    if (!current || !isContinuation(line)) continue
     const text = cleanSpokenText(line)
     if (!text) continue
-    current.text = `${current.text}${text}`
+    current.text = current.text ? `${current.text}${text}` : text
   }
 
   return turns.flatMap((turn) =>

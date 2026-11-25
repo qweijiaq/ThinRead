@@ -1,5 +1,7 @@
 import { bridge } from '../lib/bridge.js'
 const STORAGE_KEY = 'reading-notes-reading-stats'
+/** 缓存损坏时先把原始字符串备份到这里，等数据库快照修好缓存后再靠它人工排查。 */
+const BACKUP_KEY = `${STORAGE_KEY}-bak`
 const RECENT_DAYS = 14
 
 interface StoredStats {
@@ -8,34 +10,91 @@ interface StoredStats {
   books: Record<string, number>
 }
 
+interface LoadResult {
+  stats: StoredStats
+  /** 缓存存在但解析/结构非法：此时不能把它当成「空数据」覆盖写。 */
+  corrupted: boolean
+  raw: string | null
+}
+
+function emptyStats(): StoredStats {
+  return { total: 0, days: {}, books: {} }
+}
+
 function dateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-function load(): StoredStats {
+function pickDays(value: unknown): Record<string, number> {
+  const days: Record<string, number> = {}
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [key, seconds] of Object.entries(value)) {
+      if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) days[key] = seconds
+    }
+  }
+  return days
+}
+
+function pickBooks(value: unknown): Record<string, number> {
+  const books: Record<string, number> = {}
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [key, seconds] of Object.entries(value)) {
+      if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) books[key] = seconds
+    }
+  }
+  return books
+}
+
+/**
+ * 读取本地缓存，并区分「没有数据」和「数据坏了」。
+ * 坏数据仍然按空统计展示（只读展示不受影响），但写路径必须看 `corrupted` 决定是否跳过覆盖。
+ */
+function readStored(): LoadResult {
+  let raw: string | null = null
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<StoredStats>
-    const days: Record<string, number> = {}
-    if (parsed.days && typeof parsed.days === 'object') {
-      for (const [key, value] of Object.entries(parsed.days)) {
-        if (typeof value === 'number' && Number.isFinite(value) && value > 0) days[key] = value
-      }
-    }
-    const books: Record<string, number> = {}
-    if (parsed.books && typeof parsed.books === 'object') {
-      for (const [key, value] of Object.entries(parsed.books)) {
-        if (typeof value === 'number' && Number.isFinite(value) && value > 0) books[key] = value
-      }
-    }
-    return {
-      total: typeof parsed.total === 'number' && parsed.total > 0 ? parsed.total : 0,
-      days,
-      books,
-    }
+    raw = localStorage.getItem(STORAGE_KEY)
   } catch {
-    return { total: 0, days: {}, books: {} }
+    return { stats: emptyStats(), corrupted: false, raw: null }
+  }
+  if (raw === null || !raw.trim()) return { stats: emptyStats(), corrupted: false, raw }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { stats: emptyStats(), corrupted: true, raw }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { stats: emptyStats(), corrupted: true, raw }
+  }
+  const record = parsed as Record<string, unknown>
+  const corrupted =
+    (record.total !== undefined && typeof record.total !== 'number') ||
+    (record.days !== undefined && (!record.days || typeof record.days !== 'object' || Array.isArray(record.days))) ||
+    (record.books !== undefined && (!record.books || typeof record.books !== 'object' || Array.isArray(record.books)))
+  return {
+    stats: {
+      total: typeof record.total === 'number' && record.total > 0 ? record.total : 0,
+      days: pickDays(record.days),
+      books: pickBooks(record.books),
+    },
+    corrupted,
+    raw,
+  }
+}
+
+function load(): StoredStats {
+  return readStored().stats
+}
+
+/** 覆盖写本地缓存前，如果发现原内容是坏的，先留一份备份，避免修好之前就把它彻底冲掉。 */
+function backupCorrupted(result: LoadResult): void {
+  if (!result.corrupted || result.raw === null) return
+  try {
+    localStorage.setItem(BACKUP_KEY, result.raw)
+  } catch {
+    // 备份失败不阻塞主流程；数据库快照仍然是权威数据源。
   }
 }
 
@@ -72,11 +131,16 @@ function mergeStats(left: StoredStats, right: Partial<StoredStats>): StoredStats
 export async function hydrateReadingStats(): Promise<void> {
   if (typeof window === 'undefined' || !bridge?.getReadingStats) return
   try {
-    const local = load()
+    const stored = readStored()
+    // 缓存坏了就先留档，再让数据库快照把它冲掉；否则这段原始内容会彻底消失。
+    backupCorrupted(stored)
+    const local = stored.stats
     const remote = await bridge.getReadingStats()
     const hasRemote =
       remote.total > 0 || Object.keys(remote.days).length > 0 || Object.keys(remote.books).length > 0
     if (!hasRemote) {
+      // 数据库也没有数据：坏缓存里仍可用的部分（mergeStats 会逐条校验）作为迁移源，
+      // 原始串已在上面备份，所以这次覆盖不会丢内容。
       const merged = mergeStats(local, remote)
       save(merged)
       await bridge.mergeReadingStats(merged)
@@ -95,9 +159,19 @@ export async function hydrateReadingStats(): Promise<void> {
 /** 累加阅读秒数；日期按本地时区归档。数据会同时写 localStorage 缓存和主进程数据库。 */
 export function addReadingSeconds(seconds: number, bookId?: string | null): void {
   if (!Number.isFinite(seconds) || seconds <= 0) return
-  const stats = load()
+  const stored = readStored()
   const date = new Date()
   const key = dateKey(date)
+  if (stored.corrupted) {
+    // 缓存内容已损坏：只把这一笔交给数据库（权威数据源），不覆盖写本地缓存。
+    // 否则「只有这一条增量」的对象会把历史 total/days/books 整体冲掉且无法恢复。
+    backupCorrupted(stored)
+    if (typeof window !== 'undefined' && bridge?.recordReading) {
+      void bridge.recordReading(key, seconds, bookId ?? null).catch(() => undefined)
+    }
+    return
+  }
+  const stats = stored.stats
   stats.total += seconds
   stats.days[key] = (stats.days[key] ?? 0) + seconds
   if (bookId) stats.books[bookId] = (stats.books[bookId] ?? 0) + seconds

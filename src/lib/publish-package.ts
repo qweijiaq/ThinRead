@@ -3,7 +3,6 @@ import { strToU8, zipSync } from 'fflate'
 import { bookDescription, buildBookBlogHtml } from './blog-export.js'
 import { apaCitation, bibtexCitation, risCitation } from './citations.js'
 import { t } from './i18n.js'
-import { coverBase64 } from './publish-cover.js'
 import type { PublishCoverStyle } from './publish-cover.js'
 
 export interface PublishPackageInput {
@@ -23,6 +22,26 @@ export interface PublishPackage {
   archive: Uint8Array
   fileName: string
   entries: string[]
+}
+
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
+
+/**
+ * 把封面的 data URL 解成 PNG 字节。不能直接 `atob`：
+ * 1) 非 base64 的 data URL（`data:image/svg+xml,...`、被截断的串）会让 `atob` 抛 DOMException，
+ *    用户看到的是不可读的英文技术错误；
+ * 2) `data:image/png;base64,`（payload 为空）会静默解出空串，写出 0 字节的 cover.png，
+ *    产出封面损坏的发布包且无人察觉。
+ */
+function decodeCover(coverDataUrl: string): Uint8Array {
+  const match = /^data:image\/([a-z0-9.+-]+);base64,(.*)$/is.exec(coverDataUrl.trim())
+  const payload = (match?.[2] ?? '').replace(/\s+/g, '')
+  if (!match || !BASE64_PATTERN.test(payload) || payload.length % 4 !== 0) {
+    throw new Error(t('封面数据无效，请重新生成封面后再导出。'))
+  }
+  const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0))
+  if (bytes.byteLength === 0) throw new Error(t('封面数据无效，请重新生成封面后再导出。'))
+  return bytes
 }
 
 function safeName(value: string): string {
@@ -82,7 +101,7 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
   }
   if (input.includeCover) {
     if (!input.coverDataUrl) throw new Error(t('封面还没有生成完成，请稍等。'))
-    files['cover.png'] = Uint8Array.from(atob(coverBase64(input.coverDataUrl)), (char) => char.charCodeAt(0))
+    files['cover.png'] = decodeCover(input.coverDataUrl)
   }
   const citation = { title: input.bookTitle, author: input.author, date: input.date }
   files['citation.bib'] = strToU8(bibtexCitation(citation))
