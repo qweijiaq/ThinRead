@@ -486,3 +486,36 @@ SentenceCheck 预计算与剪枝、分享预览改 toBlob + 回收 URL、统计�
 文本 diff 折叠未变行、版本 diff 按字符串依赖、小红书预览改 blob URL。
 #203/#204 是 stories 半成品（缺 import、选择器写错），由我收尾后 typecheck 与 328 条测试全绿。
 
+
+## 第 12 波（队列从 #205 起，配额 30 条）
+
+配额 30 条：按队列顺序做 #205–#234（测试 2 条 + other 12 条 + 可维护性 16 条）。
+流程沿用前几波：**每条改完立刻写该行终态**，不预写 PENDING 占位；宁可少做也不留半截。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/`；不新增原生表单控件；新文案同批增量补 `en.json`（不动既有词条）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 205 | src/stories/ShareDialog.stories.tsx | FIXED | 补齐第 6 种模板与兜底场景：新增 `Badge`（里程碑，`initialTemplate: 'badge'`）与 `EmptyState`（无 note/book/notes，组件 fallback 到 `book` 模板、标题与出处为空串的「近白屏」场景，story 注释说明这是预期而不是渲染 bug）。`QuoteNote` 加 play：点「里程碑」断言提示语含 `7/30/100`、点「复制文字」断言 notice「文字和出处已复制。」、点「关闭」断言 `onClose` 回调；文案一律用 `中文\|English` 正则，切语言不会失败。 |
+| 206 | src/stories/fixtures.ts | FIXED | `text` 与 `chars` 改为同源派生：新增 `articleText`（逐行 trim 后重拼，不再把 `articleHtml` 的 2~4 空格缩进留在纯文本里），`chars: articleText.length` 取代手写的 `1860`（样章实际约 450 字，原来相差 4 倍，字数/时长/进度展示与可见正文自相矛盾）。 |
+| 207 | src/components/CodeBlock.tsx:37 | FIXED | `highlightCode(...)` 补 `.catch`：`loadHighlighter()` 走动态 `import('highlight.js/...')`，分片加载失败时原来只有 `.then`，会产生 unhandled rejection（被全局上报/ErrorBoundary 收成噪音）。失败时 `setHighlighted('')`，渲染分支明确降级为纯文本，与 `enhance-code-blocks.ts` 的复制路径风格一致。 |
+| 208 | src/components/DeepParseOverlay.tsx:17 | FIXED | 页码进度改成「整句 + 占位符」：新增导出 `pagesProgressLabel(progress, vision)`，key 为 `正在分析版面 {done} / {total} 页` / `正在视觉解析 {done} / {total} 页`，替换 `t('正在分析版面')` + 数字 + `t('页')` 的三段拼接（英文语序拼不出来，`页` 在词典里还是空串）。`ImportDialog` 复制过一份同样的拼接，改为 import 同一个 helper（都在 `src/components/` 内，不越边界）。 |
+| 209 | src/components/DeepParseOverlay.tsx:75 | FIXED | 无障碍补齐：进度条加 `role="progressbar"` + `aria-valuemin/max`，确定态给 `aria-valuenow`、不确定态只给 `aria-valuetext`（写 0 会被读成卡在 0%）；阶段文案加 `aria-live="polite"`；书名加 `title` 属性并拼进对话框 `aria-label`（长文件名不再只能看截断）；焦点圈定复用 `useDialogFocus`（初始焦点落在按钮、Tab 不出弹窗），Esc 刻意做成空操作——取消要走按钮的 watchdog 流程，误按 Esc 不该静默中断几分钟的解析。 |
+| 210 | src/components/ErrorBoundary.tsx:80 | FIXED | 崩溃页直接给「导出诊断包」按钮，调 `bridge.exportDiagnostics()`：原来文案让用户去「设置 → 导出诊断包」，可进入崩溃页后 `children`（含设置入口）已不再渲染，启动阶段崩溃时重载只会回到这一页，诊断路径是死胡同。三态（导出中 / 已导出到 path / 失败）都在页面上可见，取消保存不算失败；`bridge` 是 Proxy，读属性会同步抛 TypeError，因此同 `copy()` 一样用 try/catch + 可选调用兜住。提示文案同步改成「点上面的『导出诊断包』」，新 key 补 en.json。 |
+| 211 | src/components/FeynmanPanel.tsx:70 | FIXED | 空内容不落库：`!explanation.trim() && !result && !artifactId` 时直接 return。原来只要 `hydrated` 就写，用户一个字没写、本章也没存档时也会存一条 `{"explanation":"","result":null}`，浏览过的每章都在内容库堆空壳。有 artifact 时仍写——「清空」按钮改的是本章那条记录，不能留下旧内容。 |
+| 212 | src/components/FeynmanPanel.tsx:86 | FIXED | 自动保存失败不再静默：`catch(() => undefined)` 换成 `setError(`${t('保存失败：')}${messageOf(err)}`)`。自动保存是这里唯一的持久化路径，吞掉错误等于让用户以为讲稿已保存（磁盘满 / IPC 异常 / 主进程重启）。 |
+| 213 | src/components/FeynmanPanel.tsx:266 | FIXED | 复制补 `.catch`（`${t('复制失败：')}${messageOf(err)}`）+ 「已复制」定时器收进 `copyTimerRef`，卸载 cleanup 里 `clearTimeout`；重复点击也先清旧定时器，不再有切章后 setState 与 unhandled rejection。 |
+| 214 | src/components/KnowledgeMap.tsx:633 | FIXED | 降级复制路径不再假报成功：三条路径（`bridge.copyText` → `navigator.clipboard` → `execCommand`）改成逐条 `return`，最后一条检查 `document.execCommand('copy')` 的返回值（该 API 已废弃，Electron 里也可能返回 false），失败提示「Mermaid 复制失败」而不是「已复制」；`area.remove()` 移进 `finally`，中途抛错也不留游离 textarea。新 key 补 en.json。 |
+| 215 | src/components/LabChat.tsx:21 | FIXED | `SUGGESTIONS` 只存中文原文，去掉模块顶层 `t()`（import 时求值即固化，切语言后建议语停在旧语言），渲染处 `t(suggestion)` 是唯一一次翻译；`ask(t(suggestion))` 让真正发出去的提问与按钮文案用同一份译文（原来是把已翻译的字符串再 `t()` 一次的双重翻译）。 |
+| 216 | src/components/LabChat.tsx:70 | FIXED | `onContentCurrent` 在 `busy` 期间跳过刷新（用 `busyRef` 读实时值，避免把 busy 放进订阅依赖导致反复重订阅）。reload effect 首行 `setTurns([])`，等待答案时被外部事件打断会清空可见对话、读回不含本轮问答的旧记录，再叠加 `ask` 收尾写回，会话顺序就乱了。 |
+| 217 | src/components/LabChat.tsx:96 | FIXED | `saveTurns` 的 `catch(() => undefined)` 改成 `setError(`${t('对话保存失败')}：${messageOf(err)}`)`：`artifactId` 为 null 且 `saveLabArtifact` 抛错时界面看起来「已记录」，实际整段会话没落库（静默丢数据）。`clearChat` 里清空后落库的那条同样补上可见错误。 |
+| 218 | src/components/LabChat.tsx:190 | FIXED | 卸载 cleanup 除了停语音，还在有在途请求时 `bridge.cancelLab()` 并把 `sessionRef` 递增：路由切走/关闭面板后远端请求原本会跑完计费、回调继续写已卸载组件的 state。只按 `busyRef` 判断，避免误取消同会话里别的 Lab 请求。 |
+| 219 | src/components/LabChat.tsx:218 | FIXED | Turn 增加稳定 `id`（`turn-<时间36>-<序号>`，不用 `crypto.randomUUID()`：它要求安全上下文，而这里只需会话内唯一），`speaking` 改存 id，列表 `key={turn.id}`。`regenerateLast` 复用原 user turn（连同 id）而不是新建，截断/替换尾部时下标漂移导致的「朗读到另一条」「停止朗读停不掉」一并消失。加载时用 `toTurns()` 校验 `role`/`content` 并给旧记录补 id。 |
+| 220 | MergeBooksDialog.tsx | FIXED | 两步确认：第一次点「合并书籍」只上膛（按钮变红并改文案「确认合并，源书的目录会被删除」），第二次才真正执行 —— 合并会递归删除源书目录且不可撤销。本行由我收尾：agent 只加了 armed 状态没接线。 |
+
+## 第 12 波浪：第 205–220 条
+
+16 条 FIXED。分享对话框补 Badge/EmptyState 两个 story、fixtures 的 articleText 由真实文本派生、
+CodeBlock 高亮失败降级纯文本、深解析进度的可访问性与 aria 值、ErrorBoundary 直接给「导出诊断包」、
+费曼面板空内容不落库与保存失败可见、知识地图复制失败提示、LabChat 建议语与 busy 期间刷新、
+合并书籍两步确认。新增 8 条 en.json 词条。
+

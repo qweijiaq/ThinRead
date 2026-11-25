@@ -327,3 +327,32 @@ replaceAiNotes 与 inContentSavepoint 都改走它。修复后 pnpm test 326/325
 健康统计白名单清洗、合并只取交集列并按新导入书取章节。
 #210 的异步 appendFile 未采纳（会让同 tick 读 jsonl 的测试变脆），已在日志里写明取舍。
 
+## 第 12 波浪：第 224–253 条
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 224 | electron/image-understanding.ts:51 | FIXED | 新增 `MAX_IMAGE_UNDERSTANDING_BYTES`(4MB) 与 `base64ByteLength()`：data URL 解码后的字节数超限时在**发请求前**抛出带具体 MB 数的中文提示，不再把几 MB 原图整段送进模型白烧 token。三处「按 src 定位图片」（insertImageUnderstanding / understandImageInChapter / 最新正文回写）合并成 `findImageBySrc()`，先按长度短路再比内容——长 base64 不再与文档里每张 `<img>` 做全串比较；`data-image-understood` / `data-image-understanding` 抽成 `UNDERSTOOD_ATTR` / `IMAGE_KEY_ATTR` 与 `electron/html.ts` 白名单对齐。 |
+| 225 | electron/import.ts:87 | FIXED | 二进制格式（epub/pdf/mobi/azw3）入库改用 `fs.copyFile(sourcePath, storedPath)`，不再「整本读进内存 → 原样 writeFile 一遍」；`storedBytes: Buffer|string` 换成 `sourceText: string | null`（null = 让 OS 复制源文件）。deepPdf 分支的 `readPdfOutlineFile()` 新增可选 `knownBuffer`，复用已经读进内存的 Buffer，不再为取书签第三次全量读同一个文件（pdfjs 侧仍会复制成独立 `Uint8Array`，不会分离原 Buffer）。 |
+| 226 | electron/import.ts:325 | FIXED | `db-notes.ts` 新增 `createNotes(drafts: NoteDraft[])`：一次 `withTransaction` + 一条预编译 INSERT，回读改成按 500 个一批的 `IN (...)` 单查（`getNotesByIds`），`createNote()` 改为共用 `runNoteInsert()`。`importHighlightEntries` 的 `addNotes` 先攒 drafts 再批量写：上千条划线不再逐条开写事务，中途失败也不会留下「书建好了、笔记只写了一半」。 |
+| 227 | electron/ipc.ts:1564 | FIXED | `db-books.ts` 新增 `getChapterTexts(bookId, { includeHidden, limit })`（一条 SQL 取回 id/title/text）。`books:merge` 改为逐章 `fs.open` + `write` + `close` 流式写 `source-merged.txt`，不再 `flatMap` 出上千次 `getChapter()`（N+1）再拼成一个大字符串一次性 `writeFile`；写盘中途失败会关句柄并删掉半截文件。 |
+| 228 | electron/ipc.ts:2150 | FIXED | `xhs:coverage` 用 `getChapterTexts(bookId, { limit: MAX_COVERAGE_CHAPTERS = 120 })` 一次取正文，不再 `getChapters().map(getChapter)`（N+1 + 上千章全读进内存）；超出上限时在结果 `note` 里写明「本书共 N 章，本次只检查了前 120 章」。`auditXhsCoverage` 新增可选 `signal`，改用 `AbortSignal.any([signal, timeout(120s)])`，ipc 侧传 `beginLabSignal(event.sender)`——重新发起/取消任务时不必再干等超时。 |
+| 229 | electron/ipc.ts:2715 | FIXED | `backup:export-library` 改为「先弹保存对话框 → 再 `createBackup` → 再 `exportBackup`」：同步的整库快照不再在用户可能取消的对话框之前白跑一次，取消分支也彻底不再累积永不回收的 `manual` 备份；`exportBackup` 失败时 `deleteBackup` 回滚这次临时快照。 |
+
+## 第 12 波浪：第 224–238 条（部分）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 230 | — | FIXED | logger 的 mkdir+stat 每行三次同步 syscall 改为 sizeCache 累加，滚动时机改为「写完会超限才滚」。 |
+| 231 | — | FIXED | main.ts 回收站删除改 fs.promises.rm（不阻塞主进程），非法路径补 logWarn。 |
+| 232 | — | FIXED | note-export 的 sanitizeFileName 剔除控制字符，导出循环加 try/catch 并在失败时清理半截目录。 |
+| 233 | — | FIXED | docling 的 stdout/stderr 加 64KB 尾部截断与单行 8KB 上限，finish 消费无换行的最后一行。 |
+| 234 | — | FIXED | document 的 decodeXml 从每次 cheerio.load 改为正则实体解码，coreField 正则按 tag 缓存。 |
+| 235 | — | FIXED | epub 区分 MAX_DOCUMENTS(600) 与 MAX_CHAPTERS(3000)，超限 logWarn。 |
+| 236 | — | DEFERRED | epub 的 worker_threads 迁移未做（超出本条范围），只做了章节数上限。 |
+| 237 | — | FIXED | pdf-cover 的 fs.access 改 fs.stat().isFile()，先 stat 判体积再 readFile。 |
+| 238 | — | FIXED | pdf-ocr 超时改用 timedOut 标记 + 单独中文分支（OCR 超过 N 分钟），child.on(error) 包成「请安装 Xcode 命令行工具」。 |
+
+另 #224–#229 已由 agent 写入日志（图片理解 4MB 上限与定位合并、导入 copyFile、批量建笔记、
+合并书籍流式写、xhs 覆盖检查限章与可取消、导出先弹框后建包）。#236 只做了章节上限、worker 迁移未做。
+本波 agent 未跑门禁，由我收口：typecheck 绿、328 用例 327 通过 0 失败、build:renderer 与 test:ui 均通过。
+

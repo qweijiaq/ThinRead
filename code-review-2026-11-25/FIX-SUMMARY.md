@@ -34,3 +34,28 @@ pnpm test:e2e     → [e2e-real] PASSED（真实 provider：opencode-go / deepse
 ```
 
 新增测试：`tests/url-import-sanitize.test.ts`、`tests/shots-helpers.test.ts`，并扩展了 `tests/data-safety.test.ts`（合并书籍保划线/书签/阅读位置的回归用例，已验证：去掉修复后该用例会失败）。
+
+---
+
+## medium 批次（2026-11-26 凌晨）
+
+1030 条 medium 分 12 波处理，累计落判定 **944 条**：
+
+| 判定 | 条数 |
+| --- | --- |
+| FIXED | 843 |
+| SKIPPED（实测驳回） | 59 |
+| NEEDS-DECISION | 30 |
+| DEFERRED | 8 |
+| LOW-VALUE / 局部 | 4 |
+
+剩余约 88 条见 `BACKLOG.md`。medium 记录见 `fix-log-medium-{electron,components,hooks-lib,misc}.md`。
+
+门禁（每波都过）：`pnpm typecheck` / `pnpm test`（328 用例 / 327 通过 / 0 失败）/ `pnpm build:renderer` / `pnpm test:ui` / `pnpm test:ui:pdf`。
+
+### 这批里值得一提的真回归（都被门禁抓到并修掉）
+
+- 合并书籍的 `SAVEPOINT` 与 `replaceAiNotes` 的 `BEGIN` 撞车（cannot start a transaction within a transaction）→ 抽出可嵌套的 `withTransaction`。
+- `flow-image` 的 pattern 平铺只画了四份 tile，整张图只剩 30.8% 墨量 → 改 3×3 九份，逐像素复测差异 0。
+- 阅读小结新增二次确认后 smoke 超时；小红书预览从 dataURL 改 blob URL 后 smoke 的断言不再成立 → 都是改测试（并加严：要求图片真的解码出像素）。
+- `.reader` 的 `scroll-behavior: smooth` 让阅读位置恢复读到中间值；`.topbar-more-menu` 整块是拖拽区导致菜单点不动 → CSS 实测抓出来的。

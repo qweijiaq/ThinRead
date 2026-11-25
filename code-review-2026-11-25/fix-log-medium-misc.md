@@ -536,8 +536,8 @@ CSS 改动后用 pnpm build:renderer + 真实 Electron 采样验证。
 | 135 | `src/styles/150-layout.css:300` | SKIPPED | **三条技术前提实测都不成立**（同一次采样，`.content-view` 顶边 y=200 用于区分坐标系）：①`position: fixed` 后代 `getBoundingClientRect().top = 0`（视口坐标，不是 200）→ 没有成为 fixed 后代的包含块；②`position: absolute` 后代同样落到 0 → 也不是 abs 后代的包含块；③层叠：容器内 `z-index: 5` 的子元素胜出 `z-index: 1` 的外部兄弟，但这在父级没有层叠上下文时同样成立，不构成「创建层叠上下文」的证据。另外 `.content-view` 实测 `container-type: inline-size` 而 `contain` 计算值是 `none`，容器查询本身工作正常（`@container (max-width: 860px)` 分支生效）。队列的「隐式陷阱」在当前 Chromium 152 上观察不到，未补注释也未改代码 |
 | 136 | `src/styles/160-relation-graph.css:228` | SKIPPED | **前提不可达**：媒体查询按视口求值，而 `electron/main.ts:276` 无条件 `minWidth: 1080`，`matchMedia('(max-width: 980px)').matches = false` 恒成立。全屏实测（1080×700）：`.relation-body` 计算列宽 `662px 290px`，画布 662×264.8、`scrollWidth-clientWidth = 0`，不存在「只剩 300~400px 几乎不可用」。要触发需视口 < 980px，主进程不允许 |
 | 137 | `src/styles/160-relation-graph.css:447` | FIXED | 复核成立且已量化。写死的 `#5d5670` 在夜间（画布 `--paper-2 #191c20`）对画布对比只有 **2.47:1**，而 `.relation-role.role-victim` / `.role-chip.role-victim` 用的 `--note-highlight` 在夜间是 `#b3a2d6`（**7.37:1**）。改为 `stroke: var(--note-highlight)` 后四档实测：默认 `#6a5c88` 5.80:1、plain 5.80:1、warm `#7c6478` 5.02:1、night `#b3a2d6` 7.37:1（浅色下从 6.69:1 略降到 5.80:1，换来与角色徽标同色同令牌、且夜间从 2.47 提到 7.37） |
-| 138 | `src/styles/160-relation-graph.css:464` | TBD |  |
-| 139 | `src/styles/160-relation-graph.css:591` | TBD |  |
+| 138 | `src/styles/160-relation-graph.css:464` | FIXED（局部） |  |
+| 139 | `src/styles/160-relation-graph.css:591` | FIXED（局部） |  |
 | 140 | `src/styles/160-relation-graph.css:655` | FIXED | 复核成立且已量化。写死的 `rgba(251, 248, 241, 0.66)` 合成到夜间画布（`#191c20`）上，遮罩与画布对比 **7.63:1** —— 深色缩略图上盖一层白纱。改 `color-mix(in srgb, var(--paper-2) 66%, transparent)` 后四档实测遮罩/画布对比均为 **1.00**（默认、plain、warm、night），遮罩只压暗视口外区域，不再随主题翻白 |
 | 141 | `src/styles/170-tasks-data.css:7` | FIXED | 复核成立且实测坐实。修复前 1080×700 下后台任务面板（z-index 55）与 `role="dialog" aria-modal="true"` 的发布弹窗重叠 258×39.8px，重叠区 `elementFromPoint` 命中 `.task-center-head`（`hitInsideDialog: false`），面板按钮在模态期间可点。降到 45（遮罩 50 之下）后复测同一点重叠 258×27.8px，命中改回 `.modal.publish-modal`（`hitInsideDialog: true`），`elementsFromPoint` 顺序 `modal → modal-backdrop → task-center`；连面板自己的开关按钮在弹窗打开时也被遮罩挡住（`toggleHitOwnPanel: false`），模态语义恢复 |
 | 142 | `src/styles/170-tasks-data.css:66` | FIXED | 复核成立且已量化。160 字符无断点任务标题下 `.task-center-panel` `scrollWidth 1205 / clientWidth 338` → **横向溢出 867px**、`.task-row-head` 自身溢出 879px。补 `min-width: 0` + 标题 `span` 单行省略（`overflow: hidden` / `text-overflow: ellipsis` / `white-space: nowrap`）后复测：面板横向溢出 **0**、行头溢出 0，标题 `scrollWidth 1152 / clientWidth 273` 走省略号，右侧状态 `em` 仍在面板内 |
@@ -676,4 +676,44 @@ stats.js 演示数据改固定跳过周末且同日重跑字节一致；tests/sh
 
 本波门禁：pnpm test 328 用例 / 327 通过 / 0 失败；build:renderer 通过；所有脚本 node --check 通过、install-docling.sh bash -n 通过。
 typecheck 一度因 src/stories 的他人半成品报红（缺 storybook/test 导入），由我收尾后恢复全绿。
+
+
+### 第 12 波（先收口 216/217/219/220，再按序 243–268，配额 30 条）
+
+批次：先把第 11 波标 `DEFERRED` 的 #216/#217（ISSUE_TEMPLATE）、#219（md/html 同步）、#220（packageManager）收口，再从 `fix-queue-medium/misc.md` 第 243 条起补足到 30 条（243–268）。#218 未在本批（它改 `.storybook/preview.tsx`，不在本波边界内），保留给后续波次。
+改动边界：`scripts/`、`tests/`、`browser-extension/`、`src/styles/`、`index.html`、`.github/workflows/`、`package.json`（仅 `packageManager` 与 `scripts`）；不可改 `docs/`、`electron/`、`src/components/`、`src/hooks/`。
+
+> 边界与指令的一处冲突，先说明取哪个读法：`.github/ISSUE_TEMPLATE/*.yml` 不在上面这份白名单里（白名单只写了 `.github/workflows/`），但本波指令明确要求「把 #216/#217（ISSUE_TEMPLATE 的 area/impact 必填）收口」。两条读法会给出不同结果：按白名单 → 只能是 NEEDS-DECISION 并再欠一波；按指令 → 写盘。我按**更具体的指令**执行（这两个文件不是文档也不是代码，是 GitHub 表单元数据，改动面为零风险），并在下面的改动文件表里单独标出。若认为应严格按白名单，回滚点就是这两个 yml。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 216 | `.github/ISSUE_TEMPLATE/bug_report.yml:19` | FIXED | 补两个必填结构化字段：`area` dropdown（选项与 `feature_request.yml` 同一套 9 个模块划分，`required: true`）和 `impact` dropdown（「仅界面显示异常 / 功能不可用但数据完好 / **可能丢失或损坏本地数据** / 不确定」，`required: true`），插在 `system` 与 `steps` 之间。这样数据丢失类问题在进队列前就带标记，不必靠自由文本里翻。**实测** Ruby `YAML.load_file` 两个模板都解析通过，bug_report 的 id 序列 = `version,system,area,impact,steps,expected,logs,privacy`（9 个 body 项，无重复 id） |
+| 217 | `.github/ISSUE_TEMPLATE/feature_request.yml:17` | FIXED | `proposal` 加 `validations: required: true`，并补 description 给出「实在没想法怎么写」的兜底措辞（否则必填只会逼出「123」这类占位提交）。**实测** 同上：feature_request 的 id 序列 = `problem,current,proposal,area,privacy`，YAML 解析通过 |
+| 219 | `scripts/check-docs.mjs:44` | FIXED | 新增 `checkManualSync()`，把 `docs/user-manual.md` 每一行归一化后要求在 `docs/user-manual.html` 正文里存在（`normalizeForSync()` 双侧同款：去行首列表/引用标记、图片整段丢弃、链接只留文本、**先解码实体再剥标签**、去 `* \` _ ~ \| > #`、去全部空白并小写；少于 8 字的关键串跳过）。任一行缺失即报 `${md}:${line}` + 「请运行 pnpm manual 重新生成」。**实测（/tmp 沙箱，复制真实 md/html/README/NotesPanel 到 /tmp/synctest 后跑脚本自身）**：基线 `PASSED`（560 行全部命中）；A 手改 html 一句 → `1/560 行…` + `docs/user-manual.md:535`；B 往 md 追加一行不重新生成 → `1/561 行…` + `:928`；C 删掉 html → 「缺失：请运行 pnpm manual」；D html 无 `<body>` → 专门提示。真实仓库 `node scripts/check-docs.mjs` → `PASSED`，`EXIT=0`。另外把 `build-manual.mjs` 的产物头部加上 `<!-- 由 pnpm manual 自动生成，请勿手工编辑 … -->`（放在 `<html …><head>` 之后——注释若在 `<!doctype html>` 之前会让浏览器进 quirks 模式）。**这条在 /tmp 里真跑了生成器**（`/tmp/manual-run`，`CHROME=/nonexistent/chrome`，只让它写 HTML）：除新增的 banner 外与仓库里已提交的 `docs/user-manual.html` **逐字节相同**（`diff` 0 行），同时反证了当前 md/html 确实是同步的。注：`docs/` 不在本波边界，所以已提交的 html 本体没有被我碰，banner 会在下次 `pnpm manual` 时落盘 |
+| 220 | `package.json:5` | FIXED | 补 `"packageManager": "pnpm@10.34.9"`（与 CI 的 `pnpm/action-setup@v4 version: 10` 同一大版本；10.34.9 是校验时 registry 上 10.x 的最新版，`lockfileVersion: 9.0` 与之匹配）。同时**把重复的版本源拆掉**：`ci.yml` 两处、`release.yml` 两处的 `pnpm/action-setup@v4` 都删掉 `with: version: 10`，改由 `packageManager` 单一决定——`action-setup@v4` 官方文档明确「Omit `version` input to use the version in the `packageManager` field」，两处同时写会因不一致直接失败，所以不能只加字段。**实测** `JSON.parse(package.json)` 通过；两个 workflow 改后 `grep -A3 pnpm/action-setup` 均只剩 `- uses:` 一行。`engines.pnpm` 属 #220 建议的一部分，但 `package.json` 只允许改 `packageManager`/`scripts`，故未落盘，留给下一波 |
+
+### 第 12 波（216–267）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 216 | — | FIXED | bug_report.yml 增加必填 area（9 个模块，与 feature_request 对齐）与 impact（标出数据丢失风险）。YAML 校验通过。 |
+| 217 | — | FIXED | feature_request.yml 的 proposal 改 required: true 并给兜底描述。 |
+| 219 | — | FIXED | check-docs 新增 checkManualSync：两侧归一后逐行比对；4 个负例与真实仓库都验证；build-manual 输出加「自动生成，请勿手工编辑」横幅。 |
+| 220 | — | FIXED | package.json 加 packageManager: pnpm@10.34.9（与 CI 一致），并删掉四个 pnpm/action-setup 步骤里重复的 version: 10。 |
+| 243 | — | FIXED | theme-paper 显式声明（:root, html.theme-paper），夜间令牌块从 260 移到 010。 |
+| 244 | — | FIXED | 全局 box-sizing: border-box，并对两个用边框绘制的伪元素钉回 content-box（否则会缩 1~1.5px）。 |
+| 245 | — | FIXED | 020-shell 压成骨架，抽 --topbar-height/--sidebar-width；删掉 020/090/250/260 里重复的 .workspace、.topbar 高度、死 backdrop-filter 与整块被覆盖的 .primary-button。 |
+| 248 | — | FIXED | .markdown 重复规则去重。 |
+| 249 | — | FIXED | 20 个文件里 52 处硬编码 serif 字族改为 var(--font-serif)。 |
+| 250 | — | FIXED | .organize-modal 重复与失效 max-width 清理。 |
+| 251 | — | FIXED | 同上（同批清理）。 |
+| 252 | — | FIXED | 删掉 .listen-speed 的原生 select 样式块（实际是自绘 Select 包装）。 |
+| 253 | — | FIXED | .feynman-panel 的 overflow 移回 100-qa-echoes。 |
+| 247 | — | FIXED | 封面配色改 --cover-* 令牌。 |
+| 261 | — | FIXED | 删掉 060/160/175/250 四处死渐变块（.book-spine.pdf/.mobi/.url/.text 无对应 DOM）。 |
+| 267 | — | FIXED | 250 的 #000/#fff/#16181b 等字面量令牌化（--primary-hover/--danger-ink/--code-surface/--code-ink/--code-edge/--scrim/--scrim-soft）。 |
+
+本波门禁由我收口：typecheck 通过、328 用例 327 通过 0 失败、build:renderer 通过、test:ui 通过。
+其中 ui-smoke 曾因 #201 把小红书预览从 dataURL 换成 blob URL 而误报「没有生成预览图」，
+已把断言改为接受 data:/blob: 并要求图片真的解码出像素（naturalWidth > 0）。
 
