@@ -6,10 +6,7 @@
 }
 
 /* shell */
-.topbar {
-  height: 58px;
-  flex-basis: 58px;
-}
+/* 顶栏高度由 `--topbar-height` 单一决定（020-shell.css），这里原来是 58px 的重复覆盖。 */
 .topbar .ghost-button.small {
   font-size: 12px;
   padding: 6px 10px;
@@ -36,10 +33,8 @@
   background: var(--warn);
 }
 
-/* workspace and chapter list */
-.workspace {
-  grid-template-columns: 224px minmax(0, 1fr) 520px;
-}
+/* workspace and chapter list —— `.workspace` 的列宽只在 260-late-polish.css 定义
+   （这里原来还有一份 224px 的三列，被 250/260 接连覆盖，从未生效）。 */
 .sidebar-head {
   padding: 18px 16px 6px;
   font-size: 12.5px;
@@ -111,10 +106,9 @@
 .note-title {
   font-size: 14.5px;
 }
-.markdown {
-  font-size: 13.5px;
-  line-height: 1.8;
-}
+/* `.markdown` 的字号/行高只在 250-visual-upgrade.css 定义（13px / 1.75）。这里原来那份
+   13.5px/1.8 一直被它覆盖，而 `.markdown` 是全局共享类（笔记、代码审查、分享预览都用），
+   写在笔记面板这一层还会误导人以为它只作用于笔记。 */
 .note-role,
 .divergence {
   font-size: 12px;
@@ -411,11 +405,7 @@
   font-size: 13px;
 }
 
-@media (max-width: 1200px) {
-  .workspace {
-    grid-template-columns: 200px minmax(0, 1fr) 470px;
-  }
-}
+/* 同断点的 `.workspace` 降级在 260-late-polish.css 里（这里那份 200px 被它覆盖）。 */
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -432,7 +422,7 @@
 .notes-head h2,
 .format-head h2,
 .modal-head h2 {
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -483,16 +473,13 @@
   color: var(--warn);
 }
 
-/* the refinement .modal width must not collapse the wide organize dialog */
-.organize-modal {
-  width: 780px;
-  max-width: calc(100vw - 60px);
-}
+/* `.organize-modal` 的宽度只在 070-dialogs.css 定义一处。这里原来有一份逐字相同的副本
+   （同特异度，靠「写在本文件之后」侥幸生效），而 `max-width` 又会被 270 的 `.modal` 覆盖，
+   注释里说的「保护 organize 弹窗宽度」实际上一条也没成立。 */
 
-/* book spines follow the active global theme instead of a fixed rust */
-.book-spine {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 80%, var(--white)), var(--accent-dark));
-}
+/* 书脊配色：060-library.css 的 `.book-spine` 用 --cover-default 一处定义。这里原来那条
+   「跟随主题的渐变色」一直被 250 的扁平色覆盖（同特异度、后加载），现在 250 的重复映射
+   也删了，再留在这里就会变成唯一生效的那一份，于是删掉。 */
 
 .model-label {
   overflow: hidden;

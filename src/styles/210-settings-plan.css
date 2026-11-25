@@ -24,7 +24,7 @@
 }
 .app-lock-card h1 {
   margin: 0;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 26px;
 }
 .app-lock-card p {
@@ -721,6 +721,9 @@
   content: '';
   width: 5px;
   height: 5px;
+  /* 同 .reader-more-menu::before：宽度是「内部 5px + 1.5px 描边」，跟 010 的 border-box
+     reset 会把折角缩到 2px，所以这一处继续按 content-box 计算。 */
+  box-sizing: content-box;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   opacity: 0.58;

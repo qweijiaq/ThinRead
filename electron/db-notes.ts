@@ -973,34 +973,71 @@ export function parseNoteReport(raw: string | null): NoteReport | null {
   }
 }
 
-export function createNote(draft: NoteDraft): Note {
+const INSERT_NOTE_SQL = `INSERT INTO notes (id, book_id, chapter_id, kind, title, content, quote, quote_verified, author, edited, tags, section, importance, role, expansion, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+type NoteStatement = ReturnType<ReturnType<typeof getDatabase>['prepare']>
+
+function runNoteInsert(statement: NoteStatement, draft: NoteDraft): string {
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
-  database()
-    .prepare(
-      `INSERT INTO notes (id, book_id, chapter_id, kind, title, content, quote, quote_verified, author, edited, tags, section, importance, role, expansion, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      id,
-      draft.bookId,
-      draft.chapterId ?? null,
-      draft.kind,
-      draft.title?.trim() || deriveTitle(draft.kind, draft.content),
-      draft.content,
-      draft.quote ?? null,
-      0,
-      'user',
-      0,
-      JSON.stringify(draft.tags ?? []),
-      null,
-      null,
-      null,
-      null,
-      now,
-      now,
-    )
+  statement.run(
+    id,
+    draft.bookId,
+    draft.chapterId ?? null,
+    draft.kind,
+    draft.title?.trim() || deriveTitle(draft.kind, draft.content),
+    draft.content,
+    draft.quote ?? null,
+    0,
+    'user',
+    0,
+    JSON.stringify(draft.tags ?? []),
+    null,
+    null,
+    null,
+    null,
+    now,
+    now,
+  )
+  return id
+}
+
+export function createNote(draft: NoteDraft): Note {
+  const id = runNoteInsert(database().prepare(INSERT_NOTE_SQL), draft)
   return getNote(id)
+}
+
+/**
+ * 批量写入笔记：一次事务 + 一条预编译语句。
+ *
+ * 划线导入（Kindle `My Clippings.txt` / Readwise 导出）动辄上千条，逐条 `createNote()`
+ * 等于上千次独立写事务（每次 INSERT 还要再 SELECT 一遍回读），既慢又只保证半程原子性：
+ * 中途抛错时前面写好的笔记已经落库，书籍却处于半成品状态。
+ */
+export function createNotes(drafts: NoteDraft[]): Note[] {
+  if (drafts.length === 0) return []
+  const statement = database().prepare(INSERT_NOTE_SQL)
+  const ids = withTransaction(() => drafts.map((draft) => runNoteInsert(statement, draft)))
+  return getNotesByIds(ids)
+}
+
+/** 一次查询取回整批笔记（`IN (...)` 按 500 个一批，避开 SQLite 的变量数量上限）。 */
+function getNotesByIds(ids: string[]): Note[] {
+  const byId = new Map<string, Note>()
+  const conn = database()
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const chunk = ids.slice(offset, offset + 500)
+    const rows = conn
+      .prepare(`SELECT * FROM notes WHERE id IN (${chunk.map(() => '?').join(',')})`)
+      .all(...chunk) as unknown as NoteRow[]
+    for (const row of rows) byId.set(row.id, mapNote(row))
+  }
+  // 保持入参顺序：调用方按这条顺序回报「导入了哪几条」。
+  return ids.flatMap((id) => {
+    const note = byId.get(id)
+    return note ? [note] : []
+  })
 }
 
 export function updateNote(noteId: string, patch: NotePatch): Note {

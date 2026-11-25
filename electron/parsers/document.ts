@@ -10,13 +10,52 @@ export interface ParsedDocument {
   chapters: NewChapter[]
 }
 
+/**
+ * XML 文本节点的转义集合是封闭的：五个预定义实体 + 数字实体（`&#nn;` / `&#xhh;`）。
+ * 原来每调用一次都要 `cheerio.load` 建一整棵 DOM，而 `parseDocx` 对**每个 `<w:t>` run** 都会调用
+ * （一本 500 页的书常有几万个 run），主进程的解析时间大半花在实例化解析器上。
+ *
+ * `nbsp` 不是 XML 预定义实体，但 docx 里偶有出现；历史上 cheerio 会把它解成 \u00a0，
+ * 随后被 `paragraphText` 归一成空格，这里保持同一行为。
+ */
+const XML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+}
+const XML_ENTITY = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/g
+
 function decodeXml(value: string): string {
-  const $ = cheerio.load(`<root>${value}</root>`, { xmlMode: true })
-  return $('root').text()
+  if (!value.includes('&')) return value
+  return value.replace(XML_ENTITY, (whole, body: string) => {
+    if (body.startsWith('#')) {
+      const code =
+        body[1] === 'x' || body[1] === 'X'
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10)
+      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return whole
+      return String.fromCodePoint(code)
+    }
+    return XML_ENTITIES[body] ?? XML_ENTITIES[body.toLowerCase()] ?? whole
+  })
+}
+
+/** 字段名只有固定的几个，正则编译一次即可复用（没有 /g，不存在 lastIndex 状态）。 */
+const CORE_FIELD_PATTERNS = new Map<string, RegExp>()
+
+function coreFieldPattern(tag: string): RegExp {
+  const cached = CORE_FIELD_PATTERNS.get(tag)
+  if (cached) return cached
+  const pattern = new RegExp(`<(?:dc:)?${tag}[^>]*>([\\s\\S]*?)</(?:dc:)?${tag}>`, 'i')
+  CORE_FIELD_PATTERNS.set(tag, pattern)
+  return pattern
 }
 
 function coreField(xml: string, tag: string): string {
-  const match = xml.match(new RegExp(`<(?:dc:)?${tag}[^>]*>([\\s\\S]*?)</(?:dc:)?${tag}>`, 'i'))
+  const match = xml.match(coreFieldPattern(tag))
   return match ? decodeXml(match[1]!.trim()) : ''
 }
 

@@ -5,6 +5,7 @@ import { unzipSync } from 'fflate'
 
 import type { NewChapter } from '../db.js'
 import { htmlToText, sanitizeChapterHtml } from '../html.js'
+import { logWarn } from '../logger.js'
 
 export interface ParsedBook {
   title: string
@@ -13,7 +14,16 @@ export interface ParsedBook {
   cover?: { data: Uint8Array; mime: string; extension: string }
 }
 
-const MAX_CHAPTERS = 600
+/**
+ * 最多解析多少份 spine (X)HTML 文档。原来叫 `MAX_CHAPTERS`，但限制的其实是文档数：
+ * 单个文档在 `buildDrafts` 里可能再拆出几十章。
+ */
+const MAX_DOCUMENTS = 600
+/**
+ * 拆分后的章节总数上限。文档数有上限 ≠ 章节数有上限，
+ * 异常/超大 EPUB 可以无界增长，最终一次性写进 SQLite（`insertBook`），内存与事务规模都不可控。
+ */
+const MAX_CHAPTERS = 3_000
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 const MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024
 // EPUB 是压缩包：限制解压后的总体积，避免恶意/异常文件把主进程内存打满。
@@ -67,7 +77,7 @@ const NON_CONTENT_FILE = /^(?:cover|cover-?page|title-?page|toc|nav)\.x?html?$/i
 
 /**
  * spine 全是指不到的 idref 时的兜底：按文件名排序（保留大体阅读顺序，`chapter2` 在
- * `chapter10` 之前），跳过 `META-INF/` 与封面，并遵守 MAX_CHAPTERS 上限。
+ * `chapter10` 之前），跳过 `META-INF/` 与封面，并遵守 MAX_DOCUMENTS 上限。
  * 原来的写法直接用 zip 条目顺序且没有上限，构造的 EPUB 能塞进上千个 html 条目。
  */
 function fallbackHtmlTargets(files: Record<string, Uint8Array>, coverHref: string): string[] {
@@ -76,7 +86,7 @@ function fallbackHtmlTargets(files: Record<string, Uint8Array>, coverHref: strin
     .filter((name) => !name.startsWith('META-INF/') && name !== coverHref)
     .filter((name) => !NON_CONTENT_FILE.test(name.slice(name.lastIndexOf('/') + 1)))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-    .slice(0, MAX_CHAPTERS)
+    .slice(0, MAX_DOCUMENTS)
 }
 
 function decode(bytes: Uint8Array): string {
@@ -481,7 +491,7 @@ export function parseEpub(buffer: Buffer, sourceName: string): ParsedBook {
     // 只解析真正的 (X)HTML 文档：媒体类型缺失时按扩展名兜底，避免把图片/字体/CSS 当成正文。
     if (!item || !isHtmlDocument(item)) continue
     htmlTargets.push(item.href)
-    if (htmlTargets.length >= MAX_CHAPTERS) break
+    if (htmlTargets.length >= MAX_DOCUMENTS) break
   }
 
   const targets = htmlTargets.length > 0 ? htmlTargets : fallbackHtmlTargets(files, coverHref)
@@ -492,7 +502,12 @@ const chapters: NewChapter[] = []
   let currentPartIndex: number | null = null
   let partCounter = 0
 
+  let chaptersTruncated = false
   for (const target of targets) {
+    if (chapters.length >= MAX_CHAPTERS) {
+      chaptersTruncated = true
+      break
+    }
     const bytes = files[target]
     if (!bytes) continue
 
@@ -546,7 +561,14 @@ const chapters: NewChapter[] = []
         partIndex: currentPartIndex,
         isPart,
       })
+      if (chapters.length >= MAX_CHAPTERS) {
+        chaptersTruncated = true
+        break
+      }
     }
+  }
+  if (chaptersTruncated) {
+    logWarn('epub', '章节数超过上限，后面的内容没有导入', { parsed: chapters.length, limit: MAX_CHAPTERS })
   }
 
   if (chapters.length === 0) throw new Error('这本 EPUB 里没有解析出可读的章节。')

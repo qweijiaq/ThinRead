@@ -37,9 +37,17 @@ export function CodeBlock({ code, className }: CodeBlockProps): JSX.Element {
   useEffect(() => {
     let cancelled = false
     setHighlighted('')
-    void highlightCode(source, language).then((result) => {
-      if (!cancelled) setHighlighted(result.html)
-    })
+    void highlightCode(source, language)
+      .then((result) => {
+        if (!cancelled) setHighlighted(result.html)
+      })
+      // `highlightCode` 内部走动态 `import('highlight.js/...')`：分片加载失败（离线、构建产物
+      // 缺失、chunk 出错）时这个 Promise 会 reject。只挂 `.then` 会变成 unhandled rejection，
+      // 被全局错误上报/ErrorBoundary 收成噪音日志；这里明确降级成纯文本（`highlighted` 保持空串，
+      // 渲染分支直接输出 `<code>{source}</code>`）。
+      .catch(() => {
+        if (!cancelled) setHighlighted('')
+      })
     return () => {
       cancelled = true
     }

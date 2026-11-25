@@ -556,12 +556,22 @@ function setupAutoUpdater(): void {
 function scheduleStartupMaintenance(dataDir: string): void {
   setTimeout(() => {
     try {
+      const trashRoot = path.resolve(dataDir, 'trash', 'books')
       for (const relative of pruneBookTrash()) {
-        const root = path.resolve(dataDir, 'trash', 'books')
         const target = path.resolve(dataDir, relative)
-        if (target.startsWith(`${root}${path.sep}`)) {
-          fs.rmSync(target, { recursive: true, force: true })
+        if (!target.startsWith(`${trashRoot}${path.sep}`)) {
+          // 越界路径（数据库里的旧相对路径、被改过的记录）原来直接静默跳过，
+          // 于是条目被认领了却没删掉，「回收站清不掉」无从排查。
+          logWarn('startup', '跳过非法的回收站路径', { relative })
+          continue
         }
+        // 回收站里可能是整本 PDF/图片资源目录，同步递归删除会把主进程卡住数秒。
+        void fs.promises.rm(target, { recursive: true, force: true }).catch((error: unknown) => {
+          logWarn('startup', '删除回收站书籍目录失败', {
+            relative,
+            message: error instanceof Error ? error.message : String(error),
+          })
+        })
       }
       pruneNoteTrash()
       pruneChapterTrash()

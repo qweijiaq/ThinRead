@@ -118,16 +118,42 @@ function serializeEntry(level: Level, scope: string, message: unknown, extra?: R
   }
 }
 
+/**
+ * 当前日志文件的字节数缓存。
+ * 原来每写一行都要 `mkdirSync` + `statSync` + `appendFileSync` 三次同步系统调用，
+ * 而导入/AI 生成期间日志是高频触发的，这些调用全部落在主进程事件循环上。
+ * 目录由 `initLogger` 建好（被外部删掉时会补建一次），大小按写入字节累加。
+ */
+let sizeCache: { file: string; bytes: number } | null = null
+
+function ensureSize(file: string): number {
+  if (sizeCache && sizeCache.file === file) return sizeCache.bytes
+  const stat = fs.statSync(file, { throwIfNoEntry: false })
+  sizeCache = { file, bytes: stat?.size ?? 0 }
+  return sizeCache.bytes
+}
+
 function write(level: Level, scope: string, message: string, extra?: Record<string, unknown>): void {
   const file = currentFile()
   if (!dir || !file) return
   try {
-    fs.mkdirSync(dir, { recursive: true })
-    const stat = fs.statSync(file, { throwIfNoEntry: false })
-    if (stat && stat.size > MAX_FILE_BYTES) {
+    const line = `${serializeEntry(level, scope, message, extra)}\n`
+    const bytes = Buffer.byteLength(line)
+    let current = ensureSize(file)
+    if (current + bytes > MAX_FILE_BYTES) {
+      // 滚动时机从「已经超过上限才滚」提前到「写完就会超过上限」，单个文件不再越过上限。
       fs.renameSync(file, `${file}.1`)
+      current = 0
     }
-    fs.appendFileSync(file, `${serializeEntry(level, scope, message, extra)}\n`, 'utf8')
+    try {
+      fs.appendFileSync(file, line, 'utf8')
+    } catch (error) {
+      // 日志目录被清理工具/换数据目录删掉时补建一次再写；平时不再每条日志都 mkdir。
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      fs.mkdirSync(dir, { recursive: true })
+      fs.appendFileSync(file, line, 'utf8')
+    }
+    sizeCache = { file, bytes: current + bytes }
   } catch (error) {
     reportWriteFailure(error)
   }
@@ -146,6 +172,7 @@ export function initLogger(dataDir: string): void {
     return
   }
   dir = target
+  sizeCache = null
   lastPruneAt = Date.now()
   try {
     pruneOldLogs()

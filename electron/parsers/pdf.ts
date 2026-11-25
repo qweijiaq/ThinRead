@@ -358,15 +358,20 @@ function chapterHtmlWithImages(text: string, images: Map<number, string>): strin
   return html.join('\n')
 }
 
-/** 读取 PDF 书签和元数据，供 Docling 深度解析复用章节边界。 */
-export async function readPdfOutlineFile(sourcePath: string): Promise<{
+/**
+ * 读取 PDF 书签和元数据，供 Docling 深度解析复用章节边界。
+ *
+ * `knownBuffer` 可选：导入流程为了解析已经把整个文件读进内存了，再读一遍等于白付一次全量 IO。
+ * 传进来的 Buffer 会被复制成新的 `Uint8Array` 再交给 pdfjs，不会被 pdfjs 转移/分离。
+ */
+export async function readPdfOutlineFile(sourcePath: string, knownBuffer?: Buffer): Promise<{
   title: string
   author: string
   pageCount: number
   outline: PdfChapterStart[]
 }> {
   const pdfjs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfJs
-  const buffer = await fsp.readFile(sourcePath)
+  const buffer = knownBuffer ?? (await fsp.readFile(sourcePath))
   const doc = await pdfjs.getDocument({
     data: new Uint8Array(buffer),
     isEvalSupported: false,

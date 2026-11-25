@@ -16,7 +16,7 @@
 }
 .map-header h1 {
   margin: 0 0 4px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 30px;
   letter-spacing: 0.03em;
 }
@@ -195,7 +195,7 @@
 .map-book-label {
   pointer-events: none;
   fill: var(--ink);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 13px;
   text-anchor: middle;
 }
@@ -462,7 +462,7 @@
 }
 .map-detail h3 {
   margin: 8px 0 3px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 20px;
   line-height: 1.4;
 }
@@ -565,7 +565,7 @@
 .map-concept-label {
   pointer-events: none;
   fill: var(--ink);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 12px;
   paint-order: stroke;
   stroke: var(--paper-2);

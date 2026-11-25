@@ -14,7 +14,7 @@
 }
 .relation-head h2 {
   margin: 0 0 3px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 18px;
 }
 .relation-head p {
@@ -129,7 +129,7 @@
 }
 .relation-detail h3 {
   margin: 5px 0 6px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 19px;
 }
 .relation-detail p {
@@ -260,7 +260,7 @@
 }
 .import-head h2 {
   margin: 0 0 4px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 22px;
 }
 .import-head p {
@@ -353,15 +353,9 @@
   }
 }
 
-.book-spine.mobi {
-  background: linear-gradient(160deg, #5d5670, #3e394e);
-}
-.book-spine.url {
-  background: linear-gradient(160deg, #4d6f86, #334b5c);
-}
-.book-spine.text {
-  background: linear-gradient(160deg, #7e6a45, #57482c);
-}
+/* 书脊按类型的配色已收敛到 --cover-* 令牌（映射见 175-highlights-covers.css）。
+   这三条渐变从来没有生效过：`.book-spine.mobi/.url/.text` 不会出现在任何组件的 DOM 里
+   （Library 的书脊只有骨架态 `book-spine sk-spine`），后面的 250 又把书脊改成扁平色。 */
 
 .relation-plot-details {
   margin: -2px 0 10px;

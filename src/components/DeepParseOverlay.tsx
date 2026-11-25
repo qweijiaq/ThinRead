@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import type { DoclingProgressEvent } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
+import { useDialogFocus } from '../lib/useDialogFocus.js'
 
 interface DeepParseOverlayProps {
   open: boolean
@@ -16,12 +17,22 @@ interface DeepParseOverlayProps {
 /** 主进程既没 reject 也没结束任务时的兜底时长：到了就把按钮恢复，避免阻塞式弹窗彻底卡死。 */
 const CANCEL_WATCHDOG_MS = 15_000
 
+/**
+ * Docling 页码进度文案（#208）。
+ *
+ * 整句 + `{done}` / `{total}` 占位符，**不要**把句子拆成「前缀 + 数字 + 页」三段再拼：
+ * 英文（以及后续任何语言）的语序无法靠拼接还原，词典里也得为半句建 key。
+ * 导出给 `ImportDialog` 复用——它原来复制了一份同样的拼接逻辑，两处极易不同步。
+ */
+export function pagesProgressLabel(progress: DoclingProgressEvent, vision = false): string {
+  const template = vision ? t('正在视觉解析 {done} / {total} 页') : t('正在分析版面 {done} / {total} 页')
+  return template.replace('{done}', String(progress.done ?? 0)).replace('{total}', String(progress.total ?? 0))
+}
+
 function phaseLabel(progress: DoclingProgressEvent | null): string {
   if (!progress) return t('正在准备 Docling…')
   if (progress.phase === 'pages') {
-    if (progress.total && progress.total > 0) {
-      return `${t('正在分析版面')} ${progress.done ?? 0} / ${progress.total} ${t('页')}`
-    }
+    if (progress.total && progress.total > 0) return pagesProgressLabel(progress)
     return t('正在分析版面')
   }
   switch (progress.phase) {
@@ -52,6 +63,12 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const watchdogRef = useRef<number | null>(null)
+  /**
+   * 焦点圈定（#209）：这是阻塞式弹窗，键盘用户不该在被遮住的界面上漫游。
+   * Esc 刻意做成空操作——取消要走按钮的 watchdog 流程（异步 IPC + 超时兜底），
+   * 一次误按 Esc 不该让一次几分钟的解析静默中断。
+   */
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, () => undefined, 'button')
 
   useEffect(() => {
     if (!open) {
@@ -118,16 +135,34 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
 
   return (
     <div className="modal-backdrop deep-parse-backdrop">
-      <div className="modal deep-parse-modal" role="dialog" aria-modal="true" aria-label={t('正在深度解析 PDF')}>
+      <div
+        ref={dialogRef}
+        className="modal deep-parse-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title ? `${t('正在深度解析 PDF')} · ${title}` : t('正在深度解析 PDF')}
+      >
         <div className="deep-parse-head">
           <div>
             <h2>{t('正在深度解析 PDF')}</h2>
-            <p className="modal-subtitle">{title}</p>
+            {/* 书名/文件名可能很长：`title` 让截断的视觉文案仍有完整提示，读屏也会念全。 */}
+            <p className="modal-subtitle" title={title}>{title}</p>
           </div>
           <span className="deep-parse-time">{elapsedLabel(now - startedAt)}</span>
         </div>
-        <p className="deep-parse-phase">{phaseLabel(progress)}</p>
-        <div className={`deep-parse-bar${percent === null ? ' is-indeterminate' : ''}`}>
+        {/* 阶段文案在任务运行中会静默变化：`aria-live` 让读屏用户听到进度推进。 */}
+        <p className="deep-parse-phase" aria-live="polite">{phaseLabel(progress)}</p>
+        <div
+          className={`deep-parse-bar${percent === null ? ' is-indeterminate' : ''}`}
+          role="progressbar"
+          aria-label={t('解析进度')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          // 不确定态（总数还没上报）刻意不给 `aria-valuenow`：读屏据此播报「不确定」，
+          // 写 0 会被当成「卡在 0%」。
+          aria-valuenow={percent ?? undefined}
+          aria-valuetext={percent === null ? t('进度未知') : `${percent}%`}
+        >
           <span style={percent === null ? undefined : { width: `${percent}%` }} />
         </div>
         <p className="deep-parse-hint">

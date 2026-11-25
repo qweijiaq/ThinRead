@@ -71,6 +71,20 @@ function findDoclingScript(): string | null {
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null
 }
 
+/**
+ * 子进程输出上限。进度事件走 `onLine`，失败摘要取的是尾部 1200 字，
+ * 前面的日志没有保留价值——而一次深度解析最长 30 分钟，不设限就是几百 MB 的主进程内存。
+ */
+const MAX_PROCESS_OUTPUT_CHARS = 64 * 1024
+/** 单行上限：tqdm 之类的进度条可能长时间不输出换行。 */
+const MAX_LINE_CHARS = 8 * 1024
+
+function appendTail(current: string, chunk: string, maxChars: number): string {
+  if (maxChars <= 0) return ''
+  const next = current + chunk
+  return next.length > maxChars ? next.slice(-maxChars) : next
+}
+
 async function runProcess(
   command: string,
   args: string[],
@@ -107,6 +121,16 @@ async function runProcess(
     const finish = (code: number): void => {
       if (settled) return
       settled = true
+      // 输出缺少结尾换行时，最后一行原来会永远留在缓冲区里（进度/错误信息直接丢掉）。
+      if (onLine && lineBuffer.trim()) {
+        const lastLine = lineBuffer.trim()
+        lineBuffer = ''
+        try {
+          onLine(lastLine)
+        } catch {
+          // 进度回调抛错不能影响进程收尾。
+        }
+      }
       signal?.removeEventListener('abort', onAbort)
       if (timer) clearTimeout(timer)
       resolve({ code, stdout, stderr })
@@ -118,7 +142,7 @@ async function runProcess(
     }
     child.stdout.on('data', (chunk: Buffer) => {
       const text = chunk.toString()
-      stdout += text
+      stdout = appendTail(stdout, text, MAX_PROCESS_OUTPUT_CHARS)
       if (!onLine) return
       lineBuffer += text
       let index = lineBuffer.indexOf('\n')
@@ -128,9 +152,11 @@ async function runProcess(
         if (line) onLine(line)
         index = lineBuffer.indexOf('\n')
       }
+      // 一直没有换行的超长行只保留尾部，否则 lineBuffer 会跟着进度条一起长。
+      if (lineBuffer.length > MAX_LINE_CHARS) lineBuffer = lineBuffer.slice(-MAX_LINE_CHARS)
     })
     child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString()
+      stderr = appendTail(stderr, chunk.toString(), MAX_PROCESS_OUTPUT_CHARS)
     })
     timer = setTimeout(() => {
       terminate('\n解析超时')

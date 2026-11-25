@@ -226,6 +226,9 @@
 .book-card {
   align-items: stretch;
 }
+/* 封面框的尺寸 + 官方色板。这里的渐变以前一直被 250-visual-upgrade.css 的扁平色覆盖
+   （同特异度、后加载），所以「改这里的颜色没反应」。现在颜色只走 010 的 --cover-* 令牌，
+   类型→颜色的映射也只在这一处（书脊的对应映射在 060-library.css，用的是同一批令牌）。 */
 .book-cover-frame {
   flex: 0 0 112px;
   width: 112px;
@@ -233,20 +236,22 @@
   align-self: flex-start;
   margin: 16px 0 16px 16px;
   overflow: hidden;
-  border-radius: 9px;
-  background: linear-gradient(160deg, #a9502f, #7f351c);
-  box-shadow: 0 7px 16px rgba(43, 39, 32, 0.12);
+  border-radius: var(--radius-sm);
+  background: var(--cover-default);
+  box-shadow: 0 6px 16px rgba(20, 22, 25, 0.14);
 }
 .book-cover-frame.pdf,
 .book-cover-frame.pdf-ocr {
-  background: linear-gradient(160deg, #3e6e63, #294c44);
+  background: var(--cover-pdf);
 }
-.book-cover-frame.mobi,
+.book-cover-frame.mobi {
+  background: var(--cover-mobi);
+}
 .book-cover-frame.url {
-  background: linear-gradient(160deg, #4d6f86, #334b5c);
+  background: var(--cover-url);
 }
 .book-cover-frame.text {
-  background: linear-gradient(160deg, #7e6a45, #57482c);
+  background: var(--cover-text);
 }
 .book-cover-frame img {
   display: block;
@@ -270,7 +275,7 @@
 .book-cover-placeholder span {
   display: -webkit-box;
   overflow: hidden;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 15px;
   letter-spacing: 0.08em;
   line-height: 1.55;

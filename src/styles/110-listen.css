@@ -100,7 +100,7 @@
 }
 .listen-head h2 {
   margin: 0;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 19px;
 }
 .listen-head p {
@@ -120,14 +120,12 @@
   gap: 6px;
   flex: none;
 }
-.listen-speed {
-  border: 1px solid var(--line-strong);
-  border-radius: 7px;
-  background: var(--white);
-  color: var(--ink-soft);
-  font-size: 11px;
-  padding: 5px 6px;
-}
+/* `.listen-speed` 是自定义 Select 的外层 `<div class="ui-select listen-speed">`，不是原生
+   `<select>`。这里原来是按原生 select 写的 border/background/padding，150-layout.css 早把
+   它们重置成 0/none（注释见那里的 “Legacy select wrappers now host the custom control.”），
+   真正的视觉样式在 `.ui-select.listen-speed .ui-select-trigger`。留着这段就会在有人调整
+   引入顺序时冒出「外层边框 + trigger 边框」的双层框。 */
+
 .listen-engine-bar {
   display: flex;
   flex-wrap: wrap;
@@ -224,7 +222,7 @@
   border-radius: 0 7px 7px 0;
   background: transparent;
   color: var(--ink-soft);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 15px;
   line-height: 1.9;
   text-align: left;
@@ -277,6 +275,5 @@
   font-size: 10px;
 }
 
-.feynman-panel {
-  overflow-y: auto;
-}
+/* `.feynman-panel` 的滚动声明已移回 100-qa-echoes.css（费曼面板不属于听读模块，
+   原来靠「本文件后加载」跨文件打补丁，`.qa-panel` 和它行为不一致）。 */

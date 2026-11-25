@@ -16,7 +16,7 @@
 }
 .lab-header h1 {
   margin: 0 0 4px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 30px;
   letter-spacing: 0.03em;
 }
@@ -88,7 +88,7 @@
 }
 .lab-tool-head h2 {
   margin: 0 0 4px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 21px;
 }
 .lab-tool-head p {
@@ -211,7 +211,7 @@
 }
 .lab-result-head h3 {
   margin: 0;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 18px;
 }
 .lab-result-actions {
@@ -233,7 +233,7 @@
 .lab-markdown h1,
 .lab-markdown h2,
 .lab-markdown h3 {
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
 }
 
 /* chat */
@@ -592,7 +592,7 @@
   border-left: 3px solid var(--accent);
   background: var(--paper-3);
   color: var(--ink);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 16px;
   line-height: 1.75;
 }
@@ -717,7 +717,7 @@
 }
 .compose-head h1 {
   margin: 8px 0 4px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 34px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -754,7 +754,7 @@
 }
 .compose-section-head h2 {
   margin: 0 0 4px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 20px;
   font-weight: 600;
 }
@@ -767,7 +767,7 @@
 .compose-stat {
   flex: none;
   color: var(--accent);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 16px;
 }
 .compose-generate-actions {
@@ -845,7 +845,7 @@
 }
 .compose-chapter-index {
   color: var(--muted);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 12px;
 }
 .compose-chapter-main {
@@ -934,7 +934,7 @@
 }
 .compose-result-head strong {
   display: block;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 18px;
   line-height: 1.4;
 }
@@ -955,7 +955,7 @@
 }
 .compose-preview .markdown {
   color: var(--ink-soft);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 15.5px;
   line-height: 1.9;
   letter-spacing: 0.01em;
@@ -1052,7 +1052,7 @@
 .compose-empty-title {
   margin: 0 0 6px;
   color: var(--ink);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 20px;
 }
 .compose-empty p {

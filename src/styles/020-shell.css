@@ -1,15 +1,15 @@
 /* ─── top bar ─────────────────────────────────────────────── */
 
+/* 只保留骨架（定位、排列、拖拽区）。背景/毛玻璃/内边距/分隔线这些视觉值全部交给
+   250-visual-upgrade.css 的 `.topbar`：这里原本写的 `color-mix(…90%)` + `backdrop-filter:
+   blur(12px)` 一直被那句 `background: var(--paper-2)` / `backdrop-filter: none` 覆盖，
+   留着只会让人以为顶栏有毛玻璃、并把一个永不生效的合成层留在源码里。
+   高度改由 `--topbar-height` 单一决定（090 的 58px、250 的 56px 两份重复已删除）。 */
 .topbar {
-  height: 56px;
-  flex: 0 0 56px;
+  height: var(--topbar-height);
+  flex: 0 0 var(--topbar-height);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 16px 0 92px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--paper-2) 90%, transparent);
-  backdrop-filter: blur(12px);
   -webkit-app-region: drag;
   user-select: none;
   position: relative;
@@ -44,7 +44,7 @@
 }
 
 .wordmark {
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 21px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -68,16 +68,13 @@
   white-space: nowrap;
 }
 
+/* 尺寸上限在这里，字号/背景/内边距由 090、180、250 逐层覆盖（此处不再重复）。
+   `overflow`/`text-overflow`/`white-space` 曾写在这里，但 090 把 `.model-pill` 变成
+   `display: inline-flex` 之后省略号就不生效了（文字在匿名 flex item 里），真正的截断
+   来自 090 的 `.model-label`，所以这三个声明已删除。 */
 .model-pill {
-  font-size: 11px;
-  padding: 4px 10px;
   border-radius: 999px;
-  background: var(--paper-3);
-  color: var(--muted);
   max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .model-pill.demo {
@@ -87,30 +84,15 @@
 
 /* ─── buttons ─────────────────────────────────────────────── */
 
+/* 主按钮的视觉（配色、圆角、内边距、字号、过渡、disabled 透明度、.is-danger）统一在
+   250-visual-upgrade.css 定义。这里原来那一整套一直被后者逐条覆盖，留着会让人以为改
+   `background: var(--accent)` 能换主按钮颜色——实际生效的是 250 的 `var(--ink)`。 */
 .primary-button {
   border: 0;
-  border-radius: 8px;
-  background: var(--accent);
-  color: var(--white);
-  font-size: 13px;
-  padding: 8px 14px;
-  transition: background 0.15s ease;
-}
-.primary-button:hover {
-  background: var(--accent-dark);
+  cursor: pointer;
 }
 .primary-button:disabled {
-  opacity: 0.55;
   cursor: default;
-}
-.primary-button.small {
-  font-size: 12px;
-  padding: 6px 11px;
-}
-.primary-button.large {
-  font-size: 15px;
-  padding: 13px 26px;
-  border-radius: 10px;
 }
 
 .ghost-button {
@@ -175,10 +157,11 @@
 
 /* ─── workspace ───────────────────────────────────────────── */
 
+/* 列宽（含侧栏拖拽条、窄屏降级）只在 260-late-polish.css 定义一处：这里是 3 列，
+   实际早已是「侧栏 + 阅读区 + 拖拽条 + 侧栏面板」4 列，写在这里的 220px 从未生效。 */
 .workspace {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 520px;
   grid-template-rows: minmax(0, 1fr);
 }

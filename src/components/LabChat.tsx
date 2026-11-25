@@ -2,6 +2,7 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { ChatTurn, LabToolId } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
+import { messageOf } from '../lib/errors.js'
 import { loadLabArtifact, saveLabArtifact } from '../lib/lab-artifacts.js'
 import { onContentCurrent } from '../lib/content-events.js'
 import { labChatScope } from '../lib/lab-scope.js'
@@ -14,15 +15,56 @@ interface LabChatProps {
 }
 
 interface Turn {
+  /**
+   * 稳定 id（#219）。原来用数组下标当 key、`speaking` 也存下标：`regenerateLast` 会截断/替换
+   * 尾部 turns，下标语义随之漂移，可能朗读到另一条消息、「停止朗读」停不掉当前 utterance，
+   * Markdown 子树被复用还会残留上一条的渲染状态。
+   *
+   * 不用 `crypto.randomUUID()`：它要求安全上下文，且这里只需要「本次会话内唯一」。
+   */
+  id: string
   role: 'user' | 'assistant'
   content: string
 }
 
+let turnSeq = 0
+
+function newTurnId(): string {
+  turnSeq += 1
+  return `turn-${Date.now().toString(36)}-${turnSeq}`
+}
+
+/**
+ * 存档里的 turns 来自本地 SQLite（旧版本写入、同步、手改都可能），
+ * 只接受 `role` 合法且 `content` 是字符串的行，并补上缺失的 id。
+ */
+function toTurns(value: unknown): Turn[] | null {
+  if (!Array.isArray(value)) return null
+  const turns: Turn[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as { id?: unknown; role?: unknown; content?: unknown }
+    if (row.role !== 'user' && row.role !== 'assistant') continue
+    if (typeof row.content !== 'string') continue
+    turns.push({
+      id: typeof row.id === 'string' && row.id ? row.id : newTurnId(),
+      role: row.role,
+      content: row.content,
+    })
+  }
+  return turns
+}
+
+/**
+ * 只存中文原文 key（#215）：模块级 `t()` 在 import 时求值一次就固化，运行期切语言后
+ * 界面会残留启动时那种语言的建议语；渲染处再 `t(suggestion)` 又会翻译第二遍。
+ * 唯一一次翻译留给渲染 —— `t(SUGGESTIONS[tool] ?? [t('我该从哪里开始？')])`。
+ */
 const SUGGESTIONS: Partial<Record<LabToolId, string[]>> = {
-  'library-research': [t('我读过的书里，关于习惯有哪些不同看法？'), t('哪些书对「意志力」的解释互相矛盾？')],
-  'author-roundtable': [t('作者会怎么反驳「靠意志力就能改变」？'), t('两位作者最大的分歧是什么？')],
-  'devils-advocate': [t('请挑战这一章最核心的主张。'), t('如果作者错了，最可能错在哪里？')],
-  'book-club': [t('请三位读者聊聊这一章最值得实践的一点。'), t('怀疑者会质疑什么？')],
+  'library-research': ['我读过的书里，关于习惯有哪些不同看法？', '哪些书对「意志力」的解释互相矛盾？'],
+  'author-roundtable': ['作者会怎么反驳「靠意志力就能改变」？', '两位作者最大的分歧是什么？'],
+  'devils-advocate': ['请挑战这一章最核心的主张。', '如果作者错了，最可能错在哪里？'],
+  'book-club': ['请三位读者聊聊这一章最值得实践的一点。', '怀疑者会质疑什么？'],
 }
 
 function plain(value: string): string {
@@ -39,13 +81,16 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
   const [busy, setBusy] = useState(false)
   const [streamingAnswer, setStreamingAnswer] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [speaking, setSpeaking] = useState<number | null>(null)
+  const [speaking, setSpeaking] = useState<string | null>(null)
   const [artifactId, setArtifactId] = useState<string | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef(0)
   const turnsRef = useRef<Turn[]>([])
   turnsRef.current = turns
+  /** 在途请求标记：`busy` 是渲染期快照，事件订阅与卸载 cleanup 里读到的必须是实时值。 */
+  const busyRef = useRef(false)
+  busyRef.current = busy
 
   const scope = labChatScope(tool, bookIds, chapterId)
 
@@ -64,11 +109,14 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
         let stored: Turn[] | null = null
         try {
           const parsed = JSON.parse(artifact.content) as { turns?: unknown }
-          if (Array.isArray(parsed?.turns)) stored = parsed.turns as Turn[]
+          stored = toTurns(parsed?.turns)
         } catch {
           // 旧格式无法解析：按空对话处理，但仍关联到这条 artifact，避免重复新建。
         }
-        if (stored) setTurns(stored)
+        if (stored) {
+          setTurns(stored)
+          turnsRef.current = stored
+        }
         setArtifactId(artifact.id)
       })
       .catch((err: unknown) => {
@@ -83,7 +131,12 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
   useEffect(
     () =>
       onContentCurrent((detail) => {
-        if (detail.tool === tool && detail.scope === scope) setRefreshTick((value) => value + 1)
+        // 流式回答进行中不刷新（#216）：reload effect 第一行就是 `setTurns([])`，等待答案时
+        // 外部只要对同一 tool+scope 发一次「查看当前」，可见对话会被清空、异步载回的是**不含
+        // 本轮问答**的旧记录，再叠加 `ask` 返回时的 `setTurns(finalTurns)`，会话顺序就乱了。
+        if (detail.tool !== tool || detail.scope !== scope) return
+        if (busyRef.current) return
+        setRefreshTick((value) => value + 1)
       }),
     [tool, scope],
   )
@@ -103,9 +156,14 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     void saveLabArtifact(tool, t('对话'), JSON.stringify({ turns: [] }), { sourceKey: scope }, scope)
       .then((artifact) => setArtifactId(artifact.id))
-      .catch(() => undefined)
+      // 清空也要落库（否则下次打开又把旧对话读回来），失败同样不能静默。
+      .catch((err: unknown) => setError(`${t('对话保存失败')}：${messageOf(err)}`))
   }
 
+  /**
+   * 写回整段对话。失败必须可见（#217）：`artifactId` 为 null 且 `saveLabArtifact` 抛错时，
+   * 界面上看起来「对话已记录」，实际整段会话没落库——本地优先应用里这属于静默丢数据。
+   */
   function saveTurns(finalTurns: Turn[]): void {
     const content = JSON.stringify({ turns: finalTurns })
     const task = artifactId
@@ -114,7 +172,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
           setArtifactId(artifact.id)
           return artifact
         })
-    void task.catch(() => undefined)
+    void task.catch((err: unknown) => setError(`${t('对话保存失败')}：${messageOf(err)}`))
   }
 
   useEffect(() => {
@@ -138,7 +196,8 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     if (!text || busy) return
     const history: ChatTurn[] = turns.map((turn) => ({ role: turn.role, content: turn.content }))
     const session = sessionRef.current
-    setTurns((current) => [...current, { role: 'user', content: text }])
+    const userTurn: Turn = { id: newTurnId(), role: 'user', content: text }
+    setTurns((current) => [...current, userTurn])
     setInput('')
     setBusy(true)
     setError(null)
@@ -150,9 +209,8 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
       if (session !== sessionRef.current) return
       const latest = turnsRef.current
       const last = latest[latest.length - 1]
-      const base: Turn[] =
-        last && last.role === 'user' && last.content === text ? latest : [...latest, { role: 'user', content: text }]
-      const finalTurns: Turn[] = [...base, { role: 'assistant', content: answer.answer }]
+      const base: Turn[] = last && last.role === 'user' && last.content === text ? latest : [...latest, userTurn]
+      const finalTurns: Turn[] = [...base, { id: newTurnId(), role: 'assistant', content: answer.answer }]
       setTurns(finalTurns)
       saveTurns(finalTurns)
     } catch (err) {
@@ -175,7 +233,9 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
       }
     }
     if (lastUser < 0) return
-    const question = turns[lastUser]!.content
+    // 复用原来那条 user turn（连同 id）：重新生成不该让它的 key 变一次、把整棵气泡重挂载。
+    const userTurn = turns[lastUser]!
+    const question = userTurn.content
     const before = turns.slice(0, lastUser)
     const history: ChatTurn[] = before.map((turn) => ({ role: turn.role, content: turn.content }))
     const session = ++sessionRef.current
@@ -189,8 +249,8 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
       if (session !== sessionRef.current) return
       const finalTurns: Turn[] = [
         ...before,
-        { role: 'user', content: question },
-        { role: 'assistant', content: answer.answer },
+        userTurn,
+        { id: newTurnId(), role: 'assistant', content: answer.answer },
       ]
       setTurns(finalTurns)
       saveTurns(finalTurns)
@@ -204,9 +264,9 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     }
   }
 
-  function speak(index: number, text: string): void {
+  function speak(turnId: string, text: string): void {
     if (!('speechSynthesis' in window)) return
-    if (speaking === index) {
+    if (speaking === turnId) {
       window.speechSynthesis.cancel()
       setSpeaking(null)
       return
@@ -215,14 +275,20 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     const utterance = new SpeechSynthesisUtterance(plain(text).slice(0, 1200))
     utterance.lang = 'zh-CN'
     utterance.rate = 1
-    utterance.onend = () => setSpeaking((current) => (current === index ? null : current))
+    utterance.onend = () => setSpeaking((current) => (current === turnId ? null : current))
     window.speechSynthesis.speak(utterance)
-    setSpeaking(index)
+    setSpeaking(turnId)
   }
 
   useEffect(() => {
     return () => {
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+      // 卸载时只停语音是不够的（#218）：路由切走/关闭面板后 `labChatStream` 仍在远端跑完并
+      // 计费（AI 成本与并发限额是本项目的关注点），回调还会写已卸载组件的 state。
+      // 只在这确实有一次在途请求时取消，避免误取消同会话里别的 Lab 请求。
+      if (!busyRef.current) return
+      sessionRef.current += 1
+      void bridge.cancelLab().catch(() => undefined)
     }
   }, [])
 
@@ -241,7 +307,9 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
             <p>{t('从一句话开始。AI 会基于你选中的书和笔记回答。')}</p>
             <div className="qa-suggestions">
               {(SUGGESTIONS[tool] ?? [t('我该从哪里开始？')]).map((suggestion) => (
-                <button key={suggestion} type="button" onClick={() => void ask(suggestion)} disabled={busy}>
+                // 常量里存中文原文，这里翻译**唯一一次**：按钮文案与真正发出去的提问用同一份译文
+                // （模型侧收到的仍是当前界面语言，而不是中文原文）。
+                <button key={suggestion} type="button" onClick={() => void ask(t(suggestion))} disabled={busy}>
                   {t(suggestion)}
                 </button>
               ))}
@@ -249,14 +317,14 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
           </div>
         ) : null}
         {turns.map((turn, index) => (
-          <div key={index} className={`lab-chat-turn ${turn.role}`}>
+          <div key={turn.id} className={`lab-chat-turn ${turn.role}`}>
             <span className="lab-chat-role">{turn.role === 'user' ? t('我') : t('页边')}</span>
             <div className="lab-chat-bubble">
               {turn.role === 'assistant' ? <Markdown text={turn.content} /> : <p>{turn.content}</p>}
               {turn.role === 'assistant' ? (
                 <div className="lab-chat-actions">
-                  <button type="button" className="text-button muted" onClick={() => speak(index, turn.content)}>
-                    {speaking === index ? t('停止朗读') : t('朗读')}
+                  <button type="button" className="text-button muted" onClick={() => speak(turn.id, turn.content)}>
+                    {speaking === turn.id ? t('停止朗读') : t('朗读')}
                   </button>
                   {index === turns.length - 1 ? (
                     <button type="button" className="text-button" onClick={() => void regenerateLast()} disabled={busy}>

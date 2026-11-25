@@ -2,6 +2,7 @@
   "name": "reading-notes",
   "version": "0.2.2",
   "private": true,
+  "packageManager": "pnpm@10.34.9",
   "license": "MIT",
   "description": "页边 · ThinRead — 本地优先的 AI 读书笔记应用",
   "type": "module",

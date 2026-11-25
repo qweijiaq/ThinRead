@@ -27,11 +27,26 @@ export const articleHtml = `
   </div>
 `
 
+/**
+ * 纯文本正文由 HTML 派生，`text` 与 `chars` 必须同源（#206）。
+ *
+ * 旧写法 `articleHtml.replace(/<[^>]+>/g, '\n')` 只把标签换成换行，`articleHtml` 里 2~4 空格的
+ * 缩进全部残留在 `text` 中，依赖正文的故事（搜索高亮、字数统计、分享卡取纯文本）会拿到带
+ * 杂空白的内容；`chars: 1860` 又是手写值，而样章实际约 450 字，相差 4 倍——按 `chars` 算出的
+ * 阅读时长/进度与可见文本自相矛盾。这里逐行 trim 后重新拼接，两个字段都从它派生。
+ */
+const articleText = articleHtml
+  .replace(/<[^>]+>/g, '\n')
+  .split('\n')
+  .map((line) => line.trim())
+  .filter(Boolean)
+  .join('\n\n')
+
 export const articleChapter: ChapterContent = {
   id: 'chapter-3',
   idx: 3,
   title: '第三章 把时间花在真正重要的事情上',
-  chars: 1860,
+  chars: articleText.length,
   hidden: false,
   kind: 'content',
   reason: null,
@@ -41,7 +56,7 @@ export const articleChapter: ChapterContent = {
   isPart: false,
   bookId: 'book-thinread-demo',
   html: articleHtml,
-  text: articleHtml.replace(/<[^>]+>/g, '\n').replace(/\n{2,}/g, '\n\n').trim(),
+  text: articleText,
   formattedHtml: articleHtml,
   removed: [],
   noteReport: null,

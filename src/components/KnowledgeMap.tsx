@@ -693,21 +693,37 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
     try {
       await bridge.copyText(text)
       showNotice(t('Mermaid 已复制'), NOTICE_MS)
+      return
     } catch {
-      try {
-        await navigator.clipboard.writeText(text)
-      } catch {
-        const area = document.createElement('textarea')
-        area.value = text
-        area.style.position = 'fixed'
-        area.style.opacity = '0'
-        document.body.append(area)
-        area.select()
-        document.execCommand('copy')
-        area.remove()
-      }
-      showNotice(t('Mermaid 已复制'), NOTICE_MS)
+      // 主进程剪贴板不可用：退到浏览器剪贴板，再退到 execCommand。
     }
+    try {
+      await navigator.clipboard.writeText(text)
+      showNotice(t('Mermaid 已复制'), NOTICE_MS)
+      return
+    } catch {
+      // 两条路径都不通，走最后一条降级路径。
+    }
+    const area = document.createElement('textarea')
+    area.value = text
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.append(area)
+    area.select()
+    /**
+     * `document.execCommand('copy')` 已废弃，返回值是唯一能判断成败的凭据（在 Electron 里
+     * 也可能返回 false）。旧代码忽略返回值并无条件提示「Mermaid 已复制」，用户会以为复制成功
+     * 而剪贴板其实是空的——复制失败必须如实说出来。
+     */
+    let copied = false
+    try {
+      copied = document.execCommand('copy')
+    } catch {
+      copied = false
+    } finally {
+      area.remove()
+    }
+    showNotice(copied ? t('Mermaid 已复制') : t('Mermaid 复制失败'), NOTICE_MS)
   }
 
   async function exportImage(): Promise<void> {

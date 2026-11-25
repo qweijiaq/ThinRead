@@ -59,6 +59,8 @@ export async function auditXhsCoverage(args: {
   bookTitle: string
   chapters: XhsCoverageChapter[]
   cards: XhsCoverageCard[]
+  /** 用户取消（重新发起/关闭任务）时立刻中断，不必等满 120s 超时。 */
+  signal?: AbortSignal
 }): Promise<XhsCoverageAudit> {
   if (args.demo) {
     return { missing: [], checkedChapters: args.chapters.length, note: '演示模式不会调用模型做覆盖检查。' }
@@ -131,7 +133,9 @@ export async function auditXhsCoverage(args: {
         ].join('\n'),
         maxOutputTokens: 4_000,
         maxRetries: 1,
-        abortSignal: AbortSignal.timeout(120_000),
+        abortSignal: args.signal
+          ? AbortSignal.any([args.signal, AbortSignal.timeout(120_000)])
+          : AbortSignal.timeout(120_000),
       },
     )
   } catch (error) {

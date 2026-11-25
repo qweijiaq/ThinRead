@@ -179,7 +179,13 @@ export async function parseScannedPdf(
     killScriptTree(child)
   }
   signal?.addEventListener('abort', onAbort, { once: true })
-  const timer = setTimeout(() => killScriptTree(child), REQUEST_TIMEOUT_MS)
+  // 超时和「脚本自己崩了」在 close 回调里都是「非 0 退出」，
+  // 不单独标记就只能给用户看「OCR 进程退出（null）：未知错误」。
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    killScriptTree(child)
+  }, REQUEST_TIMEOUT_MS)
   const stdout = readline.createInterface({ input: child.stdout })
 
   try {
@@ -238,10 +244,19 @@ export async function parseScannedPdf(
       child.stderr.on('data', (chunk: Buffer) => {
         stderr += chunk.toString('utf8')
       })
-      child.on('error', reject)
+      // Node 的原始错误（swift 未安装时的 `spawn swift ENOENT`）不能直接糊到界面上。
+      child.on('error', (error) => {
+        reject(new Error(`无法启动 PDF 识别进程（${error.message}），请确认已安装 Xcode 命令行工具：xcode-select --install`))
+      })
       child.on('close', (code) => {
         if (aborted) reject(new Error('OCR 已取消'))
-        else if (code === 0) resolve()
+        else if (timedOut) {
+          reject(
+            new Error(
+              `OCR 超过 ${Math.round(REQUEST_TIMEOUT_MS / 60_000)} 分钟仍未完成，已停止。请缩小页码范围后重试。`,
+            ),
+          )
+        } else if (code === 0) resolve()
         else reject(new Error(`OCR 进程退出（${code}）：${stderr.trim().slice(0, 200) || '未知错误'}`))
       })
     })

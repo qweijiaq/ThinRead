@@ -31,6 +31,13 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [elapsed, setElapsed] = useState(0)
+  /**
+   * 二次确认（#220）。合并是不可逆的破坏性操作：其余书的章节/笔记被搬走、书架条目删除、
+   * 磁盘目录还会被递归 `fs.rm`，而原来点一下「合并书籍」就立刻执行。这里改成两步：
+   * 第一次点击把按钮改为「确认合并 N 本书并移除其余 N-1 本」，再点一次才真的开始。
+   * 勾选变化时复位，避免上一次的「已确认」状态被复用到另一组书上。
+   */
+  const [armed, setArmed] = useState(false)
   const mergeLockRef = useRef(false)
   const startedAtRef = useRef<number | null>(null)
   const aliveRef = useRef(true)
@@ -50,6 +57,7 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
     setTitle('')
     setAuthor('')
     setError(null)
+    setArmed(false)
   }, [open])
 
   const selected = useMemo(() => new Set(selectedIds), [selectedIds])
@@ -130,6 +138,8 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
               <Checkbox
                 checked={selected.has(book.id)}
                 onChange={(checked) => {
+                  // 换了这组书，上一次的「确认合并」不再适用，必须重新确认。
+                  setArmed(false)
                   setSelectedIds((current) =>
                     checked
                       ? // 追加到末尾：勾选顺序即合并顺序，第一本被勾选的就是目标书。
@@ -189,8 +199,20 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
               {t('先关闭，合并会在后台继续')}
             </button>
           ) : null}
-          <button type="button" className="primary-button" onClick={() => void merge()} disabled={busy || chosen.length < 2}>
-            {busy ? t('正在合并…') : t('合并书籍')}
+          <button
+            type="button"
+            className={`primary-button${armed ? ' is-danger' : ''}`}
+            onClick={() => {
+              // 两步确认：第一次点击只「上膛」，不执行合并（会递归删磁盘目录，不可撤销）。
+              if (!armed) {
+                setArmed(true)
+                return
+              }
+              void merge()
+            }}
+            disabled={busy || chosen.length < 2}
+          >
+            {busy ? t('正在合并…') : armed ? t('确认合并，源书的目录会被删除') : t('合并书籍')}
           </button>
         </div>
       </div>

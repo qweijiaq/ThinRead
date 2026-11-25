@@ -723,7 +723,11 @@
       '小红书图文预览',
       10000,
     )
-    assert(xhsPreview.getAttribute('src')?.startsWith('data:image'), '小红书图文没有生成预览图')
+    // 预览图现在是 blob URL（不再内联整页 1080×1440 的 dataURL），两种形态都接受，
+    // 但要等它真的解码出像素，否则「有 src 但渲染失败」也会蒙混过关。
+    const xhsSrc = xhsPreview.getAttribute('src') ?? ''
+    assert(/^(data:image|blob:)/.test(xhsSrc), `小红书图文没有生成预览图（src=${xhsSrc.slice(0, 32)}）`)
+    await waitFor(() => xhsPreview.complete && xhsPreview.naturalWidth > 0, '小红书预览解码')
     const xhsCoverage = await waitFor(() => xhsDialog().querySelector('.xhs-coverage'), '小红书知识点覆盖报告')
     assert(xhsCoverage.textContent.includes('/'), '小红书覆盖报告没有知识点数量')
     const xhsSegments = [...xhsDialog().querySelectorAll('.xhs-controls .share-segmented')]

@@ -14,7 +14,7 @@
 }
 .notes-library-head h1 {
   margin: 0 0 4px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 32px;
   letter-spacing: 0.04em;
 }

@@ -2203,5 +2203,13 @@
   "读取 WebDAV 配置失败，请重试。": "Could not read the WebDAV settings. Please try again.",
   "读取中…": "Loading…",
   "读取远端快照列表失败：": "Could not read the remote snapshot list: ",
-  "已取消批注生成。": "Annotation generation cancelled."
+  "已取消批注生成。": "Annotation generation cancelled.",
+  "正在分析版面 {done} / {total} 页": "Analyzing layout {done} / {total} pages",
+  "正在视觉解析 {done} / {total} 页": "Vision parsing {done} / {total} pages",
+  "解析进度": "Parse progress",
+  "进度未知": "Progress unknown",
+  "导出诊断包失败，请重试。": "Could not export the diagnostics bundle. Please try again.",
+  "重新加载后仍然打不开的话，点上面的「导出诊断包」，把生成的 zip 发给开发者，里面有本机日志。": "If it still fails after reloading, use “Export diagnostics” above and send the resulting zip to the developer; it contains local logs.",
+  "Mermaid 复制失败": "Could not copy the Mermaid source",
+  "确认合并，源书的目录会被删除": "Confirm merge — the source book's folder will be deleted"
 }

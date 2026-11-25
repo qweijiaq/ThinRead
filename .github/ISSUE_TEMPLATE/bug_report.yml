@@ -21,6 +21,34 @@ body:
       placeholder: macOS 15.2 arm64 / Windows 11 / Ubuntu 24.04
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关模块
+      options:
+        - 导入 / 阅读器
+        - 笔记 / 读薄
+        - 成书 / 导出
+        - 分享卡 / 小红书
+        - 听读 / 播客
+        - 知识地图 / 关系图
+        - AI 工作台
+        - 设置 / 数据 / 安全
+        - 其他
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: 影响面
+      description: 涉及本地数据安全的问题会优先处理，请如实选择。
+      options:
+        - 仅界面显示异常（数据完好）
+        - 功能不可用，但数据完好
+        - 可能丢失或损坏本地数据（书籍、笔记、设置）
+        - 不确定
+    validations:
+      required: true
   - type: textarea
     id: steps
     attributes:

@@ -534,30 +534,8 @@
 
 /* ─── 夜间主题 ──────────────────────────────────────────── */
 
-html.theme-night {
-  color-scheme: dark;
-  --paper: #15171a;
-  --paper-2: #191c20;
-  --paper-3: #23272d;
-  --white: #1d2126;
-  --ink: #e9e7e1;
-  --ink-soft: #c4c2bb;
-  --muted: #939089;
-  --line: #2b3037;
-  --line-strong: #3b414a;
-  --accent: #8fb4d8;
-  --accent-dark: #b6d0ea;
-  --accent-soft: #22303c;
-  --ai: #8fbfa8;
-  --ai-soft: #1e2e28;
-  --warn: #d6ae74;
-  --danger: #e09188;
-  --note-highlight: #b3a2d6;
-  --note-thought: #8fb0c8;
-  --hover: rgba(255, 255, 255, 0.06);
-  /* --reader-bg 不在这里重复：010-foundation.css 的 :root 里它是 var(--paper) 别名，
-     本块覆盖 --paper 后别名自动跟随。 */
-}
+/* 夜间主题的 token 块已收拢到 010-foundation.css（与其他主题放在一起，新增 token 时不会漏掉
+   深色那一套）。这里只保留夜间特有的、依赖具体组件的派生规则。 */
 html.theme-night .code-block {
   --code-bg: #1d1b18;
   --code-head-bg: #25221e;

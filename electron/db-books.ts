@@ -922,6 +922,30 @@ export function getChapters(bookId: string): ChapterMeta[] {
   return rows.map(mapChapterMeta)
 }
 
+export interface ChapterText {
+  id: string
+  title: string
+  text: string
+}
+
+/**
+ * 批量取章节正文。`getChapters()` 只查元数据（不含 `text`），
+ * 「先 getChapters() 再逐章 getChapter()」会退化成 N+1 次查询：
+ * 合并书籍、整书覆盖度检查这类要遍历全书的场景一次就能取完。
+ */
+export function getChapterTexts(
+  bookId: string,
+  options: { includeHidden?: boolean; limit?: number } = {},
+): ChapterText[] {
+  const conditions = ['book_id = ?']
+  if (options.includeHidden !== true) conditions.push('hidden = 0')
+  const limit = Number.isFinite(options.limit) && (options.limit ?? 0) > 0 ? ` LIMIT ${Math.floor(options.limit!)}` : ''
+  const rows = database()
+    .prepare(`SELECT id, title, text FROM chapters WHERE ${conditions.join(' AND ')} ORDER BY idx${limit}`)
+    .all(bookId) as unknown as Array<{ id: string; title: string; text: string | null }>
+  return rows.map((row) => ({ id: row.id, title: row.title, text: row.text ?? '' }))
+}
+
 /**
  * 已经有 HTML 译文的章节 id。
  * `getChapters()` 只查元数据（不含 translated_html），「只处理还没有译文的章节」需要这份补充信息。

@@ -1,4 +1,13 @@
-:root {
+/*
+ * 主题 token 的唯一来源。`:root` 与 `html.theme-paper` 共用同一块声明：
+ * 纸色主题是「没有类名时的默认值」，但显式写出来之后，`theme-paper`（SettingsDialog 里可选、
+ * `useReaderStyle` 会写成 `html.theme-paper`）就不再依赖「:root 恰好就是纸色」这个隐式约定——
+ * 以后调整 `:root` 的兜底配色也不会把纸色主题一起改掉或让它变成空主题。
+ * 主题类名由 `useReaderStyle.ts` 的 `document.documentElement.className = 'theme-' + appTheme`
+ * 写入；取值白名单在 `shared/types.ts` 的 `READER_THEMES`，越界值在那层就被拦掉，不会落到这里。
+ */
+:root,
+html.theme-paper {
   /* 纸色主题：暖白纸面，克制的墨色与单一的赭红强调 */
   --paper: #f7f5f0;
   --paper-2: #fcfbf7;
@@ -21,6 +30,25 @@
   --note-highlight: #6a5c88;
   --note-thought: #536a7c;
   --hover: rgba(27, 26, 23, 0.045);
+  /* 封面配色：书脊/封面框按书籍类型取色，映射只在 175-highlights-covers.css 写一处。
+     以前 #a9502f/#3e6e63/#405566… 分散在 060、160、175、250 四个文件（前三处还是被 250
+     完全覆盖的死代码），换配色得改四处且不知道哪一处真的生效。 */
+  --cover-default: #3f444b;
+  --cover-pdf: #3d5a53;
+  --cover-mobi: #405566;
+  --cover-url: #405566;
+  --cover-text: #6b5c42;
+  --cover-ink: #f2f0ea;
+  /* 深色遮罩（弹窗背景 / 阅读帮助浮层的浅遮罩）与代码块的表面色：
+     250-visual-upgrade.css 里原本是 rgba(16,18,22,.34) 这类字面量，夜间的代码块也只能
+     靠同一组字面量，主题一换就脱节。 */
+  --scrim: rgba(16, 18, 22, 0.34);
+  --scrim-soft: rgba(16, 18, 22, 0.08);
+  --code-surface: #16181b;
+  --code-ink: #e6e7e4;
+  --code-edge: color-mix(in srgb, #fff 8%, transparent);
+  --primary-hover: #000;
+  --danger-ink: #fff;
   /* 阅读区底色默认等同纸面。这里写成别名而不是字面量：自定义属性的 var() 在
      computed-value time 解析，各主题只覆盖 --paper 就能同步跟上，不必在每个主题块
      里重复一遍（重复写死时调色漏改一处就会出现阅读区与外壳背景不一致）。 */
@@ -30,6 +58,10 @@
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Helvetica Neue', sans-serif;
   --font-serif: 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'SimSun', Georgia, serif;
   --font-mono: 'SFMono-Regular', Menlo, Consolas, monospace;
+  /* 骨架尺寸：顶栏高度与侧栏宽度以前在 020/090/250/260 各写一遍（220/224/232/208…），
+     调一处不会生效，还会让人以为改错了文件。收敛成变量后由 260 的布局规则引用。 */
+  --topbar-height: 56px;
+  --sidebar-width: 232px;
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 9px;
@@ -115,7 +147,37 @@ html.theme-folio {
   --hover: rgba(23, 24, 26, 0.045);
 }
 
-* {
+html.theme-night {
+  /* 夜间（唯一的深色主题）：token 与其他主题放在一起，新增 token 时才不会漏掉这一套。
+     以前它在 260-late-polish.css 里，往本文件加 `--faint`/`--focus-ring` 这类派生变量时
+     很容易忘了确认深色下的表现。 */
+  color-scheme: dark;
+  --paper: #15171a;
+  --paper-2: #191c20;
+  --paper-3: #23272d;
+  --white: #1d2126;
+  --ink: #e9e7e1;
+  --ink-soft: #c4c2bb;
+  --muted: #939089;
+  --line: #2b3037;
+  --line-strong: #3b414a;
+  --accent: #8fb4d8;
+  --accent-dark: #b6d0ea;
+  --accent-soft: #22303c;
+  --ai: #8fbfa8;
+  --ai-soft: #1e2e28;
+  --warn: #d6ae74;
+  --danger: #e09188;
+  --note-highlight: #b3a2d6;
+  --note-thought: #8fb0c8;
+  --hover: rgba(255, 255, 255, 0.06);
+  /* --reader-bg、--faint、--focus-ring 不在这里重复：它们在 `:root` 里是 var() 别名，
+     本块覆盖 --paper / --paper-2 / --accent / --muted 后自动跟随。 */
+}
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 

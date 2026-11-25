@@ -9,11 +9,12 @@ import type {
   HighlightImportResult,
   ImportBookOptions,
   OcrImportOptions,
+  NoteDraft,
   OcrProgress,
   TextImportInput,
 } from '../shared/types.js'
 import { judgeChapter, shouldAutoHideChapter } from './ai/classify.js'
-import { appendChapter, createNote, deleteBook as deleteBookRow, getBookSummary, getChapters, insertBook, listBooks } from './db.js'
+import { appendChapter, createNote, createNotes, deleteBook as deleteBookRow, getBookSummary, getChapters, insertBook, listBooks } from './db.js'
 import type { NewChapter } from './db.js'
 import { sanitizeChapterHtml } from './html.js'
 import { parseDocx, parseHtmlDocument, parseMarkdownDocument } from './parsers/document.js'
@@ -90,7 +91,12 @@ export async function importBookFile(
   const textDocument = TEXT_DOCUMENT_EXTENSIONS.has(extension)
   let parsed: { title: string; author: string; chapters: NewChapter[]; structured?: Array<{ page: number; kind: 'table' | 'formula'; text: string }> }
   let format: BookFormat = 'text'
-  let storedBytes: Buffer | string = buffer
+  /**
+   * 入库时写进 `books/<id>/source.*` 的内容：
+   * 文本类格式存的是规范化后的正文；二进制格式留 null，直接让 OS 复制源文件
+   * （`fs.copyFile`），不再把刚读进内存的整本书原样写一遍。
+   */
+  let sourceText: string | null = null
 
   if (extension === '.epub') {
     parsed = parseEpub(buffer, sourcePath)
@@ -109,7 +115,7 @@ export async function importBookFile(
         onProgress: (done, total) => onDoclingProgress?.({ phase: 'pages', done, total }),
       })
     } else if (options.deepPdf) {
-      const info = await readPdfOutlineFile(sourcePath)
+      const info = await readPdfOutlineFile(sourcePath, buffer)
       parsed = await parsePdfWithDocling({
         sourcePath,
         dataDir,
@@ -133,13 +139,13 @@ export async function importBookFile(
     format = 'mobi'
   } else if (extension === '.docx') {
     parsed = parseDocx(buffer, path.basename(sourcePath), options)
-    storedBytes = parsedDocumentText(parsed)
+    sourceText = parsedDocumentText(parsed)
   } else if (extension === '.html' || extension === '.htm') {
     parsed = parseHtmlDocument(decodeText(buffer), path.basename(sourcePath), options)
-    storedBytes = parsedDocumentText(parsed)
+    sourceText = parsedDocumentText(parsed)
   } else {
     parsed = parseMarkdownDocument(decodeText(buffer), path.basename(sourcePath), options)
-    storedBytes = parsedDocumentText(parsed)
+    sourceText = parsedDocumentText(parsed)
   }
   if (options.skipReferences) parsed.chapters = stripReferencesFromChapters(parsed.chapters)
   parsed.chapters = withoutReferenceChapters(parsed.chapters, options)
@@ -148,7 +154,12 @@ export async function importBookFile(
   const bookDir = path.join(dataDir, 'books', bookId)
   await fs.mkdir(bookDir, { recursive: true })
   const storedPath = path.join(bookDir, textDocument ? 'source.txt' : `source${extension}`)
-  await fs.writeFile(storedPath, storedBytes)
+  if (sourceText === null) {
+    // 二进制格式：让内核完成复制，避免在 JS 堆里再走一遍 write。
+    await fs.copyFile(sourcePath, storedPath)
+  } else {
+    await fs.writeFile(storedPath, sourceText, 'utf8')
+  }
   try {
     const book = await persistParsedBook(parsed, format, storedPath, bookId, dataDir)
     if (parsed.structured && parsed.structured.length > 0) {
@@ -344,7 +355,7 @@ export async function importHighlightEntries(
   }
 
   const addNotes = (bookId: string, chapterId: string | null, groupEntries: typeof entries): number => {
-    let added = 0
+    const drafts: NoteDraft[] = []
     for (const entry of groupEntries) {
       // 同一段划线重复导出时合并出来的多条备注都要带上，不能只留第一条。
       const notes = noteBody(entry)
@@ -352,7 +363,7 @@ export async function importHighlightEntries(
         ? `${entry.text}${notes ? `\n\n笔记：${notes}` : ''}`
         : notes
       if (!content.trim()) continue
-      createNote({
+      drafts.push({
         bookId,
         chapterId,
         kind: 'highlight',
@@ -361,9 +372,10 @@ export async function importHighlightEntries(
         quote: entry.text || null,
         tags: entry.tags,
       })
-      added++
     }
-    return added
+    // 一次事务写完这一组：上千条划线不再逐条开写事务，中途失败也不会留下半组笔记。
+    createNotes(drafts)
+    return drafts.length
   }
 
   const bodyFor = (group: (typeof groups)[number]): string =>

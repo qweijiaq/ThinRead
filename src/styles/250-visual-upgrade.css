@@ -40,8 +40,7 @@
 
 /* 顶栏：三段式结构，功能归入中段导航，工具留在右侧 */
 .topbar {
-  height: 56px;
-  flex-basis: 56px;
+  /* 高度来自 020-shell.css 的 --topbar-height（此处不再重复 56px）。 */
   gap: 14px;
   justify-content: flex-start;
   padding: 0 18px 0 92px;
@@ -148,7 +147,7 @@
     opacity var(--dur-fast) linear;
 }
 .primary-button:hover {
-  background: #000;
+  background: var(--primary-hover);
 }
 .primary-button:active {
   transform: translateY(0.5px);
@@ -168,7 +167,7 @@
 }
 .primary-button.is-danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
 }
 .primary-button.is-danger:hover {
   background: color-mix(in srgb, var(--danger) 86%, #000);
@@ -361,10 +360,10 @@
   background: color-mix(in srgb, var(--paper-3) 62%, transparent);
 }
 .chapter-html pre {
-  border: 1px solid color-mix(in srgb, #fff 8%, transparent);
+  border: 1px solid var(--code-edge);
   border-radius: var(--radius-md);
-  background: #16181b;
-  color: #e6e7e4;
+  background: var(--code-surface);
+  color: var(--code-ink);
 }
 .chapter-html code {
   border: 1px solid var(--line);
@@ -663,30 +662,8 @@
   border-color: var(--line-strong);
   box-shadow: var(--shadow-md);
 }
-.book-cover-frame,
-.book-spine {
-  background: #3f444b;
-  box-shadow: 0 6px 16px rgba(20, 22, 25, 0.14);
-}
-.book-cover-frame {
-  border-radius: var(--radius-sm);
-}
-.book-cover-frame.pdf,
-.book-cover-frame.pdf-ocr,
-.book-spine.pdf,
-.book-spine.pdf-ocr {
-  background: #3d5a53;
-}
-.book-cover-frame.mobi,
-.book-cover-frame.url,
-.book-spine.mobi,
-.book-spine.url {
-  background: #405566;
-}
-.book-cover-frame.text,
-.book-spine.text {
-  background: #6b5c42;
-}
+/* 封面色板已收敛到 010-foundation.css 的 --cover-* 令牌，类型→颜色的映射只在
+   175-highlights-covers.css 写一处（这里原来是四段硬编码的重复映射）。 */
 .book-cover-placeholder span {
   font-family: var(--font-serif);
   font-size: 14.5px;
@@ -814,7 +791,7 @@
 
 /* 弹窗、提示与遮罩 */
 .modal-backdrop {
-  background: rgba(16, 18, 22, 0.34);
+  background: var(--scrim);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -918,10 +895,10 @@
   letter-spacing: 0.02em;
 }
 .book-cover-placeholder {
-  color: #f2f0ea;
+  color: var(--cover-ink);
 }
 .book-cover-placeholder em {
-  color: rgba(242, 240, 234, 0.66);
+  color: color-mix(in srgb, var(--cover-ink) 66%, transparent);
 }
 input::placeholder,
 textarea::placeholder {
@@ -934,7 +911,7 @@ textarea::placeholder {
   box-shadow: var(--shadow-md);
 }
 .reader-help-backdrop {
-  background: rgba(16, 18, 22, 0.08);
+  background: var(--scrim-soft);
 }
 .focus-exit {
   border-color: var(--line);

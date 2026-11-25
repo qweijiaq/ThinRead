@@ -13,14 +13,49 @@ export interface UnderstandImageResult {
   skipped: number
 }
 
+/**
+ * 单张图片送进模型前的硬上限（解码后字节数）。
+ * 主流视觉模型的单图额度都在 5MB 上下，超限时服务商只会回一个难以归类的错误，
+ * 而这张图本身已经按 token/带宽计过费了，所以必须在发请求前拦住。
+ */
+const MAX_IMAGE_UNDERSTANDING_BYTES = 4 * 1024 * 1024
+/** 会话内定位/落库用的稳定标记属性，与 `electron/html.ts` 的白名单保持一致。 */
+const UNDERSTOOD_ATTR = 'data-image-understood'
+const IMAGE_KEY_ATTR = 'data-image-understanding'
+
 function dataUrlParts(value: string): { mediaType: string; base64: string } | null {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(value.trim())
   if (!match) return null
   return { mediaType: match[1]!.toLowerCase(), base64: match[2]! }
 }
 
+/** base64 字符串的解码后字节数：4 个字符 3 字节，末尾 `=` 各少 1 字节。 */
+function base64ByteLength(base64: string): number {
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
+  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding)
+}
+
 function imageKey(src: string): string {
   return createHash('sha256').update(src).digest('hex').slice(0, 16)
+}
+
+/**
+ * 按 src 定位图片。内联 `data:` 图片的 src 可能长达数 MB，
+ * 原来对每张 `<img>` 都做一次全串比较（src 越长越贵），这里先按长度短路，
+ * 只有等长的候选才真正比较内容。三个调用点共用同一份判断口径。
+ */
+function findImageBySrc(
+  $: cheerio.CheerioAPI,
+  root: cheerio.Cheerio<any>,
+  src: string,
+): cheerio.Cheerio<any> {
+  return root
+    .find('img')
+    .filter((_, element) => {
+      const candidate = $(element).attr('src') ?? ''
+      return candidate.length === src.length && candidate === src
+    })
+    .first()
 }
 
 /**
@@ -64,6 +99,13 @@ async function describeImage(args: {
   }
   const parts = dataUrlParts(args.image)
   if (!parts) throw new Error('这张图片不是可发送的本地图片。')
+  const bytes = base64ByteLength(parts.base64)
+  if (bytes > MAX_IMAGE_UNDERSTANDING_BYTES) {
+    const limitMb = Math.round(MAX_IMAGE_UNDERSTANDING_BYTES / 1024 / 1024)
+    throw new Error(
+      `这张图片约 ${(bytes / 1024 / 1024).toFixed(1)}MB，超过图片理解上限 ${limitMb}MB，请先压缩或裁剪后再试。`,
+    )
+  }
   const model = createLanguageModel(args.config)
   const prompt = [
     `书名《${args.bookTitle}》，章节「${args.chapterTitle}」。`,
@@ -118,22 +160,19 @@ export function insertImageUnderstanding(
 ): UnderstandImageResult {
   const $ = cheerio.load(`<div id="__image_understanding_root">${source}</div>`)
   const root = $('#__image_understanding_root')
-  const target = root
-    .find('img')
-    .filter((_, element) => ($(element).attr('src') ?? '') === imageSrc)
-    .first()
+  const target = findImageBySrc($, root, imageSrc)
   if (target.length === 0) throw new Error('找不到这张图片，可能已经被重新排版。')
-  if (target.attr('data-image-understood') === '1') {
+  if (target.attr(UNDERSTOOD_ATTR) === '1') {
     return { html: source, understood: 0, skipped: 1 }
   }
   const anchor = target.closest('figure').length > 0 ? target.closest('figure') : target
   const block = $('<aside class="image-understanding"></aside>')
-  block.attr('data-image-understanding', imageKey(imageSrc))
+  block.attr(IMAGE_KEY_ATTR, imageKey(imageSrc))
   block.append($('<div class="image-understanding-label"></div>').text('图片理解'))
   for (const paragraph of text.split(/\n{2,}/).map((item) => item.trim()).filter(Boolean)) {
     block.append($('<p></p>').text(paragraph))
   }
-  target.attr('data-image-understood', '1')
+  target.attr(UNDERSTOOD_ATTR, '1')
   anchor.after(block)
   return { html: root.html() ?? source, understood: 1, skipped: 0 }
 }
@@ -152,12 +191,9 @@ export async function understandImageInChapter(args: {
   if (!source.trim()) throw new Error('这一章没有可理解的图片。')
   const $ = cheerio.load(`<div id="__image_understanding_root">${source}</div>`)
   const root = $('#__image_understanding_root')
-  const target = root
-    .find('img')
-    .filter((_, element) => ($(element).attr('src') ?? '') === args.imageSrc)
-    .first()
+  const target = findImageBySrc($, root, args.imageSrc)
   if (target.length === 0) throw new Error('找不到这张图片，可能已经被重新排版。')
-  if (target.attr('data-image-understood') === '1') {
+  if (target.attr(UNDERSTOOD_ATTR) === '1') {
     return { html: source, understood: 0, skipped: 1 }
   }
   const src = target.attr('src') ?? ''
@@ -182,15 +218,16 @@ export async function understandImageInChapter(args: {
   const latestSource = latest.formattedHtml ?? latest.html ?? ''
   if (!latestSource.trim()) return { html: latestSource, understood: 0, skipped: 1 }
   const latestRoot = cheerio.load(`<div id="__image_understanding_latest">${latestSource}</div>`)
-  const latestImage = latestRoot('#__image_understanding_latest')
-    .find('img')
-    .filter((_, element) => (latestRoot(element).attr('src') ?? '') === args.imageSrc)
-    .first()
+  const latestImage = findImageBySrc(
+    latestRoot,
+    latestRoot('#__image_understanding_latest'),
+    args.imageSrc,
+  )
   if (latestImage.length === 0) {
     // 图片在等待期间被排版/删除掉了，说明无处可插。
     return { html: latestSource, understood: 0, skipped: 1 }
   }
-  if (latestImage.attr('data-image-understood') === '1') {
+  if (latestImage.attr(UNDERSTOOD_ATTR) === '1') {
     return { html: latestSource, understood: 0, skipped: 1 }
   }
   return insertImageUnderstanding(latestSource, args.imageSrc, text)

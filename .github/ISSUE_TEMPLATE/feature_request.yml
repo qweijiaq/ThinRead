@@ -18,6 +18,9 @@ body:
     id: proposal
     attributes:
       label: 你希望怎么改
+      description: 哪怕只是「把 A 挪到 B 旁边」也比空着强；实在没有想法可以写「暂无，希望维护者给建议」。
+    validations:
+      required: true
   - type: dropdown
     id: area
     attributes:

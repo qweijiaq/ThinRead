@@ -8,6 +8,12 @@
   flex-direction: column;
   padding: 18px 18px 20px;
 }
+/* 费曼面板整块滚动（它没有内层滚动容器）；`.qa-panel` 不设，因为 Q&A 的对话区
+   `.qa-log` 自己有 overflow-y: auto，再套一层会出现双滚动条。
+   这条原来写在 110-listen.css 末尾，靠跨文件加载顺序生效。 */
+.feynman-panel {
+  overflow-y: auto;
+}
 .qa-head,
 .feynman-head {
   display: flex;
@@ -20,7 +26,7 @@
 .qa-head h2,
 .feynman-head h2 {
   margin: 0;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 16px;
   letter-spacing: 0.02em;
 }
@@ -276,7 +282,7 @@
 }
 .feynman-score strong {
   color: var(--accent-dark);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 22px;
 }
 .feynman-meter {
@@ -375,6 +381,9 @@
   right: 18px;
   width: 9px;
   height: 9px;
+  /* 全局 reset 把 ::before/::after 也算成 border-box（010-foundation.css）。这个小箭头是
+     「9px 的方块 + 1px 描边」拼出来的，跟着 reset 会整体缩水 2px，所以显式留在 content-box。 */
+  box-sizing: content-box;
   border-top: 1px solid var(--line);
   border-left: 1px solid var(--line);
   border-radius: 2px 0 0;
@@ -457,7 +466,7 @@
 }
 .echo-head h2 {
   margin: 0;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 20px;
   letter-spacing: 0.02em;
 }
@@ -490,7 +499,7 @@
 }
 .echo-current h3 {
   margin: 7px 0 2px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 20px;
   line-height: 1.4;
 }

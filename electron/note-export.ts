@@ -10,6 +10,8 @@ function yamlString(value: string): string {
 
 function sanitizeFileName(value: string): string {
   const cleaned = value
+    // 控制字符（含 \u0000）不可见、会让 writeFile 直接抛 EINVAL：先替换成空格再归一空白。
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/[\\/:*?"<>|#%{}]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -83,23 +85,33 @@ export function exportNotesMarkdown(directory: string, filter: LibraryFilter = {
   const used = new Set<string>(['index.md'])
   const files: Array<{ file: string; title: string }> = []
 
-  for (const note of notes) {
-    if (!authors.has(note.bookId)) {
-      authors.set(note.bookId, getBookSummary(note.bookId)?.author ?? '')
+  let written = 0
+  try {
+    for (const note of notes) {
+      if (!authors.has(note.bookId)) {
+        authors.set(note.bookId, getBookSummary(note.bookId)?.author ?? '')
+      }
+      const base = sanitizeFileName(
+        [note.bookTitle, note.chapterTitle, note.title].filter(Boolean).join(' - '),
+      )
+      let file = `${base}.md`
+      let key = file.toLowerCase()
+      let suffix = 2
+      while (used.has(key)) {
+        file = `${base} (${suffix++}).md`
+        key = file.toLowerCase()
+      }
+      used.add(key)
+      fs.writeFileSync(path.join(root, file), noteMarkdown(note, authors.get(note.bookId) ?? ''), 'utf8')
+      files.push({ file, title: note.title })
+      written += 1
     }
-    const base = sanitizeFileName(
-      [note.bookTitle, note.chapterTitle, note.title].filter(Boolean).join(' - '),
-    )
-    let file = `${base}.md`
-    let key = file.toLowerCase()
-    let suffix = 2
-    while (used.has(key)) {
-      file = `${base} (${suffix++}).md`
-      key = file.toLowerCase()
-    }
-    used.add(key)
-    fs.writeFileSync(path.join(root, file), noteMarkdown(note, authors.get(note.bookId) ?? ''), 'utf8')
-    files.push({ file, title: note.title })
+  } catch (error) {
+    // 半截导出目录比没有更糟：用户会以为导出成功，实际少了后面几百条。
+    // 整个目录清掉并把「写到第几条」带进错误里，才好判断是磁盘满还是文件名非法。
+    fs.rmSync(root, { recursive: true, force: true })
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`导出笔记失败（已写入 ${written} 条后中止，已清理这次导出目录）：${reason}`)
   }
 
   const index = [

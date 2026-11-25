@@ -220,7 +220,7 @@
 }
 
 .chapter-head h1 {
-  font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(1.7rem, 2.7vw, 2.2rem);
   line-height: 1.28;
   margin: 0 0 14px;
@@ -231,7 +231,7 @@
 
 .chapter-html,
 .chapter-plain {
-  font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 17px;
   line-height: 1.86;
   color: var(--ink-soft);
@@ -286,7 +286,7 @@
 .chapter-html h4,
 .chapter-html h5,
 .chapter-html h6 {
-  font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'SimSun', Georgia, serif;
+  font-family: var(--font-serif);
   color: var(--ink);
   line-height: 1.32;
   text-indent: 0;

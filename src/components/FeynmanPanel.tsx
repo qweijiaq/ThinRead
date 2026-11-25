@@ -1,5 +1,6 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
+import { messageOf } from '../lib/errors.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { ChapterContent, FeynmanResult } from '../../shared/types.js'
 import { onContentCurrent } from '../lib/content-events.js'
@@ -40,6 +41,15 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
   const [refreshTick, setRefreshTick] = useState(0)
   const chapterRef = useRef<string | null>(chapter?.id ?? null)
   const editedRef = useRef(false)
+  /** 「已复制」回退定时器：不持有句柄的话，切章/卸载后仍会 setState。 */
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    },
+    [],
+  )
 
   useEffect(() => {
     chapterRef.current = chapter?.id ?? null
@@ -92,6 +102,13 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
 
   useEffect(() => {
     if (!hydrated || !chapter) return
+    /**
+     * 空内容不落库（#211）：只看 `hydrated` 的话，用户一个字都没写、本章也还没有存档时，
+     * 350ms 后照样 `saveLabArtifact` 一条 `{"explanation":"","result":null}`，
+     * 浏览过的每一章都会在内容库里堆一个空条目（而且 `getLabArtifact` 后续会优先读到它）。
+     * 已经有 artifact 时仍然要写：「清空」按钮的语义是更新本章那条记录，不能留下旧内容。
+     */
+    if (!explanation.trim() && !result && !artifactId) return
     const timer = window.setTimeout(() => {
       const content = JSON.stringify({ explanation, result })
       const task = artifactId
@@ -108,7 +125,11 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
               setArtifactId(saved.id)
               return saved
             })
-      void task.catch(() => undefined)
+      void task.catch((err: unknown) => {
+        // 自动保存是这里唯一的持久化路径：`catch(() => undefined)` 让写库失败（磁盘满、
+        // IPC 异常、主进程重启）完全无感知，用户会以为讲稿已经存下了。
+        setError(`${t('保存失败：')}${messageOf(err)}`)
+      })
     }, 350)
     return () => window.clearTimeout(timer)
   }, [hydrated, artifactId, chapter?.id, explanation, result])
@@ -292,10 +313,16 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
                 ]
                   .filter((part) => part !== '')
                   .join('\n')
-                void bridge.copyText(text).then(() => {
-                  setCopied(true)
-                  window.setTimeout(() => setCopied(false), 1600)
-                })
+                void bridge
+                  .copyText(text)
+                  .then(() => {
+                    setCopied(true)
+                    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+                    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
+                  })
+                  // 剪贴板写入可能因为权限/焦点被拒：不 catch 就是 unhandled rejection，
+                  // 而用户点了按钮只看到毫无反应。
+                  .catch((err: unknown) => setError(`${t('复制失败：')}${messageOf(err)}`))
               }}
             >
               {copied ? t('已复制') : t('复制全文')}

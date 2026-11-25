@@ -6,6 +6,7 @@ import { useDialogFocus } from '../lib/useDialogFocus.js'
 
 import type { BookSummary, DoclingProgressEvent, DoclingStatus, HighlightImportResult, OcrJob } from '../../shared/types.js'
 import { Checkbox } from './Checkbox.js'
+import { pagesProgressLabel } from './DeepParseOverlay.js'
 
 interface ImportDialogProps {
   open: boolean
@@ -470,7 +471,7 @@ export function ImportDialog({
             {busy && (deepPdf || visionPdf) && (deepPdf ? doclingStatus?.available === true : true) ? (
               <p className="field-hint">
                 {doclingProgress?.phase === 'pages' && doclingProgress.total
-                  ? `${visionPdf ? t('正在视觉解析') : t('正在分析版面')} ${doclingProgress.done ?? 0} / ${doclingProgress.total} ${t('页')}`
+                  ? pagesProgressLabel(doclingProgress, visionPdf)
                   : doclingProgress?.phase === 'build'
                     ? t('正在识别段落、表格和图表…')
                     : doclingProgress?.phase === 'assemble'

@@ -164,7 +164,7 @@
 .sentence-check-heading {
   margin: 10px 0 0;
   color: var(--ink);
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 15px;
   line-height: 1.5;
 }

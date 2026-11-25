@@ -68,6 +68,7 @@ import {
   splitBook,
   getChapter,
   getChapters,
+  getChapterTexts,
   getContent,
   listContentVersions,
   getLabArtifact,
@@ -270,6 +271,12 @@ interface ActiveNotesRun {
   bookId: string
   controller: AbortController
 }
+
+/**
+ * 整书覆盖度检查最多读入的章节数。`auditXhsCoverage` 内部只有 3.6 万字的 prompt 预算，
+ * 上千章的书全读进内存没有任何收益；超出的部分会在结果说明里明确告知用户。
+ */
+const MAX_COVERAGE_CHAPTERS = 120
 
 const activeComposes = new Map<string, AbortController>()
 let activeFormat: AbortController | null = null
@@ -1601,11 +1608,24 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     await fs.mkdir(targetDir, { recursive: true })
     // 先校验所有要删除的目录，避免合并成功后才发现某个 id 非法、留下半套数据。
     const removableDirs = ids.slice(1).map((id) => bookStorageDir(dataDir, id))
-    const mergedText = ids
-      .flatMap((id) => getChapters(id).map((chapter) => `# ${chapter.title}\n\n${getChapter(chapter.id).text}`))
-      .join('\n\n')
     const mergedPath = path.join(targetDir, 'source-merged.txt')
-    await fs.writeFile(mergedPath, mergedText, 'utf8')
+    // 逐章写盘：合并上限是 100 本书，先拼成一个大字符串再 writeFile 会同时占住
+    // 「整本书库的正文副本 + 一次写的编码缓冲」两份内存，上千章的书库下很容易出现卡顿。
+    const handle = await fs.open(mergedPath, 'w')
+    try {
+      let first = true
+      for (const id of ids) {
+        for (const chapter of getChapterTexts(id, { includeHidden: true })) {
+          await handle.write(`${first ? '' : '\n\n'}# ${chapter.title}\n\n${chapter.text}`)
+          first = false
+        }
+      }
+    } catch (error) {
+      await handle.close().catch(() => undefined)
+      await fs.rm(mergedPath, { force: true })
+      throw error
+    }
+    await handle.close()
     try {
       const merged = mergeBooks(ids, title ?? '', author ?? '', mergedPath)
       await Promise.all(removableDirs.map((dir) => fs.rm(dir, { recursive: true, force: true })))
@@ -2243,18 +2263,19 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     })
   })
 
-  ipcMain.handle('xhs:coverage', async (_event, input: XhsCoverageRequest) => {
+  ipcMain.handle('xhs:coverage', async (event, input: XhsCoverageRequest) => {
     if (!input || typeof input !== 'object' || typeof input.bookId !== 'string') {
       throw new Error('覆盖检查参数无效。')
     }
     const book = getBookSummary(input.bookId)
     if (!book) throw new Error('找不到这本书。')
+    // 一次批量查询取正文（原来是 getChapters().map(getChapter) 的 N+1），
+    // 并限制章数：覆盖检查本身只有 3.6 万字的预算，把上千章正文全读进内存只是白占内存。
+    const visible = input.chapterId ? null : getChapters(input.bookId).filter((chapter) => !chapter.hidden)
     const chapters = input.chapterId
       ? [getChapter(input.chapterId)]
-      : getChapters(input.bookId)
-          .filter((chapter) => !chapter.hidden)
-          .map((chapter) => getChapter(chapter.id))
-    return auditXhsCoverage({
+      : getChapterTexts(input.bookId, { limit: MAX_COVERAGE_CHAPTERS })
+    const audit = await auditXhsCoverage({
       config: getActiveSettings('notes'),
       demo: isDemoMode(),
       bookTitle: book.title,
@@ -2264,7 +2285,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         text: chapter.text,
       })),
       cards: Array.isArray(input.cards) ? input.cards : [],
+      // 原来这里没有 signal：模型卡住时用户只能干等 120s 超时。用户重新发起检查或
+      // 关掉任务时，上一次请求应该立刻停下。
+      signal: beginLabSignal(event.sender),
     })
+    const omitted = visible ? Math.max(0, visible.length - chapters.length) : 0
+    return omitted > 0
+      ? { ...audit, note: `${audit.note}本书共 ${visible!.length} 章正文，本次只检查了前 ${chapters.length} 章。` }
+      : audit
   })
 
   ipcMain.handle('lab:artifact-get', (_event, tool: string, scope?: string) =>
@@ -2815,7 +2843,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
   })
 
   ipcMain.handle('backup:export-library', async (): Promise<SaveFileResult> => {
-    const info = createBackup(dataDir, 'manual', '整库导出')
+    // 先弹保存对话框、拿到目标路径再创建备份：`createBackup` 是同步 IO（复制数据库、
+    // 扫描书文件、zipSync），放在对话框之前既会卡住窗口等一个可能被取消的操作，
+    // 又会在用户取消后永久留下一次 `manual` 备份（手动备份不会被自动回收）。
     const win = getWindow()
     const options = {
       title: '导出整库',
@@ -2825,7 +2855,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return { saved: false, path: null }
     const destination = result.filePath.toLowerCase().endsWith('.zip') ? result.filePath : `${result.filePath}.zip`
-    exportBackup(dataDir, info.id, destination)
+    const info = createBackup(dataDir, 'manual', '整库导出')
+    try {
+      exportBackup(dataDir, info.id, destination)
+    } catch (error) {
+      // 导出失败就不要把这次临时快照留在备份列表里。
+      await deleteBackup(dataDir, info.id)
+      throw error
+    }
     return { saved: true, path: destination }
   })
 

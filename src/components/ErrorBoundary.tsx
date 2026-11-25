@@ -15,6 +15,10 @@ interface ErrorBoundaryState {
   componentStack: string | null
   copied: boolean
   copyFailed: boolean
+  /** 「导出诊断包」的进行中 / 已保存位置 / 失败三态。 */
+  exportBusy: boolean
+  exportNotice: string | null
+  exportFailed: boolean
 }
 
 /**
@@ -22,7 +26,15 @@ interface ErrorBoundaryState {
  * 都会让整页变白，用户只能杀进程。
  */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { error: null, componentStack: null, copied: false, copyFailed: false }
+  state: ErrorBoundaryState = {
+    error: null,
+    componentStack: null,
+    copied: false,
+    copyFailed: false,
+    exportBusy: false,
+    exportNotice: null,
+    exportFailed: false,
+  }
 
   static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error }
@@ -65,8 +77,45 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     fallback()
   }
 
+  /**
+   * 崩溃页上的「导出诊断包」（#210）。
+   *
+   * 原来这段文案指引用户去「设置 → 导出诊断包」，可一旦进入崩溃页，`props.children`
+   * 整棵子树（含设置入口）都不再渲染；如果崩溃发生在启动阶段（lazy chunk 加载失败、根组件
+   * 抛错），反复重载只会回到这一页，诊断路径成了死胡同。这里直接调 `bridge.exportDiagnostics()`。
+   */
+  private exportDiagnostics = (): void => {
+    const fail = (): void =>
+      this.setState({ exportBusy: false, exportFailed: true, exportNotice: t('导出诊断包失败，请重试。') })
+    try {
+      // 同 `copy()`：`bridge` 是 Proxy，preload 没注入 window.api 时读属性就会同步抛 TypeError。
+      const api = bridge as
+        | { exportDiagnostics?: () => Promise<{ saved: boolean; path: string | null }> }
+        | undefined
+      const run = api?.exportDiagnostics
+      if (!run) {
+        fail()
+        return
+      }
+      this.setState({ exportBusy: true, exportFailed: false, exportNotice: null })
+      void run
+        .call(api)
+        .then((result) => {
+          this.setState({
+            exportBusy: false,
+            exportFailed: false,
+            // 用户在选择框里取消时 `saved` 为 false，这不是错误，不提示成功也不提示失败。
+            exportNotice: result.saved ? `${t('诊断包已导出到')} ${result.path ?? ''}`.trim() : null,
+          })
+        })
+        .catch(fail)
+    } catch {
+      fail()
+    }
+  }
+
   render(): ReactNode {
-    const { error, componentStack, copied, copyFailed } = this.state
+    const { error, componentStack, copied, copyFailed, exportBusy, exportNotice, exportFailed } = this.state
     if (!error) return this.props.children
 
     return (
@@ -84,7 +133,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button type="button" className="ghost-button" onClick={this.copy}>
               {copied ? t('已复制') : copyFailed ? t('复制失败，请改用导出诊断包') : t('复制错误信息')}
             </button>
+            <button type="button" className="ghost-button" onClick={this.exportDiagnostics} disabled={exportBusy}>
+              {exportBusy ? t('正在导出…') : t('导出诊断包')}
+            </button>
           </div>
+          {exportNotice ? (
+            <p className={exportFailed ? 'inline-error' : 'field-hint'} role={exportFailed ? 'alert' : 'status'}>
+              {exportNotice}
+            </p>
+          ) : null}
           <details className="crash-details">
             <summary>{t('查看错误详情')}</summary>
             <pre>
@@ -92,7 +149,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </pre>
           </details>
           <p className="field-hint">
-            {t('重新加载后仍然打不开的话，把「设置 → 导出诊断包」生成的 zip 发给开发者，里面有本机日志。')}
+            {t('重新加载后仍然打不开的话，点上面的「导出诊断包」，把生成的 zip 发给开发者，里面有本机日志。')}
           </p>
         </div>
       </div>

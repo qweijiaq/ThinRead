@@ -545,7 +545,7 @@ body,
 }
 .confirm-dialog h2 {
   margin: 0 0 8px;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 20px;
   font-weight: 600;
 }

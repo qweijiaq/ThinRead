@@ -853,9 +853,10 @@
 
 /* ─── organize dialog ─────────────────────────────────────── */
 
+/* 宽弹窗只放宽 `width`；窄屏上限统一由 270-deep-components.css 的 `.modal` 兜底
+   （这里原来还有一条 max-width: calc(100vw - 60px)，一直没生效）。 */
 .organize-modal {
   width: 780px;
-  max-width: calc(100vw - 60px);
 }
 
 .modal-subtitle {
@@ -1129,7 +1130,7 @@
 
 .removed-text {
   margin: 4px 0 0;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 11.5px;
   line-height: 1.6;
   color: var(--muted);

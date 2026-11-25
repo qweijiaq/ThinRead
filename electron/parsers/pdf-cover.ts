@@ -19,7 +19,9 @@ const TIMEOUT_MS = 60_000
 export async function extractPdfCover(sourcePath: string): Promise<BookCover | null> {
   if (process.platform !== 'darwin') return null
   try {
-    await fs.access(sourcePath)
+    // `access` 只证明「存在且可读」，目录同样能通过；封面渲染必须拿到普通文件。
+    const stat = await fs.stat(sourcePath)
+    if (!stat.isFile()) return null
   } catch {
     return null
   }
@@ -51,6 +53,10 @@ export async function extractPdfCover(sourcePath: string): Promise<BookCover | n
         else reject(new Error(`PDF 封面进程退出（${code}）`))
       })
     })
+    // 先看体积再读：swift 异常产出超大 PNG（或临时路径被指向大文件）时，
+    // 原来会先把它整个读进主进程内存再事后校验，上限等于形同虚设。
+    const stat = await fs.stat(target)
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_COVER_BYTES) return null
     const buffer = await fs.readFile(target)
     if (buffer.length === 0 || buffer.length > MAX_COVER_BYTES) return null
     return { data: new Uint8Array(buffer), mime: 'image/png', extension: '.png' }

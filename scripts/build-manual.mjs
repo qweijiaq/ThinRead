@@ -94,9 +94,12 @@ body = body.replace(/<h([2-4])>(.*?)<\/h\1>/g, (_match, depth, text) => {
   return `<h${depth} id="${uniqueHeadingId(plain)}">${text}</h${depth}>`
 })
 
+// `docs/user-manual.html` 会提交进仓库，手改会在下次生成时被静默覆盖，所以产出自带来源声明。
+// 注意必须放在 <html> 之后：注释若出现在 `<!doctype html>` 之前，浏览器会进入 quirks 模式。
 const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
+<!-- 由 pnpm manual 自动生成，请勿手工编辑；改动请改 docs/user-manual.md 后重新生成。 -->
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>页边 ThinRead 用户手册</title>

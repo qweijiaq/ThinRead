@@ -13,7 +13,7 @@
   margin-bottom: 26px;
 }
 .library-head h1 {
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 32px;
   margin: 0 0 4px;
   letter-spacing: 0.04em;
@@ -46,24 +46,24 @@
   box-shadow: 0 10px 26px rgba(43, 39, 32, 0.08);
 }
 
+/* 书脊底色走 --cover-* 令牌（色板与「类型 → 颜色」映射见 175-highlights-covers.css，
+   书脊本身只有骨架态在用这个类，`.sk-book-card .book-spine` 还会再覆盖成 --paper-3）。
+   原来这里的暖色渐变被 250 的扁平色整段覆盖，`.book-spine.pdf/.pdf-ocr` 更是没有任何
+   组件会渲染（Library 只输出 `book-spine sk-spine`），都属于死代码。 */
 .book-spine {
   flex: 0 0 68px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 14px 0;
-  background: linear-gradient(160deg, #a9502f, #7f351c);
-  color: #fdf3e9;
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  background: var(--cover-default);
+  color: var(--cover-ink);
+  font-family: var(--font-serif);
   font-size: 14px;
   letter-spacing: 0.14em;
   writing-mode: vertical-rl;
   text-orientation: upright;
   overflow: hidden;
-}
-.book-spine.pdf,
-.book-spine.pdf-ocr {
-  background: linear-gradient(160deg, #3e6e63, #294c44);
 }
 
 .book-body {
@@ -141,7 +141,7 @@
   text-align: center;
 }
 .welcome-mark {
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 46px;
   font-weight: 700;
   letter-spacing: 0.16em;
@@ -149,7 +149,7 @@
   margin-bottom: 14px;
 }
 .welcome h1 {
-  font-family: 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 38px;
   letter-spacing: 0.04em;
   margin: 0 0 16px;

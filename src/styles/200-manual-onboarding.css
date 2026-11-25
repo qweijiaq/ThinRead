@@ -37,7 +37,7 @@
 
 .manual-heading h1 {
   margin: 0 0 4px;
-  font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 30px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -148,7 +148,7 @@
   margin: 40px 0 12px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
-  font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 22px;
   font-weight: 600;
   line-height: 1.35;
@@ -263,7 +263,7 @@
 
 .onboarding-head h2 {
   margin: 0 0 6px;
-  font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 30px;
   font-weight: 600;
   line-height: 1.25;
@@ -318,7 +318,7 @@
 
 .onboarding-steps h3 {
   margin: 0 0 3px;
-  font-family: 'Songti SC', 'STSong', 'Noto Serif CJK SC', Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 19px;
   font-weight: 600;
 }
