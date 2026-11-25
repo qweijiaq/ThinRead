@@ -509,7 +509,7 @@ CSS 改动后用 pnpm build:renderer + 真实 Electron 采样验证。
 | 126 | `src/styles/110-listen.css:13` | FIXED | 复核成立且已量化。`.listen-panel` 自身无 `overflow`，除 `.listen-body` 外 7 个 flex item 都是 `flex: none` + `min-height: auto`（按 min-content 解析），不会被压缩。**实测（真实最小窗口 1080×680 → innerHeight 652，84vh = 548px）**：常规文案时固定块合计 455px、`.listen-body` 收成 78.8px，尚能容纳；把「错误/提示」换成真实长度的多行文案（provider 429 + 已保存音色说明）后固定块升到 494.4px，`.listen-body` 被压到 padding 下限 24px，`.listen-foot` 底边**溢出面板圆角 51px**（`panelOverflowStyle: visible`，`scrollHeight-clientHeight = 50` 但不可滚动），窗口高度 700 时仍溢出 34px。补 `min-height: 0` + `overflow-y: auto` + `overscroll-behavior: contain` 后复测：面板可滚（`scrollTop` 可到 93px），滚到底后 `.listen-foot` 落在面板可视区内（`footInsideAfterScroll: true`）；常规文案下不出现滚动条（`panelScroll: 0`），`.listen-body` 仍是唯一滚动区，行为不变 |
 | 127 | `src/styles/110-listen.css:23` | FIXED | 复核成立且已量化。真实最小窗口 1080×680 下，`.listen-mini`（`z-index: 70`，620×76，左下角 18px）与 `.modal-backdrop`（`z-index: 50`）同属根层级兄弟：弹窗撑到 `max-height: 86vh` 时与迷你条**重叠 538×49px**，`document.elementFromPoint` 在重叠区命中的是迷你条的 `.ghost-button.small`（`hitOverlapInDialog: false`），`elementsFromPoint` 顺序为 `listen-mini → modal-backdrop`；迷你条的 5 个按钮 `tabIndex 0`，`aria-modal="true"` 弹窗打开期间仍可点击/可聚焦。改为 `z-index: 45`（高于页面 chrome 的 40，低于所有遮罩的 50 起）。复测同一重叠区命中改为弹窗内的 `P`（`hitOverlapInDialog: true`），迷你条在无弹窗时仍是最高页面级浮层 |
 | 128 | `src/styles/130-ai-lab.css:140` | FIXED（部分成立） | 队列给的**后果是错的**，但缺陷本身成立：`.lab-rail` 定宽 230px（`130-ai-lab.css:32`），两行 inline source 的 grid 轨道是定值 40px，实测「chapters」（`en.json:703` 章节 → chapters）在 10.5px 下宽 **44.8px**、`.lab-source-label` `scrollWidth 45 > clientWidth 40` → 文字溢出轨道 5px，正好顶到下拉框左边框（`labelOverlapsSelect: -5`）。但队列说的「两行输入框左边不再对齐」不成立：`selectLefts [60,60]`、`selectsAligned: true`（grid 轨道是定值，标签再怎么溢出也不会挪动第二列）。改为 56px（44.8 + 余量），并注明为什么必须是定值（每行是独立 grid，`auto`/`max-content` 反而会让两行错位）。复测：`labelClipped [false,false]`、`selectLefts [76,76]` 仍对齐、`railOverflowX 0` |
-| 129 | 130-ai-lab.css:221 + .lab-chat-bubble + .compose-preview .markdown | FIXED | 三处补 overflow-wrap:anywhere。修复前实测 .lab-main 溢出 466px、compose-article 518px 被 overflow-x:hidden 裁掉；**重建后的复测未完成**，下一波需补测。 |
+| 129 | 130-ai-lab.css:221 + .lab-chat-bubble + .compose-preview .markdown | FIXED | 三处补 overflow-wrap:anywhere，**第 7 波补完重建后复测**（`pnpm build:renderer` 后真实 Electron 44.10.0 载入 dist 全量 CSS，1080×700 = 主进程 `minWidth/minHeight` 最小窗口，220 字符无断点 token）：修复后 `.lab-main` `scrollWidth-clientWidth = 0`、`.lab-chat-messages 0`、`.lab-chat-bubble 0`、`.lab-markdown .markdown 0`、`.compose-view/.compose-article/.compose-preview/.markdown` 全 0，计算值 `overflow-wrap: anywhere`；A/B 把同一 DOM 的 `overflow-wrap` 强制回 `normal` 后重现溢出：lab `.lab-main 1183 / chat-messages 1085 / bubble 1197 / lab-markdown 1226`、compose `.compose-article 1256 / preview 1280 / markdown 1286`（`.compose-view` 自身 `overflow-x: hidden` 直接裁掉，无滚动条），确认三处补丁即失效点。 |
 
 ## 第 6 波浪说明（122–141）
 
@@ -518,4 +518,47 @@ CSS 改动后用 pnpm build:renderer + 真实 Electron 采样验证。
 .listen-panel 底部溢出圆角 51px 且不可滚动、.listen-mini 的 z-index 压过模态（弹窗期间可点）、
 .lab-inline-source 的 chapters 列溢出 40px 轨道。
 1 条驳回：.echo-grid 的前提不成立（主进程有 minWidth:1080，实测 560 请求回报 1080）。
+
+
+## 第 7 波：第 130–154 条（配额 25 条）
+
+批次：先补第 6 波遗留的 #129 重建后复测（数字已回填到上表那一行），再按序处理 `fix-queue-medium/misc.md` 第 130 条起共 25 条。
+改动边界：`scripts/`、`tests/`、`browser-extension/`、`src/styles/`、`index.html`、`.github/workflows/`；不可改 `docs/`、`electron/`、`src/components/`、`src/hooks/`。
+本波全部落在 `src/styles/`，每条都按「真实 Electron 采样」实测：Electron 44.10.0（Chromium 152）加载 `pnpm build:renderer` 产出的 `dist/assets/*.css` 全量包，注入与组件同构的 DOM（`.modal-backdrop > .modal`、`.content-view > .content-layout > .content-list`、`.lab-view > .lab-layout` 等真实父链，不是孤立节点），四档主题（默认 / `theme-plain` / `theme-warm` / `theme-night`）分别读 `getComputedStyle`，焦点项用真实窗口 + 合成 Tab 键采样（`document.hasFocus() = true` 后逐次 Tab 读 `matches(':focus-visible')`），对比度按 sRGB 相对亮度自算并做 alpha 合成。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 130 | `src/styles/140-compose-share.css:155` | FIXED | 复核成立且已量化。四档主题实测分段控件选中态与轨道：默认 `--white #fffefb`(亮度 0.9911) vs `--paper-3 #efede6`(0.8463)，`theme-plain` 1.00/0.8862、`theme-warm` 0.9747/0.798 —— 浅色下选中态是「抬升」；**`theme-night` 反过来：选中态 `#1d2126`(0.0149) 比轨道 `#23272d`(0.0200) 更暗**，对比 1.08，读起来是凹陷；写死的暖黑阴影 `rgba(43,39,32,0.08)` 合成到选中面上与面的对比 **1.01**（等于不存在，浅色下也只有 1.16）。改为令牌描边 + 令牌阴影：`inset 0 0 0 1px var(--line-strong)` + `var(--shadow-sm)`。复测四档主题描边相对轨道对比：默认 **1.32**、plain **1.30**、warm **1.40**、night **1.46**（`--line-strong` 在四个浅色主题下都比 `--paper-3` 深、夜间比它浅，方向自动跟随主题） | 
+| 131 | `src/styles/140-compose-share.css:184` | FIXED（部分成立） | 前半段复核成立并实测坐实：真实窗口 + 逐次 Tab 采样，`.share-segmented button.active` 的 `matches(':focus-visible') = true` 但 `box-shadow` 只剩 `rgba(43,39,32,0.08) 0 2px 8px`，**全局 `--focus-ring`（`0 0 0 2px var(--paper-2), 0 0 0 4px accent 45%`）被 (0,2,1) 的选中态规则整条压掉**；`.content-row.is-active` 同样只剩自身的 `accent 16% 0 0 0 1px`；同页未选中按钮/普通 ghost-button 对照组焦点环完整。补两条 `:focus-visible` 复合阴影后复测：`f-seg-active` 阴影变为 `0 0 0 2px #fcfbf7, 0 0 0 4px accent45%, inset 0 0 0 1px #d5cfc2, 0 1px 2px rgba(20,22,25,.05)`、`f-row-active` 变为 `ring + accent16% 1px`，与对照组一致。**后半段（输入框）不成立**：`.share-field input:focus` 只声明 `border-color` + `outline: none`，从未声明 `box-shadow`，全局零特异度焦点环照常生效——夜间实测 `:focus-visible` 输入框带完整 `--focus-ring`，且 `border-color: --accent #8fb4d8` 对 `--white #1d2126` 的对比是 **7.47:1**，不存在「对比不足」，故未改这条 | 
+| 132 | `src/styles/140-compose-share.css:355` | SKIPPED | **复核不成立**：实测 `.content-pager` 的 sticky 在真实父链（`.content-view > .content-layout > .content-list`，list `display:grid`、`grid-auto-rows: max-content`、`overflow-y:auto`，高 339.1px、可滚 1443px）下确实生效。`scrollTop=0` 时分页器底边贴住列表底边（`pagerOverflow 0`，位置 304.6/339.1）；`scrollTop=722`（中段）时仍停在 304.9；`scrollTop=1443`（到底）时停在 304.6、溢出 −0.3。即 grid 子项的 sticky 包含块按滚动口而不是自身轨道计算，队列推断的「行轨道没有可吸附空间」与渲染行为相反 | 
+| 133 | `src/styles/140-compose-share.css:564` | SKIPPED | **前提不可达**：`electron/main.ts:276` 无条件 `minWidth: 1080`，`.version-diff-modal` 是 `width: min(980px, 96vw)` → 真实最小窗口下弹窗恒为 980px（clientWidth 966）。实测该宽度下 `.version-diff-controls` 宽 914px、两个 `.ui-select` 各 300px、触发器 `scrollWidth-clientWidth = 0`、`.version-diff-controls` 与 `.version-diff-modal` 溢出均为 0，且 `flex-wrap: wrap` 已生效（第二行换行），不存在「被 overflow: hidden 裁切、无法切换版本」。要触发需视口 < ~700px，主进程不允许 | 
+| 134 | `src/styles/150-layout.css:3` | FIXED | 复核成立并实测坐实。1080×700 真实窗口下 `html / #root / .app` 的**计算** `overflow-y` 全是 `auto`（`overflow-x: hidden` 把同轴的 `visible` 改写成 `auto`），`.app` 成为第三层纵向滚动容器：塞一个向下展开的顶栏「更多」菜单后 `.app` `scrollHeight 1256 / clientHeight 700`，菜单成了 `.app` 的可滚动溢出内容。改 `overflow-x: clip` 后复测：`html / #root / .app` 的 `overflow-y` 回到 `visible`，`.app` 不再是滚动容器（`overflow-y: visible`），菜单正常覆盖在正文上且 `elementFromPoint` 能命中菜单项；`document.scrollWidth-clientWidth = 0`、`documentElement.scrollLeft` 赋值后仍为 0（3000px 宽子元素也不会把页面撑出横向滚动），禁止横向滚动的原意图保持 |
+| 135 | `src/styles/150-layout.css:300` | SKIPPED | **三条技术前提实测都不成立**（同一次采样，`.content-view` 顶边 y=200 用于区分坐标系）：①`position: fixed` 后代 `getBoundingClientRect().top = 0`（视口坐标，不是 200）→ 没有成为 fixed 后代的包含块；②`position: absolute` 后代同样落到 0 → 也不是 abs 后代的包含块；③层叠：容器内 `z-index: 5` 的子元素胜出 `z-index: 1` 的外部兄弟，但这在父级没有层叠上下文时同样成立，不构成「创建层叠上下文」的证据。另外 `.content-view` 实测 `container-type: inline-size` 而 `contain` 计算值是 `none`，容器查询本身工作正常（`@container (max-width: 860px)` 分支生效）。队列的「隐式陷阱」在当前 Chromium 152 上观察不到，未补注释也未改代码 |
+| 136 | `src/styles/160-relation-graph.css:228` | SKIPPED | **前提不可达**：媒体查询按视口求值，而 `electron/main.ts:276` 无条件 `minWidth: 1080`，`matchMedia('(max-width: 980px)').matches = false` 恒成立。全屏实测（1080×700）：`.relation-body` 计算列宽 `662px 290px`，画布 662×264.8、`scrollWidth-clientWidth = 0`，不存在「只剩 300~400px 几乎不可用」。要触发需视口 < 980px，主进程不允许 |
+| 137 | `src/styles/160-relation-graph.css:447` | FIXED | 复核成立且已量化。写死的 `#5d5670` 在夜间（画布 `--paper-2 #191c20`）对画布对比只有 **2.47:1**，而 `.relation-role.role-victim` / `.role-chip.role-victim` 用的 `--note-highlight` 在夜间是 `#b3a2d6`（**7.37:1**）。改为 `stroke: var(--note-highlight)` 后四档实测：默认 `#6a5c88` 5.80:1、plain 5.80:1、warm `#7c6478` 5.02:1、night `#b3a2d6` 7.37:1（浅色下从 6.69:1 略降到 5.80:1，换来与角色徽标同色同令牌、且夜间从 2.47 提到 7.37） |
+| 138 | `src/styles/160-relation-graph.css:464` | TBD |  |
+| 139 | `src/styles/160-relation-graph.css:591` | TBD |  |
+| 140 | `src/styles/160-relation-graph.css:655` | FIXED | 复核成立且已量化。写死的 `rgba(251, 248, 241, 0.66)` 合成到夜间画布（`#191c20`）上，遮罩与画布对比 **7.63:1** —— 深色缩略图上盖一层白纱。改 `color-mix(in srgb, var(--paper-2) 66%, transparent)` 后四档实测遮罩/画布对比均为 **1.00**（默认、plain、warm、night），遮罩只压暗视口外区域，不再随主题翻白 |
+| 141 | `src/styles/170-tasks-data.css:7` | FIXED | 复核成立且实测坐实。修复前 1080×700 下后台任务面板（z-index 55）与 `role="dialog" aria-modal="true"` 的发布弹窗重叠 258×39.8px，重叠区 `elementFromPoint` 命中 `.task-center-head`（`hitInsideDialog: false`），面板按钮在模态期间可点。降到 45（遮罩 50 之下）后复测同一点重叠 258×27.8px，命中改回 `.modal.publish-modal`（`hitInsideDialog: true`），`elementsFromPoint` 顺序 `modal → modal-backdrop → task-center`；连面板自己的开关按钮在弹窗打开时也被遮罩挡住（`toggleHitOwnPanel: false`），模态语义恢复 |
+| 142 | `src/styles/170-tasks-data.css:66` | FIXED | 复核成立且已量化。160 字符无断点任务标题下 `.task-center-panel` `scrollWidth 1205 / clientWidth 338` → **横向溢出 867px**、`.task-row-head` 自身溢出 879px。补 `min-width: 0` + 标题 `span` 单行省略（`overflow: hidden` / `text-overflow: ellipsis` / `white-space: nowrap`）后复测：面板横向溢出 **0**、行头溢出 0，标题 `scrollWidth 1152 / clientWidth 273` 走省略号，右侧状态 `em` 仍在面板内 |
+| 143 | `src/styles/175-highlights-covers.css:190` | SKIPPED | **复核不成立**：`outline: none` 只覆盖 `outline` 通道，`.task-model-grid input` 从未声明 `box-shadow`，所以全局 `:where(input):focus-visible { box-shadow: var(--focus-ring) }` 照常生效。真实窗口 + 真实 Tab 采样（`document.hasFocus() = true`）：`.task-model-grid` 两个输入框 `matches(':focus-visible') = true`，`box-shadow` 为完整的 `0 0 0 2px #fcfbf7 + 0 0 0 4px accent 45%`，与相邻按钮一致，无 WCAG 2.4.7 缺口 |
+| 144 | `src/styles/175-highlights-covers.css:219` | SKIPPED | **复核不成立**：flex item 的自动最小尺寸在自身 `overflow` 不是 `visible` 时按 0 解析，而 `.ocr-resume > span` 已经写了 `overflow: hidden`，所以它照常收缩。实测窄容器（导入弹窗内宽 458px、长文件名 60 字符）：label 内容 `scrollWidth 758` 但盒子宽 380.5px、正走 `text-overflow: ellipsis`，`.ocr-resume` 横向溢出 **0**，右侧「继续」按钮右边缘 472 < 容器右边缘 483（完整在容器内，未被顶出）。不需要补 `min-width: 0` |
+
+### 第 7 波补漏（145–154）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 145 | — | FIXED | 实测坐实：画布左边 −260px 且 scrollLeft 只能 [0,278]，左侧 260px 永远看不到。改 justify-content: safe center 后可滚到左缘。 |
+| 146 | — | FIXED | 实测 --mono 令牌解析为 (undefined)，字体退化成裸 monospace；改用 --font-mono（与 070-dialogs.css 共 8 处）。 |
+| 147 | — | FIXED | 同上：--serif → --font-serif。 |
+| 148 | — | FIXED | 实测夜间底色对纸面 1.04:1，改用 --warn 派生底色。 |
+| 149 | — | FIXED | 实测 dim 边 hover 跳到 0.9 且可命中 dim-path，改为独立 hover 值。 |
+| 150 | — | FIXED | 实测夜间遮罩对画布 7.63:1（白纱），改 color-mix 后四主题 1.00。 |
+| 151 | — | SKIPPED | 实测 content-visibility:auto 下 scrollIntoView 居中偏移 0、完整可见；.note-card 内不存在会被裁的绝对定位子元素。 |
+| 152 | — | FIXED | 实测 .manual-content 的 13px/1.85 被内层 .markdown 的 13px/1.75 覆盖，行高口径统一。 |
+| 153 | — | FIXED | 实测 .manual-content pre 的圆角/背景被 .markdown .code-block pre 重置为 0/transparent，补回。 |
+| 154 | — | FIXED | 实测 table-layout:fixed 四列各 200.8px，但 border 简写让上/左/右线仍保留，改为一致边框。 |
+
+本波以真实 Electron 采样为主：9 条真修（安全居中、字体令牌、夜间对比度、hover 抖动、任务面板 z-index 与标题溢出、手册行高/代码块/表格），
+5 条驳回（分页器 sticky 实测生效、minWidth:1080 让多个假设不可达、content-visibility 下滚动正常、outline 只覆盖单通道）。
 

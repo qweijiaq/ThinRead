@@ -264,3 +264,85 @@
   跑在新的 `inContentSavepoint` 里，`electron/db-notes.ts` 正在被改）——渲染层不参与该路径。
   首次跑 gate 时（当时本波只改过 2 个组件）也已是同样的 2 条失败，属预先存在。
 - `pnpm check:boundaries`：PASSED。
+
+## 第 7 波（队列 131–155，配额 25 条）
+
+配额 25 条，从队列第 131 条起（131–155）。流程沿用第 4/5/6 波：**处理完一条立刻写该行终态**，不预写 PENDING 占位。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/`；不新增原生表单控件；新文案增量补 `en.json`。
+`pnpm typecheck` 每批绿，收尾 `pnpm test`。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 131 | src/components/ReadingPlanDialog.tsx:152 | FIXED | 顺序改成「先 `buildReadingPlan` → 空结果直接 return → 才 `setDailyMinutes`」：`days.length === 0` 时下拉框不再停在一个没生效的新分钟数上（原来 `plan.dailyMinutes`、库里记录、计划天数/预计用时全是旧值）。写入失败时把下拉框退回 `previousMinutes`，不再出现「界面已改、库里没改」。`Select` 加 `disabled={saving}`：写入进行中改时长会与 `toggleChapter` 的写并发、谁后返回谁覆盖整份计划（`writeSeqRef` 只能让晚到的响应不落盘，挡不住两轮写入交错）。 |
+| 132 | src/components/ReadingPlanDialog.tsx:155 | FIXED | `done` 过滤条件补上「章节仍在本书」：`plan.done.filter((id) => kept.has(id) \|\| chapterMap.has(id))`。`days` 只收「未隐藏且字数 > 0」的章节，而隐藏章/零字章此前可能已被标记已读；主进程只做「已知章节」过滤、不会把已读补回来，原来改一次「每天阅读分钟」就永久删掉这些阅读记录。`startDate` 仍重置为今天——`days` 是按今天重排的，保留旧日期会让「第 N 天」与实际排期错位（已在注释里写明取舍）。 |
+| 133 | src/components/ReadingPlanDialog.tsx:226 | FIXED | 加载失败的错误页补「重试」入口：新增 `loadTick` 状态并入加载 effect 依赖，点重试重跑加载（effect 开头 `setError(null)` 清掉旧提示），不再「一次偶发读取失败就让弹窗永久不可用」。错误文案改为 `${t('加载失败：')}${messageOf(err)}`（原来直接渲染 IPC 原始英文串）。正文与错误提示仍是二选一：`error` 只在「计划根本没加载出来」时置位，写入失败走的是 #130 已有的 `saveError` banner，两者不混。 |
+| 134 | src/components/ReadingSummaryDialog.tsx:50 | FIXED | 取消判定从 `/abort\|cancel/i.test(message)` 换成显式 `isCancellation()`：认 `err.name === 'AbortError'`、或文案里的 `AbortError` / `operation was aborted`——原来超时、配额、服务端取消这类真实故障只要文案含 abort/cancel 就被静默丢弃，用户面对空白页既不知道失败也不知道要重试。其余一律 `setError(messageOf(err))`，IPC 原始英文串不再直接落到界面上。 |
+| 135 | src/components/ReadingSummaryDialog.tsx:67 | FIXED（局部） | 取消改为「有在途请求 + 进程内已无其它存活实例」才真正调用：模块级 `liveSummaryDialogs` 计数（计数 effect 排在取消 effect 之前，卸载时先减一）+ `pendingRef` 记录本次请求是否真的在途，0ms 定时器回调里按语义复核而不是只靠事件循环时序。原来 `bridge.cancelSessionSummary()` 是无差别 `activeSummary?.abort()`，本实例卸载会顺带打断「刚重开/另一个小结实例」正在跑的任务。**带 token 的取消接口需要改 `shared/types.ts` + `electron/ipc.ts`（本线边界外），未动**。 |
+| 136 | src/components/ReadingSummaryDialog.tsx:101 | FIXED | 关闭统一到 `async requestClose()`：`summary && !saved` 时先 `confirmDialog`（「关闭阅读小结？」/「这份小结还没存成笔记，关闭后需要重新生成。」/ 确认「关闭」、返回「继续编辑」）再关，`closingRef` 防连点；Esc（`useDialogFocus` 的 onClose）、遮罩、×、底部「关闭」四处共用。遮罩从 `onMouseDown` 改 `onClick`（按下即关、从遮罩起手拖拽误关都不再发生），`saving` 期间 × 与「关闭」禁用。保存/复制失败的 `err.message` 一并改 `messageOf()`。 |
+| 137 | src/components/RenameDialog.tsx:44 | FIXED | 保存落定后先看 `openRef.current`：`await onSave` 期间用户可能已经 Esc/遮罩/取消关掉对话框（`open=false` 后组件返回 `null`），成功分支不再二次 `onClose()`（父组件此刻可能已换掉 renameTarget），失败分支不再往隐藏实例上写 `error`。提交前自身做归一化 `draft.replace(/\s+/g,' ').trim()`（附带 `secondaryDraft` 同样处理）：非空校验用 trim、提交也必须用同一个值，不再依赖调用方恰好也归一化。错误文案改 `messageOf()`。 |
+| 138 | src/components/RenameDialog.tsx:55 | FIXED | 关闭统一到 `requestClose()`：`draft !== value`（或副输入框有改动）时先 `confirmDialog`（「放弃修改？」/「还有没保存的修改，关闭后会丢失。」），`saving` 期间直接早退（原来点「取消」后 `onSave` 的 Promise 照样写库，出现「我取消了但书名还是被改了」）。遮罩从 `onMouseDown` 改 `onClick`（在输入框里拖选、从遮罩起手都不再误关），× / 取消 / 两个输入框的 Esc 统一走它，`closingRef` 防连点。 |
+| 139 | src/components/SearchDialog.tsx:31 | FIXED | `COMMANDS`/`GROUPS`/`KIND_LABEL`/`FILTERS` 只存中文原文，去掉模块级 `t()`：常量在 import 时就把译文固化，`useLocale()` 只重渲染、不会重算常量，运行期切语言后命令名/分组名/类型标签/筛选按钮仍停在旧语言。渲染处的 `t(command.label)` / `t(group.label)` / `t(KIND_LABEL[...])` / `t(item.label)` 从此是唯一一次翻译（原来是对已翻译串二次查表）。命令过滤里的 `command.label.includes(commandTerm)` 现在比对中文原文，`t(label)` 一支负责英文输入，两种输入都能命中。 |
+| 140 | src/components/SearchDialog.tsx:124 | FIXED | 本轮搜索开始时 `setResults([])` + `setError(null)`：原来不清结果，全文回来后还会把**上一关键词**的语义结果 `filter(source === 'semantic')` 并回本轮，且 `results.length !== 0` 让 `loading && results.length === 0` 的骨架屏不出现——输入新词看到的是上一次的混合结果。全文结果分支同步简化为 `setResults(found)`。语义结果的合入靠 `cancelled` 标记 + 干净起点，不再有跨 term 串数据的路径。 |
+| 141 | src/components/SearchDialog.tsx:150 | FIXED | 语义结果合入后 `setActive(0)`：`mergeSearchResults` 用 RRF 重排整表，保留旧下标会让回车打开的、`is-active`/`aria-current`/`aria-live` 播报的都不是同一条（用户正用方向键停在第 N 条时尤其明显）。 |
+| 142 | src/components/Select.tsx:63 | FIXED | `openMenu()` 的初始高亮改按**未过滤**的 `options` 算下标（`options.findIndex(...)`，找不到回落 0）：原来用本次渲染的 `filteredOptions`（还是旧 query）算，而 `setQuery('')` 下一帧才生效，上一次搜索后关闭再打开会拿过滤后的下标去索引完整列表，高亮/焦点落到错误的选项上。`choose()` 里补 `setQuery('')`，关闭即丢搜索词。原来只给 `openMenu` 用的 `selectedIndex` 常量随之删掉。 |
+| 143 | src/components/Select.tsx:142 | FIXED | `moveActive()` 改成「找到第一个非 disabled 项才落状态」（`continue` + 命中后 `return`）：原来循环走完仍会把 `next` 落在禁用项上，而 `<button disabled>` 不可聚焦，`optionRefs.current[next]?.focus()` 是 no-op —— 焦点没动、`is-active` 样式却跳走，上下键看起来「卡死」。全员禁用时保持 `activeIndex` 不动。 |
+| 144 | src/components/Select.tsx:205 | FIXED（局部） | 搜索框键盘：补 ArrowUp（落最后一项；ArrowDown 已在前一轮同步了 `setActiveIndex`）；`filteredOptions[activeIndex]!` 的非空断言改成局部变量判空后交给 `choose()`；写死的 placeholder「搜索模型…」改为 `searchPlaceholder` prop（默认「搜索选项…」，`SettingsDialog` 的模型选择显式传回「搜索模型…」）。**Home/End 只接「⌘/Ctrl + Home/End」**：裸 Home/End 在输入框里属于光标移动，抢过来会破坏正常文字编辑，选项按钮上的裸 Home/End 已完整支持——这是对建议的有意收窄。 |
+| 145 | src/components/SentenceCheck.tsx:35 | FIXED | 「包含即满分」加最小长度门槛 `MIN_CONTAINMENT_LENGTH = 4`：normalize 去掉空白标点后只剩 1~3 个字的卡片标题（「引言」「AI」「小结」）会让任何包含它的句子得 1.0，乘权重后仍高于阈值，整章被误标成「有依据」。短于门槛时直接走 bigram 相似度。 |
+| 146 | src/components/SentenceCheck.tsx:49 | FIXED | 三个魔数提为具名常量（`MATCH_THRESHOLD`/`CONTENT_WEIGHT`/`TITLE_WEIGHT`）并写明取值理由。语义错位一并修：`EvidenceMatch.viaQuote` 标记「命中原文摘录 vs 只是标题/正文相近」，只有 quote 得分最高且过阈值才算「有依据」，其余显示「可能相关」（新增文案），顶部「已找到依据 X/Y 句」也只统计 quote 命中——不再让标题相近的句子冒充原文支撑。 |
+| 147 | src/components/SentenceCheck.tsx:126 | FIXED | `quoteSnippet('')` / 空按钮一起收口：渲染前先取 `const quote = match?.note.quote?.trim() ?? ''`，有 quote 才渲染可点的「回到原文」按钮，没有就渲染纯文本卡片名（原来会渲染一个空「」+ 点击因短路什么都不发生的按钮）。同时把 `row.match?.quote && onJumpQuote(...)` 的短路写法换成闭包里已判空的 `quote`。 |
+| 148 | src/components/SettingsDialog.tsx:43 | FIXED | `THEME_OPTIONS`/`MODE_OPTIONS`/`MODE_HINTS` 只存中文原文，去掉模块级 `t()`：本对话框 import 时就固化了译文，之后 `useLocale()` 重渲染也不会重算常量（打开时为英文、再切回中文会被冻结在英文）。渲染处的 `t(label)` / `t(MODE_HINTS[generationMode])` 从此是唯一一次翻译，`t(t('快速'))` 式的双重翻译同时消失。 |
+| 149 | src/components/SettingsDialog.tsx:252 | FIXED | `refreshModels` 加 `modelListSeqRef` 请求序号：自动刷新（`[open, provider]`）、手动「从服务刷新模型列表」、`detectLocalModels → changeProvider` 触发的刷新会并发，只有最新一次才允许写 `availableModels`/`modelListError`/`modelListLoading`，晚到的旧响应（上一个服务商的列表）直接丢弃。`provider === 'demo'` 分支也自增序号，让在途请求失效。 |
+| 150 | src/components/ShareDialog.tsx:28 | FIXED | `TEMPLATE_OPTIONS`/`TEMPLATE_HINT` 只存中文原文，去掉模块级 `t()`：这两个常量在模块 import 时就固化了译文，`useLocale()` 只重渲染、不会重新求值，运行期切语言后模板名与提示语停在启动时那种语言（同一块 UI 中英混杂）。渲染处的 `t(option.label)` / `t(TEMPLATE_HINT[template])` 是唯一一次翻译。 |
+| 151 | src/components/ShareDialog.tsx:286 | FIXED | AI 优化拆成 `optimizeCopy()` 并加两道保护：① 覆盖前留 `optimizeUndo` 快照（`{title, body, points}`），优化按钮旁出现「撤销」，`undoOptimize()` 一键还原并提示「已撤销 AI 优化。」——模型输出不再无条件覆盖用户手写的标题/正文；② 令牌 `optimizeTokenRef` + `aliveRef`：换分享对象（`draftSubjectKey` 变化时自增令牌并清快照）或弹窗关闭后，迟到的 `result` 直接丢弃，不再把上一份草稿的文案写回新对象。失败走 `messageOf()`。 |
+| 152 | src/components/Skeleton.tsx:53 | FIXED | `role="status"` 从 7 个 `<main>`（Stats/Weekly/Notes/Map/Content/Lab/Compose）以及 `ViewSkeleton` 的根 `div` 上摘掉，统一收到 `LoadingLabel` 那句 sr-only 文案上：`<main>` 恢复隐式 landmark 角色（加载期间也能用「主内容区」跳转），实时区域也不再吞掉整页骨架的子节点变化（不必再靠逐块 `aria-hidden` 兜底）。`aria-busy="true"` 保留在各容器上。 |
+| 153 | src/components/SplitBookDialog.tsx:32 | FIXED | 初始化 effect 从 `[open, book?.id, options]` 改为「只在打开那一刻 / 换书时跑一次」（`initKeyRef` 记录已初始化的 bookId，关闭时清空），`options` 不再进依赖：对话框开着时章节列表被刷新（保存笔记、隐藏/恢复章节、`refreshBook`）不再把已选拆分章节和手改的新书书名重置回默认值。另加一个只做「修正失效值」的 effect：已选章节被删/被并走时回落到第一个可选项，不动书名与其它输入。 |
+| 154 | src/components/SplitBookDialog.tsx:39 | FIXED | `useDialogFocus` 的初始聚焦选择器从 `'select'` 改为 `'.ui-select-trigger'`：本组件用的是自绘 `Select`（`<button class="ui-select-trigger">` + portal 弹层），DOM 里没有原生 `<select>`，原来的选择器永远命中不到，会回退到 `[data-autofocus]` → 第一个可聚焦元素，也就是头部的「关闭 ×」，键盘用户回车直接关窗。 |
+| 155 | src/components/StatsView.tsx:152 | FIXED | 新增 `fitText(ctx, text, maxWidth)`：用 `ctx.measureText` 逐字回退到不超出 280px（进度条起点 360 − 左内边距 80），按码点切分避免劈开代理对，超宽才补「…」。原来按「18 个字符」估算，22px 宋体下 18 个中文字符约 396px，导出图片里书名会压到进度条/数值上。 |
+
+### 第 7 波浪说明（131–155）
+
+配额 25 条 = 队列 131–155 全数终态，无 DEFERRED / SKIPPED：**23 FIXED + 2 FIXED（局部：135、144）**。
+本波没有遗留到下一波的条目，队列剩余从 **#156** 起（156–262，共 107 条）。
+
+主要模式（前几波同源 + 一条本波新形态）：
+- **模块级常量里调 `t()`**：`SearchDialog`(#139)、`SettingsDialog`(#148)、`ShareDialog`(#150)。三处都是
+  「import 时就把译文冻住 + 渲染处对已翻译串二次查表」，与 #95/#102/#107/#120 同根因；本波一次性清掉
+  `COMMANDS`/`GROUPS`/`KIND_LABEL`/`FILTERS`/`THEME_OPTIONS`/`MODE_OPTIONS`/`MODE_HINTS`/`TEMPLATE_OPTIONS`/`TEMPLATE_HINT`。
+- **关闭/写入路径没有「此刻还该不该生效」的判断**：#137（保存落定后组件已隐藏）、#138（保存中可取消）、
+  #136（未保存成果被一键关闭）、#135（卸载即取消别人的任务）、#151（迟到的 AI 结果写回新对象）。
+  统一手法：`openRef`/`aliveRef`/令牌 ref + 关闭收口到单个 `requestClose()`。
+- **弹层/对话框的键盘与焦点细节**：#142（初始高亮按过滤后列表算下标）、#143（全员 disabled 时高亮跳到
+  不可聚焦项）、#144（搜索框 ArrowUp/非空断言/写死 placeholder）、#154（自绘 Select 却用 `'select'` 定位焦点）。
+- **本波新形态：给用户看的成果被静默改写或静默丢弃** —— #151（AI 优化整体覆盖手写文案，无撤销）、
+  #136（未保存小结直接丢）、#132（改时长把已读记录永久过滤掉）。三者都不是崩溃，但都属于「本地唯一数据源」的丢失路径。
+
+改动文件（11 个组件 + 1 个词条表，全部在本线边界内）：
+`ReadingPlanDialog.tsx`、`ReadingSummaryDialog.tsx`、`RenameDialog.tsx`、`SearchDialog.tsx`、`Select.tsx`、
+`SentenceCheck.tsx`、`SettingsDialog.tsx`、`ShareDialog.tsx`、`Skeleton.tsx`、`SplitBookDialog.tsx`、`StatsView.tsx`、
+`src/lib/locales/en.json`。
+新增 `en.json` 词条 11 条（加载失败：/ 重试 / 关闭阅读小结？/ 这份小结还没存成笔记，关闭后需要重新生成。/ 继续编辑 /
+放弃修改？/ 还有没保存的修改，关闭后会丢失。/ 放弃修改 / 可能相关 / 搜索选项… / 已撤销 AI 优化。），未删除任何词条。
+未新增原生表单控件（#144 只给已有搜索 `<input>` 换 placeholder 来源；`Select` 仍是自绘 `button` + portal 列表）。
+`stories/` 无需同步：本波没有给被 story 覆盖的组件新增必填 prop（`Select.searchPlaceholder` 有默认值，
+`SplitBookDialog`/`RenameDialog`/`ShareDialog` 的 props 未变）。
+
+### 第 7 波门禁（收尾硬门禁，真跑完）
+
+- `pnpm typecheck`：`tsc -p tsconfig.json`（src，含本波全部改动 + `en.json`）**绿**（exit 0）；
+  随后 `tsconfig.node.json` / `tsconfig.test.json` 阶段失败于
+  **`electron/window-reload.ts(28,35): error TS2345: Argument of type 'string' is not assignable to parameter of type 'Record<string, unknown>'.`**
+  —— 该文件是并行 electron 线**新建、尚未纳入版本控制**的文件（`git status` 显示 `?? electron/window-reload.ts`），
+  它把 `logger.ts:106` 的 `logWarn(scope, message, extra?: Record<string, unknown>)` 第三参传成了字符串；
+  不在本线边界（`src/components/`、`src/stories/`、`src/lib/locales/`）内，未改动。
+- `pnpm test`：**326 tests / 325 pass / 0 fail / 1 skip**（skip 是既有的视觉基线用例）。全绿。
+- 过程记录（避免下一波误判）：本波中途有两次 gate 输出不可用 —— ① 并行 hooks-lib 线在 `src/lib/xhs-carousel.ts`
+  半途状态留下 10 条 `TS6133/TS2304`（该文件 `git diff` 显示 40+/21-，随后被他们修好，重跑即绿）；
+  ② 与并行 electron 线**同时**跑 `pnpm test` 时两边都在 `rm -rf .test-build`，出现
+  `ENOTEMPTY: directory not empty` 导致 207 tests / 70 fail 的假失败，等对方跑完重跑即回到 326/325/0/1。
+  两次都不涉及本波改动文件。
+- `pnpm check:boundaries`：PASSED。
+
+### 日志残留情况
+
+本文件（`fix-log-medium-components.md`）第 7 波段落的 25 行全部为终态，无 PENDING/占位；
+`fix-queue-medium/components.md` **未修改**（队列是只读输入，进度只记在本日志里）。
