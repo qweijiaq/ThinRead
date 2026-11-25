@@ -1,0 +1,317 @@
+# medium 修复日志：misc（第 1–20 条；第 2 批 = 第 21–50 条，见文末）
+
+批次：`fix-queue-medium/misc.md` 第 1–20 条（队列共 279 条，本批只做前 20，做完即停）。
+改动边界：只允许改 `scripts/`、`tests/`、`browser-extension/`、`src/styles/`；`electron/`、`src/components/`、`src/hooks/`、`src/lib/`、`docs/`、`index.html`、`.github/` 一律不动。
+
+判定枚举：`FIXED` / `SKIPPED`（复核后不成立）/ `LOW-VALUE`（纯风格/措辞）/ `NEEDS-DECISION`（超出改动边界，或需产品/运维决策）。
+
+## 判定表
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 1 | `.github/workflows/ci.yml:3` | NEEDS-DECISION | 复核成立：workflow 无顶层 `permissions`，`check` 用 upload-artifact、`ui-smoke` 用 download-artifact。`.github/` 超出本批改动边界，补丁见 §A1 |
+| 2 | `.github/workflows/release.yml:13` | NEEDS-DECISION | 复核成立：顶层 `permissions: contents: read` 使 `actions` 隐式为 `none`，而 `package` 与 `publish-release` 都用 `download-artifact@v4`（Actions 产物接口需 `actions: read`）→ 403。补丁见 §A2 |
+| 3 | `.github/workflows/release.yml:98` | NEEDS-DECISION | 复核成立：`CSC_KEY_PASSWORD` 原文写入 `$GITHUB_ENV`（后续所有步骤可见），无 `::add-mask::`，`$RUNNER_TEMP/developer-id.p12` 用后未删。补丁见 §A3 |
+| 4 | `.github/workflows/release.yml:148` | NEEDS-DECISION | 复核成立：`softprops/action-gh-release@v2` 为可变 tag。修复需运维提供 commit SHA；且 `actions/checkout@v4` 等同样是 tag，单独钉一个 action 属策略问题。补丁见 §A4 |
+| 5 | `browser-extension/popup.html:44` | FIXED | `#page-title`/`#page-url` 加 `dir="ltr"`，CSS 补 `unicode-bidi: isolate`（挡 RLO/LRO 反转）；`popup.js` 新增 `setPageLabel()`，完整标题/URL 同步写进 `title` 属性，行内省略号截断后可悬浮核对 |
+| 6 | `docs/user-manual.html:147` | NEEDS-DECISION | 复核成立：§1.2「使用本地 Ollama 时，文本不出设备」是无条件承诺，而 Base URL 可改指远程网关。`docs/` 不改，文案见 §A6 |
+| 7 | `docs/user-manual.html:186` | NEEDS-DECISION | 复核成立：手册直接给出 `xattr -dr com.apple.quarantine`，且 §15.1（第 916 行）重复出现一份。`docs/` 不改，文案见 §A7 |
+| 8 | `docs/user-manual.html:190` | NEEDS-DECISION | 复核成立：`xattr` 缺少「仅对官方渠道 + 校验 SHA-256 的包执行、不要 sudo、不能替代签名」统一前提。与 #7 合并处理，见 §A7 |
+| 9 | `docs/user-manual.html:244` | NEEDS-DECISION | 复核成立且已核实实现：钥匙串不可用时 `encodeKey()` 回退 `{ plain }` 写入**同一个** `settings.json`（不是「另一个本地文件」），而 `backup.ts:231` 会把 `settings.json` 打进备份/整库导出/同步快照 → 无口令 zip 内含 API Key。文案见 §A9 |
+| 10 | `docs/user-manual.html:523` | NEEDS-DECISION | 复核部分成立：http + Basic Auth 明文过网属实，应改「仅推荐 https」。但「凭据是否落盘」不成立——`ImportDialog.tsx` 只用 React state 传参，未持久化，手册末句「不会留下书库账号」与实现一致。文案见 §A10 |
+| 11 | `index.html:6` | NEEDS-DECISION | 复核成立：生产 HTML 硬编码 `ws://localhost:5173` / `http://localhost:5173`。`index.html` 超出边界；且需先确认 dev 流程（`scripts/dev.mjs`）是否依赖 meta 里的 devserver origin，补丁见 §A11 |
+| 12 | `index.html:6` | NEEDS-DECISION | 复核成立：CSP 缺 `base-uri` / `object-src` / `frame-ancestors` / `form-action`。与 #11 一次性改，补丁见 §A11 |
+| 13 | `scripts/capture-storybook.mjs:95` | FIXED | 前缀比较换成 `isInside()`（`path.relative` + 分隔符判断），并对 `fsp.realpath` 后的真实路径二次校验挡软链接逃逸；`STATIC_REAL` 兜住 `/tmp → /private/tmp` 类根路径软链。实测：兄弟目录穿越 + 目录内软链均被拒，正常文件仍放行 |
+| 14 | `scripts/check-boundaries.mjs:20` | FIXED | 手工黑名单改为由 `node:module` 的 `builtinModules` 生成（含 `fs/promises` 等子路径），补 `better-sqlite3`/`sqlite3`/`@electron/remote`。实测 `net`、`node:fs/promises`、`better-sqlite3` 全部命中，原 `src/` 仍 PASSED |
+| 15 | `scripts/check-capabilities.mjs:39` | FIXED | `new Function(source)` → `new vm.Script(source, { filename })`，只解析不构造可执行函数，错误信息保持原样。注：vm.Script 仍是 classic-script 语义，与当前 `<script src="popup.js">`（无 `type="module"`）一致；若将来改成 module 需换 `vm.SourceTextModule` |
+| 16 | `scripts/storybook-capture-main.cjs:26` | FIXED | 路径穿越部分已在本轮之前的提交（613d6b2 的 `storyFile()`）修掉，本次补剩余项：`manifest` 改 `Object.create(null)`，避免 story id 为 `__proto__` 时哈希静默丢失（实测普通对象写 `__proto__` 后 `JSON.stringify` 得到 `{}`） |
+| 17 | `src/styles/070-dialogs.css:766` | SKIPPED | 复核不成立。`.search-input-row input` 只覆盖了 `outline` 通道，从未声明 `box-shadow`；全局 `:where(...):focus-visible`（250-visual-upgrade.css:9）的 `box-shadow: var(--focus-ring)` 照样生效。**实测**（Electron + 构建后的 dist CSS + 真实 Tab 键）：`focusVisible: true`，`box-shadow` 与普通 button 完全一致（2px `--paper-2` + 4px accent 45%）。`outline: none` 是全局统一设计（同一全局规则本身也写 `outline: none`），不构成 WCAG 2.4.7 缺口 |
+| 18 | `src/styles/220-code-verify.css:386` | NEEDS-DECISION | 三条子项分别复核：(a) 缺 `:focus-visible` —— `.reader-sentence` 由 `src/lib/sentence-focus.ts:63` 用 `createElement('span')` 生成，**没有 tabindex**，键盘根本 Tab 不到，单加 CSS 是死规则；真正的修法在 `src/lib/`（超出边界）。(b) 对比度 —— 实测成立：0.26 不透明度下正文 1.55:1，hover 0.62 也只有 3.30:1，均低于 AA 4.5:1；0.7→4.0:1、0.8→5.2:1，但调暗强度是「逐句专注」的视觉设计参数，需设计决策。(c) reduced-motion —— 不成立，`090-refinement.css:420` 已有全局 `transition-duration: 0.01ms !important` 兜底 |
+| 19 | `.github/ISSUE_TEMPLATE/feature_request.yml:21` | NEEDS-DECISION | 复核成立：`area` 是 dropdown 且无 `validations.required`，GitHub 会默认选中首项「导入 / 阅读器」，模块分诊数据被污染。补丁见 §A19 |
+| 20 | `.github/workflows/ci.yml:9` | NEEDS-DECISION | 复核成立：`cancel-in-progress: true` 对 `push: main` 同样生效，主干连续提交会取消前一次 CI（bisect 信号丢失），而 `ui-smoke` 依赖主干的 `build` artifact。补丁见 §A20 |
+
+统计：`FIXED` 5 · `SKIPPED` 1 · `NEEDS-DECISION` 14 · `LOW-VALUE` 0（合计 20 行）。
+
+## 本批改动文件
+
+| 文件 | 对应条目 | 改动 |
+| --- | --- | --- |
+| `scripts/capture-storybook.mjs` | 13 | 新增 `isInside()` + `STATIC_REAL`，静态服务器改为「路径归属校验 → realpath 二次校验 → 读真实路径」 |
+| `scripts/check-boundaries.mjs` | 14 | 引入 `builtinModules` 生成内置模块规则；补主进程专用依赖规则 |
+| `scripts/check-capabilities.mjs` | 15 | `new Function` → `vm.Script` |
+| `scripts/storybook-capture-main.cjs` | 16 | `manifest` 改 `Object.create(null)` |
+| `browser-extension/popup.html` | 5 | `dir="ltr"` + `unicode-bidi: isolate` |
+| `browser-extension/popup.js` | 5 | 新增 `setPageLabel()`，写 `title` 属性 |
+
+未触碰：`electron/`、`src/components/`、`src/hooks/`、`src/lib/`、`src/styles/`、`tests/`、`docs/`、`index.html`、`.github/`；截图脚本的 `assertAndClick`/`must` 风格（`scripts/shots/*.js`）未改动。
+
+## 验证结果
+
+> 说明：工作区同时有 components / electron / hooks-lib 三条并行改动在写（`git status` 里 `electron/**`、`src/components/**`、`shared/**`、`src/lib/**` 均有未提交修改），因此全量门禁的结果每次跑都可能不同。下表分别记录「本批」和「并行批次」的归因。
+
+| 命令 | 结果 |
+| --- | --- |
+| `pnpm typecheck` | **PASSED**（三个 tsconfig 全过，exit 0）。过程中一度为红：先报 `src/components/AppLockScreen.tsx(136,61) TS2322`（工作区 155 行 vs HEAD 119 行），随后变成 `electron/ipc/extras.ts(13,3) TS6133`（`syncNamedPassphraseArgs`/`syncPassphraseArgs` 在 `HEAD:electron/ipc/extras.ts` 中并不存在）——均为并行批次的中间状态；对方收尾后即转绿。本批未改任何 `.ts/.tsx` |
+| `tsc --noEmit -p tsconfig.node.json` | **PASSED**（本批 4 个脚本改动所在的配置） |
+| `pnpm test` | **PASSED**：`# tests 310 / # pass 309 / # fail 0 / # skipped 1`。收尾前一度红过 1 条 `every literal passed to t() has an English translation`（缺失文案先是 `AppLockScreen.tsx`，后为 `WebDavPanel.tsx` 的 `WebDAV 只支持 http 和 https 地址。`），同属 components 批次的新文案尚未补 `en.json`，与本批无关 |
+| `pnpm build:renderer` | **PASSED**（`✓ built in 627ms`，无新增告警） |
+| `node scripts/check:boundaries` | PASSED（`builtinModules` 规则收紧后原 `src/` 仍全绿） |
+| `node scripts/check-capabilities.mjs` | `PASSED · 1 个扩展` |
+| 13 的对照实验 | `/sub/a.html` 放行；`/../storybook-static-backup/x.html`、`/sub/../../storybook-static-backup/x.html`、目录内软链 `/evil.html` 全部拒绝（旧实现三种全放行） |
+| 14 的对照实验 | 临时 fixture `import net` / `node:fs/promises` / `better-sqlite3` 全部报错退出 1；相对导入不受影响 |
+| 17 的实测 | 构建后 dist CSS + Electron + 真实 Tab：搜索框 `matches(':focus-visible')=true`，`box-shadow` 与相邻 button 完全相同 |
+
+## 待决策项的动作建议（本批未落盘）
+
+### A1 / A2 / A3 / A4 / A20 — `.github/workflows/*`（CI 与发布安全）
+
+A1（`ci.yml` 顶层，紧接 `on:` 之后）：
+
+```yaml
+permissions:
+  contents: read
+```
+
+`ui-smoke` job 内另加 `permissions: { contents: read, actions: read }`（下载 artifact），`check` job 内加 `permissions: { contents: read, actions: write }`（上传 artifact）。
+
+A2（`release.yml`，顶层 `permissions` 改为）：
+
+```yaml
+permissions:
+  contents: read
+  actions: read   # download-artifact@v4 需要
+```
+
+`publish-release` 已有 `contents: write`，需同时保留 `actions: read`。
+
+A3（`release.yml` 的 `Import Developer ID certificate`）：在写 `$GITHUB_ENV` 前加 `echo "::add-mask::$MAC_CERT_PASSWORD"`；`CSC_KEY_PASSWORD` 不要进 `$GITHUB_ENV`，改为在 `Package macOS` 步骤用 `env: CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}` 注入；步骤末尾（或 job 的 `post`/`always()` 步骤）加 `rm -f "$cert_path"`。
+
+A4（`release.yml:148`）：钉到 `softprops/action-gh-release@<40 位 SHA> # v2.x.x`。同时需决策：是否把所有 `uses:`（`actions/checkout@v4`、`actions/setup-node@v4`、`actions/upload-artifact@v4`、`pnpm/action-setup@v4`、`actions/cache@v4`）一起钉 SHA —— 只钉一个反而给出「已加固」的错觉。
+
+A20（`ci.yml`）：
+
+```yaml
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+```
+
+### A6 / A7 / A8 / A9 / A10 — `docs/user-manual.html`
+
+A6（第 147 行）：「使用<strong>本地 Ollama</strong> 时，文本不出设备」→「使用<strong>本地 Ollama 且 Base URL 指向本机</strong>（如 `http://127.0.0.1:11434`）时，文本不出设备；若把 Base URL 改成远程网关，文本会发往该地址」。
+
+A7 + A8（第 186 行与第 916 行）：两处合并成一处，§15.1 改为交叉引用「见 §安装 的 Gatekeeper 说明」。保留的命令前统一加前提：「仅当安装包来自官方 Releases 且已核对 SHA-256 时才执行；不要加 `sudo`；该命令只解除隔离标记，不能替代签名与公证；执行后如需恢复校验，请重新下载安装包」。
+
+A9（第 244 行）：改为「如果系统钥匙串当前不可用，Key 会以明文写进同一个 `settings.json`（文件权限 0600），设置页会用警告色标出『当前为明文存储』；修复钥匙串后重新填写一次 Key 即可恢复加密」。并在隐私边界章节补一条：备份/整库导出/同步快照**包含** `settings.json`，未设口令的 zip 会带走各服务商 API Key 与 Readwise Token，应按机密文件处理、优先设置口令加密；换机后旧快照里的 Key 需重新填写；该文件也会随 iCloud/Dropbox/NAS 备份一起被复制。
+
+A10（第 523 行）：改为「需要登录的书库填用户名和密码（Basic Auth）；**只建议填 https 地址** —— http 站点会让用户名/密码以明文过网。这组凭据只在本次浏览时使用，不会写入本地设置」。
+
+### A11 / A12 — `index.html` 的 CSP
+
+一次改完：
+
+```html
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self';" />
+```
+
+前置确认（已核对）：渲染层没有 `<iframe>`、没有 `<base>`、没有直接 `fetch('http…')` 的远程请求（模型调用走主进程），所以 `frame-src 'none'` / `base-uri 'none'` / `connect-src 'self'` 不会打断现有功能。
+
+**但直接删掉 devserver origin 会打断 `pnpm dev`**：`scripts/dev.mjs:53` 用 `vite --port 5173 --strictPort`，dev 下渲染进程加载的就是同一个 `index.html`，Vite 注入的 HMR 客户端要连 `ws://localhost:5173`，而 meta CSP 与响应头 CSP 是各自独立生效（取交集）——只在 dev 加一个宽松响应头救不回来。可行做法是把 devserver origin 从 `index.html` 移除，改由 `vite.config.ts` 的 `transformIndexHtml` 插件在 `command === 'serve'` 时注入（或 dev 时注入宽松 CSP、build 时注入严格 CSP）。`vite.config.ts` 同样超出本批边界，故留作待决策。`style-src 'unsafe-inline'` 属既有实现依赖（React/编辑器内联样式），收紧需评估，本批不动。主进程响应头层统一注入属 `electron/` 改动，另开条目。
+
+### A19 — `.github/ISSUE_TEMPLATE/feature_request.yml`
+
+```yaml
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关模块
+      options:
+        - 待分诊（未指定）
+        - 导入 / 阅读器
+        # …其余保持不变
+    validations:
+      required: true
+```
+
+注意：GitHub Issue Forms 的 dropdown **没有**真正的空占位能力，首项仍会被默认选中；因此占位项要写成「待分诊（未指定）」这种语义上不会被误当作真实模块的文案，而不是留空。若要求必须显式选择，只能换成 `checkboxes`（单选）或 `input`。
+
+### 18 — 逐句专注的可访问性（需设计 + `src/lib/` 改动）
+
+- 键盘不可达：`src/lib/sentence-focus.ts:63` 生成的 span 需加 `tabIndex = 0`（或 `role="button"` + 键盘事件），否则 `:focus-visible` 无从触发；这属于 `src/lib/` 改动，超出本批边界。
+- 对比度：实测 0.26 → 1.55:1、hover 0.62 → 3.30:1（AA 需 4.5:1）。可选折中：dim `0.26 → 0.42`（约 2.2:1，仍明显变暗但可扫读）+ hover `0.62 → 0.78`（约 4.9:1 达 AA）；具体取值需设计确认。
+- reduced-motion：全局已覆盖，无需改动。
+
+---
+
+# 第 2 批：misc 第 21–50 条 + 越界授权项回归
+
+批次：`fix-queue-medium/misc.md` 第 21–50 条（30 条），做完即停。
+
+## 本批边界（用户第二轮授权，逐项判定）
+
+- **新增授权**：`index.html`（CSP / 资源引用）、`.github/workflows/*.yml`（仅低风险修正，不改发布流程语义）。
+- **仍然不动**：`docs/`（导出产物，口径问题）、`package.json`（依赖与打包策略）、`.storybook/`、`electron/`、`src/components/`、`src/hooks/`、`src/lib/`（`src/stories/` 同理）、`vite.config.ts`。
+- 原有可改范围不变：`scripts/`、`tests/`、`browser-extension/`、`src/styles/`。
+
+## 越界授权项回归处理（上一批 #1/#2/#3/#11/#12/#20）
+
+| 上批序号 | 位置 | 本批判定 | 说明 |
+| --- | --- | --- | --- |
+| 1 | `.github/workflows/ci.yml:3` | FIXED | 顶层加 `permissions: contents: read`；`check` 与 `ui-smoke` 各自提权到 `actions: write`（两个 job 都既 download 又 upload：`check` 传 `build`，`ui-smoke` 下载 `build` 并在视觉回归失败时上传 diff）。YAML 已用 js-yaml 复核：顶层 + 3 个 job 的 permissions 结构正确 |
+| 2 | `.github/workflows/release.yml:13` | FIXED | 顶层补 `actions: read`；`verify`/`package` 提权到 `actions: write`（upload/download artifact），`publish-release` 补 `actions: read` 与既有 `contents: write` 并存 |
+| 3 | `.github/workflows/release.yml:98` | FIXED | ①写 `$GITHUB_ENV` 前先 `echo "::add-mask::…"`；②`CSC_KEY_PASSWORD` 不再进全局环境，改由 `Package macOS` 的 `env:` 注入；`CSC_LINK` 改为 `cert` 步骤的 output（`cert_path`，非机密）；③p12 写完立刻 `chmod 600`，并新增 `Remove certificate`（`if: always()`）删除 `$RUNNER_TEMP/developer-id.p12`。签名/公证/发布顺序与条件未改 |
+| 11 | `index.html:6` | FIXED（保守口径，有残余） | 按授权的最保守做法执行：只显式补 `script-src 'self'`，**保留** `connect-src` 里的 `ws://localhost:5173`/`http://localhost:5173`，没有把 dev/prod 拆开（拆分需 `vite.config.ts` 的 `transformIndexHtml` 按 `command` 注入，仍在本批边界外）。残余：prod HTML 仍允许连本机 5173。实测见下方「CSP 实测」 |
+| 12 | `index.html:6` | FIXED（残余 frame-ancestors） | 新增 `object-src 'none'`、`base-uri 'none'`、`form-action 'none'`、`frame-src 'none'`。**`frame-ancestors` 未加**：该指令在 `<meta>` 里被浏览器忽略（只会打印 console 警告），必须由主进程响应头下发 → 属 `electron/` 改动，转为残余项。`form-action 'none'` 前置核实：应用内 3 个 `<form>`（`CompareModelDialog`、`AppLockScreen`、`RenameDialog`）全部 `event.preventDefault()`，没有原生提交 |
+| 20 | `.github/workflows/ci.yml:9` | FIXED | `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`：PR 仍取消旧运行，main 上每次提交各自跑完 |
+
+## 本批判定表（30 条）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 21 | `.github/workflows/release.yml:117` | NEEDS-DECISION | 复核成立：`Verify code signature` 只以 `signed == 'true'` 为条件，但 `spctl`/`stapler validate` 隐含要求「已公证」；证书有、Apple ID 缺时不加 `--config.mac.notarize=true`，`stapler validate` 必报 `Did not find ticket`。修法是把「是否公证」单独做成 cert 步骤的 output 再分支 —— 这正是发布流程语义，按规定不改。补丁见 §B21 |
+| 22 | `.github/workflows/release.yml:120` | NEEDS-DECISION | 复核成立：未签名只 `::warning::`，`package` 仍上传 `release/latest-mac.yml`，`publish-release` 照发；已装正版用户的 electron-updater 会拉到不过签名校验的更新。修法是给 `publish-release` 加 `needs.package.outputs.signed == 'true'` 门禁或改 draft —— 直接决定「发不发版」，超出「低风险修正」授权。补丁见 §B22 |
+| 23 | `.storybook/preview.tsx:12` | SKIPPED | 复核不成立（当前代码已处理）：`src/stories/api-stub.ts:17` 有 `if (/^on[A-Z]/.test(property)) return () => undefined`，`on*` 订阅方法同步返回 noop 退订函数，`ImportDialog` 等 cleanup 里的 `off()` 不会抛。`preview.tsx` 只是 `value: createApiStub()`，问题不在 preview 层 |
+| 24 | `browser-extension/manifest.json:6` | FIXED | 「缺 `tabs` 权限导致标题消失」的前提不成立：`activeTab` 在用户唤起扩展（点开 popup）后，对该标签页同样放行 `Tab.url/title/favIconUrl`（这正是大量扩展只申请 `activeTab` 仍能读标题的原因）。但没有实测环境可证伪到 100%，所以按「不依赖权限语义」加固：把 `document.title` 并进已有的同一次 `chrome.scripting.executeScript` 取回，`title: tab.title \|\| injectedTitle \|\| tab.url`。权限面未扩大（未加 `tabs`），README 隐私声明仍准确 |
+| 25 | `browser-extension/popup.html:47` | FIXED | 三个入口在 HTML 里默认 `disabled`，`init()` 拿到有效 tab 后才由 `setActionsEnabled(true)` 放开；`init()` 失败分支（非 http(s)、`tabs.query` 抛错）保持禁用。`buildLink()` 原有的 `!tab \|\| !tab.url` 守卫保留，双保险 |
+| 26 | `browser-extension/popup.html:47` | FIXED | 与 #25 同一根因、同一处改动（队列里是重复条目）：默认 `disabled` + `init()` 成功才启用 + `openThinRead()` 处理期间禁用 + `copy-link` 的 clipboard 已有内层 try/catch |
+| 27 | `browser-extension/popup.js:26` | FIXED | ①`busy` 标志做重入保护：连点只在第一次发深链，失败路径复位并放开按钮；②`900` → 具名常量 `POPUP_CLOSE_DELAY_MS`，注释写明「留给系统外部协议授权框，调小会把它一起关掉」。回归测试见 `tests/extension-popup.test.ts`「连点只发出一次深链」 |
+| 28 | `browser-extension/popup.js:32` | SKIPPED | 复核不成立（HEAD 已修）：作队列快照时 `openThinRead` 的 catch 分支里 `navigator.clipboard.writeText` 已经套了内层 try/catch，失败会落到「无法打开也无法复制，请检查浏览器权限」 |
+| 29 | `browser-extension/popup.js:32` | SKIPPED | 复核不成立（HEAD 已修）：`init()` 整体在 try/catch 内，`tabs.query` 抛错走 `disableActions(true)` + 可读状态；`void init()` 的 promise 不会以 rejection 逃逸。新增测试覆盖 `tabs.query` 抛错分支 |
+| 30 | `docs/user-manual.html:881` | NEEDS-DECISION | 复核成立（三条都属实：口令不可恢复、整库恢复是替换、跨机恢复 safeStorage 必解不开且重填前读薄/成稿/问答/TTS 全失败）。`docs/` 是导出产物，口径与实现一起定，不动。文案见 §B30 |
+| 31 | `index.html:7` | FIXED | 「会解析成 `file:///theme-init.js` 直接 404」实测不成立：`dist/index.html` 里 Vite 已把它重写成 `./theme-init.js`。仍改为显式 `./theme-init.js`（不依赖 base 重写，成本为零）；「key 与渲染层常量不同源」用测试兜住：`tests/index-html.test.ts` 断言 `public/theme-init.js` 的 localStorage key 与主题白名单和 `src/hooks/useReaderStyle.ts` 一致 |
+| 32 | `index.html:12` | SKIPPED | 实测不成立：`pnpm build:renderer` 后 `electron . --dump-dom`（走 `loadFile('dist/index.html')`，`base: './'` → `<script type="module" crossorigin src="./assets/…">`）首屏完整渲染（`document.body.innerText` 有全部文案），没有 CORS 阻断。Electron 对 `file:` 的 module 脚本不像纯 Chrome 那样按 `origin: null` 拒绝，无需 `app://` 协议或非 module 产物 |
+| 33 | `package.json:45` | NEEDS-DECISION | 复核成立：`onnxruntime-node` 只作为 `@huggingface/transformers` 的传递依赖存在，`build.files`/`asarUnpack`/esbuild external 却都以它为前提。显式加依赖会改依赖树与 lockfile，`package.json` 本批未授权。补丁见 §B33 |
+| 34 | `package.json:101` | NEEDS-DECISION | 复核成立（未实测打包产物）：pnpm isolated 布局下 `node_modules/onnxruntime-node/**` 匹配不到真实嵌套路径，排除规则静默 no-op、`asarUnpack` 可能解不开 `.node`。改法与 #33 同属打包策略 + lockfile 变更。补丁见 §B34 |
+| 35 | `scripts/build-manual.mjs:13` | FIXED | `uniqueHeadingId()`：同名标题按出现次数加 `-2/-3` 后缀，纯标点/emoji 标题回退 `section-N`。单元对照：`['常见问题','常见问题','常见问题','✨','✨','快速 开始']` → `常见问题 / 常见问题-2 / 常见问题-3 / section-4 / section-5 / 快速-开始`。**回归对照（未写盘）**：把新逻辑套到现有 `docs/user-manual.html` 的 96 个 h2–h4 上重算 id，与产物里的 id 逐一相同（0 处不一致、0 个空 id）→ 本次修改对当前手册零影响，只挡将来的重名/纯符号标题 |
+| 36 | `scripts/build-manual.mjs:158` | FIXED | 改为「只复制正文真正引用的截图」：目录缺失只 warn 不抛裸 ENOENT；按引用名复制，扩展名不再限定 `.png`；引用了但文件不存在 → 计数并 `process.exitCode = 1`；目录里未被引用的图片列出来但不复制（不删既有文件）。实测：真实手册引用 12 张，`docs/features` 下 19 个文件 → 复制 12、无缺失、未引用 6 张图片 + README.md（README 不计入告警） |
+| 37 | `scripts/build-manual.mjs:184` | FIXED | 成功判定改为「文件非空 且 确实是本次写出（exit 0 / mtime 前进 / 体积变化）」，不再只看 mtime；失败时打印 `pdf.error`/`stderr`/信号并 `process.exitCode = 1`（原来只 warn、退出码仍 0，CI 绿灯）。`spawnSync` 的 stderr 改为 pipe 以便报错 |
+| 38 | `scripts/capture-storybook.mjs:94` | FIXED | 请求 handler 整体包 try/catch：`decodeURIComponent('%zz')` 的 URIError 与畸形 `request.url` 的 TypeError 都返回 400 并打一行 warn，不再变成未处理 rejection 杀掉整个截图流程 |
+| 39 | `scripts/capture-storybook.mjs:131` | FIXED | `once('error')` + `once('exit')` 双监听：spawn 失败（electron 二进制缺失等）不再永久挂起；被信号杀掉时打印信号名（OOM 可辨识） |
+| 40 | `scripts/capture-storybook.mjs:138` | FIXED | 对比循环按 story 粒度 try/catch：截图缺失/损坏只让该 story 记为失败并打印 story 名（`failed: … 无法比对`），不再以 pixelmatch/napi 堆栈崩掉；失败仍保留 `storybook-screenshots-current` 供 CI 上传 |
+| 41 | `scripts/check-boundaries.mjs:43` | SKIPPED | 复核不成立：扫描早已改成 TypeScript AST（`collectSpecifiers` 只处理 import/export/import()/require() 节点），注释与字符串字面量天然不参与匹配，不存在「注释里写 import 就误报」 |
+| 42 | `scripts/check-boundaries.mjs:54` | FIXED | 相对导入改为统一判定：`isUnder()`（等于目录或以 `目录/` 开头，修掉 `src-legacy/` 前缀误判）+ 不在 `src/`、`shared/` 内一律报「渲染层只能依赖 src/ 与 shared/」，不再只挑 `/electron/`。实测 fixture：`../../dist-electron/main.js`、`../../src-legacy-probe/x.js`、`../../../tests/i18n.test.js` 全部拦截，`../../shared/types.js` 放行，真实 `src/` 仍 PASSED |
+| 43 | `scripts/check-capabilities.mjs:30` | FIXED | JSON 结果加对象守卫（`null`/字符串/数组 → 一条可读错误并跳过），不再以 TypeError crash。实测 `manifest.json` 写成 `null` → `manifest 必须是 JSON 对象`，exit 1 |
+| 44 | `scripts/check-capabilities.mjs:36` | FIXED | 去掉硬编码 `popup.js`：从 popup HTML 解析 `<script src>` 逐个校验（不存在 / 远程地址 / 语法错误 / 一个脚本都没有都算失败）。实测 4 个失败分支 + 改名后的正常脚本通过 |
+| 45 | `scripts/check-capabilities.mjs:54` | FIXED | `permissions`、`host_permissions` 先 `Array.isArray` 守卫：字符串不再被 `new Set()` 拆成字符集合报误导错误，对象/数字不再抛 TypeError。实测 `"permissions": "activeTab"` → `permissions 必须是数组` |
+| 46 | `scripts/check-docs.mjs:4` | FIXED | `root` 改由 `import.meta.url` 推导。实测：从 `/tmp` 执行 `node …/scripts/check-docs.mjs` 仍 PASSED（改前会读错路径） |
+| 47 | `scripts/check-docs.mjs:5` | NEEDS-DECISION | 复核成立：只扫 `README.md` + `src/assets/user-manual.md`，`docs/user-manual.md|html` 与 `src/lib/locales/*.json` 完全没扫。但把 `locales` 纳入后立刻会红（`en.json` 仍有「并列改列表」类禁用词），修它要改 `src/lib/locales/`；`docs/` 则整块不在授权内 —— 半修会给出「已覆盖」的错觉。补丁见 §B47 |
+| 48 | `scripts/check-docs.mjs:17` | FIXED | `readText()` 统一兜住读失败：把 `无法读取 X：ENOENT` 并入 errors 并继续检查其余文件，不再原始堆栈退出。实测三文件全缺 → 3 条可读错误 + exit 1；只缺部分时其余检查照跑 |
+| 49 | `scripts/docling-parse.py:111` | FIXED | 「有效文字」从 `[A-Za-z0-9\u4e00-\u9fff]` 改成 `[^\W_]`（Unicode 字母/数字，排除下划线）。实测：`はじめに`/`Введение`/`서론`/`Εισαγωγή`/`บทนำ`/`مقدمة` 由「噪声」变「正文」，页码 `3`/`xii`、纯符号 `• • •`/`———` 仍判噪声 |
+| 50 | `scripts/docling-parse.py:269` | FIXED | `result.document` 先 `getattr` + `None` 守卫：加密/损坏 PDF 时打印可读原因（带 `status`）并 `return 3`（独立退出码），不再 `AttributeError` traceback 冒到主进程 |
+
+统计：`FIXED` 19 · `SKIPPED` 5（23 / 28 / 29 / 32 / 41）· `NEEDS-DECISION` 6（21 / 22 / 30 / 33 / 34 / 47）· `LOW-VALUE` 0（合计 30 行）。
+越界授权项回归：6 条全部 `FIXED`（#11 / #12 各留一条残余，见「残余项」）。
+
+## 本批改动文件
+
+| 文件 | 对应条目 | 改动 |
+| --- | --- | --- |
+| `.github/workflows/ci.yml` | 1, 20 | 顶层 `permissions: contents: read`；`check`/`ui-smoke` 提权 `actions: write`；`cancel-in-progress` 只在 PR 上为 true |
+| `.github/workflows/release.yml` | 2, 3 | 顶层补 `actions: read`；`verify`/`package` 提权 `actions: write`，`publish-release` 补 `actions: read`；证书口令 `::add-mask::` + 改由 Package 步骤 `env:` 注入 + p12 `chmod 600` 与 `if: always()` 清理 |
+| `index.html` | 11, 12, 31 | CSP 补 `script-src 'self'`/`object-src 'none'`/`base-uri 'none'`/`form-action 'none'`/`frame-src 'none'`；`/theme-init.js` → `./theme-init.js` |
+| `browser-extension/popup.html` | 25, 26 | 三个入口默认 `disabled` |
+| `browser-extension/popup.js` | 24, 25, 26, 27 | `setActionsEnabled()`、`busy` 重入保护、`POPUP_CLOSE_DELAY_MS`、注入 `document.title` 作标题兜底 |
+| `scripts/build-manual.mjs` | 35, 36, 37 | 标题 id 去重/兜底、按引用复制截图、PDF 成功判定 + 非零退出码 |
+| `scripts/capture-storybook.mjs` | 38, 39, 40 | 请求 handler try/catch → 400、子进程 error/signal 双监听、对比按 story 兜异常 |
+| `scripts/check-boundaries.mjs` | 42 | `isUnder()` + 相对导入统一边界错误 |
+| `scripts/check-capabilities.mjs` | 43, 44, 45 | manifest 对象守卫、从 HTML 解析 popup 脚本、permissions/host_permissions 数组守卫 |
+| `scripts/check-docs.mjs` | 46, 48 | 仓库根由 `import.meta.url` 推导、`readText()` 统一错误处理 |
+| `scripts/docling-parse.py` | 49, 50 | 噪声判定改 Unicode 字母类、`result.document` 空值守卫 + exit 3 |
+| `tests/extension-popup.test.ts` | 24, 25, 26, 27 | 新增：假 DOM 跑 `popup.js`，锁住默认禁用、init 后启用、连点只发一次深链、标题兜底 |
+| `tests/index-html.test.ts` | 11, 12, 31 | 新增：CSP 收紧项、`./theme-init.js` 相对引用、主题 key/白名单与渲染层一致 |
+
+未触碰：`docs/`、`package.json`、`.storybook/`、`electron/`、`src/components/`、`src/hooks/`、`src/lib/`、`src/stories/`、`src/styles/`、`vite.config.ts`；截图脚本 `scripts/shots/*.js` 的 `assertAndClick`/`must` 风格未改动。
+
+## 验证结果
+
+| 命令 | 结果 |
+| --- | --- |
+| `pnpm typecheck` | **PASSED**（三个 tsconfig 全过，exit 0） |
+| `pnpm test` | **PASSED**：`# tests 321 / # pass 320 / # fail 0 / # skipped 1`（新增 11 条：extension-popup 7 + index-html 4） |
+| `pnpm build:renderer` | **PASSED**（`✓ built in 695ms`，无新增告警） |
+| `node scripts/check-boundaries.mjs` | PASSED（收紧后真实 `src/` 全绿） |
+| `node scripts/check-capabilities.mjs` | `PASSED · 1 个扩展` |
+| `node scripts/check-docs.mjs` | PASSED（仓库根与 `/tmp` 两个 cwd 都跑过） |
+| `js-yaml` 解析两个 workflow | 两个文件均可解析，顶层/各 job 的 `permissions` 与 `concurrency` 结构符合预期 |
+
+### CSP 实测（#11 / #12 / #32）
+
+| 场景 | 手段 | 结果 |
+| --- | --- | --- |
+| prod（`file://` + 新 CSP） | `pnpm build:renderer` 后 `electron . --dump-dom` | 首屏完整渲染，CSP 未拦脚本/样式；同时证伪 #32 的「file:// + module 被 CORS 阻断」 |
+| dev | 真跑 `pnpm dev`（`scripts/dev.mjs`，vite 5173 + electron），watch 日志 | `VITE v8.3.5 ready` → Electron 起来 → `[vite] (client) hmr update /src/components/Reader.tsx`（HMR 客户端已连接并收到推送，未被 CSP 拦） |
+| dev 细节 | `VITE_DEV_SERVER_URL=http://localhost:5173 electron . --dump-dom --exec-file=…` | `refreshReg: true`（Vite 注入的 react-refresh 内联前导脚本已执行）、`rootChildren: 1`、`h1: 把一本书读成自己的`、`styleSheets: 1`、`hmrWs: allowed`（`new WebSocket('ws://localhost:5173')` 未被 connect-src 拦）、`evalAllowed: blocked:EvalError`（与改动前的 `default-src 'self'` 回退一致，无回归） |
+
+> 说明：Vite 把 react-refresh 内联前导脚本注入在 `<meta CSP>` **之前**，`<meta>` 下发的策略只作用于其后解析的内容，所以 `script-src 'self'` 不会拦它；`script-src 'self'` 与原有 `default-src 'self'` 回退数值上等价，本批真正收紧的是 `object-src`/`base-uri`/`form-action`/`frame-src` 四项。
+
+## 残余项（已修但不完整）
+
+1. **#11**：`connect-src` 仍保留 `ws://localhost:5173` / `http://localhost:5173`，prod 渲染层因此仍可连本机 5173 上的任意服务。彻底拆开需要 `vite.config.ts` 用 `command === 'serve'` 分支注入不同 CSP（`transformIndexHtml`），属未授权文件。
+2. **#12**：`frame-ancestors` 无法通过 `<meta>` 生效（浏览器会忽略并打 console 警告），只能由主进程 `session.defaultSession.webRequest.onHeadersReceived`（或自定义协议响应头）下发 —— 属 `electron/` 改动。
+
+## 待决策项补丁（本批未落盘）
+
+### B21 — release.yml 的「签名 vs 公证」条件
+
+cert 步骤已产出 `signed`；再加一个 output：
+
+```yaml
+          if [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::配置了签名证书但缺少 Apple ID / App 专用密码 / Team ID，本次不公证。"
+          else
+            echo "notarized=true" >> "$GITHUB_OUTPUT"
+          fi
+```
+
+`Verify code signature` 按两个 output 分支：`spctl`/`stapler validate` 只在 `notarized == 'true'` 时执行，否则只跑 `codesign --verify --strict`。另建议把 `codesign --verify --deep` 换成对 `ThinRead.app` 及其 `Contents/Frameworks/*.app`、`*.dylib` 逐个校验（`--deep` 已被 Apple 标记为不推荐）。
+
+### B22 — 未签名产物不得进自动更新通道
+
+```yaml
+  package:
+    outputs:
+      signed: ${{ steps.cert.outputs.signed }}
+```
+
+`publish-release` 的 Create release 步骤：
+
+```yaml
+        if: needs.package.outputs.signed == 'true'
+```
+
+未签名时改为 `draft: true` 且 `files` 里去掉 `latest-mac.yml`（或整条 job 跳过 + 只发 `::warning::`）。否则 ad-hoc 签名包会写进 `latest-mac.yml`，已装正版用户升级即失败。
+
+### B30 — `docs/user-manual.html:881`（备份/恢复）
+
+在现有条目后补三点：①「口令不会保存在应用里，忘记口令等同于快照不可恢复」；②「整库『恢复』是**替换**当前库，替换前自动生成的安全备份保存在 …（写清路径与保留策略），恢复后新增的本地内容要到该备份里找回」；③「跨机器恢复时，用系统钥匙串加密的 API Key 一定解不开，需要重新填写；重填之前读薄 / 成稿 / 问答 / TTS 会直接失败」。
+
+### B33 — `package.json` 显式声明 `onnxruntime-node`
+
+```json
+  "dependencies": {
+    "onnxruntime-node": "^1.20.0"
+  }
+```
+
+并把 `onnxruntime-web` 也按需显式声明（或从 `files` 排除规则里删掉，避免规则指向不存在的包）。要求：`pnpm install` 后 `pnpm test:packaged` 必须断言 `app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/*.node` 存在。
+
+### B34 — 打包路径模式改成布局无关
+
+```json
+      "!**/node_modules/onnxruntime-web/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+      "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/**"
+```
+
+`asarUnpack` 同步改成 `**/node_modules/onnxruntime-node/**/*`（与现有 `@napi-rs/canvas` 的写法一致），并让打包冒烟测试检查具体的 `.node` 文件位于 unpacked 目录，而不是只检查目录存在。
+
+### B47 — check-docs 覆盖范围
+
+```js
+const files = ['README.md', 'src/assets/user-manual.md', 'docs/user-manual.md']
+// 追加一轮 locale 扫描
+for (const locale of ['zh', 'en']) { … src/lib/locales/${locale}.json … }
+```
+
+前提是先把 `src/lib/locales/en.json` 里残留的禁用词改掉，否则启用即红；`docs/user-manual.html` 是 `build-manual.mjs` 的产物，纳不纳入取决于「检查源码还是检查产物」的口径，需要一次性定下来。

@@ -1,0 +1,107 @@
+# 修复记录：medium / components（第一轮 1–20，第二轮 21–50）
+
+> 来源：`fix-queue-medium/components.md`（共 262 条；第一轮处理 1–20，第二轮接 21–50，做完即停）。
+> 状态：两轮共 50 条全部有判定 —— 第一轮 18 FIXED + 2 FIXED（局部，3、12）；第二轮 26 FIXED + 3 FIXED（局部：24、41、43）+ 1 SKIPPED（39，代码里已是修好的形态）。
+> 判定口径：FIXED = 代码已改且 `pnpm typecheck` 绿；SKIPPED = 复核后不改（附理由）；LOW-VALUE = 纯风格零风险收益；NEEDS-DECISION = 需产品/架构拍板，本轮不动代码。
+> 改动范围：仅 `src/components/`、`src/lib/locales/en.json`。未触碰 `electron/`、`src/hooks/`、`src/lib/`（locales 除外）、`shared/`、`tests/`。
+> 新增文案全部补进 `src/lib/locales/en.json`（`tests/i18n.test.ts` 要求每个 `t()` 字面量都有英文词条）：第一轮 15 条，第二轮 12 条 + 清掉 1 条永远命不中的死词条（见 #23）。
+> 验证：每批 `pnpm typecheck` 绿；第二轮收尾 `pnpm test` → 316 pass / 0 fail / 1 skip（skip 是既有的视觉基线用例，与本次改动无关）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 1 | src/components/AppLockScreen.tsx:48 | FIXED | `error` 改为 `{ text, kind }` 结构；catch 不再把 `err.message`（IPC/SQLite 英文串、可能含数据目录路径）打到未解锁界面，只 `console.error` 原始错误 + 展示「解锁失败，请重试。」。 |
+| 2 | src/components/Markdown.tsx:61 | FIXED | 去掉 `dangerouslySetInnerHTML`：新增 `sanitizeMermaidSvg()`，用 `DOMParser('image/svg+xml')` 在惰性文档里解析（不执行脚本），按 SVG 标签白名单删掉非绘图元素子树、剥掉 `on*` 事件属性与 `javascript:`/`vbscript:`/`data:text/html` 值（`href` 只留 `#` 段与 `data:image/`），`foreignObject` 内只留无属性的排版标签；最后 `importNode` 挂载，全程不走 innerHTML 解析。注释写明「strict 配置只是前提，不是防线」。导出侧 `src/lib/mermaid-html.ts` 在本轮边界外，未改。 |
+| 3 | src/components/Reader.tsx:1270 | FIXED（局部） | 新增 `chapterDeepLink(bookId, chapterId)`：两段 id 都 `encodeURIComponent`，并把格式说明（与 `shared/deep-link.ts` 的 `parseDeepLink` 成对维护）写在唯一写点旁边。真正的 shared 层构造函数需要改 `shared/deep-link.ts`，超出本轮"只改 components"边界，留作下一轮。 |
+| 4 | src/components/Select.tsx:184 | FIXED | 弹层容器改 `role="presentation"`（它同时装着搜索框和空态提示）；选项单独包一层 `div.ui-select-list[role=listbox]`，`aria-label` 移到这里，并加 `aria-activedescendant` 指向活动项；每个 option 用 `useId()` 生成稳定 id。选项本身仍是 roving DOM focus，所以两组机制不冲突。 |
+| 5 | src/components/WebDavPanel.tsx:164 | FIXED | 新增 `normalizeUrl()`：`trim()` + 去掉尾部斜杠；`https:` 直接放行；`http:` 弹项目内 `confirmDialog` 明确「凭据明文过网 + 会落盘」后再继续；其它协议直接拒绝并提示。确认框返回前一直占着 `busy`，取消/非法时释放。 |
+| 6 | src/components/AppLockScreen.tsx:23 | FIXED | 计时漂移上一轮已改成「时间戳 + 只依赖 cooldownUntil 的 interval」，复核确认无漂移；本轮补第 2 个问题：interval 归零时清掉 `kind === 'cooldown'` 的报错（按 kind 判断，不匹配文案），冷却结束不再残留「请 10 秒后再试」。 |
+| 7 | src/components/AppLockScreen.tsx:34 | FIXED | 提交改为 `onUnlock(passcode.trim())`——与主进程 `createAppLock(passcode.trim())` 的存储口径对齐（注释写明），粘贴带首尾空格的密码不再白耗一次尝试额度；catch 分支补 `setPasscode('')` + 回焦，与 `!ok` 分支语义一致。 |
+| 8 | src/components/AppLockScreen.tsx:76 | FIXED | `bridge.openDataDir()` 补 `.catch`：`console.error` + 界面提示「打开数据目录失败，请重试。」，IPC reject 不再是被吞掉的 unhandled rejection。与 SettingsDialog 的重复实现未抽公共组件（两行调用，抽取要动 SettingsDialog 的按钮样式与布局，收益不抵风险），留给后续重构。 |
+| 9 | src/components/BookCompose.tsx:304 | FIXED | 自动合并的 `setTimeout` 句柄存进 `autoComposeTimerRef`，合并前先 clear，effect cleanup（换书/卸载）里也 clearTimeout 并复位 `autoComposeRef`；回调改走 `composeRef`（每次渲染用 `useEffect` 更新为最新的 `compose`），不再依赖 `[book.id]` 那次渲染的过期闭包。 |
+| 10 | src/components/BookCompose.tsx:352 | FIXED | `cancelFormat` / `cancelGeneration` / `cancelCompose` 全部加 try/catch：失败时 `console.error` + 界面提示「…任务可能仍在运行」，并且**不**回置状态（任务确实可能还在跑，谎报"已取消"才是原 bug 的另一半），成功才回置。 |
+| 11 | src/components/BookCompose.tsx:414 | FIXED | 新增 `composeLockRef` / `generateLockRef` / `oneClickLockRef` 三个同步锁：`compose` 进入即占锁、`finally` 释放；`generateBook` 拆成薄包装（占锁）+ `runGenerateBook`（原逻辑）；`oneClick` 在 `await confirmDialog` 期间用 ref 占住，避免同帧连点弹出两份确认框、并发跑两份整本生成。 |
+| 12 | src/components/BookCompose.tsx:433 | FIXED（局部） | 新增 `isCancellationError()`：认 `err.name === 'AbortError'` 以及 `取消`/`cancel`/`abort` 三类已知措辞，不再只匹配单个中文字面量；命中走中性提示「已取消合并。」。彻底的结构化方案（主进程返回 `err.code === 'cancelled'`）需要改 `electron/ai/*`，超出本轮边界，已在注释里标明。 |
+| 13 | src/components/BookCompose.tsx:448 | FIXED | `selectVersion` 顺序改为「同值早退 → `dirty` 时先 `confirmDialog`（项目内确认框，不丢草稿）→ 找不到版本时显式报错 → 再改 `selectedVersion`」。`Select` 是受控组件，取消时下拉框留在原版本；同时去掉了「先设 selectedVersion 再发现 artifact 不存在」的半截状态。 |
+| 14 | src/components/BookTrashDialog.tsx:22 | FIXED | 补 `useLocale()`，对话框打开期间切语言会重渲染。 |
+| 15 | src/components/BookTrashDialog.tsx:27 | FIXED | `useDialogFocus` 的 onClose 改为守卫闭包 `() => { if (!busy) onClose() }`——`useDialogFocus` 每渲染刷新 `closeRef`，闭包拿到的是最新 `busy`；Esc 与遮罩、关闭按钮三处入口行为一致，恢复/删除进行中不会被 Esc 关掉。 |
+| 16 | src/components/BookTrashDialog.tsx:32 | FIXED | 拉取前 `setBooks([])`：骨架屏期间不再同时渲染上一轮的过期条目（那些行的恢复/彻底删除按钮本来不受 `loading` 限制），底部「N 本书」也不会显示过期计数。 |
+| 17 | src/components/ChapterList.tsx:44 | FIXED | `buildBlocks` 改为「按 partKey 复用已建分组」（`Map` 去重），不再只和上一个 block 比较。同一分篇被无分篇章节隔开时可以正常合并：消除重复 React key，也不会出现「折叠一个、另一段同名分篇跟着折叠」和 `part-count` 只算一半。 |
+| 18 | src/components/ChapterList.tsx:73 | FIXED | 折叠 key 加书前缀：`scopedKey = 首章 id + '\u0000' + partKey`（`ChapterMeta` 里没有 bookId，父组件也没透传，首章 id 是同书稳定、换书必变的书级信号，注释已说明）。另外补一个清理 effect，只保留当前书当前分篇的 key，Set 不再只增不减、分篇改名后再改回来不会莫名处于折叠态。 |
+| 19 | src/components/ChapterList.tsx:201 | FIXED | `partIndex` 改用 `block.chapters.find(entry => entry.chapter.partIndex !== null)?.chapter.partIndex ?? null`（首章为 null 而后面有的情况现在也能重命名）；去掉 `!=` 宽松比较；找不到 partIndex 的旧分篇直接不渲染重命名按钮，而不是点了静默无效。 |
+| 20 | src/components/ChapterTrashDialog.tsx:75 | FIXED | 引入 `busyRef` 同步锁 + `lock()/unlock()`：`purge`/`empty` 在 `await confirmDialog` **之前**上锁（取消时由 finally 释放），解锁只在「锁仍属于本次操作」时执行，后完成的操作不会被前一个提前解锁、也不会重复删除；`empty` 额外比对 id 快照（与 BookTrashDialog 一致），确认框里的数量过期时刷新列表并要求重新确认。 |
+
+## #2 补验：sanitizer 运行时验证（真实 DOMParser，非阅读代码）
+
+上一轮 #2 只做了代码改动、没跑运行时验证，本轮补上。
+
+- 方法：Electron 44 起一个 `show: false` 的 `BrowserWindow`（真渲染进程、真 `DOMParser`），用 esbuild 把 `src/components/Markdown.tsx` 里的 `sanitizeMermaidSvg` 打成 IIFE 注入页面（本轮为该函数加了 `export` 以便驱动真实实现，未改逻辑），再 `webContents.executeJavaScript` 跑断言。Node 侧没有 DOMParser（仓库未装 jsdom/linkedom），所以走 Electron 渲染进程而不是 node 替身。
+- 三类输入：① 良性 mermaid SVG（含 `style`/`defs`/`marker`/`g`/`rect`/`text`/内部锚点 `#nodeA`）；② 恶意 SVG（根节点 `onload`、`<script>`、`<a xlink:href="javascript:">`、`image href=javascript:`、`data:text/html`、`<animate>`、外链 `<use>`）；③ `foreignObject` 里的 `img[onerror]` + `script` + `iframe` + 带 `style`/`onclick` 的 `<p>`。
+- 断言结果：**18/18 通过**（耗时 ~1.3s，退出码 0）。关键几条：
+  - 良性：返回 `svg` 根节点，保留 `g/rect/text`（11 个元素）、`viewBox`/`class`/`marker`、内部锚点 `href="#nodeA"`，`importNode` 挂载后 `rect` 有盒子 → 不是"清洗一空"。
+  - 恶意：危险构件计数 **input=7 → output=0**（`<script`、`on*=`, `javascript:`, `data:text/html` 全部归零），`<animate>` 被移除，`data:image/png` 保留；`importNode` 挂载 + 等 120ms 后 `window.__pwned` 仍是 `undefined` → 没有任何 handler 真的执行。
+  - `foreignObject`：`img/script/iframe` 全部消失，`<p>` 保留文字但 `style`/`onclick` 被剥掉；挂载后 `img[onerror]` 未执行。
+  - **阳性对照**：同一探针在未经清洗的 `innerHTML = '<img src="x" onerror="window.__pwned=99">'` 上确实置位 `__pwned=99` → 证明"未执行"是清洗的效果，不是探针失灵。
+  - 边界：非 `svg` 根、空串、畸形 XML 均返回 `null`（渲染层回退到代码块）。
+- 结论：**#2 的 sanitizer 运行时验证通过**。验证脚手架放在 `/tmp/svg-sanitizer-check/`，跑完即删（`tests/` 不在本线改动边界内，故不落成常驻单测）。
+
+## 本批（21–50）判定
+
+**覆盖 30 条（21–50），判定：FIXED 26 条 + FIXED（局部）3 条（24、41、43）+ SKIPPED 1 条（39，代码里已修好，队列是旧快照）。** 本轮按根因聚类改，一次修一类：
+
+| 根因 | 条目 |
+| --- | --- |
+| A. 模块级 `t()` 把译文固化在 import 时刻 / 组件没订阅 locale | 22、32、40 |
+| B. dialog 里的异步 IPC 动作缺 in-flight 锁、失败被静默吞掉 | 30、33、36、43、46 |
+| C. 常驻挂载组件重开时状态不复位 / 计时器与监听泄漏 | 29、34、37、38、43、44、49 |
+| D. 展开态与派生量口径不一致（截断、价格、缺失字段） | 45、47、50 |
+| E. 不可逆操作没有确认或没有反向通知 | 21、24、26 |
+| F. 竞态与陈旧闭包（无 cancelled 守卫、无条件覆盖） | 25、41、42 |
+| G. a11y 语义（半选态、隐藏的 stopPropagation） | 27、28 |
+| H. 文案/拼装重复一处（引用块 `> >`） | 23 |
+| I. 操作守卫缺失（busy/demo、偏好透传） | 31、35、48 |
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 21 | src/components/ChapterTrashDialog.tsx:79 | FIXED | purge 成功后补 `onChanged()`（与 restore/empty 一致）。主进程级联清掉该章笔记/书签/标记后，父组件的 `refreshBook` + `listBooks` 现在会被触发，书架卡片与章节列表的笔记计数不再停在删除前的数字。 |
+| 22 | src/components/ChatPanel.tsx:22 | FIXED | `ANSWER_SUGGESTIONS` / `SOCRATIC_SUGGESTIONS` 改为只存中文原文 key，渲染时 `t(suggestion)`；发送也改成 `ask(t(suggestion))`，按钮文案与真正发出去的提问保持同一语言（旧写法在英文态下会把中文原文发给模型）。 |
+| 23 | src/components/ChatPanel.tsx:67 | FIXED | 两处一起改：① 词条侧不再自带 `\n\n> `（旧 key 在源文件里是转义 `\n`、在 en.json 里是字面 `\\n\\n> `，运行时根本命中不了词典，同时会拼出 `> > 原文`）；现在词条只放「请解释这段原文：」，换行与 `> ` 由模板拼一次。② 填充改为**追加**到现有草稿末尾，不再覆盖用户写了一半的提问；追加式填充用 `appliedSeedRef` 做成幂等（StrictMode 会双跑 effect，否则会插两遍）。 |
+| 24 | src/components/ChatPanel.tsx:98 | FIXED（局部） | 已加：模式按钮 `disabled={busy}`（流式输出中不能切）、有对话时先 `confirmDialog` 明确「两份模式共用一份存档、新对话会覆盖旧记录」、切换时**不再**立刻用空 turns 覆盖存档（切过去什么都没问就切回来，旧记录还在，第一次新提问才写档）。彻底方案（按 `chapterId + mode` 分 scope 各存一份 + 老数据迁移）需要产品拍板存档语义，本轮不动。 |
+| 25 | src/components/ChatPanel.tsx:123 | FIXED | `void task.catch(() => undefined)` 改为上报：`setError('对话保存失败：…' + messageOf(err))` 并 `setArtifactId(null)`（失灵的 id 上继续 update 只会继续失败，清掉后下次保存走新建）。整轮对话不再既没落库、界面又毫无提示。 |
+| 26 | src/components/ChatPanel.tsx:172 | FIXED | `regenerateLast` 补 `setSaved(null)`：重新生成后 index 不变但内容是新答案，不清「已存为笔记」会让按钮一直 disabled，用户没法把重写后的答案存进笔记。 |
+| 27 | src/components/Checkbox.tsx:24 | FIXED | `checked` 扩展为 `boolean \| 'mixed'`，映射到 `aria-checked="mixed"`，框内渲染 `−` 并加 `is-mixed` class（用文本渲染横线，避免依赖 `src/styles.css`——那不在本线改动范围）。半选态点击按惯例变成「全选」。同时把真正的「全选」场景接上：`OrganizeDialog` 的 `全选章节` 现在按 `allSelected / someSelected` 传 `true / 'mixed' / false`。 |
+| 28 | src/components/Checkbox.tsx:28 | FIXED | `stopPropagation` 变成显式 prop（默认 `true`，保持既有行为），并在接口注释里写清默认值的原因（整行可点击 + 行内复选框，不阻断会在同一帧里 toggle 两次）与代价（会挡住 document/root 上的冒泡阶段监听器）。调用方需要时可以关掉。 |
+| 29 | src/components/CitationDialog.tsx:35 | FIXED | 重置只在 `open` 由 false→true 的那一刻发生（`wasOpenRef` 守卫），`title`/`author` 变化不再清空用户已填的 year/publisher/url/doi 与 style/status。这两个 props 留在依赖里只为在「刚打开」那一帧取到最新值。 |
+| 30 | src/components/CitationDialog.tsx:61 | FIXED | 新增 `busy`：`copy()` / `exportFile()` 进入即置位并在 `finally` 释放，两个按钮 `disabled={busy}`，函数入口再判一次 `if (busy) return`。连点不会再串行弹出多个系统保存面板、也不会重复覆盖同一个文件。 |
+| 31 | src/components/CitationDialog.tsx:68 | FIXED | 显式处理取消分支：`result.saved === false` 时 `setStatus(t('已取消导出'))`，把上一次残留的「已复制引用 / 已导出到 …」冲掉；异常分支也不再直接透出 `err.message`，改用 `messageOf(err)` 走统一文案。 |
+| 32 | src/components/CodeBlock.tsx:6 | FIXED | `CodeBlock` 补 `useLocale()`。父级 `Markdown` 是 memo 且 `components` 走 useMemo，切语言时 props 不变、本来永远不会重渲染，英文界面里「展开/收起/复制」会停在中文。 |
+| 33 | src/components/CodeReviewDialog.tsx:35 | FIXED | `copyReview` 加 try/catch：失败时 `setCopyError('复制失败：…')` 并走页面已有的 `inline-error` 样式展示，不再是被吞掉的未捕获拒绝、也不会出现「点了完全没反应」。 |
+| 34 | src/components/CodeReviewDialog.tsx:37 | FIXED | 计时器句柄进 `resetTimerRef`，连续点击先 clear 再重设（不会被上一个计时器提前复位）；新增 `useEffect([open])` 在重新打开时清 `copied`/`copyError`，并在关闭/卸载的 cleanup 里 `clearTimeout`，不再对已卸载组件写状态。effect 放在 `if (!open) return null` 之前，符合 Hooks 规则。 |
+| 35 | src/components/CompareModelDialog.tsx:23 | FIXED | 初始焦点选择器从 `'input, button'` 收窄为 `'input'`，并去掉输入框上的 `autoFocus`（与 hook 二选一，保留 hook）。`modal-head` 里的 `×` 在文档顺序上更靠前，之前 30ms 后焦点会被抢到关闭按钮上，打开后直接按 Enter 会关窗而不是提交对比。 |
+| 36 | src/components/CompareModelDialog.tsx:44 | FIXED | 新增 `submitLockRef`（同步锁）+ `busyRef`（每次渲染同步最新 props）：`await confirmDialog` 期间再按 Enter / 再点提交直接早退，await 之后再校验一次最新的 `busy`。不会再出现「前一个 Promise 被 ConfirmHost 顶掉后永不 resolve、最后一次确认重复调用 onCompare」导致的整本/整章双跑（付费放大）。 |
+| 37 | src/components/ConfirmDialog.tsx:65 | FIXED | 初始化下沉到 `open()`，`confirmDialog` 与 `confirmOptionDialog` 两个入口都按 `request.checkboxDefault` / `secondCheckboxDefault` 初始化（并同步写 ref）。`confirmDialog` 也能带 `checkboxLabel`，之前只有 option 入口会重置，上一个弹窗勾过的状态会泄漏到下一个。 |
+| 38 | src/components/ConfirmDialog.tsx:80 | FIXED | `checked` / `secondChecked` 各加一份 ref（`setCheckedValue` / `setSecondCheckedValue` 同时写 state 与 ref），`finish` 读 ref 而不是闭包里的 state。`onKey` 的 effect 只依赖 `[pending]`，之前按 Esc 会把打开那一帧的初始值（`checked: false`）传回 `confirmOptionDialog`，勾选结果丢失。 |
+| 39 | src/components/ConfirmDialog.tsx:93 | SKIPPED | 复核后**代码里已经是修好的形态**：`finish` 先取 `pendingRef.current` → 置 null → 在 `setState` updater **之外**调用 `optionResolve`/`resolve`，只有 `setPending(null)` 留在更新函数里。该修复来自更早的提交 `206f5d1 fix(renderer): 修复跨 scope 覆盖写与回收站误删`（队列是从更早的快照生成的，属报告与代码漂移）。本轮未再改动，仅顺带把 `checked` 改成读 ref（见 38）。 |
+| 40 | src/components/ContentView.tsx:30 | FIXED | `STATUS_OPTIONS` / `KIND_OPTIONS` / `STATUS_LABEL` 去掉模块级 `t()`，只存中文原文 key；渲染处本来就有 `t(option.label)` / `t(STATUS_LABEL[...])`，二次翻译一并消除。英文启动后切回中文不会再显示英文标签。 |
+| 41 | src/components/ContentView.tsx:144 | FIXED（局部） | ① 补 `cancelled` 标志与 cleanup：`initialItemId` 变了或卸载后，这条回落不再往列表里塞陈旧条目。② prepend 前先过 `matchesFilters()`（status/kind/bookId/favorite 与主进程 `listContentPage` 同口径，`active` = 非 archived/deleted；query 用包含匹配近似），不再把「不属于当前筛选」的记录插进列表——那种记录被归档/删除时会把 `total` 多减 1。**仍存的显示层取舍**：条目若不在第一页，第 0 页会渲染 31 行（分页总数仍以主进程 total 为准，不影响计数的正确性）；要做到行列严格对齐需要主进程支持按 id 定位页码，超出本线边界。 |
+| 42 | src/components/ContentView.tsx:269 | FIXED | 改成 `if (action === 'source') setUndoToken(...)`：`apply(item, 'note' \| 'current')` 不再把上一次「应用到章节」的撤销 token 无条件清掉，「撤销上次应用」的入口不会在顺手存个笔记后消失。 |
+| 43 | src/components/DeepParseOverlay.tsx:87 | FIXED（局部） | 组件侧已修：`onCancel` 类型放宽为 `void \| Promise<void>`，取消走 `requestCancel()` —— 失败时回滚 `cancelling` 并用 `messageOf` 显示「取消解析失败：…」，另有 15s watchdog（主进程既没 reject 也没结束任务时把按钮恢复，阻塞式弹窗不会永久卡死）；`startedAt` 进重置依赖，连续解析两本书时上一轮的 `cancelling=true` 不再残留。**边界外**：`src/App.tsx:1536` 仍是 `onCancel={() => void bridge.cancelBookImport()}`，把 promise 丢掉了，所以 IPC reject 依然到不了组件（不修 App.tsx 无法消掉这条 unhandled rejection），见待跟进。 |
+| 44 | src/components/EchoDialog.tsx:18 | FIXED | 删掉挂在 window 冒泡阶段的 Esc 监听（以及随之无用的 `useEffect` import），只保留 `useDialogFocus`：它在捕获阶段处理 Escape，并且会判「只有栈顶 `[aria-modal="true"]` 才响应」「有 `.ui-select-popover` 时先关弹层」。上层 ConfirmDialog / ImportDialog / ShareDialog 的 Esc 不会再连带关掉这个弹窗，`onClose` 每帧新引用也不再导致 add/remove 每帧重跑。 |
+| 45 | src/components/EchoDialog.tsx:74 | FIXED | 抽出模块级 `ECHO_SNIPPET_LIMIT` 与 `echoSnippet()`：截断与省略号统一按「归一化空白后的字符数」判断，并按**码位**（`Array.from`）切，含多余换行/缩进的导入卡片不会再「没截断却带 …」，也不会把 emoji 等代理对切成半个字符；`content` 做空值兜底，IPC 数据异常时不会因 `.replace` 直接抛错白屏。 |
+| 46 | src/components/ErrorBoundary.tsx:43 | FIXED | 兜底复制路径整体包 try/catch（`bridge` 是 Proxy，preload 没注入 `window.api` 时**读属性**就同步抛 TypeError，而崩溃页已是最外层 UI、没有 ErrorBoundary 能接住）；失败不再 `.catch(() => undefined)`，新增 `copyFailed` 状态，按钮文案改成「复制失败，请改用导出诊断包」，不再让用户误以为已经复制成功。 |
+| 47 | src/components/FormatPanel.tsx:119 | FIXED | `const removed = chapter.removed ?? []`：字段来自 SQLite/IPC，旧版本行记录可能没有它，缺省时 `removed.length` 会让整个面板白屏。 |
+| 48 | src/components/FormatPanel.tsx:195 | FIXED | `RemovedRow` 新增 `disabled` 入参，`busy \|\| demo` 时禁用「保留」按钮（与页面其它入口一致，不会在 AI 正在整理或 demo 模式下并发发起第二次请求）；`onRestore` 补传 `{ skipReferences }`，「保留某段」的再次排版不再丢掉「忽略参考文献」偏好。 |
+| 49 | src/components/GenerationPreflight.tsx:37 | FIXED | 新增 `useEffect([open])`：`open` 变 true 时 `setDontAsk(false)`（放在 `if (!open) return null` 之前，符合 Hooks 规则）。组件常驻挂载、state 不随关闭销毁，之前勾了「本次会话不再提示」再取消，下次打开仍是勾选态，容易在不知情下把本次会话所有付费确认都跳过。 |
+| 50 | src/components/GenerationPreflight.tsx:43 | FIXED | 费用估算重构为 `estimateCost()` 四态：无价格 → 无法估算；两侧都是 0 → **本地模型不产生 token 费用**（原本被误导性地说成「未填写价格」）；只有一侧有价 → 「价格未填全，无法估算」（不再把另一侧当 0 算出一个明显偏低的金额，避免用户低估花费）；两侧都有 → 正常计算。顺带处理非有限值与负数。 |
+
+## 待跟进（本批 21–50 的边界外部分）
+
+- **24**：真正「切模式不丢对话」需要「一章一份存档」改成「一章 × 一模式一份存档」（`scope = chapterId + ':' + mode`）并迁移老数据，涉及 `electron/db-content.ts` 的 scope 语义与产品对存档的取舍 → NEEDS-DECISION，本轮只做到「有对话时先确认 + 切过去没提问不覆盖存档」。
+- **43**：`src/App.tsx:1536` 的 `onCancel={() => void bridge.cancelBookImport()}` 把 promise 丢掉了，组件侧的 try/catch 接不到这条拒绝。需要在 App 里改成 `onCancel={() => bridge.cancelBookImport().catch(...)}`（`src/App.tsx` 不在本线边界内）。组件侧已用 15s watchdog 兜住「按钮永久不可点」的可感知症状。
+- **41**：`matchesFilters()` 的 query 分支是「包含匹配」近似（主进程走全文索引）。要做到筛选、分页、行列数完全一致，需要 `listContentPage` 支持「按 id 定位所在页」或返回 pinned 条目；属主进程契约变更，未动。
+
+## 待跟进（第一轮 1–20，边界外未改代码）
+
+- 3：`buildChapterDeepLink` 应落在 `shared/deep-link.ts`，与 `parseDeepLink` 同文件成对演进（需要放开 `shared/` 边界）。
+- 12：主进程把「用户取消」改成结构化错误码（`electron/ai/book-compose.ts`、`limiter.ts`、`retry.ts`），渲染层就不必再认文案。
+- 2：导出路径 `src/lib/mermaid-html.ts` 仍直接用 mermaid 返回的 SVG 字符串拼 HTML，同样值得过一遍白名单清洗。
+- 复核时顺带发现、但不在 1–20 范围内（留给后续条目）：`ChapterTrashDialog` 同样缺 `useLocale()`，且其 `useDialogFocus(open, onClose)` 的 Esc 也没有 `busy` 守卫。
