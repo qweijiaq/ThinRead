@@ -63,8 +63,11 @@ test('clamps annotation coordinates and rejects tiny regions', () => {
       width: 0.5,
       height: 0.5,
     })
-    assert.equal(saved.x, 1)
+    // x=1.4 越界：整块必须留在页面内，所以起点夹到 1-width 而不是夹到 1。
+    assert.equal(saved.x, 0.5)
     assert.equal(saved.y, 0)
+    assert.ok(saved.x + saved.width <= 1)
+    assert.ok(saved.y + saved.height <= 1)
     assert.throws(() =>
       savePdfAnnotation({ bookId: book.id, page: 1, x: 0.1, y: 0.1, width: 0.0001, height: 0.0001 }),
     )
