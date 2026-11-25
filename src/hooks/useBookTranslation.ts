@@ -45,11 +45,42 @@ export function useBookTranslation(
     }
   }, [bookId])
 
+  /**
+   * 切书 / 重新挂载时不能只把 `running` 清零：后台的整本翻译任务与这个 hook 的生命周期无关，
+   * 清成 false 会让入口按钮解禁，用户再点一次会 abort 掉旧任务从头重跑（重复烧 AI 额度）；
+   * 反过来，若 `book:translation:done` 因监听器注销而错过，界面上会永久卡在「翻译中」。
+   * 因此这里用主进程的任务快照对账，而不是相信本地状态。
+   */
   useEffect(() => {
     setInfo(null)
     setRunning(false)
     setProgress(null)
     void refresh()
+    if (!bookId) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const tasks = await bridge.listBackgroundTasks()
+        if (cancelled || bookIdRef.current !== bookId) return
+        const task = tasks.find(
+          (item) => item.kind === 'translate' && item.bookId === bookId && item.status === 'running',
+        )
+        if (!task) return
+        setRunning(true)
+        setProgress({
+          bookId,
+          title: task.targets[0]?.title ?? '',
+          done: task.done,
+          total: task.total,
+          translated: task.done,
+        })
+      } catch {
+        // 任务列表读不到时保持「未运行」，用户仍可重新发起翻译。
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
   }, [bookId, refresh])
 
   useEffect(() => {

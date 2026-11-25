@@ -48,6 +48,9 @@ export function useOrganize(options: OrganizeOptions): OrganizeState {
     classifySeq.current += 1
     classifyRunning.current = false
     setOrganizeOpen(false)
+    // 章节回收站弹窗也要关：`chapters:trash-list` 是不带 bookId 的全局列表，
+    // 换书后停在旧弹窗里对「上一本书的章节」做还原/彻底删除非常容易误操作。
+    setChapterTrashOpen(false)
     setSuggestions([])
     setClassifyMode(null)
     setClassifyError(null)
@@ -70,6 +73,10 @@ export function useOrganize(options: OrganizeOptions): OrganizeState {
       setClassifyError(result.error ?? null)
     } catch (err) {
       if (seq !== classifySeq.current) return
+      // 失败时必须把上一轮的结果一起清掉：否则面板会同时显示「分类失败」和上一轮
+      // （甚至可能是上一本书的）章节建议，用户点「应用」就会把过期标记写进当前书。
+      setSuggestions([])
+      setClassifyMode(null)
       setClassifyError(messageOf(err))
     } finally {
       if (seq === classifySeq.current) {

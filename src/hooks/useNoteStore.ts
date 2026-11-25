@@ -2,6 +2,7 @@ import { bridge } from '../lib/bridge.js'
 import { useCallback, useRef, useState } from 'react'
 
 import type { Note } from '../../shared/types.js'
+import { reportRendererError } from '../lib/report-error.js'
 
 export interface NoteStore {
   notes: Note[]
@@ -21,15 +22,29 @@ export function useNoteStore(): NoteStore {
   // 否则旧章节的笔记会覆盖新章节（甚至覆盖刚生成的笔记）。
   const requestSeq = useRef(0)
 
+  /**
+   * 重新拉取笔记。
+   *
+   * 这个 hook 的调用方并不统一（`useBookshelf.refreshBook`、`openChapter`、`useNoteActions`
+   * 的各条写入路径），有的包了 try/catch、有的没有，所以失败不能往外抛——否则就是
+   * unhandled rejection，用户看不到提示、界面还停在「章节换了但笔记还是上一章」。
+   * 这里自己兜住：保留上一次成功的数据（读失败不代表笔记没了，清空反而像「笔记丢了」），
+   * 并用 `reportRendererError` 落一条可诊断日志。
+   */
   const refreshNotes = useCallback(async (bookId: string, chapterId: string | null) => {
     const seq = ++requestSeq.current
-    const [chapterNotes, all] = await Promise.all([
-      chapterId ? bridge.listNotes(bookId, chapterId) : Promise.resolve([]),
-      bridge.listNotes(bookId),
-    ])
-    if (seq !== requestSeq.current) return
-    setNotes(chapterNotes)
-    setAllNotes(all)
+    try {
+      const [chapterNotes, all] = await Promise.all([
+        chapterId ? bridge.listNotes(bookId, chapterId) : Promise.resolve([]),
+        bridge.listNotes(bookId),
+      ])
+      if (seq !== requestSeq.current) return
+      setNotes(chapterNotes)
+      setAllNotes(all)
+    } catch (err) {
+      if (seq !== requestSeq.current) return
+      reportRendererError('notes-refresh', err)
+    }
   }, [])
 
   const resetNotes = useCallback(() => {

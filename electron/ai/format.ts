@@ -75,6 +75,8 @@ export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
     try {
       return await formatSegment(model, effectiveArgs, segment, htmlToText(segment), prepared.images, segments.length === 1)
     } catch (error) {
+      // 用户取消不是「段落排版失败」：直接上抛，别继续排剩下的段，也别把取消记成失败日志。
+      if (args.signal?.aborted) throw error
       // 单段超时或结构不合法时保留原文，其他段仍可完成。
       if (segments.length === 1) throw error
       console.warn('[format] 段落排版失败，保留原文', error instanceof Error ? error.message : error)
@@ -111,8 +113,8 @@ export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
   }
 }
 
-function formatSignal(parent?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(FORMAT_TIMEOUT_MS)
+function formatSignal(parent?: AbortSignal, timeoutMs: number = FORMAT_TIMEOUT_MS): AbortSignal {
+  const timeout = AbortSignal.timeout(Math.max(1_000, Math.floor(timeoutMs)))
   const anySignal = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any
   return parent && anySignal ? anySignal([parent, timeout]) : timeout
 }
@@ -128,6 +130,10 @@ async function formatSegment(
   const prompt = buildPrompt(args, preparedHtml, includeContext)
   // 输出基本等于输入 HTML，按段落长度给一个宽松上限，避免异常长输出。
   const maxOutputTokens = Math.min(48_000, Math.max(6_000, Math.ceil(preparedHtml.length * 1.3)))
+  // FORMAT_TIMEOUT_MS 是「这一段排版」的总预算，两次调用（首次 + JSON 解析重试）共用，
+  // 否则实际耗时可以是它的两倍并且叠加 provider 重试。
+  const deadline = Date.now() + FORMAT_TIMEOUT_MS
+  const remaining = (): number => Math.max(1_000, deadline - Date.now())
   const meta = {
     step: 'format-chapter',
     provider: args.config.provider,
@@ -145,7 +151,7 @@ async function formatSegment(
     maxOutputTokens,
     ...(providerOptions ? { providerOptions } : {}),
     maxRetries: 1,
-    abortSignal: formatSignal(args.signal),
+    abortSignal: formatSignal(args.signal, remaining()),
   })
   let payload = parseFormatPayload(response.text)
   if (!payload) {
@@ -158,7 +164,7 @@ async function formatSegment(
         maxOutputTokens,
         ...(providerOptions ? { providerOptions } : {}),
         maxRetries: 1,
-        abortSignal: formatSignal(args.signal),
+        abortSignal: formatSignal(args.signal, remaining()),
       },
     )
     payload = parseFormatPayload(retry.text)
@@ -326,6 +332,13 @@ function buildPrompt(args: FormatArgs, preparedHtml: string, includeContext: boo
   return parts.join('\n')
 }
 
+/**
+ * 判定「这段删除已经在清单里说明」所需的最短归一化长度。
+ * 太低（原来 4）时模型只要塞几条「参考」「1998年」这类到处出现的短片段，
+ * 就能让大量被悄悄删掉的段落通过完整性校验。
+ */
+const MIN_REMOVED_SNIPPET_CHARS = 12
+
 function verifyRemovals(
   removed: Array<{ reason: string; text: string }>,
   originalText: string,
@@ -338,7 +351,7 @@ function verifyRemovals(
     const text = item.text.trim()
     if (!text) continue
     const normalized = normalizeForMatch(text)
-    if (normalized.length < 4 || seen.has(normalized)) continue
+    if (normalized.length < MIN_REMOVED_SNIPPET_CHARS || seen.has(normalized)) continue
     seen.add(normalized)
     result.push({
       reason: item.reason.trim() || '无关内容',
@@ -367,8 +380,10 @@ function verifyIntegrity(originalText: string, newHtml: string, removed: Removed
     throw new Error('AI 增加了原文之外的内容，这次结果没有应用，原文保持不变。')
   }
 
+  // 按任意换行切分：`htmlToText` 只在块级元素后 append 单个 `\n`，
+  // 用 `\n{2,}` 会把整章切成一个巨型「段落」，段落级缺失检查就永远不会触发。
   const paragraphs = originalText
-    .split(/\n{2,}/)
+    .split(/\n+/)
     .map((paragraph) => normalizeForMatch(paragraph))
     .filter((paragraph) => paragraph.length >= 20)
   if (paragraphs.length === 0) return

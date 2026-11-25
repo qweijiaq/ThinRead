@@ -165,11 +165,18 @@ export const READER_THEMES = Object.keys(READER_THEME_FLAGS) as [
   ...ReaderStyle['theme'][],
 ]
 
+/**
+ * 排版数值必须给区间：`z.number()` 在 zod 3 里照样接受负数、0 与 `Infinity`。
+ * 这个 schema 不只校验 UI 偏好——它嵌在 `formatArtifactSchema.style` 里，而主进程会把
+ * 解析出的 style 直接 `saveBookStyle` 落库，AI 返回或损坏的历史 artifact 一旦写入，
+ * 这本书的阅读样式会永久不可读且难以自愈。区间比 UI 滑杆（字号 15–22、行距 1.5–2.4、
+ * 段距 0.4–1.8，阅读器 +/- 允许 13–28）更宽松，不会误拒正常值。
+ */
 export const readerStyleSchema = z.object({
   fontFamily: z.enum(['serif', 'sans']),
-  fontSize: z.number(),
-  lineHeight: z.number(),
-  paragraphSpacing: z.number(),
+  fontSize: z.number().min(10).max(40),
+  lineHeight: z.number().min(1).max(4),
+  paragraphSpacing: z.number().min(0).max(4),
   letterSpacing: z.number().min(0).max(2),
   fontWeight: z.number().min(300).max(600),
   indent: z.boolean(),
@@ -201,6 +208,11 @@ export const noteReportSchema = z.object({
   promptVersion: z.string().optional(),
   images: z.number().optional(),
   visionUsed: z.boolean().optional(),
+  // `NoteReport` 里还有这两项：`z.object()` 默认剥离未知键，而 `satisfies z.ZodType<NoteReport>`
+  // 对「缺少可选字段」不报错，漏写就会在 safeParse 后静默丢掉缓存命中与省下的 token 统计
+  // （撤销笔记恢复会用剥离后的 report 覆盖 saveNoteReport）。
+  cached: z.boolean().optional(),
+  cachedTokens: z.number().optional(),
   degraded: z
     .array(
       z.object({

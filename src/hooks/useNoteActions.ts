@@ -69,14 +69,51 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
     currentRef.current = { bookId: book?.id ?? null, chapterId: chapter?.id ?? null }
   }, [book?.id, chapter?.id])
 
+  /**
+   * 统一的写入失败处理：提示用户 + 保留原始错误继续抛出。
+   * 这里不能吞掉异常——调用方需要知道保存失败（`NotesPanel.addNote` 之类并没有 try/catch，
+   * 吞掉的话用户点了「保存」既没有成功也没有失败反馈，编辑内容还可能丢）。
+   */
+  const fail = useCallback(
+    (err: unknown): never => {
+      notify({ kind: 'error', text: messageOf(err) })
+      throw err
+    },
+    [notify],
+  )
+
+  /** 笔记写进了**别的章节**时，只刷新整本书的列表：`notes` 属于当前章节，不能被目标章节覆盖。 */
+  const refreshAllNotesOnly = useCallback(
+    async (bookId: string) => {
+      try {
+        const all = await bridge.listNotes(bookId)
+        // await 期间可能已经切书：此时这份数据属于上一本书，不能写进当前视图。
+        if (currentRef.current.bookId !== bookId) return
+        setAllNotes(all)
+      } catch (err) {
+        notify({ kind: 'error', text: messageOf(err) })
+      }
+    },
+    [notify, setAllNotes],
+  )
+
   const createNote = useCallback(
     async (draft: NoteDraft): Promise<Note> => {
-      const created = await bridge.createNote(draft)
-      if (book) await refreshNotes(book.id, chapter?.id ?? null)
+      const created = await bridge.createNote(draft).catch(fail)
+      // 刷新要以 `draft` 为准：调用方可能提交的是别的书/章节（边注、跨书入口）。
+      // 用当前 book/chapter 刷新会让这条新笔记不出现在任何列表里，用户以为「没保存上」。
+      const now = currentRef.current
+      if (now.bookId && now.bookId === draft.bookId) {
+        if (!draft.chapterId || now.chapterId === draft.chapterId) {
+          await refreshNotes(now.bookId, now.chapterId)
+        } else {
+          await refreshAllNotesOnly(now.bookId)
+        }
+      }
       setFocusNote({ id: created.id, key: Date.now() })
       return created
     },
-    [book, chapter?.id, refreshNotes, setFocusNote],
+    [fail, refreshAllNotesOnly, refreshNotes, setFocusNote],
   )
 
   const saveTutorNote = useCallback(
@@ -107,15 +144,23 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
 
       // 先落笔记（不会破坏任何已有数据），再考虑写周复盘，避免第二次写入失败留下半提交状态。
       if (ownerId) {
-        await bridge.createNote({
-          bookId: ownerId,
-          chapterId: targetChapterId || null,
-          kind: 'summary',
-          title,
-          content: markdown,
-        })
-        if (book?.id === ownerId && (!targetChapterId || chapter?.id === targetChapterId)) {
-          await refreshNotes(ownerId, chapter?.id ?? null)
+        await bridge
+          .createNote({
+            bookId: ownerId,
+            chapterId: targetChapterId || null,
+            kind: 'summary',
+            title,
+            content: markdown,
+          })
+          .catch(fail)
+        // 「整本书的笔记」必须刷到：之前只要目标章节不是当前章节就整段跳过，
+        // 结果这条笔记既不在 `notes`（当前章）也不在 `allNotes`（整本书），切到笔记库就看不到。
+        if (book?.id === ownerId) {
+          if (!targetChapterId || chapter?.id === targetChapterId) {
+            await refreshNotes(ownerId, chapter?.id ?? null)
+          } else {
+            await refreshAllNotesOnly(ownerId)
+          }
         }
       }
       if (!guessedWeekly) {
@@ -130,10 +175,10 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
           return
         }
       }
-      await bridge.saveWeeklyReview({ week, title, content: markdown })
+      await bridge.saveWeeklyReview({ week, title, content: markdown }).catch(fail)
       notify({ kind: 'info', text: t('已存为本周复盘。') })
     },
-    [book, books, chapter?.id, notify, refreshNotes],
+    [book, books, chapter?.id, fail, notify, refreshAllNotesOnly, refreshNotes],
   )
 
   const saveMarginNote = useCallback(
@@ -155,17 +200,23 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
   const updateNote = useCallback(
     async (noteId: string, patch: NotePatch) => {
       // 只回填这一条笔记，避免每次保存都把整本书的笔记重新拉一遍并重建卡片。
-      const updated = await bridge.updateNote(noteId, patch)
+      const updated = await bridge.updateNote(noteId, patch).catch(fail)
       patchNote(updated)
     },
-    [patchNote],
+    [fail, patchNote],
   )
 
   const removeNote = useCallback(
     async (noteId: string) => {
-      await bridge.deleteNote(noteId)
-      if (book) await refreshNotes(book.id, chapter?.id ?? null)
-      const deletedBookId = book?.id ?? null
+      await bridge.deleteNote(noteId).catch(fail)
+      // 先在本地摘掉这一条：`book` 为 null（库/全局笔记入口删除）时下面不会刷新，
+      // 列表里就会留下「删不掉的笔记」，再点一次还会重复弹撤销提示。
+      setNotes((current) => current.filter((note) => note.id !== noteId))
+      setAllNotes((current) => current.filter((note) => note.id !== noteId))
+      // 用 ref 里的当前书/章节：await 期间用户可能已经切书，闭包里的旧值会把别的书的数据写进当前视图。
+      const nowAtDelete = currentRef.current
+      const deletedBookId = nowAtDelete.bookId
+      if (nowAtDelete.bookId) await refreshNotes(nowAtDelete.bookId, nowAtDelete.chapterId)
       notify({
         kind: 'info',
         text: t('笔记已删除，可撤销。'),
@@ -193,23 +244,24 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
         },
       })
     },
-    [book, chapter?.id, notify, refreshNotes, setAllNotes],
+    [fail, notify, refreshNotes, setAllNotes, setNotes],
   )
 
   const expandNote = useCallback(
     async (noteId: string) => {
-      const targetChapterId = chapter?.id ?? null
       setExpandingNoteId(noteId)
       try {
         const updated = await bridge.expandNote(noteId)
         setNotes((current) => current.map((note) => (note.id === noteId ? updated : note)))
         setAllNotes((current) => current.map((note) => (note.id === noteId ? updated : note)))
-        // 延伸可能跑在别的章节上；只刷新这条笔记所属章节的报告，避免把计数加到当前章节上。
-        if (targetChapterId) {
-          const fresh = await bridge.getChapter(targetChapterId).catch(() => null)
+        // 延伸可能跑在别的章节上。判定要用**这条笔记自己的** chapterId（返回值里有），
+        // 之前用的是当前打开章节，跨章时会白打一次 IPC，还把计数刷到不相干的章节上。
+        const ownerChapterId = updated.chapterId ?? null
+        if (ownerChapterId && ownerChapterId === currentRef.current.chapterId) {
+          const fresh = await bridge.getChapter(ownerChapterId).catch(() => null)
           if (fresh) {
             setChapter((current) =>
-              current && current.id === targetChapterId
+              current && current.id === ownerChapterId
                 ? { ...current, noteReport: fresh.noteReport }
                 : current,
             )
@@ -221,7 +273,7 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
         setExpandingNoteId(null)
       }
     },
-    [chapter?.id, notify, setAllNotes, setChapter, setNotes],
+    [notify, setAllNotes, setChapter, setNotes],
   )
 
   return {

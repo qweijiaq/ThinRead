@@ -385,7 +385,11 @@ export async function checkQuizAnswer(args: {
     },
   )
   const parsed = parseJsonObject(response.text)
-  const verdict = parsed?.verdict === 'good' || parsed?.verdict === 'partial' || parsed?.verdict === 'off'
+  // 解析失败时不能假装「部分正确」：那是没有依据的批改结论。与 generateQuiz 保持一致，明确报错。
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('批改结果解析失败，这次判定没有保存。请重试，或换一个更稳定的模型。')
+  }
+  const verdict = parsed.verdict === 'good' || parsed.verdict === 'partial' || parsed.verdict === 'off'
     ? parsed.verdict
     : 'partial'
   return {
@@ -493,7 +497,9 @@ function lexicalOverlap(left: PreparedCard, right: PreparedCard): number {
   if (left.text === right.text) return 1
   const shorter = left.text.length <= right.text.length ? left.text : right.text
   const longer = left.text.length <= right.text.length ? right.text : left.text
-  const containment = shorter.length >= 12 && longer.includes(shorter) ? 0.9 : 0
+  // 包含度按长度比例算：固定 0.9 会让「15 字相同前缀」和「整段重复」拿到同一个分数，
+  // 却又在 Dice 上被长卡拖低，最终分数没有区分力。
+  const containment = shorter.length >= 12 && longer.includes(shorter) ? shorter.length / longer.length : 0
   const leftGrams = left.text.length <= right.text.length ? left.grams : right.grams
   const rightGrams = left.text.length <= right.text.length ? right.grams : left.grams
   let overlap = 0
@@ -506,29 +512,58 @@ function lexicalOverlap(left: PreparedCard, right: PreparedCard): number {
   return Math.max(containment, dice)
 }
 
+/** 重复检测是两两比较，必须给扫描量一个上限；超限时在日志里明确说明只扫了一部分。 */
+const DUPLICATE_SCAN_PAGE = 500
+const DUPLICATE_SCAN_MAX = 5_000
+
+/** 按「书 + 章节」分组：去重只在同一章节内发生，分组后不必再跨全库两两比较。 */
+function groupDuplicateCandidates(): PreparedCard[][] {
+  const groups = new Map<string, PreparedCard[]>()
+  let offset = 0
+  let scanned = 0
+  let total = 0
+  while (offset < DUPLICATE_SCAN_MAX) {
+    const page = listMapNotes(DUPLICATE_SCAN_PAGE, offset)
+    total = page.total
+    if (page.notes.length === 0) break
+    for (const note of page.notes) {
+      if (!DUPLICATE_CARD_KINDS.has(note.kind) || !note.chapterId) continue
+      const key = `${note.bookId}\u0000${note.chapterId}`
+      const bucket = groups.get(key)
+      if (bucket) bucket.push(prepareCard(note))
+      else groups.set(key, [prepareCard(note)])
+    }
+    scanned += page.notes.length
+    offset += page.notes.length
+    if (offset >= total) break
+  }
+  if (scanned < total) {
+    console.warn(`[lab] 重复卡片检测只扫描了前 ${scanned}/${total} 条卡片，更早的卡片没有参与比较。`)
+  }
+  return [...groups.values()]
+}
+
 export function findDuplicateNotes(): LabDuplicatePair[] {
-  const { notes } = listMapNotes(500)
-  const candidates = notes
-    .filter((note) => DUPLICATE_CARD_KINDS.has(note.kind) && note.chapterId)
-    .map(prepareCard)
   const pairs: Array<{ keep: PreparedCard; merge: PreparedCard; score: number }> = []
-  for (let index = 0; index < candidates.length; index++) {
-    const left = candidates[index]!
-    for (let other = index + 1; other < candidates.length; other++) {
-      const right = candidates[other]!
-      if (left.note.bookId !== right.note.bookId) continue
-      // 卡片的意义绑定在章节语境里；跨章相似只算相关，不进入去重队列。
-      if (left.note.chapterId !== right.note.chapterId) continue
-      const lexical = lexicalOverlap(left, right)
-      const semantic =
-        left.note.vector && right.note.vector && left.note.vector.length === right.note.vector.length
-          ? cosine(left.note.vector, right.note.vector)
-          : 0
-      if (lexical < STRONG_DUPLICATE_LEXICAL && (semantic < MIN_DUPLICATE_SEMANTIC || lexical < MIN_DUPLICATE_LEXICAL)) {
-        continue
+  for (const candidates of groupDuplicateCandidates()) {
+    for (let index = 0; index < candidates.length; index++) {
+      const left = candidates[index]!
+      for (let other = index + 1; other < candidates.length; other++) {
+        const right = candidates[other]!
+        const lexical = lexicalOverlap(left, right)
+        const semantic =
+          left.note.vector && right.note.vector && left.note.vector.length === right.note.vector.length
+            ? cosine(left.note.vector, right.note.vector)
+            : 0
+        if (
+          lexical < STRONG_DUPLICATE_LEXICAL &&
+          (semantic < MIN_DUPLICATE_SEMANTIC || lexical < MIN_DUPLICATE_LEXICAL)
+        ) {
+          continue
+        }
+        const score = Math.round((semantic > 0 ? (semantic + lexical) / 2 : lexical) * 100) / 100
+        pairs.push({ keep: left, merge: right, score })
       }
-      const score = Math.round((semantic > 0 ? (semantic + lexical) / 2 : lexical) * 100) / 100
-      pairs.push({ keep: left, merge: right, score })
     }
   }
   return pairs
@@ -554,8 +589,9 @@ export function findDuplicateNotes(): LabDuplicatePair[] {
 /** 对话只保留最近 6 轮原文，更早的压成摘要，避免每轮重发整段历史。 */
 function chatHistoryDigest(history: ChatTurn[]): string[] {
   if (history.length === 0) return []
+  // `slice(0, -6)` 是「除最后 6 条外的全部」，正好 6 轮时会让同一批对话既进摘要又原文发送。
   const recent = history.slice(-6)
-  const older = history.slice(0, -6)
+  const older = history.slice(0, Math.max(0, history.length - recent.length))
   const lines: string[] = []
   if (older.length > 0) {
     lines.push(
@@ -1082,9 +1118,9 @@ export async function generateRelationGraph(args: {
       },
     )
     const edgeRaw = parseJsonObject(edgeResponse.text)
-    const edgeGraph = mergeRelationAliases(
-      normalizeRelationGraph({ ...nodeRaw, nodes: nodeBase.nodes, edges: edgeRaw?.edges ?? [] }, context.bookTitle),
-    )
+    // 节点名单已经过第一轮 mergeRelationAliases，别名/owner 都合并完毕；这里只把第二轮
+    // 的边挂上去。再传 `{ ...nodeRaw }` 会把第一轮的 nodes/edges 带进归一化，也不该再合并一次。
+    const edgeGraph = normalizeRelationGraph({ nodes: nodeBase.nodes, edges: edgeRaw?.edges ?? [] }, context.bookTitle)
     graph = { ...edgeGraph, nodes: nodeBase.nodes }
   } catch (error) {
     if (args.signal?.aborted) throw error
@@ -1113,9 +1149,13 @@ export async function analyzePdfPage(args: {
     const result = await execFileAsync('swift', [script, book.filePath, String(page)], {
       timeout: 120_000,
       maxBuffer: 20 * 1024 * 1024,
+      // 不传 signal 时用户点「取消」后主进程仍会等 swift 跑完（最长 120 秒）。
+      ...(args.signal ? { signal: args.signal } : {}),
     })
     stdout = result.stdout
   } catch (error) {
+    // 取消不是「读不出文字」，别把用户的取消报成 OCR 失败。
+    if (args.signal?.aborted) throw new Error('已取消页面理解。')
     const detail = error instanceof Error ? error.message : String(error)
     throw new Error(`这一页没有读出文字（${detail.slice(0, 120)}）。`)
   }

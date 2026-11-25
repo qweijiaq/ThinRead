@@ -14,8 +14,21 @@ function pruneAiJobs(): void {
   for (const job of finished.slice(0, aiJobs.size - 40)) aiJobs.delete(job.id)
 }
 
+/**
+ * 落盘真实进度，而不是「done 状态就 1、否则 0」。
+ * 成稿这类跑几十分钟的任务中途取消/崩溃后，续跑要能从第几章接着做；
+ * 全部记成 0 会让重启后从头重新调用模型（既烧 token，也可能覆盖已经生成的内容）。
+ */
+function savedProgress(job: AiJobSnapshot): { done: number; total: number } {
+  const total = Number.isFinite(job.total) && job.total > 0 ? Math.floor(job.total) : 1
+  const done = Number.isFinite(job.done) ? Math.floor(job.done) : 0
+  return { done: Math.max(0, Math.min(done, total)), total }
+}
+
 function persistAiJobState(job: AiJobSnapshot): void {
   if (!job.bookId) return
+  const progress = savedProgress(job)
+  const detail = job.detail ? { detail: job.detail } : {}
   if (job.kind === 'compose') {
     upsertBackgroundTask({
       id: job.id,
@@ -23,12 +36,17 @@ function persistAiJobState(job: AiJobSnapshot): void {
       bookId: job.bookId,
       targets: [{ id: job.bookId, title: job.title }],
       status: job.status,
-      done: job.status === 'done' ? 1 : 0,
+      done: progress.done,
+      total: progress.total,
       failures:
         job.status === 'error' && job.error
           ? [{ chapterId: '', title: job.title, message: job.error }]
           : [],
-      ...(job.composeOptions ? { meta: { composeOptions: job.composeOptions } } : {}),
+      meta: {
+        ...detail,
+        ...(job.composeOptions ? { composeOptions: job.composeOptions } : {}),
+        ...(job.composeProgress ? { composeProgress: job.composeProgress } : {}),
+      },
     })
     return
   }
@@ -39,13 +57,28 @@ function persistAiJobState(job: AiJobSnapshot): void {
     bookId: job.bookId,
     targets: [{ id: job.chapterId, title: job.title }],
     status: job.status,
-    done: job.status === 'done' ? 1 : 0,
+    done: progress.done,
+    total: progress.total,
     failures:
       job.status === 'error' && job.error
         ? [{ chapterId: job.chapterId, title: job.title, message: job.error }]
         : [],
-    ...(job.kind === 'format' && job.formatOptions ? { meta: { formatOptions: job.formatOptions } } : {}),
+    meta: {
+      ...detail,
+      ...(job.kind === 'format' && job.formatOptions ? { formatOptions: job.formatOptions } : {}),
+    },
   })
+}
+
+/**
+ * 任务快照的全局广播口。`aiJobs` 是主进程全局状态，只单播给发起任务的窗口时，
+ * 另一个正在显示进度的窗口（多窗口场景，或取消按钮由别的窗口触发）永远收不到状态变化。
+ * 由启动方注入（本模块不直接依赖 electron，便于测试）。
+ */
+let broadcastJob: ((job: AiJobSnapshot) => void) | null = null
+
+export function setAiJobBroadcaster(broadcast: ((job: AiJobSnapshot) => void) | null): void {
+  broadcastJob = broadcast
 }
 
 export function publishAiJob(sender: JobSender | null, job: AiJobSnapshot): void {
@@ -65,6 +98,12 @@ export function publishAiJob(sender: JobSender | null, job: AiJobSnapshot): void
     if (sender && !sender.isDestroyed()) sender.send('ai:job:update', job)
   } catch {
     // 窗口已关闭时只保留内存快照。
+  }
+  try {
+    broadcastJob?.(job)
+  } catch (error) {
+    // 广播失败同样不能影响任务主流程。
+    console.warn('[ai-job] 广播任务状态失败', error instanceof Error ? error.message : error)
   }
 }
 

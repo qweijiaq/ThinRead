@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -10,6 +11,26 @@ const MAX_OCR_PAGES = 300
 const PAGES_PER_CHAPTER = 10
 const MIN_CHAPTER_CHARS = 200
 const REQUEST_TIMEOUT_MS = 30 * 60 * 1000
+
+/**
+ * `swift xxx.swift …` 会先编译再 fork 出真正干活的子进程，只杀驱动进程会留下孤儿进程
+ * 继续跑（继续写临时文件、继续烧 CPU）。所以子进程一律 `detached: true` 独占一个进程组，
+ * 终止时按进程组发信号，连同子孙一起收掉。
+ */
+export function killScriptTree(child: ChildProcess): void {
+  const pid = child.pid
+  try {
+    if (pid && process.platform !== 'win32') process.kill(-pid, 'SIGKILL')
+    else child.kill('SIGKILL')
+  } catch {
+    // 进程组已经退出（ESRCH）时退回单进程 kill。
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      // 已经结束，无需处理。
+    }
+  }
+}
 
 const OCR_AD_TERMS = [
   '培训班',
@@ -117,17 +138,28 @@ export async function parseScannedPdf(
   let outline: OutlineEntry[] = []
   const startPage = Math.max(1, Math.floor(options.startPage ?? 1))
   const endPage = Math.max(0, Math.floor(options.endPage ?? 0))
-  const child = spawn('swift', [script, sourcePath, String(MAX_OCR_PAGES), String(startPage), String(endPage)], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  // 页码范围非法时 meta 里的 rangePages 会变成 0 或负数，进度和 fullDocument 判定都会失真。
+  if (!Number.isFinite(startPage) || (endPage > 0 && endPage < startPage)) {
+    throw new Error('页码范围无效，请检查起始页和结束页。')
+  }
+  // 绝对路径：路径以 `-` 开头时会被 swift 驱动当成编译选项解析。
+  const resolvedSource = path.resolve(sourcePath)
+  const child = spawn(
+    'swift',
+    [script, resolvedSource, String(MAX_OCR_PAGES), String(startPage), String(endPage)],
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    },
+  )
   let stderr = ''
   let aborted = false
   const onAbort = (): void => {
     aborted = true
-    child.kill('SIGKILL')
+    killScriptTree(child)
   }
   signal?.addEventListener('abort', onAbort, { once: true })
-  const timer = setTimeout(() => child.kill('SIGKILL'), REQUEST_TIMEOUT_MS)
+  const timer = setTimeout(() => killScriptTree(child), REQUEST_TIMEOUT_MS)
   const stdout = readline.createInterface({ input: child.stdout })
 
   try {
@@ -164,7 +196,7 @@ export async function parseScannedPdf(
             }
             if (rangePages > MAX_OCR_PAGES) {
               // 先停掉 swift：否则它会把整本（最长 30 分钟）OCR 完，白烧 CPU/电量。
-              child.kill('SIGKILL')
+              killScriptTree(child)
               reject(new Error(`这次 OCR 有 ${rangePages} 页，超过 ${MAX_OCR_PAGES} 页上限，请缩小页码范围或先拆分后再导入。`))
             }
             return
@@ -191,7 +223,7 @@ export async function parseScannedPdf(
     signal?.removeEventListener('abort', onAbort)
     stdout.close()
     // 失败/超时/页数超限时兜底终止子进程：reject 之后 swift 本来还会继续跑完整本。
-    if (child.exitCode === null && !child.killed) child.kill('SIGKILL')
+    if (child.exitCode === null && !child.killed) killScriptTree(child)
   }
 
   if (pages.length === 0) throw new Error('没有从扫描版 PDF 中识别出页面。')

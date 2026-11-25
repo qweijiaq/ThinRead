@@ -69,6 +69,8 @@ export function upsertBackgroundTask(input: {
   targets: BackgroundTaskTarget[]
   status: BackgroundTaskRecord['status']
   done?: number
+  /** 真实总量（成稿这类按章推进的任务不止 1）；缺省按 targets 数量。 */
+  total?: number
   failures?: BackgroundTaskRecord['failures']
   meta?: Record<string, unknown>
 }): void {
@@ -95,7 +97,7 @@ export function upsertBackgroundTask(input: {
       JSON.stringify({ targets: input.targets, ...(input.meta ? { meta: input.meta } : {}) }),
       input.status,
       input.done ?? 0,
-      input.targets.length,
+      Math.max(input.targets.length, input.total ?? 0),
       JSON.stringify(input.failures ?? []),
       now,
       now,

@@ -565,7 +565,11 @@ export interface MapNote {
   vector: number[] | null
 }
 
-export function listMapNotes(limit = 300): { notes: MapNote[]; total: number } {
+/**
+ * 分页读卡片。`offset` 供「重复卡片检测」这类需要扫全库的调用方翻页用：
+ * 只读前 500 条会让低重要度/旧章节里的重复卡永远比不到，又不能靠 UI 提示补救。
+ */
+export function listMapNotes(limit = 300, offset = 0): { notes: MapNote[]; total: number } {
   const conn = database()
   const totalRow = conn.prepare('SELECT COUNT(*) AS count FROM notes').get() as { count: number } | undefined
   const rows = conn
@@ -576,10 +580,10 @@ export function listMapNotes(limit = 300): { notes: MapNote[]; total: number } {
        JOIN books b ON b.id = n.book_id
        LEFT JOIN chapters c ON c.id = n.chapter_id
        LEFT JOIN note_embeddings e ON e.note_id = n.id
-       ORDER BY CASE WHEN n.importance IS NULL THEN 1 ELSE 0 END, n.importance DESC, n.updated_at DESC
-       LIMIT ?`,
+       ORDER BY CASE WHEN n.importance IS NULL THEN 1 ELSE 0 END, n.importance DESC, n.updated_at DESC, n.id
+       LIMIT ? OFFSET ?`,
     )
-    .all(Math.min(Math.max(limit, 1), 500)) as unknown as Array<{
+    .all(Math.min(Math.max(limit, 1), 500), Math.max(0, Math.floor(offset))) as unknown as Array<{
     id: string
     book_id: string
     book_title: string

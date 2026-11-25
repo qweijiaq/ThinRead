@@ -29,6 +29,49 @@ const CHAPTER_KINDS = [
   'unknown',
 ] as const
 
+/**
+ * 模型常见的同义写法：`body`/`正文` 是 content，`toc`/`目录` 是 nav，其余归 unknown。
+ * 单行脏值不能让整批 safeParse 失败（失败会多花一次重试调用，再失败就整本回退本地规则）。
+ */
+const KIND_ALIASES: Record<string, ChapterKind> = {
+  content: 'content',
+  body: 'content',
+  正文: 'content',
+  内容: 'content',
+  front: 'front',
+  frontmatter: 'front',
+  前言: 'front',
+  nav: 'nav',
+  toc: 'nav',
+  index: 'index',
+  目录: 'nav',
+  cover: 'cover',
+  封面: 'cover',
+  copyright: 'copyright',
+  版权: 'copyright',
+  ad: 'ad',
+  广告: 'ad',
+  unknown: 'unknown',
+  other: 'unknown',
+}
+
+function normalizeKind(raw: string): ChapterKind | null {
+  const key = raw.trim().toLowerCase()
+  if (Object.hasOwn(KIND_ALIASES, key)) return KIND_ALIASES[key]!
+  return CHAPTER_KINDS.includes(key as ChapterKind) ? (key as ChapterKind) : null
+}
+
+/**
+ * 置信度量纲不统一：有的是 0–1，有的直接给百分比（90、100）。
+ * 把 >1 的当百分比换算，否则 90 会被钳到 1（等于「绝对确信」）从而误触发自动隐藏。
+ */
+function normalizeConfidence(value: unknown): number {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed)) return 0.8
+  const ratio = parsed > 1 && parsed <= 100 ? parsed / 100 : parsed
+  return Math.min(1, Math.max(0, ratio))
+}
+
 const classifySchema = z.object({
   chapters: z.array(
     z.object({
@@ -71,13 +114,13 @@ export function parseClassifyJson(text: string): z.infer<typeof classifySchema> 
           const row = item as Record<string, unknown>
           const index = Number(row.index)
           const rawKind = typeof row.kind === 'string' ? row.kind.trim() : ''
-          if (!Number.isFinite(index) || !rawKind) return null
-          const confidence = Number(row.confidence)
+          const kind = rawKind ? normalizeKind(rawKind) : null
+          if (!Number.isFinite(index) || !kind) return null
           return {
             index,
-            kind: rawKind,
+            kind,
             reason: typeof row.reason === 'string' ? row.reason.trim().slice(0, 80) : '',
-            confidence: Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : 0.8,
+            confidence: normalizeConfidence(row.confidence),
           }
         })
         .filter((item): item is NonNullable<typeof item> => Boolean(item))

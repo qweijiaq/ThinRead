@@ -1,9 +1,36 @@
 import { t } from './i18n.js'
 import type { KnowledgeMapData, KnowledgeMapEdge, RelationGraph, RelationNodeKind } from '../../shared/types.js'
 
+/**
+ * Mermaid 标签里的字符会破坏导出结果，统一转义（单遍替换，避免把生成的实体再转一遍）：
+ * - `"` 与 `|` 会破坏 `n0["…"]` 与 `-->|…|` 语法，直接换成空格；
+ * - 反引号会让 `mermaidFence()` 的代码围栏提前闭合，截断后面的 Markdown；
+ * - `<` / `>` 在本应用内（`securityLevel: 'strict'` + `htmlLabels: false`）是安全的，
+ *   但导出的 .md 被贴进默认 `htmlLabels: true` 的第三方渲染器时会按 HTML 解析，
+ *   所以改用 mermaid 的数字实体；`#` 本身必须先转义成 `#35;`，否则会拼出错误的实体。
+ */
+const LABEL_ESCAPES: Record<string, string> = {
+  '"': ' ',
+  '|': ' ',
+  '`': ' ',
+  '<': '#60;',
+  '>': '#62;',
+  '#': '#35;',
+}
+
+/** 标签被清空时的占位符：避免生成 `n0[""]:::book` 这种空标签节点。 */
+const EMPTY_LABEL = '·'
+
 function escapeLabel(value: string, max = 28): string {
-  const text = value.replace(/["|]/g, ' ').replace(/\s+/g, ' ').trim()
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+  const text = value
+    .replace(/["|`<>#]/g, (char) => LABEL_ESCAPES[char] ?? ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) return EMPTY_LABEL
+  // 按码点截断：按 UTF-16 码元切会把 emoji / 生僻字切成孤立代理，渲染为乱码。
+  const chars = Array.from(text)
+  if (chars.length <= max) return text
+  return `${chars.slice(0, max - 1).join('').trimEnd()}…`
 }
 
 function nodeId(index: number): string {
@@ -52,7 +79,7 @@ export function relationGraphToMermaid(graph: RelationGraph): string {
   const lines = ['flowchart LR']
   graph.nodes.forEach((node) => {
     const id = ids.get(node.id)!
-    const role = node.kind === 'person' && node.role !== 'other' ? ` · ${node.role}` : ''
+    const role = node.kind === 'person' && node.role !== 'other' ? ` · ${escapeLabel(node.role, 20)}` : ''
     lines.push(`  ${id}["${escapeLabel(node.label, 22)}<br/>${node.kind}${role}"]:::${RELATION_CLASS[node.kind]}`)
   })
   const seen = new Set<string>()

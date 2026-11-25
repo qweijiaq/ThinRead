@@ -93,14 +93,18 @@ export function installFetchReplay(options: { recordDir?: string; replayDir?: st
     if (recordDir) {
       try {
         const text = await response.clone().text()
-        fs.mkdirSync(recordDir, { recursive: true })
+        // fixture 里是完整提示词（也就是书的内容），只允许当前用户读写。
+        fs.mkdirSync(recordDir, { recursive: true, mode: 0o700 })
         const recorded: RecordedResponse = {
           url,
           status: response.status,
           headers: [...response.headers.entries()],
           body: text,
         }
-        fs.writeFileSync(path.join(recordDir, `${key}.json`), JSON.stringify(recorded), 'utf8')
+        fs.writeFileSync(path.join(recordDir, `${key}.json`), JSON.stringify(recorded), {
+          encoding: 'utf8',
+          mode: 0o600,
+        })
       } catch {
         // 录制失败不能影响真实请求。
       }

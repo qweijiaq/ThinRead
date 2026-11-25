@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile, mkdir, rename, writeFile, readdir, stat, unlink } from 'node:fs/promises'
+import { readFile, mkdir, rename, rm, writeFile, readdir, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
 import type {
@@ -69,6 +69,15 @@ const VOICE_RULES: Record<BookComposeOptions['voice'], string> = {
   sharp: '允许明确判断和不同意见，指出作者论证的强弱和边界，但要尊重原意。',
 }
 
+/**
+ * 成稿选项来自渲染进程，可能是枚举外的值（甚至 `toString` 这类原型键）。
+ * 取不到明确规则时退回 calm，避免提示词里出现「语气：undefined」。
+ */
+function voiceRule(voice: unknown): string {
+  const rule = typeof voice === 'string' && Object.hasOwn(VOICE_RULES, voice) ? VOICE_RULES[voice as BookComposeOptions['voice']] : undefined
+  return rule ?? VOICE_RULES.calm
+}
+
 function recordUsage(target: TokenUsage | undefined, usage: unknown): void {
   if (!target || !usage || typeof usage !== 'object') return
   const value = usage as { inputTokens?: unknown; outputTokens?: unknown; totalTokens?: unknown }
@@ -83,14 +92,25 @@ function composeCacheKey(parts: unknown): string {
 
 async function readComposeCache<T>(dir: string | undefined, key: string): Promise<T | null> {
   if (!dir) return null
+  const file = path.join(dir, 'compose', `${key}.json`)
   try {
-    const file = path.join(dir, 'compose', `${key}.json`)
-    const entry = JSON.parse(await readFile(file, 'utf8')) as { createdAt?: string; value?: T }
-    if (!entry.createdAt || Date.now() - Date.parse(entry.createdAt) > COMPOSE_CACHE_TTL_MS) return null
-    return (entry.value ?? null) as T | null
+    const entry = JSON.parse(await readFile(file, 'utf8')) as { createdAt?: string; value?: unknown }
+    // `Date.parse` 对损坏的 createdAt 返回 NaN，`NaN > TTL` 恒为 false，等于永不过期。
+    const stamp = typeof entry.createdAt === 'string' ? Date.parse(entry.createdAt) : Number.NaN
+    if (!Number.isFinite(stamp) || Date.now() - stamp > COMPOSE_CACHE_TTL_MS || !isUsableCacheValue(entry.value)) {
+      // 过期/损坏的条目直接删掉，否则只能等文件数超限时的 mtime 清理，长期堆积。
+      await rm(file, { force: true }).catch(() => undefined)
+      return null
+    }
+    return entry.value as T
   } catch {
     return null
   }
+}
+
+/** 缓存内容至少要是个对象：`{}`/字符串被当成 T 返回后，下游会报「合并结果为空」这类误导性错误。 */
+function isUsableCacheValue(value: unknown): boolean {
+  return Boolean(value) && typeof value === 'object'
 }
 
 async function writeComposeCache(dir: string | undefined, key: string, value: unknown): Promise<void> {
@@ -169,15 +189,16 @@ export async function composeBook(args: ComposeArgs): Promise<BookComposeResult>
   args.usage = usage
   let draft = ''
   const editorChars = finalEditorChars(args.mode)
-  const fastTrack = args.mode === 'fast' && sourceChars <= editorChars
-  if (sourceChars <= SINGLE_PASS_CHARS || fastTrack) {
-    // 小书或快速档不拆批：直接让终审在一次请求里完成合并和压缩，省掉多轮调用。
+  // 之前这里有个 `fastTrack`（mode === 'fast' && sourceChars <= editorChars）：快速档的
+  // finalEditorChars 正好等于 SINGLE_PASS_CHARS，条件恒假，属于死逻辑，已删除。
+  if (sourceChars <= SINGLE_PASS_CHARS) {
+    // 小书不拆批：直接让终审在一次请求里完成合并和压缩，省掉多轮调用。
     draft = sourceDraft(sources)
     args.onProgress({
       stage: 'rewrite',
       done: 1,
       total: 1,
-      message: fastTrack ? '快速档跳过中间改写，直接终审' : '读薄稿规模适合单次终审，跳过分组改写',
+      message: '读薄稿规模适合单次终审，跳过分组改写',
     })
   } else {
     const batches = splitBatches(sources)
@@ -191,16 +212,23 @@ export async function composeBook(args: ComposeArgs): Promise<BookComposeResult>
       total: batches.length,
       message: `正在整理 ${batches.length} 组章节（${workers} 组并发）`,
     })
+    // 一个 worker 中止时，兄弟 worker 还在发请求（继续计费、继续上报进度）。
+    // 这里用内部 controller 把失败扩散出去，让所有在飞请求同时停下。
+    const poolAbort = new AbortController()
+    const anySignal = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any
+    const poolSignal = anySignal ? anySignal([args.signal, poolAbort.signal]) : args.signal
+    const poolArgs: typeof args = { ...args, signal: poolSignal }
     const worker = async (): Promise<void> => {
       while (true) {
         const index = nextBatch++
         if (index >= batches.length) return
-        if (args.signal.aborted) throw new Error('合并已取消')
+        if (poolSignal.aborted) throw new Error('合并已取消')
         const batch = batches[index]!
         try {
-          sections[index] = await rewriteBatch(model, args, batch)
+          sections[index] = await rewriteBatch(model, poolArgs, batch)
         } catch (error) {
-          if (args.signal.aborted) throw error
+          // 取消（用户取消或兄弟 worker 失败）时不要退回原文，否则错误会被 fallback 吞掉。
+          if (poolSignal.aborted) throw error
           // 单批失败时退回到原始读薄稿，保证整本还能成稿。
           sections[index] = fallbackSection(batch)
         }
@@ -213,7 +241,16 @@ export async function composeBook(args: ComposeArgs): Promise<BookComposeResult>
         })
       }
     }
-    await Promise.all(Array.from({ length: workers }, worker))
+    const settled = await Promise.allSettled(
+      Array.from({ length: workers }, () =>
+        worker().catch((error: unknown) => {
+          poolAbort.abort()
+          throw error
+        }),
+      ),
+    )
+    const failure = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected')
+    if (failure) throw failure.reason
     draft = sections.filter(Boolean).join('\n\n').trim()
   }
   if (!draft) throw new Error('没有可合并的正文，请重试或换一个模型。')
@@ -403,7 +440,7 @@ async function finalEdit(
     `书名：《${args.bookTitle}》${args.author ? `，作者：${args.author}` : ''}`,
     ...(genreHint ? [genreHint] : []),
     `成稿偏好：${lengthRule(args.options.length, sourceChars)}`,
-    `语气：${VOICE_RULES[args.options.voice]}`,
+    `语气：${voiceRule(args.options.voice)}`,
     '',
     '下面是已经按章节整理过的草稿。请做最后一轮编辑，把它变成一篇完整的、可以直接发博客的读书长文。',
     '',
@@ -481,7 +518,7 @@ async function frameLongBook(
     ...(genreHint ? [genreHint] : []),
     '这本书的读薄稿很长，正文已经分章整理好。现在只需要写标题、副标题、导语和结尾。',
     `成稿偏好：${lengthRule(args.options.length, args.sources.reduce((sum, source) => sum + source.content.length, 0))}`,
-    `语气：${VOICE_RULES[args.options.voice]}`,
+    `语气：${voiceRule(args.options.voice)}`,
     '',
     '章节提纲：',
     outline,

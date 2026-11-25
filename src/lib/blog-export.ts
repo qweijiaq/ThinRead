@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import { Markdown } from '../components/Markdown.js'
+import { safeFileBase } from './export.js'
 import { getLocale, t } from './i18n.js'
 import { renderMermaidInHtml } from './mermaid-html.js'
 
@@ -22,6 +23,38 @@ function escapeHtml(text: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+/** 发布页封面 data URL 的上限：超过这个体积说明调用方传错了东西，宁可不放封面。 */
+const MAX_COVER_SRC_LENGTH = 8_000_000
+
+const COVER_DATA_URL = /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/\r\n]+={0,2}$/i
+const COVER_HTTP_URL = /^https?:\/\/[^\s"'<>]+$/i
+/** 发布包内的相对路径（`cover.png`、`assets/cover.png`）：不含协议、不以 `/` 或 `..` 开头。 */
+const COVER_RELATIVE_PATH = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9._-]+)*$/
+
+/**
+ * `coverSrc` 会原样进入 `<img src>`、`og:image` 与 JSON-LD 的 `image`，
+ * 只允许三种形态：本地 data URL（内联导出）、http(s) 绝对地址、发布包内相对路径。
+ * `javascript:` / `file:` / 任意协议一律丢弃封面，而不是把它拼进公开页面。
+ */
+export function sanitizeCoverSrc(value: string | undefined): string {
+  const src = value?.trim() ?? ''
+  if (!src || src.length > MAX_COVER_SRC_LENGTH) return ''
+  if (COVER_DATA_URL.test(src)) return src
+  if (COVER_HTTP_URL.test(src)) return src
+  if (COVER_RELATIVE_PATH.test(src)) return src
+  return ''
+}
+
+/**
+ * `date` 会进入 JSON-LD 的 `datePublished`（要求 ISO 8601）和页面元信息，
+ * 只接受 `YYYY-MM-DD`（可带时间片段），其余视为无效、整段不展示。
+ */
+export function sanitizePublishDate(value: string): string {
+  const text = value.trim()
+  if (!/^\d{4}-\d{2}-\d{2}(?:[T ][\d:.+-]+Z?)?$/.test(text)) return ''
+  return Number.isNaN(Date.parse(text)) ? '' : text
 }
 
 export function bookDescription(markdown: string, length = 150): string {
@@ -61,7 +94,8 @@ export async function buildBookBlogHtml(args: BookBlogArgs): Promise<string> {
   const author = escapeHtml(args.author || '')
   const description = escapeHtml(args.description?.trim() || bookDescription(args.markdown))
   const readingMinutes = Math.max(1, Math.round(args.markdown.replace(/\s+/g, '').length / 420))
-  const coverSrc = args.coverSrc?.trim() ?? ''
+  const date = sanitizePublishDate(args.date)
+  const coverSrc = sanitizeCoverSrc(args.coverSrc)
   const coverHtml = coverSrc
     ? `<figure class="publish-cover"><img src="${escapeHtml(coverSrc)}" alt="${title} ${escapeHtml(t('封面'))}" /></figure>`
     : ''
@@ -82,7 +116,7 @@ export async function buildBookBlogHtml(args: BookBlogArgs): Promise<string> {
     headline: args.bookTitle,
     description,
     author: args.author ? { '@type': 'Person', name: args.author } : undefined,
-    datePublished: args.date,
+    ...(date ? { datePublished: date } : {}),
     inLanguage: getLocale() === 'en' ? 'en' : 'zh-CN',
     publisher: { '@type': 'Organization', name: t('页边 ThinRead') },
     ...(coverSrc && !coverSrc.startsWith('data:') ? { image: coverSrc } : {}),
@@ -96,7 +130,8 @@ export async function buildBookBlogHtml(args: BookBlogArgs): Promise<string> {
 <meta name="author" content="${author}">
 <meta property="og:type" content="article">
 <meta property="og:title" content="${title} · ${escapeHtml(t('读书笔记'))}">
-<meta property="og:description" content="${description}${t('">\n<meta property="og:site_name" content="页边 ThinRead">\n')}${coverMeta}
+<meta property="og:description" content="${description}">
+<meta property="og:site_name" content="${escapeHtml(t('页边 ThinRead'))}">${coverMeta}
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="${title} · ${escapeHtml(t('读书笔记'))}">
 <meta name="twitter:description" content="${description}">
@@ -303,7 +338,7 @@ footer {
   <header class="cover">
     <div class="kicker">${escapeHtml(t('页边 · 读书笔记'))}</div>
     <h1>${title}</h1>
-    <div class="meta">${author ? `${author} · ` : ''}${escapeHtml(args.date)} · ${escapeHtml(t('约'))} ${readingMinutes} ${escapeHtml(t('分钟'))}</div>
+    <div class="meta">${author ? `${author} · ` : ''}${date ? `${escapeHtml(date)} · ` : ''}${escapeHtml(t('约'))} ${readingMinutes} ${escapeHtml(t('分钟'))}</div>
   </header>
   ${toc}
   <article>${body}</article>
@@ -315,8 +350,7 @@ footer {
 }
 
 export function bookHtmlFilename(bookTitle: string): string {
-  const base = `${bookTitle} ${t('读书笔记')}`.replace(/[\\/:*?"<>|#%{}]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
-  return `${base || 'reading-note'}.html`
+  return `${safeFileBase(`${bookTitle} ${t('读书笔记')}`)}.html`
 }
 
 export function bookPdfFilename(bookTitle: string): string {

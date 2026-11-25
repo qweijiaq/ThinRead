@@ -61,7 +61,13 @@ export function useImportFlow(options: ImportFlowOptions): ImportFlowState {
         text: `${t('已导入')}《${imported.title}》，${t('共')} ${imported.chapterCount} ${t('节')}${hiddenNote}`,
       })
       setImportOpen(false)
-      await openBook(imported.id)
+      // 调用方 `ImportDialog.chooseFile()` 是 `if (book) onImported(book)`、**不 await**，
+      // 这里 reject 会变成 unhandled rejection：书已进列表但界面没跳转，用户看不到任何提示。
+      try {
+        await openBook(imported.id)
+      } catch (err) {
+        notify({ kind: 'error', text: messageOf(err) })
+      }
     },
     [notify, openBook, setBooks],
   )
@@ -103,13 +109,20 @@ export function useImportFlow(options: ImportFlowOptions): ImportFlowState {
 
   const handleHighlightsImported = useCallback(
     async (result: HighlightImportResult) => {
-      setBooks(await bridge.listBooks())
-      notify({
-        kind: 'info',
-        text: `${t('已导入')} ${result.books.length} ${t('本书的')} ${result.highlights} ${t('条划线。')}`,
-      })
+      // 先关弹窗：此前 `setImportOpen(false)` 排在 await 之后，任何一步失败都会把弹窗卡在打开状态。
       setImportOpen(false)
-      if (result.books.length === 1 && result.books[0]) await openBook(result.books[0].id)
+      try {
+        setBooks(await bridge.listBooks())
+        notify({
+          kind: 'info',
+          text: t('已导入 {books} 本书的 {highlights} 条划线。')
+            .replace('{books}', String(result.books.length))
+            .replace('{highlights}', String(result.highlights)),
+        })
+        if (result.books.length === 1 && result.books[0]) await openBook(result.books[0].id)
+      } catch (err) {
+        notify({ kind: 'error', text: messageOf(err) })
+      }
     },
     [notify, openBook, setBooks],
   )

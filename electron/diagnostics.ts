@@ -18,7 +18,12 @@ const MAX_ARCHIVE_BYTES = 12 * 1024 * 1024
 const TRACE_RETENTION_DAYS = 7
 const MAX_TRACE_BYTES = 2 * 1024 * 1024
 
-/** 只保留协议、主机和路径，去掉可能带 token 的 query 与用户名密码。 */
+/**
+ * 只保留协议、主机和路径，去掉可能带 token 的 query 与用户名密码。
+ *
+ * `new URL()` 解析失败时（端口非法、缺 scheme 等）不能直接把原串写进诊断包——
+ * 诊断包是给用户对外分享的，原串里的 `user:token@` 凭据会一起泄露，所以兜底也做同样的清洗。
+ */
 export function redactUrl(raw: string): string {
   const value = raw.trim()
   if (!value) return ''
@@ -26,7 +31,14 @@ export function redactUrl(raw: string): string {
     const url = new URL(value)
     return `${url.protocol}//${url.host}${url.pathname.replace(/\/$/, '')}`
   } catch {
-    return value.split('?')[0] ?? value
+    const withoutFragment = value.split('#')[0] ?? value
+    const withoutQuery = withoutFragment.split('?')[0] ?? withoutFragment
+    // 去掉 `//` 与最后一个 `@` 之间的 userinfo（密码里可能带 `/`，所以取最后一个 @）。
+    const schemeEnd = withoutQuery.indexOf('//')
+    const authorityStart = schemeEnd === -1 ? 0 : schemeEnd + 2
+    const at = withoutQuery.lastIndexOf('@')
+    if (at < authorityStart) return withoutQuery
+    return `${withoutQuery.slice(0, authorityStart)}${withoutQuery.slice(at + 1)}`
   }
 }
 

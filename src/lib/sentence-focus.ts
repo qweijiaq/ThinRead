@@ -61,6 +61,10 @@ function buildFragment(block: Element): DocumentFragment | null {
       if (chunk.leading) fragment.appendChild(document.createTextNode(chunk.leading))
       const span = document.createElement('span')
       span.className = 'reader-sentence'
+      // 逐句专注是「点一句、只留这一句」的交互，必须能用键盘到达：
+      // 没有 tabindex 时 `:focus-visible` 永远匹配不到（样式里的焦点态是死规则），
+      // 键盘用户完全无法进入这个模式。`TAB` 顺序就是正文顺序，正好对应「逐句」的语义。
+      span.tabIndex = 0
       span.textContent = chunk.text
       fragment.appendChild(span)
       count += 1
@@ -92,11 +96,13 @@ export function wrapSentences(root: HTMLElement): boolean {
     block.replaceChildren(fragment)
     wrapped = true
   }
+  if (wrapped) attachKeyActivation(root)
   return wrapped
 }
 
 /** 还原成普通文本节点，避免影响后续选择、引用和复制。 */
 export function unwrapSentences(root: HTMLElement): void {
+  detachKeyActivation(root)
   for (const span of root.querySelectorAll('.reader-sentence')) {
     const parent = span.parentNode
     span.replaceWith(document.createTextNode(span.textContent ?? ''))
@@ -104,15 +110,50 @@ export function unwrapSentences(root: HTMLElement): void {
   }
 }
 
-export function focusSentenceAt(event: MouseEvent, root: HTMLElement): boolean {
-  const target = event.target
-  if (!(target instanceof HTMLElement)) return false
-  const sentence = target.closest<HTMLElement>('.reader-sentence')
-  if (!sentence || !root.contains(sentence)) return false
+function activateSentence(sentence: HTMLElement, root: HTMLElement): void {
   for (const item of root.querySelectorAll('.reader-sentence.is-active')) {
     item.classList.remove('is-active')
   }
   sentence.classList.add('is-active')
+}
+
+/**
+ * 键盘激活：句子 span 现在是可聚焦的（`tabIndex = 0`），Enter / Space 要与点击等价，
+ * 否则「能 Tab 到、却按不动」比不可聚焦更让人困惑。
+ * 监听挂在正文根节点上而不是每个 span 上：span 会被反复重建（切章/换译文），
+ * 逐句绑监听既容易泄漏也会让开销随句子数增长。
+ */
+const keyHandlers = new WeakMap<HTMLElement, (event: KeyboardEvent) => void>()
+
+function attachKeyActivation(root: HTMLElement): void {
+  if (keyHandlers.has(root)) return
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    const sentence = target.closest<HTMLElement>('.reader-sentence')
+    if (!sentence || !root.contains(sentence)) return
+    // Space 会滚动页面、Enter 在部分宿主里会触发默认动作，统一拦掉再做激活。
+    event.preventDefault()
+    activateSentence(sentence, root)
+  }
+  root.addEventListener('keydown', onKeyDown)
+  keyHandlers.set(root, onKeyDown)
+}
+
+function detachKeyActivation(root: HTMLElement): void {
+  const handler = keyHandlers.get(root)
+  if (!handler) return
+  root.removeEventListener('keydown', handler)
+  keyHandlers.delete(root)
+}
+
+export function focusSentenceAt(event: Event, root: HTMLElement): boolean {
+  const target = event.target
+  if (!(target instanceof HTMLElement)) return false
+  const sentence = target.closest<HTMLElement>('.reader-sentence')
+  if (!sentence || !root.contains(sentence)) return false
+  activateSentence(sentence, root)
   return true
 }
 

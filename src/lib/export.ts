@@ -67,13 +67,24 @@ export function buildChapterMarkdown(args: MarkdownExportArgs): string {
   return `${blocks.filter((block) => block.trim()).join('\n\n')}\n`
 }
 
-export function markdownFilename(bookTitle: string, chapterTitle: string): string {
-  const base = `${bookTitle} ${chapterTitle}`
+/**
+ * 导出文件名的主干清洗，三处导出（Markdown / HTML / PDF）共用同一套规则：
+ * 1. 控制字符（`\u0000` 起）先换成空格——主进程只做 `path.basename`，不会替我们清掉；
+ * 2. 各平台保留字符换成空格并折叠空白；
+ * 3. 按码点截断（`Array.from`），避免在 emoji / 生僻字的代理对中间切断留下孤立代理；
+ * 4. 去掉结尾的点和空格：Windows/NTFS 会静默剥离，留着会让实际文件名与预期不一致。
+ */
+export function safeFileBase(value: string, max = 80): string {
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/[\\/:*?"<>|#%{}]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 80)
-  return `${base || 'reading-note'}.md`
+  return Array.from(cleaned).slice(0, max).join('').replace(/[.\s]+$/, '') || 'reading-note'
+}
+
+export function markdownFilename(bookTitle: string, chapterTitle: string): string {
+  return `${safeFileBase(`${bookTitle} ${chapterTitle}`)}.md`
 }
 
 /** 本地日期，避免 UTC 与用户所在时区相差一天。 */

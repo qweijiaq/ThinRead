@@ -114,6 +114,7 @@ import {
   listAiJobs,
   patchAiJob,
   publishAiJob,
+  setAiJobBroadcaster,
   type JobSender,
 } from './ai/jobs.js'
 import { classifyChapters } from './ai/classify.js'
@@ -201,7 +202,6 @@ import type {
   SaveFileResult,
   SaveImagesResult,
   SessionSummaryInput,
-  SettingsPatch,
   TestResult,
   TtsSynthesisRequest,
   ReadingBookmark,
@@ -233,6 +233,7 @@ import {
   notesGenerateArgs,
   saveTextArgs,
   saveTextFileArgs,
+  settingsPatchArgs,
   splitBookArgs,
   textImportArgs,
 } from '../shared/ipc-schemas.js'
@@ -619,6 +620,14 @@ function rememberChapterHtml(chapterId: string): void {
 export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: string): void {
   configureSemantic(dataDir, () => {
     getWindow()?.webContents.send('semantic:ready')
+  })
+  // 任务快照是主进程全局状态：除单播给发起窗口外，再广播给所有存活窗口，
+  // 否则「取消」由另一个窗口触发时，正在显示进度的窗口会一直停在「进行中」。
+  setAiJobBroadcaster((job) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue
+      window.webContents.send('ai:job:update', job)
+    }
   })
 
   async function autoBackup(label: string): Promise<void> {
@@ -2814,7 +2823,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('settings:get', () => getSettingsView())
 
-  ipcMain.handle('settings:save', (_event, patch: SettingsPatch) => saveSettings(patch))
+  ipcMain.handle('settings:save', (_event, rawPatch: unknown) => {
+    const [patch] = parseIpc('settings:save', settingsPatchArgs, [rawPatch])
+    return saveSettings(patch)
+  })
 
   ipcMain.handle('app:set-lock', (_event, passcode: string | null) => {
     if (passcode !== null && typeof passcode !== 'string') throw new Error('应用锁密码无效。')
@@ -3313,7 +3325,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 40)
-      const dir = path.join(result.filePaths[0]!, folder || '页边-小红书')
+      // `.` 不在上面的黑名单里：目录名是 `..` 时 join 会跑到用户所选目录的父级。
+      const safeFolder = /^\.+$/.test(folder) ? '' : folder
+      const root = path.resolve(result.filePaths[0]!)
+      const dir = path.resolve(root, safeFolder || '页边-小红书')
+      if (!dir.startsWith(`${root}${path.sep}`)) throw new Error('保存目录名无效。')
       await fs.mkdir(dir, { recursive: true })
       for (const item of validated) {
         await fs.writeFile(path.join(dir, item.name), Buffer.from(item.dataUrl.slice('data:image/png;base64,'.length), 'base64'))

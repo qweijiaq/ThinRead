@@ -5,14 +5,32 @@ export interface ContentCurrentDetail {
 
 const EVENT_NAME = 'reading-notes:content-current'
 
+/**
+ * `window` 上的自定义事件对渲染进程内所有脚本可见，监听端不能相信 `event.detail` 的形状：
+ * 任何脚本都能派发同名事件，塞进数字/对象类型或空字符串，把被断言的假类型灌进
+ * BookCompose、ChatPanel、FeynmanPanel 等消费者（那里会做 `scope === \`book:${id}\`` 之类比较）。
+ * 这里做一次运行时类型守卫，只放行「非空字符串 tool + 非空字符串 scope」。
+ */
+function isContentCurrentDetail(value: unknown): value is ContentCurrentDetail {
+  if (typeof value !== 'object' || value === null) return false
+  const detail = value as Partial<Record<keyof ContentCurrentDetail, unknown>>
+  return (
+    typeof detail.tool === 'string' &&
+    detail.tool.length > 0 &&
+    typeof detail.scope === 'string' &&
+    detail.scope.length > 0
+  )
+}
+
 export function notifyContentCurrent(detail: ContentCurrentDetail): void {
   window.dispatchEvent(new CustomEvent<ContentCurrentDetail>(EVENT_NAME, { detail }))
 }
 
 export function onContentCurrent(cb: (detail: ContentCurrentDetail) => void): () => void {
   const listener = (event: Event): void => {
-    const detail = (event as CustomEvent<ContentCurrentDetail>).detail
-    if (detail?.tool && detail?.scope) cb(detail)
+    if (!(event instanceof CustomEvent)) return
+    const detail: unknown = event.detail
+    if (isContentCurrentDetail(detail)) cb(detail)
   }
   window.addEventListener(EVENT_NAME, listener)
   return () => window.removeEventListener(EVENT_NAME, listener)

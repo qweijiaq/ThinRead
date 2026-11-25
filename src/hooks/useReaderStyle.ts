@@ -125,6 +125,22 @@ export function useReaderStyle(bookId: string | null): ReaderStyleState {
   // 切换书籍或退出时补一次保存。
   useEffect(() => () => flush(), [bookId, flush])
 
+  // React 卸载只在「切书/切换视图」时发生；Cmd+Q、关窗口、被系统回收都不会触发卸载，
+  // 落在防抖窗口（250ms）里的最后一次排版改动就会丢。`pagehide` / `visibilitychange`
+  // 是浏览器/Electron 在页面消失前一定会走的两条路径，作为兜底。
+  useEffect(() => {
+    const onPageHide = (): void => flush()
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    window.addEventListener('pagehide', onPageHide)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [flush])
+
   // 排版状态一变化就按书防抖写库；换书那一次（样式由 openBookAt 一并载入）不回写。
   useEffect(() => {
     const previous = committed.current

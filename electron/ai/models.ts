@@ -15,6 +15,25 @@ function endpointFor(provider: ProviderId, baseUrl: string): string {
   return `${base}/models`
 }
 
+/**
+ * fetch 默认跟随 3xx，而 undici 在跨源重定向时只剥离 Authorization、不剥离 x-api-key，
+ * Anthropic 的密钥会被原样转发到用户不可控的主机。这里先把端点校验成 http/https，
+ * 调用处再显式 `redirect: 'manual'` 拒绝跟随。
+ */
+function endpointUrl(provider: ProviderId, baseUrl: string): string {
+  const endpoint = endpointFor(provider, baseUrl)
+  let parsed: URL
+  try {
+    parsed = new URL(endpoint)
+  } catch {
+    throw new Error(`Base URL 无效：${endpoint}`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Base URL 只支持 http / https：${endpoint}`)
+  }
+  return parsed.toString()
+}
+
 function extractModels(payload: unknown): string[] {
   if (Array.isArray(payload)) {
     return payload
@@ -60,10 +79,17 @@ export async function listProviderModels(input: AiModelListInput): Promise<AiMod
   }
 
   try {
-    const response = await fetch(endpointFor(provider, baseUrl), {
+    const response = await fetch(endpointUrl(provider, baseUrl), {
       headers,
       signal: AbortSignal.timeout(15_000),
+      redirect: 'manual',
     })
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      return {
+        models: [],
+        error: '服务端返回了重定向，已拒绝跟随（避免把密钥发给第三方主机）。请直接填写最终可用的 Base URL。',
+      }
+    }
     if (!response.ok) {
       const detail = (await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)
       return {

@@ -44,13 +44,28 @@ function emptyRow(): AiUsageRow {
   }
 }
 
+/**
+ * `model` 来自 trace JSON，属于外部可控字符串：`__proto__`/`toString` 这类键会命中原型链上的真值，
+ * 被当成价格表返回后 `inputPerMTokens` 是 undefined，费用会变成 NaN 并污染汇总与排序。
+ * 所以只接受价格表自有、且字段确实是数字的条目。
+ */
+function validPrice(price: unknown): AiModelPrice | null {
+  if (!price || typeof price !== 'object') return null
+  const row = price as Partial<AiModelPrice>
+  if (typeof row.inputPerMTokens !== 'number' || typeof row.outputPerMTokens !== 'number') return null
+  if (!Number.isFinite(row.inputPerMTokens) || !Number.isFinite(row.outputPerMTokens)) return null
+  return { inputPerMTokens: row.inputPerMTokens, outputPerMTokens: row.outputPerMTokens }
+}
+
 function priceOf(pricing: AiModelPricing, model: string, provider?: string): AiModelPrice | null {
   // OpenCode Go 是订阅制，不按 token 计费；只统计 token，不估算金额。
   if (provider === 'opencode-go' || provider === 'opendesign') return null
-  const direct = pricing[model]
-  if (direct) return direct
+  if (Object.hasOwn(pricing, model)) {
+    const direct = validPrice(pricing[model])
+    if (direct) return direct
+  }
   const key = Object.keys(pricing).find((item) => item.toLowerCase() === model.toLowerCase())
-  return key ? pricing[key] ?? null : null
+  return key ? validPrice(pricing[key]) : null
 }
 
 /** 价格按人民币 / 百万 token 填写；没有价格时返回 0，不猜测。 */

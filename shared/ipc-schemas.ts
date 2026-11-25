@@ -78,7 +78,7 @@ export const bookFormatArgs = z.tuple([
   z
     .object({
       onlyMissing: z.boolean().optional(),
-      chapterIds: z.array(idSchema).max(2_000).optional(),
+      chapterIds: z.array(idSchema).min(1, '至少选择一章').max(2_000, '一次最多处理 2000 章').optional(),
       skipReferences: z.boolean().optional(),
     })
     .optional(),
@@ -94,7 +94,7 @@ export const bookGenerateArgs = z.tuple([
   z
     .object({
       onlyMissing: z.boolean().optional(),
-      chapterIds: z.array(idSchema).max(2_000).optional(),
+      chapterIds: z.array(idSchema).min(1, '至少选择一章').max(2_000, '一次最多处理 2000 章').optional(),
     })
     .optional(),
 ])
@@ -105,7 +105,7 @@ export const bookTranslateArgs = z.tuple([
     .object({
       force: z.boolean().optional(),
       onlyMissing: z.boolean().optional(),
-      chapterIds: z.array(idSchema).max(2_000).optional(),
+      chapterIds: z.array(idSchema).min(1, '至少选择一章').max(2_000, '一次最多处理 2000 章').optional(),
     })
     .optional(),
 ])
@@ -122,7 +122,17 @@ export const bookComposeArgs = z.tuple([
 
 export const noteIdArgs = z.tuple([idSchema])
 
-export const chapterUnderstandImageArgs = z.tuple([idSchema, z.string().min(1).max(8_000_000)])
+/**
+ * 图片理解会把 `imageSrc` 原样塞进付费视觉模型的请求体，所以边界上就要求它是
+ * 本地图片 data URL：MIME 白名单 + base64 字符集，而不是任意 8MB 文本。
+ * 与 `electron/image-understanding.ts` 的 `dataUrlParts()` 保持同一形态。
+ */
+const IMAGE_DATA_URL = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp);base64,[A-Za-z0-9+/\r\n]+={0,2}$/i
+
+export const chapterUnderstandImageArgs = z.tuple([
+  idSchema,
+  z.string().max(8_000_000, '图片过大，无法发送给视觉模型').regex(IMAGE_DATA_URL, '需要 data:image/...;base64 的本地图片'),
+])
 
 export const chapterApplyCodeFixArgs = z.tuple([
   idSchema,
@@ -206,3 +216,104 @@ export const saveTextFileArgs = z.tuple([
   z.string().max(MAX_SAVE_CONTENT, '导出内容超过 2000 万字上限'),
   z.enum(['bib', 'ris', 'txt']),
 ])
+
+/** 与服务商预设保持一致；枚举外的 provider 会让后续所有 AI 调用带着坏配置执行。 */
+export const providerIdSchema = z.enum([
+  'demo',
+  'anthropic',
+  'openai',
+  'deepseek',
+  'zhipu',
+  'moonshot',
+  'alibaba',
+  'openrouter',
+  'opencode',
+  'opencode-go',
+  'opendesign',
+  'ollama',
+  'lmstudio',
+])
+
+const MAX_BASE_URL = 2_000
+const MAX_MODEL_NAME = 200
+const MAX_SECRET = 10_000
+const MAX_VOICE_NAME = 200
+/** 与 `sync.ts` 的快照加密口令上限对齐，避免各处硬编码不同的魔法数字。 */
+export const MAX_SYNC_PASSPHRASE = 200
+
+const modelPriceSchema = z.object({
+  inputPerMTokens: z.number().min(0).max(1_000_000),
+  outputPerMTokens: z.number().min(0).max(1_000_000),
+})
+
+/**
+ * `settings:save` 的入参。缺失/类型不符的必填字段会让主进程里的 `patch.baseUrl.trim()`
+ * 直接抛 TypeError，所以边界上先收敛类型；多余字段由 zod 丢弃。
+ */
+export const settingsPatchArgs = z.tuple([
+  z.object({
+    provider: providerIdSchema,
+    baseUrl: z.string().max(MAX_BASE_URL),
+    model: z.string().max(MAX_MODEL_NAME),
+    apiKey: z.string().max(MAX_SECRET).optional(),
+    generationMode: z.enum(['fast', 'standard', 'deep']).optional(),
+    notesLanguage: z.enum(['zh', 'source']).optional(),
+    visionMode: z.enum(['auto', 'always', 'off']).optional(),
+    notesModel: z.string().max(MAX_MODEL_NAME).optional(),
+    composeModel: z.string().max(MAX_MODEL_NAME).optional(),
+    labModel: z.string().max(MAX_MODEL_NAME).optional(),
+    aiPricing: z.record(modelPriceSchema).optional(),
+    aiBudgetEnabled: z.boolean().optional(),
+    aiBudgetMonthlyCny: z.number().min(0).max(10_000_000).optional(),
+    readwiseToken: z.string().max(MAX_SECRET).optional(),
+    qwenTtsBaseUrl: z.string().max(MAX_BASE_URL).optional(),
+    qwenTtsModel: z.string().max(MAX_MODEL_NAME).optional(),
+    qwenTtsVoiceA: z.string().max(MAX_VOICE_NAME).optional(),
+    qwenTtsVoiceB: z.string().max(MAX_VOICE_NAME).optional(),
+    qwenTtsVoiceEn: z.string().max(MAX_VOICE_NAME).optional(),
+    qwenTtsPricePerK: z.number().min(0).max(1_000_000).optional(),
+    qwenTtsVoices: z.array(z.string().max(MAX_VOICE_NAME)).max(200).optional(),
+    qwenTtsKey: z.string().max(MAX_SECRET).optional(),
+  }),
+])
+
+const httpUrlSchema = z
+  .string()
+  .min(1)
+  .max(MAX_BASE_URL)
+  .refine((value) => /^https?:\/\//i.test(value.trim()), '只支持 http / https 地址')
+
+export const opdsAuthArgs = z
+  .object({
+    username: z.string().max(200).optional(),
+    password: z.string().max(MAX_SECRET).optional(),
+  })
+  .optional()
+
+export const opdsListArgs = z.tuple([httpUrlSchema.nullish(), opdsAuthArgs])
+
+export const opdsEntryArgs = z.tuple([
+  z.object({
+    title: z.string().max(MAX_TITLE),
+    author: z.string().max(MAX_AUTHOR),
+    // '其他' 的条目在 listOpds 里已被过滤，能传到导入的只有这两种。
+    format: z.enum(['EPUB', 'PDF']),
+    url: httpUrlSchema,
+    origin: z.string().max(MAX_BASE_URL).optional(),
+  }),
+  opdsAuthArgs,
+])
+
+export const webdavSaveArgs = z.tuple([
+  z.object({
+    url: httpUrlSchema,
+    username: z.string().max(200),
+    password: z.string().max(MAX_SECRET).optional(),
+    remotePath: z.string().max(1_000).optional(),
+    autoPushDaily: z.boolean().optional(),
+    checkOnStartup: z.boolean().optional(),
+  }),
+])
+
+/** WebDAV 系列通道的口令：非字符串一律拒绝，避免「以为加密、实际推了明文」。 */
+export const syncPassphraseArgs = z.tuple([z.string().max(MAX_SYNC_PASSPHRASE).optional()])

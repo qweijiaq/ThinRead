@@ -5,7 +5,13 @@ import { safeStorage } from 'electron'
 
 import { PROVIDER_PRESETS, REFERENCE_AI_PRICING } from '../shared/types.js'
 import type { AiModelPricing, GenerationMode, NotesLanguage, ProviderId, SettingsPatch, SettingsView, VisionMode, WebDavConfigInput, WebDavConfigView } from '../shared/types.js'
-import { createAppLock, isUsablePasscode, verifyAppLock, type AppLockRecord } from './app-lock.js'
+import {
+  createAppLock,
+  isUsablePasscode,
+  resetAppLockThrottle,
+  verifyAppLockGuarded,
+  type AppLockRecord,
+} from './app-lock.js'
 
 interface StoredKey {
   enc?: string
@@ -427,11 +433,14 @@ export function getAppLockEnabled(): boolean {
   return Boolean(settings().lock?.salt && settings().lock?.hash)
 }
 
-export function verifyAppLockPasscode(passcode: string): boolean {
-  return verifyAppLock(passcode, settings().lock)
+/** 走主进程退避版本：渲染层冷却可被绕过，失败次数必须由主进程自己计。 */
+export function verifyAppLockPasscode(passcode: unknown): boolean {
+  return verifyAppLockGuarded(passcode, settings().lock)
 }
 
 export function setAppLockPasscode(passcode: string | null): boolean {
+  // 口令一改，之前的失败计数就不该继续压制新口令。
+  resetAppLockThrottle()
   if (passcode === null) {
     delete settings().lock
     persist()

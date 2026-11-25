@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { BookSummary, ChapterContent, ChapterMeta, Note, ReaderMarkStyle } from '../../shared/types.js'
 import type { BookmarkDraft, BookmarkView } from '../lib/bookmarks.js'
@@ -16,7 +16,8 @@ interface ReaderSessionOptions {
   chapters: ChapterMeta[]
   notes: Note[]
   setReaderMarks: React.Dispatch<React.SetStateAction<import('../../shared/types.js').ReaderMark[]>>
-  openChapter(bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]): Promise<void>
+  /** 返回 false 表示章节加载失败（已由 useBookshelf 提示过）。 */
+  openChapter(bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]): Promise<boolean | void>
   notify(toast: ToastState): void
 }
 
@@ -73,13 +74,25 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
     setPendingNoteId(null)
   }, [notes, pendingNoteId])
 
-  const refreshBookmarks = useCallback(async (bookId: string) => {
-    try {
-      setBookmarks(await bridge.listBookmarks(bookId))
-    } catch {
-      setBookmarks([])
-    }
-  }, [])
+  // 书签查询的请求序号：快速切书时先发起的查询可能后返回，旧书签不能覆盖新书签。
+  const bookmarkSeq = useRef(0)
+
+  const refreshBookmarks = useCallback(
+    async (bookId: string) => {
+      const seq = ++bookmarkSeq.current
+      try {
+        const next = await bridge.listBookmarks(bookId)
+        if (seq !== bookmarkSeq.current) return
+        setBookmarks(next)
+      } catch (err) {
+        if (seq !== bookmarkSeq.current) return
+        // 不能像以前那样 `setBookmarks([])`：读取失败却把列表清空，看起来就是「书签丢了」。
+        // 保留上一次结果，同时把失败原因告诉用户（与同文件其它 catch 分支一致）。
+        notify({ kind: 'error', text: messageOf(err) })
+      }
+    },
+    [notify],
+  )
 
   const createReaderMark = useCallback(
     async (style: ReaderMarkStyle, text: string) => {
@@ -138,8 +151,11 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
       setListen({
         title: `${t('朗读')} · ${chapter?.title ?? ''}`,
         text,
+        // `scope` 是 ListenPanel 存续读位置的 localStorage 键：不传就等于这一章永远从头播，
+        // 而 App 里另一处整章朗读传了 `scope: chapter.id`，两个入口行为要一致。
+        ...(chapter?.id ? { scope: chapter.id } : {}),
       }),
-    [chapter?.title],
+    [chapter?.id, chapter?.title],
   )
 
   const jumpToQuote = useCallback((quote: string) => {
@@ -151,14 +167,20 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
       if (!book) return
       if (note.chapterId && note.chapterId !== chapter?.id) {
         const meta = chapters.find((item) => item.id === note.chapterId)
-        if (!meta) return
-        await openChapter(book.id, meta, chapters)
+        if (!meta) {
+          notify({ kind: 'error', text: t('目标章节已经不存在了，可能被隐藏或删除。') })
+          return
+        }
+        const opened = await openChapter(book.id, meta, chapters)
+        // `openChapter` 失败时只弹 toast、不再抛错，这里必须自己判成功，
+        // 否则 pendingNoteId 会挂到一个根本没打开的章节上（effect 永远命中不到，长期残留）。
+        if (opened === false) return
         setPendingNoteId(note.id)
         return
       }
       setFocusNote({ id: note.id, key: Date.now() })
     },
-    [book, chapter?.id, chapters, openChapter],
+    [book, chapter?.id, chapters, notify, openChapter, setFocusNote, setPendingNoteId],
   )
 
   const createReaderBookmark = useCallback(
@@ -194,7 +216,9 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
         notify({ kind: 'error', text: t('这个书签对应的章节已经不存在。') })
         return
       }
-      await openChapter(book.id, meta, chapters)
+      const opened = await openChapter(book.id, meta, chapters)
+      // 章节没打开就不要下发定位目标：位置型操作被静默错位，用户会当成阅读进度丢失。
+      if (opened === false) return
       setPositionTarget({ chapterId: bookmark.chapterId, ratio: bookmark.scrollRatio, key: Date.now() })
     },
     [book, chapters, notify, openChapter],

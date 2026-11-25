@@ -31,7 +31,12 @@ const GENRE_RULES: Record<BookGenre, string> = {
   other: '',
 }
 
-/** 返回可直接拼进提示词的体裁约束；auto/other 不额外限制模型。 */
+/**
+ * 返回可直接拼进提示词的体裁约束；auto/other 不额外限制模型。
+ * 体裁来自 SQLite，`mapBook` 只做了类型断言，历史遗留值/拼错的值会查不到规则——
+ * 这时必须退回空串，否则提示词里会出现字面量「undefined」。
+ */
 export function genreRule(genre: BookGenre | undefined): string {
-  return genre ? GENRE_RULES[genre] : ''
+  if (typeof genre !== 'string' || !Object.hasOwn(GENRE_RULES, genre)) return ''
+  return GENRE_RULES[genre] ?? ''
 }

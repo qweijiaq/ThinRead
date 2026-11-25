@@ -615,9 +615,9 @@ export function backupDatabaseTo(filePath: string): void {
   if (fs.existsSync(target) && fs.statSync(target).isDirectory()) throw new Error('备份路径指向一个目录。')
   fs.mkdirSync(path.dirname(target), { recursive: true })
   const staging = `${target}.staging-${process.pid}-${crypto.randomUUID()}`
-  const escaped = staging.replace(/'/g, "''")
   try {
-    database().exec(`VACUUM INTO '${escaped}'`)
+    // 路径走参数绑定，不拼进 SQL 文本：省掉转义逻辑，也避免路径里的引号导致语法错误。
+    database().prepare('VACUUM INTO ?').run(staging)
     try {
       fs.renameSync(staging, target)
     } catch {

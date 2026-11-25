@@ -53,6 +53,14 @@ function pickCols(source: DatabaseSync, conn: DatabaseSync, table: string, candi
   return candidates.filter((col) => sourceCols.has(col) && localCols.has(col))
 }
 
+/**
+ * 书目录名只接受 UUID / 短横线下划线这类字符，`..`、`.`、路径分隔符一律拒绝。
+ * 快照里的 id 会直接拼进 `path.join(booksRoot, id, …)`，放行就等于把路径穿越带进文件系统。
+ */
+function isSafeBookFolder(bookId: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(bookId)
+}
+
 /** NOT NULL 列在旧快照里缺失时的兜底值，避免整段分区因约束失败回滚。 */
 const NOT_NULL_FALLBACKS: Record<string, string | number> = {
   title: '',
@@ -151,10 +159,15 @@ export function mergeSnapshotDatabase(
           for (const row of bookRows) {
             const bookId = String(row.id ?? '')
             if (!bookId || books.has(bookId)) continue
+            // 快照是外部文件，id 可能是 `..` 或带分隔符：不挡住就会把 file_path 拼到 booksRoot 之外。
+            if (!isSafeBookFolder(bookId)) {
+              result.skipped += 1
+              continue
+            }
             const values = bookCols.map((col) => {
               if (col === 'file_path' && options.booksRoot) {
-                const sourcePath = String(row.file_path ?? '')
-                return path.join(options.booksRoot, bookId, path.basename(sourcePath || 'source'))
+                const srcFilePath = String(row.file_path ?? '')
+                return path.join(options.booksRoot, bookId, path.basename(srcFilePath || 'source'))
               }
               return sqlValue(row[col])
             })

@@ -1296,7 +1296,22 @@ export function listTrashedBooks(): TrashedBook[] {
   })
 }
 
+/**
+ * 回收站恢复时会把 payload 里记录的字段原样写回；payload 是 JSON，理论上可被篡改出任意列名。
+ * 列名做转义，表名走白名单——SQL 里唯一无法参数化的部分不能留成自由字符串。
+ */
+const TRASH_RESTORE_TABLES = new Set([
+  'books',
+  'chapters',
+  'notes',
+  'reader_marks',
+  'bookmarks',
+  'reading_positions',
+  'note_embeddings',
+])
+
 function insertRow(conn: DatabaseSync, table: string, row: Record<string, unknown>): void {
+  if (!TRASH_RESTORE_TABLES.has(table)) throw new Error(`回收站数据里有未知的表：${table}`)
   const keys = Object.keys(row)
   if (keys.length === 0) return
   const columns = keys.map((key) => `"${key.replace(/"/g, '""')}"`).join(', ')

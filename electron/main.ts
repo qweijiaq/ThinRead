@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { app, BrowserWindow, dialog, screen, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
@@ -301,9 +302,12 @@ function createWindow(): void {
     if (/^https?:/i.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  // 正文内容全部来自外部导入（EPUB/PDF/网页/微信读书），不可信；放行任意 file:// 等于
+  // 允许导航到 %USERPROFILE%\.ssh 这类本机路径，白名单要收敛到应用自身目录。
+  const appFileUrl = `${pathToFileURL(appRoot).toString().replace(/\/$/, '')}/`
   window.webContents.on('will-navigate', (event, url) => {
     const internal =
-      (devUrl && url.startsWith(devUrl)) || url.startsWith('file://') || url.startsWith('about:blank')
+      (devUrl && url.startsWith(devUrl)) || url.startsWith(appFileUrl) || url === 'about:blank'
     if (internal) return
     event.preventDefault()
     if (/^https?:/i.test(url)) void shell.openExternal(url)

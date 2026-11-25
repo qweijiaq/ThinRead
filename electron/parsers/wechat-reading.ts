@@ -22,34 +22,61 @@ const HTML_HINT = /<(?:!doctype|html|body|head|p|div|span|h[1-6]|br|section|arti
 const BLOCK_END =
   /<\/(?:p|div|section|article|blockquote|li|ul|ol|h[1-6]|tr|td|th|table|header|footer|main|figure|figcaption)\s*>/gi
 
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+}
+
 function decodeCodePoint(value: number): string {
-  if (!Number.isFinite(value) || value < 0 || value > 0x10ffff) return ''
+  // 越界值统一替换为 U+FFFD，而不是静默删字符：删掉会让文本悄悄变短，
+  // 替换符至少能让人看出这里解码失败。
+  if (!Number.isFinite(value) || value < 0 || value > 0x10ffff) return '\ufffd'
+  // 孤立代理项写进 SQLite/JSON 会变成非法字符串。
+  if (value >= 0xd800 && value <= 0xdfff) return '\ufffd'
   return String.fromCodePoint(value)
+}
+
+/**
+ * 单次扫描解码 HTML 实体。
+ *
+ * 之前是一串 `replace` 链，`&amp;` 排在 `&lt;` 前面，导致 `&amp;lt;` 被二次解码成 `<`；
+ * 而且解码发生在 `<[^>]+>` 剥离之后，`&lt;script&gt;` 会在结果里还原成真标签，
+ * 写进库后再被渲染/导出就是存储型 XSS 的入口。合并成一次扫描后，解码结果不会再被当作实体，
+ * 顺序问题也一并消失。
+ */
+function decodeEntities(value: string): string {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, body: string) => {
+    if (body[0] === '#') {
+      const hex = body[1] === 'x' || body[1] === 'X'
+      const code = Number.parseInt(hex ? body.slice(2) : body.slice(1), hex ? 16 : 10)
+      return decodeCodePoint(code)
+    }
+    const named = NAMED_ENTITIES[body.toLowerCase()]
+    return named ?? match
+  })
 }
 
 /** 去掉标签但保留块级边界，让 HTML 导出和纯文本导出走同一套解析。 */
 export function stripHtmlToText(html: string): string {
-  return html
-    .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, '')
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    // HTML 的标题标签没有固定文案，转成微信读书常用的 ◆ 标记后仍能识别为章节。
-    .replace(
-      /<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]\s*>/gi,
-      (_match, content: string) => `\n◆ ${content.replace(/<[^>]+>/g, '').trim()}\n`,
-    )
-    .replace(BLOCK_END, '\n\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => decodeCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_match, dec: string) => decodeCodePoint(Number.parseInt(dec, 10)))
+  return decodeEntities(
+    html
+      .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, '')
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      // HTML 的标题标签没有固定文案，转成微信读书常用的 ◆ 标记后仍能识别为章节。
+      .replace(
+        /<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]\s*>/gi,
+        (_match, content: string) => `\n◆ ${content.replace(/<[^>]+>/g, '').trim()}\n`,
+      )
+      .replace(BLOCK_END, '\n\n')
+      .replace(/<[^>]+>/g, ''),
+  )
     .replace(/\r\n?/g, '\n')
     .replace(/\u00a0/g, ' ')
     .replace(/[ \t]+\n/g, '\n')

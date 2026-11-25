@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react'
 
 import type { BookSummary, ChapterContent, GeneratePartial, Note, ReaderStyle } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
+import { reportRendererError } from '../lib/report-error.js'
+import { isFreshJobError } from '../lib/task-status.js'
 
 import type { ToastState } from './useToast.js'
 
@@ -48,7 +50,14 @@ export function useGeneration(options: GenerationOptions): GenerationState {
   }, [])
 
   useEffect(() => {
-    if (!chapterId) return
+    if (!chapterId) {
+      // 关书 / 切到没有章节的视图：必须把上一章的进度、错误一起清掉，
+      // 否则界面会挂着「生成中」的进度条，用户可能在错误上下文里点取消或重试。
+      setGenerating(false)
+      setPartial(null)
+      setError(null)
+      return
+    }
     let cancelled = false
     void bridge
       .getChapterAiJobs(chapterId)
@@ -58,6 +67,8 @@ export function useGeneration(options: GenerationOptions): GenerationState {
         if (!job) {
           setGenerating(false)
           setPartial(null)
+          // 目标章节没有任务：上一章残留的错误文案不能继续显示在新章节上（状态串章）。
+          setError(null)
           return
         }
         if (job.status === 'running') {
@@ -68,15 +79,16 @@ export function useGeneration(options: GenerationOptions): GenerationState {
         }
         setGenerating(false)
         setPartial(null)
-        if (
-          job.status === 'error' &&
-          job.error &&
-          Date.now() - Date.parse(job.updatedAt) < 10 * 60 * 1000
-        ) {
-          setError(job.error)
-        }
+        // done / cancelled / interrupted 都要清掉旧错误，只有新鲜的 error 才回填。
+        setError(job.status === 'error' && job.error && isFreshJobError(job.updatedAt) ? job.error : null)
       })
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        if (cancelled) return
+        // 接不上后台任务时不能装作「什么都没发生」：用户会以为任务丢了并重复触发生成。
+        setGenerating(false)
+        setPartial(null)
+        setError(messageOf(err))
+      })
     return () => {
       cancelled = true
     }
@@ -107,7 +119,12 @@ export function useGeneration(options: GenerationOptions): GenerationState {
               current.map((item) => (item.id === bookId ? { ...item, noteCount: items.length } : item)),
             )
           })
-          .catch(() => undefined)
+          // 笔记数与整本列表是次要刷新：失败时落日志 + 提示，不再静默丢掉
+          // （否则用户只看到「生成完成」，书架上的笔记数却是旧的）。
+          .catch((err: unknown) => {
+            reportRendererError('generation-notes-refresh', err)
+            notify({ kind: 'error', text: messageOf(err) })
+          })
       }
     })
     const offError = bridge.onGenerationError((event) => {
@@ -141,7 +158,10 @@ export function useGeneration(options: GenerationOptions): GenerationState {
             current.map((item) => (item.id === event.bookId ? { ...item, noteCount: items.length } : item)),
           )
         })
-        .catch(() => undefined)
+        .catch((err: unknown) => {
+          reportRendererError('book-generation-notes-refresh', err)
+          notify({ kind: 'error', text: messageOf(err) })
+        })
     })
     return () => {
       offPartial()

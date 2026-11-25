@@ -47,7 +47,8 @@ export interface Bookshelf {
   openBook(bookId: string): Promise<boolean>
   /** 打开一本书并尽量定位到指定章节；返回实际打开的章节（没有可用章节时为 null）。 */
   openBookAt(bookId: string, chapterId?: string | null): Promise<ChapterMeta | null>
-  openChapter(bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]): Promise<void>
+  /** 打开章节；返回 false 表示加载失败（已提示过）或被更新的一次导航取代。 */
+  openChapter(bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]): Promise<boolean>
   refreshBook(bookId: string): Promise<void>
   deleteBook(bookId: string): Promise<void>
 }
@@ -79,7 +80,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
   }, [])
 
   const openChapter = useCallback(
-    async (bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]) => {
+    async (bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]): Promise<boolean> => {
       const helpers = actions.current
       const seq = ++chapterSeq.current
       helpers.resetChapterView()
@@ -90,7 +91,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           bridge.getChapter(meta.id),
           bridge.listChapterMarks(meta.id),
         ])
-        if (seq !== chapterSeq.current) return
+        if (seq !== chapterSeq.current) return false
         setChapter(content)
         setReaderMarks(marks)
         // 笔记列表和阅读进度互不依赖，并行取，章节切换少一次等待。
@@ -98,14 +99,24 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           helpers.refreshNotes(bookId, meta.id),
           bridge.setProgress(bookId, meta.id),
         ])
-        if (seq !== chapterSeq.current) return
+        if (seq !== chapterSeq.current) return false
         const visible = chapterList.filter((item) => !item.hidden)
         const position = visible.findIndex((item) => item.id === meta.id)
-        const progress = visible.length === 0 ? 0 : position >= 0 ? (position + 1) / visible.length : 0
-        updateBook(bookId, { currentChapterId: meta.id, currentChapterIdx: meta.idx, progress })
+        // 章节可能被隐藏（从书签/笔记跳转、整理面板里打开），此时 position 为 -1。
+        // 这时不能把 progress 按 0 写回书状态：`setProgress` 已经持久化了真实位置，
+        // 本地 BookSummary 的进度一归零，后续同步和书架展示都会以它为准备显示成从头读。
+        const progress = position >= 0 && visible.length > 0 ? (position + 1) / visible.length : undefined
+        updateBook(bookId, {
+          currentChapterId: meta.id,
+          currentChapterIdx: meta.idx,
+          ...(progress === undefined ? {} : { progress }),
+        })
+        return true
       } catch (err) {
-        if (seq !== chapterSeq.current) return
+        // 失败要回给调用方（书签/笔记定位不能继续往下走，否则会把目标位置推给没打开的章节）。
+        if (seq !== chapterSeq.current) return false
         helpers.notify({ kind: 'error', text: messageOf(err) })
+        return false
       } finally {
         // 早期的请求不能替最新的那次关掉 loading。
         if (seq === chapterSeq.current) setLoadingChapter(false)
@@ -138,7 +149,10 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           visible[0] ??
           null
         if (!target) {
+          // 与 clearBook 一致：章节没了，上一本书/章节的划线也要一起清掉，
+          // 否则侧栏会留着指向不存在章节的高亮，继续编辑/导出会作用在错位上下文。
           setChapter(null)
+          setReaderMarks([])
           helpers.resetNotes()
           helpers.notify({ kind: 'info', text: t('这本书的章节都被隐藏了，打开「整理」可以恢复。') })
           return { ok: true, target: null }
@@ -184,6 +198,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           null
         if (!target) {
           setChapter(null)
+          setReaderMarks([])
           helpers.resetNotes()
           return
         }
@@ -195,7 +210,10 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
         helpers.notify({ kind: 'error', text: messageOf(err) })
       }
     },
-    [actions, chapter?.id, openChapter],
+    // 依赖整个 `chapter`：函数体里读了 `chapter?.idx`，只声明 `chapter?.id` 时，
+    // AI 排版/翻译回写导致 idx 变化而 id 不变，闭包里的 idx 就是过期值，
+    // 会把阅读位置挑到错误的章节上。
+    [actions, chapter, openChapter],
   )
 
   const deleteBook = useCallback(

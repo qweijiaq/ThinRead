@@ -231,7 +231,9 @@ export function cleanFormatHtml(html: string): string {
       if (child.type !== 'text') return
       const original = $(child).text()
       const cleaned = stripFormatBullets(original)
-      if (cleaned !== original) $(child).replaceWith(cleaned)
+      // 直接改文本节点的 data：`replaceWith(string)` 会按 HTML 解析，把已解码的 `&lt;img …&gt;`
+      // 还原成真标签（本函数在 AI 返回路径上跑在 sanitizeChapterHtml 之后），也会拆散 <pre> 里的空白。
+      if (cleaned !== original) child.data = cleaned
     })
   })
 
@@ -243,7 +245,8 @@ export function cleanFormatHtml(html: string): string {
     if (!child || child.type !== 'text') return
     const text = first.text()
     const cleaned = text.replace(FORMAT_SYMBOL_PREFIX, '')
-    if (cleaned !== text) first.replaceWith(cleaned)
+    // 同上：写文本节点而不是重新解析 HTML，避免把转义文本还原成标签。
+    if (cleaned !== text) child.data = cleaned
   })
 
   root.find('p, div, li, figcaption, h1, h2, h3, h4, h5, h6').each((_, element) => {

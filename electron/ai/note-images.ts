@@ -20,6 +20,11 @@ const MAX_IMAGES = 8
 const MAX_IMAGE_DIMENSION = 1200
 const MIN_IMAGE_DIMENSION = 80
 const MIN_IMAGE_BYTES = 256
+/**
+ * 解码前先卡住体积：章节 HTML 里的 data: 图来自 EPUB/网页/微信读书等外部内容，
+ * 一张几十 MB 的原图会在主进程里被完整解码成位图，串行 8 张足以把内存顶满。
+ */
+const MAX_INPUT_BYTES = 12 * 1024 * 1024
 const MAX_OUTPUT_BYTES = 1_500_000
 const MAX_TOTAL_IMAGE_BYTES = 6 * 1024 * 1024
 const DECORATIVE_IMAGE =
@@ -85,9 +90,13 @@ export function isDecorativeImage(alt: string, caption: string): boolean {
 function parseDataUrl(dataUrl: string): { mediaType: string; bytes: Buffer } | null {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(dataUrl.trim())
   if (!match) return null
+  // base64 每 4 个字符对应 3 字节；先按长度估算，超限的图连 Buffer 都不分配。
+  const estimated = Math.floor((match[2]!.length * 3) / 4)
+  if (estimated > MAX_INPUT_BYTES) return null
   try {
     const bytes = Buffer.from(match[2]!, 'base64')
     if (bytes.length < MIN_IMAGE_BYTES) return null
+    if (bytes.length > MAX_INPUT_BYTES) return null
     return { mediaType: match[1]!.toLowerCase(), bytes }
   } catch {
     return null

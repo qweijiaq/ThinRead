@@ -36,6 +36,13 @@ const statusCache = new Map<string, Promise<DoclingStatus>>()
 const STATUS_TIMEOUT_MS = 20_000
 const PARSE_TIMEOUT_MS = 30 * 60 * 1000
 
+/**
+ * 模型下载源。官方源在国内经常拉不动，所以没指定时用社区镜像 hf-mirror.com；
+ * 这是一个可覆盖的业务配置，不要让它散落在函数体里：
+ * `THINREAD_HF_ENDPOINT`（本应用专用）> `HF_ENDPOINT`（HuggingFace 官方变量）> 上面的兜底。
+ */
+const DEFAULT_HF_ENDPOINT = 'https://hf-mirror.com'
+
 function candidatePythons(dataDir: string): string[] {
   return [
     process.env.THINREAD_DOCLING_PYTHON ?? '',
@@ -180,7 +187,7 @@ function doclingEnvironment(): NodeJS.ProcessEnv {
     // 模型已经缓存后不要再联网检查，否则 HuggingFace 超时会把解析卡住几分钟。
     env.HF_HUB_OFFLINE = '1'
   } else if (!env.HF_ENDPOINT) {
-    env.HF_ENDPOINT = 'https://hf-mirror.com'
+    env.HF_ENDPOINT = process.env.THINREAD_HF_ENDPOINT || DEFAULT_HF_ENDPOINT
   }
   return env
 }
