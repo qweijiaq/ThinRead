@@ -294,3 +294,36 @@ replaceAiNotes 与 inContentSavepoint 都改走它。修复后 pnpm test 326/325
 20 条 FIXED。agent 未落日志（只做了代码），本表由我按它的汇报补写。
 其中 #201 的探针 mock 不真实（缺 parent 文档）导致断言数不符，实现本身经复核正确。
 
+## 第 11 波浪：第 206–235 条
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 206 | electron/ai/notes.ts:1268 | FIXED | 新增模块内 `buildChapterIndex()`（整章归一化正文 + 已切句/已归一化的句子表，bigram Set 按需惰性填充），`normalizeCards` 建一次后按引用传给 `bestEvidence` / `findSupportingSentence` / `verifyQuote`（三者各加可选第三参，不传时自行建索引，对外签名兼容、tests/evidence.test.ts 未改）。80 张卡片不再各跑一遍整章 `normalizeForMatch` 与切句。 |
+| 207 | electron/ai/relation-candidates.ts:193 | FIXED | 归一化正文只算一次（`normalizedTexts`），`consume` 与地点扫描共用；整词统计复用 `consume` 已展开的 `parts`（删掉第二遍 `Intl.Segmenter`）；地点后缀改为共用一份字符集来源（`PLACE_SUFFIX_CHARS_SOURCE` → Set + RegExp），扫描时先用尾字符 Set O(1) 过滤再跑正则，1MB 正文的正则调用从约 400 万次降到只有「尾字是地名后缀」的那部分。tests/relation-candidates.test.ts 3/3 通过。 |
+| 208 | electron/ai/replay.ts:62 | FIXED | 新增 `isStreamingResponse()`：录制路径遇到 `content-type: text/event-stream` 直接跳过并 `console.warn` 留痕，不再 `clone().text()` 整段缓冲——真实流式响应立刻返回，首字节延迟恢复。SSE 帧本来也无法回放增量时序，所以在记录侧明确放弃而不是假装录下来。 |
+| 209 | electron/ai/session-summary.ts:87 | FIXED | 重试前先看 `args.signal?.aborted` 与剩余总预算（新增 `SUMMARY_BUDGET_MS`/`MIN_RETRY_BUDGET_MS`），预算见底或已取消时不再整包重发，直接把第一次结果当兜底返回并附 `TRUNCATED_NOTICE` 说明可能被截断；`run()` 增加 `timeoutMs` 参数，重试用 `Math.min(总预算, 剩余)`，最坏墙钟从 240s 收到 120s。 |
+| 210 | electron/ai/trace.ts:162 | FIXED（部分采纳） | `mkdirSync` 从「每条 trace 都建一次」改为 `initAiTrace()` 里建一次 + `traceDirReady` 标志（目录被外部删掉时仍会补建一次），当日 trace 路径按日缓存（`traceFileCache`），`traceFile()` 不再每次重拼日期。**异步 append 未采用**：`tests/notes-eval.test.ts` 在 `generateChapterNotes` 返回后的同一个 tick 里同步读 jsonl 并断言行数，`,`fs.promises.appendFile` 会让这个断言变成 flaky；要改就得动测试契约，超出本波范围。收益是每条 trace 的同步系统调用从 2 次降到 1 次。notes-eval/ai-usage/session-summary/ai-replay 8/8 通过。 |
+| 211 | electron/ai/translate.ts:265 | FIXED | 新增 `isFatalAiError()`（AbortError / 401 / 403 / invalid api key / unauthorized / authentication / permission / quota exceeded / billing）与 `MAX_CONSECUTIVE_FALLBACK_FAILURES = 3`：HTML 逐段兜底与纯文本逐块兜底都改成「不可重试错误立刻中断整章，其余连续 3 段失败即熔断」，不再让 24×4 次的注定失败请求把成本与耗时放大。translate/translate-html/translation-db/book-translation-db 6/6 通过。 |
+| 212 | electron/ai/tutor.ts:241 | FIXED | 「更早对话摘要」加整段预算 `OLDER_DIGEST_MAX_CHARS = 1_200`，并从**最近的更早消息往前**取（先截字符串会把新的更早消息丢掉），取不下的部分显式标「更早的 N 条已略」；注释从「最近 4 轮」改成「最近 4 条消息 ≈ 2 轮」，与 `slice(-4)` 一致。 |
+| 213 | electron/ai/usage.ts:99 | FIXED | 新增 `parseTraceLines()`：先 `statSync`，按 `(文件名, mtimeMs, size)` 缓存解析结果（`MAX_PARSE_CACHE_FILES = 400`，超出即清空），预算护栏每次模型调用都跑一遍 `currentMonthCost` 时不再重读重解析整月 jsonl，只有被追加过的文件才重新解析；单文件超过 `MAX_TRACE_FILE_BYTES = 8MB` 时只读尾部，损坏/半行 JSON 逐行跳过。 |
+| 223 | electron/diagnostics.ts:57 | FIXED | 新增共享模块 `electron/fs-tail.ts`（`readTailBytes` / `readTailText`：`statSync` + `openSync`/`readSync` 只读尾部，`readTailText` 还会丢掉被截断的残缺首行）。诊断打包改用 `readTailBytes(file, want)`，不再 `readFileSync` 整个 trace 再 `subarray` + 复制；预算用尽时直接 break，不再写 0 字节条目。 |
+| 214 | electron/ai/vision-model.ts:86 | FIXED | 新增 `cachedProviderModels()`（按 `provider|baseUrl|keyed` 缓存 `/models` 结果，TTL 60s，失败的空列表也缓存，条目上限 64 条）：`resolveVisionModel` 先把候选服务商筛成 `planned`，再用 `Promise.all` 并发拉模型列表后按 `PROVIDER_ORDER` 挑选。最坏等待从 11×15s≈165s 降到一次 15s 超时（且同一次成稿里后续图片直接吃缓存）。 |
+| 215 | electron/backup.ts:21 | FIXED | `MAX_BACKUP_TOTAL_BYTES` 从 2GB 收到 `MAX_BACKUP_TOTAL_MB = 512`（与单文件、压缩包上限同级）——`unzipSync` 会同时持有全部解压成员 + 整份压缩包 Buffer，2GB 的量级在主进程 OOM 之前根本没机会触发；超限错误改成带具体数字的 `备份解压后超过 512MB，暂不支持恢复。` |
+| 216 | electron/backup.ts:119 | FIXED | 新增 `hashFileWithSize()`：一遍顺序读同时得到 sha256 与字节数（`hashFile()` 保留为薄包装给校验路径用），`storeBookFiles` 不再「hash 一遍 + statSync 取 size」，manifest 里的 size 与 hash 出自同一次读取，不会因为中途被改写而写出恢复时必然校验失败的记录；blob 临时名统一带 `process.pid`。backup-blobs/backup-self-contained/data-safety 12/12 通过。 |
+| 217 | electron/book-language.ts:26 | FIXED | `count()` 从 6 次全局 `match`（每次分配最长 3 万元素的临时数组）改成按码点单次遍历 + 码点区间比较；只有落到「其它文字」分支才用 `\p{L}` 判断字母，`other` 的口径（全部字母 − 已统计字母）不变。book-language 4/4 通过。未采纳「每隔 N 章采样一章」：那会改变 `foreign` 的判定结果，属于行为变更而不是性能优化。 |
+| 218 | electron/db-books.ts:228 | FIXED | `mergeBooks` 的 9 条 UPDATE + 3 条 BOOK 级 UPDATE + DELETE 全部提出循环外预编译（`chapterIdsOf`/`moveChapter`/`moveNotesOfBook`…），存在性检查由 `getBookSummary(sourceId)`（事务里跑整段聚合 CTE，全表扫 chapters + notes）改成 `SELECT 1 FROM books WHERE id = ?`。 |
+| 219 | electron/db-books.ts:1061 | FIXED | `replaceBookChapters` 新增按章节 id 惰性缓存的 `normalizedText()`（一章最多归一化一次，且只用得上的章节才产生副本）；笔记归属逻辑与 `resolveChapter()` 合并成同一套口径（引用原文优先、退回标题），`setNoteChapter`/`insertMark`/`insertBookmark`/`insertPosition` 四条语句提出循环外。 |
+| 220 | electron/db-health.ts:3 | FIXED | 新增 `export type CorruptScope = 'note.tags' \| 'note.embedding' \| 'note.fields' \| 'note.divergences' \| 'other'` + `sanitizeScope()` 白名单（`markCorruptRow` 参数改成该联合类型，`ensureLoaded()` 读磁盘时也过一遍）；闭集把 distinct key 恒定收在 5 个以内（即「超出归并到 other」），并把 `__proto__` 这类键挡在入口，诊断 JSON 与 meta 不再无界增长。 |
+| 221 | electron/db-merge.ts:97 | FIXED | 章节不再 `SELECT * FROM chapters ORDER BY book_id, idx`：改成 `SELECT ${chapterCols} FROM chapters WHERE book_id = ? ORDER BY idx` 并**按新导入的书逐本取**（`result.newBooks` 驱动，原来是先整库物化再用 `includes` 过滤），内存峰值从「整个书库的大字段」降到「最大的那一本书」；`books`/`notes`/`pdf_annotations`/`bookmarks` 的 `SELECT *` 也换成 pickCols 算出的交集列，用不到的列不再进 JS 对象。sync-merge/db-concurrency/data-safety 9/9 通过。 |
+| 222 | electron/db.ts + shared/types.ts | FIXED | 新增 CONTENT_KINDS 单一来源；迁移从逐行双写降为按 distinct stale tool 一次 UPDATE。 |
+| 223 | electron/fs-tail.ts（新增） / diagnostics.ts | FIXED | 新增 readTailBytes/readTailText，诊断只读文件尾部；两处调用点共用。 |
+
+## 第 11 波浪：第 206–223 条
+
+18 条 FIXED（agent 自评 20 条跳过 #224）。主线是性能与幂等：章节索引只建一次、
+关系候选归一化复用、SSE 回放不缓冲流式响应、会话摘要按剩余预算降级、trace 目录只 mkdir 一次、
+翻译熔断器、usage 解析缓存 + 只读 8MB 尾部、视觉模型列表并发 + TTL、
+备份总量上限从 2GB 降到 512MB、语言判定单次码点扫描、合并语句提升 + 存在性检查、
+健康统计白名单清洗、合并只取交集列并按新导入书取章节。
+#210 的异步 appendFile 未采纳（会让同 tick 读 jsonl 的测试变脆），已在日志里写明取舍。
+

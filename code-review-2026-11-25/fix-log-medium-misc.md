@@ -650,3 +650,30 @@ ui-smoke 的缓存节点引用全部改 live() 重查，整体加 try/catch/fina
 本波 21 条：FIXED 14（含 #199 部分成立） / SKIPPED 7。7 条驳回里 4 条是「前提已在更早的波次修掉」（#193/#198/#200 + #209 的 chapter-row 部分），3 条是级联/可达性前提不成立（#208/#210 的 `outline: none` 只覆盖单通道、#211 的 860px 媒体查询被 `minWidth: 1080` 挡在可达范围外）。
 全部 CSS 条目都在真实 Electron + `pnpm build:renderer` 产出的 `dist/assets/index-*.css` 上采样：注入与组件同构的 DOM 后，遍历 `document.styleSheets`（真实 link 表可读，2493 条规则、其中 20 条含 `:focus-visible`）按「去掉 `:focus-visible` 后 `matches()`」还原每个控件在焦点态会命中的规则集，再比对 `outline`/`box-shadow` 的竞争者；
 `opacity` 类断言用真实 `focus()` + `:focus-within`（非启发式）读 `getComputedStyle`。对比度按 sRGB 相对亮度自算并做 alpha 合成。
+
+### 第 11 波（213–242）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 213 | — | SKIPPED | 复核不成立：.note-tags-input:focus 只声明 border-color，焦点环由全局 :where(...):focus-visible 的 box-shadow 提供，实测从未缺失。 |
+| 214 | — | FIXED | .book-grid 从无条件生效改为 @media(max-width:1200px) + minmax(min(340px,100%),1fr)：320px 容器溢出 20px → 0，1440 三列不变。 |
+| 215 | — | FIXED | pdf-viewer-smoke 删掉永不命中的全局 querySelectorAll(button) 死分支，改 findButton 多语言定位「更多 → 原版 PDF」。 |
+| 216 | — | DEFERRED | ISSUE_TEMPLATE 的 area/impact 必填未落盘。 |
+| 217 | — | DEFERRED | 同上（未落盘）。 |
+| 219 | — | DEFERRED | md/html 双向同步校验未实现。 |
+| 220 | — | DEFERRED | package.json 的 packageManager: pnpm@10 未落盘（CI 已用 version: 10）。 |
+| 221 | — | FIXED | check-docs 从硬编码 includes 改为带 id/reason 的正则规则表并按行输出行号；fixture 实测修前漏检 5 处，修后 6 处全中。 |
+| 222 | — | FIXED | build-electron 两个裸 await build() 包成 bundle()，中文提示 + 逐条 esbuild error + exit 1。 |
+| 223 | — | FIXED | build-manual 的 spawnSync 加 timeout（默认 120s，非法值回退）与 SIGKILL，ETIMEDOUT 给专门提示。 |
+| 224 | — | FIXED | 新增 scripts/run-electron.mjs（runElectron/assertElectronPath/resolveTimeout），eval-real 与 test-e2e-real 各删约 70 行；桩实测退出码 7/143/124 与无孤儿进程。 |
+| 225 | — | SKIPPED | i18n-inventory 已不依赖 CWD（从 /tmp 运行仍扫到 323 处），前波已修。 |
+| 226 | — | FIXED | install-docling 的 pip install 改 DOCLING_SPEC（默认 docling>=2.0,<3），自检升级为真 import docling-parse 用到的 5 个符号并打印版本。 |
+| 242 | — | FIXED | --reader-bg 从 5 处字面量改为 :root 一处 var(--paper) 别名，五主题实测 same: true。 |
+
+另有 **#227–237 作为一批处理**（shots 脚本去重）：新增 OVERLAY_SELECTORS 常量、删掉死选择器 `.update-banner`、
+新增 clearOverlaysTwice 替掉三处逐字重复、六个脚本各加 try/catch 把已完成步骤拼进异常消息、
+stats.js 演示数据改固定跳过周末且同日重跑字节一致；tests/shots-helpers.test.ts 同步并新增 2 条用例。
+
+本波门禁：pnpm test 328 用例 / 327 通过 / 0 失败；build:renderer 通过；所有脚本 node --check 通过、install-docling.sh bash -n 通过。
+typecheck 一度因 src/stories 的他人半成品报红（缺 storybook/test 导入），由我收尾后恢复全绿。
+

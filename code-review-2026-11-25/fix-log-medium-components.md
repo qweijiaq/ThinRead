@@ -459,3 +459,30 @@
 10 条 FIXED。#194 是半成品（cancelRequestedRef 从未置 true、无取消按钮、缺英文词条），由我补完后
 typecheck 与 326 条测试恢复全绿。#195–262 未处理，留待下一波。
 
+
+## 第 11 波（队列从 #195 起，配额 30 条）
+
+配额 30 条：按队列顺序做 #195–#224（性能 8 条 + 测试 4 条 + 其他 15 条 + 可维护性 3 条）。
+流程沿用前几波：**每条改完立刻写该行终态**，不预写 PENDING 占位；宁可少做也不留半截。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/`；不新增原生表单控件；新文案同批增量补 `en.json`（不动既有词条）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 195 | src/components/Reader.tsx:809 | FIXED | `findQuoteRange` 拆成 `buildQuoteIndex(root)`（一次 TreeWalker 遍历 → `{ normalized, points }`）与 `findQuoteInIndex(index, quote)`；marks effect 里建一次索引给所有标注复用（原先每条标注都重遍历整章并按字符 push，O(标注数 × 章节字符数)），同引文再走 `Map` 缓存、命中时 `cloneRange()`（不同样式的 Highlight 不能共享同一个 Range 实例）。顺手把 `normalized += char` 的逐字符拼接改成 `chunks.join('')`；跳转定位那条一次性路径仍走 `findQuoteRange` 包装。 |
+| 196 | src/components/SentenceCheck.tsx:88 | FIXED | 「句子数 × 卡片数」的两两比对去掉重复归一化：新增 `prepare()`（normalize 一次 + 缓存 `[...norm].length` + bigram Set）与 `prepareNotes()`（每张卡片的 quote/content/title 各只准备一次），句子侧也只 `prepare` 一次；`diceScore` 增加长度剪枝——Dice 上界 `2·min/(min+max)` 都低于阈值时直接返回 0（与逐 bigram 求交后再比阈值等价）。`checked`/`matched` 两个 filter 也收进同一个 memo。 |
+| 197 | src/components/ShareDialog.tsx:178 | FIXED | 预览改异步 `canvas.toBlob()` + `URL.createObjectURL()`：不再在每次输入（防抖 80ms）后同步 base64 编码数 MB 长图并写入 state；替换时 revoke 上一条 object URL，卸载与换分享对象时也 revoke。导出时才按需取 `canvas.toDataURL()`（`bridge.copyImage/saveImage` 仍接受 data URL）。新增 `previewStale`：一进重排即置 true，拿到新图才落 false，渲染失败保持 stale —— 「复制图片 / 保存 PNG」在 stale 时禁用，不会再导出与当前编辑不一致的旧图。新增 en.json 词条「预览图生成失败，请重试。」 |
+| 198 | src/components/StatsView.tsx:632 | FIXED | 年度对比图的基线提成 `maxCompareMonth`（组件作用域算一次），循环体内不再每次迭代都重遍历 24 个月求 `max`；顺手去掉回调参数 `month` 对内层 `getReadingMonth(offset)` 结果的遮蔽。 |
+| 199 | src/components/TextDiffDialog.tsx:59 | FIXED | 差异正文加折叠渲染：`buildBlocks()` 把连续 ≥8 行不变压成一行占位（`{count} 行未变 · 展开/收起`，可点击展开，`aria-expanded`），不再为几千行「未变」创建同等数量的 DOM 节点；并使用现成词条「行未变 / 展开 / 收起」，不新增文案。组件用 `memo` 包住，宿主（Reader/BookCompose）的高频 state 变化不再重绘整份 diff；同时补 `useLocale()`，memo 之后切语言仍有译文更新。差异变化时展开态自动复位。 |
+| 200 | src/components/VersionDiffDialog.tsx:27 | FIXED | 两侧 Markdown 先 `useMemo` 成字符串（依赖 `kind`/`content`/locale），再以字符串作为 `diffText` 的依赖。原先依赖 `current`/`other` 对象引用，而父组件的 `selected` 是 `items.find(...)` 派生的、列表每次刷新都是新引用，正文一字未改也会重跑 O(n×m) LCS（4M 单元格上限）+ 整章 Markdown 拼接。 |
+| 201 | src/components/XhsCarouselDialog.tsx:155 | FIXED | 预览从「每页常驻整页尺寸 PNG dataURL」改成 `canvas.toBlob()` + `URL.createObjectURL()`：大图与缩略图共用同一对象 URL（同一资源只解码一次），重建/清空/卸载统一 `revokeUrls`，重建途中取消或失败时 `finally` 里释放已建出的半成品 URL；原始 blob 存 `pageBlobsRef`，「保存当前页 / 复制当前页 / 保存全部」在点击那一刻才转 data URL（`bridge` 只收 data URL），base64 从常驻变成一次性峰值。 |
+| 202 | src/stories/ShareCardPreview.tsx:37 | FIXED | effect 依赖从 `[input]` 收成内容签名 `JSON.stringify(input)`：调用方几乎每次 render 都传新对象字面量，原来每次都要重跑两遍 1080×1440 全量 canvas 绘制（首画 + 字体就绪补画）。签名相同时画出的像素相同，不再重绘。 |
+| 203 | src/stories/ErrorBoundary.stories.tsx | FIXED | 补 PassThrough（error=null 契约）/ Fallback / Recover（key 重挂载演示崩溃后恢复）三个 story 与 play 断言。typecheck 通过；storybook play 未实跑。 |
+| 204 | src/stories/Reader.stories.tsx | FIXED | 补 ChapterNav/FocusMode/TranslationCompare/ReaderTools 四个覆盖可选 props 的 story。补齐 storybook/test 的 expect/userEvent/within 导入，并把选择器从「PDF 原文」改为组件真实的「原版 PDF」（收尾时我修的两处）。 |
+
+## 第 11 波浪：第 195–204 条
+
+10 条 FIXED。主线是可测量的性能：findQuoteRange 拆成「建一次索引 + 复用」、
+SentenceCheck 预计算与剪枝、分享预览改 toBlob + 回收 URL、统计基线提到循环外、
+文本 diff 折叠未变行、版本 diff 按字符串依赖、小红书预览改 blob URL。
+#203/#204 是 stories 半成品（缺 import、选择器写错），由我收尾后 typecheck 与 328 条测试全绿。
+
