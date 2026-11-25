@@ -142,6 +142,15 @@ function fitTitle(
   return { lines, size: TITLE_SIZE_MIN, lineHeight }
 }
 
+/**
+ * 封面字段来自渲染层 IPC、SQLite 或第三方导入（Kindle / Readwise 经常缺作者），
+ * 类型上的必填只是编译期约定；运行时 `undefined` 会让 `.trim()` / `.replace()` 抛
+ * `TypeError: input.author.trim is not a function`，用户只看到「封面生成失败」。
+ */
+function coverText(value: string | null | undefined): string {
+  return typeof value === 'string' ? value : ''
+}
+
 /** 生成 1200×630 的发布封面，也作为 Open Graph 图片使用。 */
 export function renderPublishCover(input: PublishCoverInput): string {
   const canvas = document.createElement('canvas')
@@ -177,7 +186,9 @@ export function renderPublishCover(input: PublishCoverInput): string {
   ctx.font = `400 15px ${SANS}`
   ctx.fillText(t('读书笔记'), 120, 116)
 
-  const title = input.title.replace(/\s+/g, ' ').trim() || t('未命名读书笔记')
+  const author = coverText(input.author).trim()
+  const date = coverText(input.date).trim()
+  const title = coverText(input.title).replace(/\s+/g, ' ').trim() || t('未命名读书笔记')
   const fitted = fitTitle(ctx, title, 900, 250)
   const titleTop = 174
   ctx.fillStyle = palette.ink
@@ -194,7 +205,7 @@ export function renderPublishCover(input: PublishCoverInput): string {
   ctx.lineTo(1080, ruleY)
   ctx.stroke()
 
-  const description = (input.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 72)
+  const description = coverText(input.description).replace(/\s+/g, ' ').trim().slice(0, 72)
   if (description) {
     ctx.fillStyle = palette.soft
     ctx.font = `400 22px ${SERIF}`
@@ -206,10 +217,12 @@ export function renderPublishCover(input: PublishCoverInput): string {
 
   ctx.fillStyle = palette.ink
   ctx.font = `600 20px ${SANS}`
-  if (input.author.trim()) ctx.fillText(input.author.trim(), 120, 556)
-  ctx.fillStyle = palette.muted
-  ctx.font = `400 17px ${SANS}`
-  ctx.fillText(input.date, 120, 588)
+  if (author) ctx.fillText(author, 120, 556)
+  if (date) {
+    ctx.fillStyle = palette.muted
+    ctx.font = `400 17px ${SANS}`
+    ctx.fillText(date, 120, 588)
+  }
 
   ctx.fillStyle = palette.accent
   ctx.font = `500 16px ${SANS}`

@@ -63,9 +63,16 @@ function collectTraces(dataDir: string): Record<string, Uint8Array> {
   let used = 0
   for (let index = names.length - 1; index >= 0 && used < MAX_TRACE_BYTES; index--) {
     const name = names[index]!
+    // 保留期按**文件名里的日期**判定，与 `ai/trace.ts:pruneOldTraces` 同一口径。
+    // 原来用 mtime + break：从备份/同步恢复、复制 ai-traces 目录、系统时钟回拨、跨时区写入
+    // 都会让 mtime 与文件名不一致，最新文件 mtime 早于 cutoff 就直接中断整个循环，
+    // 诊断包在最需要 trace 的时候完全没有 trace。文件名按日期升序排过，越早越靠前，
+    // 所以基于文件名的判定仍可用 break。
+    const match = /^(\d{4})(\d{2})(\d{2})\.jsonl$/.exec(name)
+    const fileDay = match ? new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00`).getTime() : NaN
+    if (Number.isFinite(fileDay) && fileDay < cutoff) break
     const file = path.join(dir, name)
     try {
-      if (fs.statSync(file).mtimeMs < cutoff) break
       const buffer = fs.readFileSync(file)
       const slice = buffer.length > MAX_TRACE_BYTES - used ? buffer.subarray(buffer.length - (MAX_TRACE_BYTES - used)) : buffer
       files[`ai-traces/${name}`] = new Uint8Array(slice)

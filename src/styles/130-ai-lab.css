@@ -138,7 +138,11 @@
   border-color: var(--accent);
 }
 .lab-inline-source {
-  grid-template-columns: 40px minmax(0, 260px);
+  /* 标签列必须是定值：每个 inline source 行是各自独立的 grid，用 auto/max-content
+     会让两行的第二列起点各不相同（书 / 章节 两个下拉框左边缘对不齐）。
+     56px 按当前最长标签取值：en.json 里「章节」→「chapters」，10.5px 下实测
+     44.8px，40px 轨道会溢出 5px 顶到下拉框边框上。 */
+  grid-template-columns: 56px minmax(0, 260px);
   align-items: center;
 }
 .lab-source-label {
@@ -222,6 +226,9 @@
   font-size: 13.5px;
   line-height: 1.8;
   color: var(--ink-soft);
+  /* 模型返回的 Markdown 常带长 URL / 连续 ID，全局 .markdown 没有换行保护；
+     .lab-main 又是 overflow-x: hidden，超长 token 会被直接裁掉（不是出现滚动条）。 */
+  overflow-wrap: anywhere;
 }
 .lab-markdown h1,
 .lab-markdown h2,
@@ -276,6 +283,8 @@
   color: var(--ink-soft);
   font-size: 12.5px;
   line-height: 1.75;
+  /* 同 .lab-markdown：max-width: 84% 约束不住不可断的长 token。 */
+  overflow-wrap: anywhere;
 }
 .lab-chat-bubble p {
   margin: 0;
@@ -950,6 +959,9 @@
   font-size: 15.5px;
   line-height: 1.9;
   letter-spacing: 0.01em;
+  /* 成稿正文同样来自模型输出；.compose-article 是 overflow-x: hidden，超长 token
+     会被裁掉。整块可继承，正文内所有层级一并生效。 */
+  overflow-wrap: anywhere;
 }
 .compose-preview .markdown p {
   margin: 0 0 0.9em;

@@ -671,6 +671,10 @@ export function Reader({
     let cancelled = false
     restoringRef.current = true
     root.scrollTop = 0
+    // 已经解析出来的位置比例。兜底恢复必须按它判断，而不是 `positionTarget?.ratio`：
+    // 从 `getReadingPosition` 读历史位置是更常见的路径，那时 positionTarget 为空，
+    // 原来的条件恒为 false，兜底永远不执行（#125）。
+    let resolvedRatio = -1
     const apply = async (): Promise<void> => {
       let ratio = 0
       if (positionTarget && positionTarget.chapterId === chapter.id) ratio = positionTarget.ratio
@@ -679,6 +683,7 @@ export function Reader({
         ratio = position?.scrollRatio ?? 0
       }
       if (cancelled) return
+      resolvedRatio = ratio
       const max = Math.max(0, root.scrollHeight - root.clientHeight)
       root.scrollTop = Math.max(0, Math.min(max, ratio * max))
       paintProgress(ratio)
@@ -690,9 +695,9 @@ export function Reader({
         }, 90)
       })
     }, 60)
-    // 图片/字体可能稍后才撑开高度，再兜底恢复一次。
+    // 图片/字体可能稍后才撑开高度，再兜底恢复一次（按已解析出的比例判断）。
     const lateTimer = window.setTimeout(() => {
-      if (!cancelled && (positionTarget?.ratio ?? 0) > 0) void apply()
+      if (!cancelled && resolvedRatio > 0) void apply()
     }, 700)
     return () => {
       cancelled = true
@@ -774,7 +779,12 @@ export function Reader({
     })
   }
 
-  bookmarkRef.current = bookmarkHere
+  // 渲染期写 ref 属于渲染副作用：并发渲染下这次渲染可能被丢弃/重放，keydown 监听里的
+  // `bookmarkRef.current()` 就会拿到被丢弃那次的闭包（过期的 selection/chapter），按 `b`
+  // 会把书签建错位置。改在每次提交后同步（无依赖数组 = 每次 render 后都跑）（#126）。
+  useEffect(() => {
+    bookmarkRef.current = bookmarkHere
+  })
 
   useEffect(() => () => {
     if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current)
@@ -798,9 +808,9 @@ export function Reader({
       // 存储不可用时只提示一次本次会话。
     }
     celebrate(`${t('连续阅读')} ${milestone} ${t('天')}`)
-    return () => {
-      if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current)
-    }
+    // 这里特意不清理 `celebrationTimerRef`：它和「今日阅读目标达成」共用同一个 ref，
+    // 换章时只 clear 定时器却不清 celebration，会让 goal-toast 永久挂在界面上（#127）。
+    // 卸载场景已由上面的空依赖 effect 统一处理。
     // 只在打开章节时检查一次连续天数里程碑。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapter?.id])
@@ -1463,6 +1473,7 @@ export function Reader({
             setSelection('')
             setToolbar(null)
           }}
+          onNotify={celebrate}
         />
       ) : null}
       {pendingFix ? (

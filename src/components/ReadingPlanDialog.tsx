@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { BookSummary, ChapterMeta, ReadingPlanRecord } from '../../shared/types.js'
 import { t, getLocale, useLocale } from '../lib/i18n.js'
+import { messageOf } from '../lib/errors.js'
 import { getDailyGoal } from '../lib/preferences.js'
 import {
   buildReadingPlan,
@@ -72,7 +73,10 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
   const [dailyMinutes, setDailyMinutes] = useState(30)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  // `error` 只表示「计划根本没加载出来」（整块替换成错误页）；写入失败用 `saveError`，
+  // 不能把已经生成好的计划整块换掉（#130）。
   const [error, setError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
   // 写操作的序号：连续勾选会并发多个 IPC，响应顺序没有保证，只有最新一次才允许覆盖本地状态。
   const writeSeqRef = useRef(0)
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
@@ -81,6 +85,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     let cancelled = false
     setLoading(true)
     setError(null)
+    setSaveError(null)
     void (async () => {
       try {
         const [opened, saved] = await Promise.all([
@@ -105,11 +110,10 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
           createdAt: '',
           updatedAt: '',
         }
+        // draft 只放内存：原来「点开阅读计划」就会为还没有计划的书写一条 `reading_plans`
+        // 记录（`createdAt: ''` 的草稿也照样落库），用户取消/关闭都撤不回来。第一次真正
+        // 操作（改时长 / 勾选章节）时才由 `persist` 落库，那时主进程会写入正确的时间戳（#130）。
         setPlan(draft)
-        if (days.length > 0) {
-          const stored = await bridge.saveReadingPlan(planInput(draft))
-          if (!cancelled) setPlan(stored)
-        }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err))
       } finally {
@@ -136,14 +140,15 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
   async function persist(next: ReadingPlanRecord): Promise<boolean> {
     const seq = ++writeSeqRef.current
     setSaving(true)
-    setError(null)
+    setSaveError(null)
     try {
       const stored = await bridge.saveReadingPlan(planInput(next))
       // 旧请求晚到：主进程返回的是那一轮的整份快照，回填会把用户后来的勾选吞掉。
       if (seq === writeSeqRef.current) setPlan(stored)
       return true
     } catch (err) {
-      if (seq === writeSeqRef.current) setError(err instanceof Error ? err.message : String(err))
+      // 写入失败只提示，不把已经算好的计划整块替成错误页。
+      if (seq === writeSeqRef.current) setSaveError(`${t('保存失败：')}${messageOf(err)}`)
       return false
     } finally {
       if (seq === writeSeqRef.current) setSaving(false)
@@ -196,7 +201,8 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
       await bridge.deleteReadingPlan(book.id)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      // 清除失败同样不该把计划整块换成错误页。
+      setSaveError(`${t('保存失败：')}${messageOf(err)}`)
     }
   }
 
@@ -280,6 +286,8 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
                 <div className="progress-fill" style={{ width: `${progress}%` }} />
               </div>
             </div>
+
+            {saveError ? <div className="inline-error" role="alert">{saveError}</div> : null}
 
             <div className="reading-plan-days">
               {plan.days.map((day, index) => {

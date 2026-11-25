@@ -56,7 +56,9 @@ function safeName(value: string): string {
 
 function readme(input: PublishPackageInput): string {
   return [
-    `${t('《')}${input.bookTitle}${t('》')}${t('读书笔记发布包')}`,
+    // 整句一个 key：分成 `《`/`》`/`读书笔记发布包` 三段翻译，英文拼接后是
+    // `“Dune”Reading notes package`（右引号和单词之间没有空格），也无法处理语序差异。
+    t('《{title}》读书笔记发布包').replace('{title}', input.bookTitle),
     '',
     t('把整个文件夹上传到任意静态托管即可（GitHub Pages、Netlify、Vercel、Cloudflare Pages 等）。'),
     t('index.html 是文章首页；cover.png 同时用作页面封面和 Open Graph 图片。'),

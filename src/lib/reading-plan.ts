@@ -35,7 +35,11 @@ export function addReadingPlanDays(dateKey: string, offset: number): string {
 }
 
 export function readingPlanMinutes(chars: number): number {
-  return Math.max(1, Math.round(chars / CHARS_PER_MINUTE))
+  // `chars` 来自 IPC / 导入器的章节统计，运行时可能是 `undefined` / `NaN`。
+  // `Math.max(1, NaN)` 仍是 NaN（max 不会把 NaN 当 0），返回值被
+  // `ReadingPlanDialog` / `Library` 直接渲染成「约 NaN 分钟」，所以先做有限性归一。
+  const safe = Number.isFinite(chars) ? chars : 0
+  return Math.max(1, Math.round(safe / CHARS_PER_MINUTE))
 }
 
 /**

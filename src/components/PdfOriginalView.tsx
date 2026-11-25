@@ -5,6 +5,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 
 import type { PdfAnnotation, PdfAnnotationColor } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
+import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
 interface PdfOriginalViewProps {
@@ -43,8 +44,14 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const docRef = useRef<PDFDocumentProxy | null>(null)
   const dragRef = useRef<{ startX: number; startY: number } | null>(null)
+  // 标注写入的异步回调要跟「此刻展示的是哪一页」比对，不能读闭包里的 page（#122）。
+  const pageRef = useRef(Math.max(1, initialPage))
+  // 列表请求的序号：只有最新一次的结果才允许写回，避免乱序覆盖（#122）。
+  const annotationListSeqRef = useRef(0)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [page, setPage] = useState(Math.max(1, initialPage))
+  // 页码输入框的原始字符串：清空/删到一半时不能立刻跳页（#123）。
+  const [pageInput, setPageInput] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
   const [width, setWidth] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -99,22 +106,34 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   }, [bookId, chapterId, initialPage])
 
   useEffect(() => {
+    pageRef.current = page
+  }, [page])
+
+  // 页码真的变了就把输入框草稿丢掉，显示回当前页（#123）。
+  useEffect(() => {
+    setPageInput(null)
+  }, [page])
+
+  useEffect(() => {
     if (!doc || !chapterId) return
     void bridge.saveReadingPage(chapterId, bookId, page).catch(() => undefined)
   }, [bookId, chapterId, doc, page])
 
   useEffect(() => {
     let cancelled = false
+    const seq = ++annotationListSeqRef.current
     // 手绘草稿属于某一页，翻页就丢弃；选中标注不能在这里清，否则从标注列表跨页点进来会立刻被清掉。
     setDraft(null)
     void bridge
       .listPdfAnnotations(bookId, page)
       .then((rows) => {
-        if (cancelled) return
+        // 只认最新一次请求：晚到的旧响应不能把新标注覆盖掉（#122）。
+        if (cancelled || seq !== annotationListSeqRef.current) return
         setAnnotations(rows)
       })
       .catch(() => {
-        if (!cancelled) setAnnotations([])
+        if (cancelled || seq !== annotationListSeqRef.current) return
+        setAnnotations([])
       })
     return () => {
       cancelled = true
@@ -193,6 +212,25 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     }
   }
 
+  function goToPage(next: number): void {
+    setPageInput(null)
+    setPage(clampPage(next, total))
+  }
+
+  /**
+   * 页码输入框只在 blur / Enter 时提交：原来 `onChange` 就 `clampPage(Number(...))`，
+   * 空串和「想输 12 却先删空」都会被折成第 1 页，还会顺手把错误页码写进阅读进度（#123）。
+   */
+  function commitPageInput(): void {
+    if (pageInput === null) return
+    setPageInput(null)
+    const raw = pageInput.trim()
+    if (!raw) return
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed)) return
+    setPage(clampPage(parsed, total))
+  }
+
   function refreshAll(): void {
     void bridge
       .listPdfAnnotationsForBook(bookId)
@@ -212,6 +250,13 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   function onPointerMove(event: ReactMouseEvent): void {
     const start = dragRef.current
     if (!start) return
+    // 左键必须仍按着。用户在标注层内按下、把鼠标移到工具栏/窗口外再松开时本层收不到 mouseup，
+    // dragRef 会一直残留：之后单纯移动鼠标就会继续画框，下一次 mouseup 还会误存一条标注（#121）。
+    if (event.buttons !== 1) {
+      dragRef.current = null
+      setDraft(null)
+      return
+    }
     const point = pointOf(event)
     if (!point) return
     setDraft({
@@ -234,17 +279,34 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
       setDraft(null)
       return
     }
+    const savingPage = page
     void bridge
       .savePdfAnnotation({ bookId, page, ...rect, color })
       .then((saved) => {
-        setAnnotations((current) => [...current, saved])
         refreshAll()
+        // 请求 in-flight 期间用户可能已经翻页：这条标注属于 savingPage，不能追加到新页的列表里
+        // （会渲染在新页的错位位置上，随后又被新页的 list 响应整块覆盖，表现为「闪现后消失」）（#122）。
+        if (pageRef.current !== savingPage) {
+          setSelectedId(null)
+          setNoteDraft('')
+          return
+        }
+        setAnnotations((current) =>
+          current.some((item) => item.id === saved.id) ? current : [...current, saved],
+        )
         setSelectedId(saved.id)
         setNoteDraft(saved.note)
         setDraft(null)
       })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .catch((err) => setError(messageOf(err)))
   }
+
+  // 关掉标注模式时丢掉残留的拖拽起点与草稿框：工具栏按钮原本只 `setDraft(null)`（#121）。
+  useEffect(() => {
+    if (annotating) return
+    dragRef.current = null
+    setDraft(null)
+  }, [annotating])
 
   function selectAnnotation(item: PdfAnnotation): void {
     setSelectedId(item.id)
@@ -338,7 +400,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
             <span>{title}</span>
           </div>
           <div className="pdf-toolbar-controls">
-            <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1}>
+            <button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1}>
               {t('上一页')}
             </button>
             <label>
@@ -347,12 +409,22 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
                 type="number"
                 min={1}
                 max={total || 1}
-                value={page}
-                onChange={(event) => setPage(clampPage(Number(event.target.value), total))}
+                value={pageInput ?? String(page)}
+                onChange={(event) => setPageInput(event.target.value)}
+                onBlur={commitPageInput}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    commitPageInput()
+                  } else if (event.key === 'Escape') {
+                    // 放弃这次输入，回到当前页。
+                    setPageInput(null)
+                  }
+                }}
               />
             </label>
             <span className="pdf-page-total">/ {total || '—'}</span>
-            <button type="button" onClick={() => setPage((current) => Math.min(total, current + 1))} disabled={page >= total}>
+            <button type="button" onClick={() => goToPage(page + 1)} disabled={page >= total}>
               {t('下一页')}
             </button>
             <span className="pdf-toolbar-divider" />

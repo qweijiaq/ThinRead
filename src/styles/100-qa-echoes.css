@@ -122,6 +122,10 @@
   color: var(--ink-soft);
   font-size: 12.5px;
   line-height: 1.7;
+  /* AI 回答里的长 URL / 代码标识符没有断点，会撑破 94% 宽度并在 .qa-messages 里
+     拉出横向滚动条（overflow-y: auto 会让 overflow-x 一起变成 auto）。
+     这里加一次即可整块覆盖内部 .markdown（overflow-wrap 可继承）。 */
+  overflow-wrap: anywhere;
 }
 .qa-bubble p {
   margin: 0;
@@ -154,6 +158,9 @@
   font-size: 10.5px;
   line-height: 1.55;
   text-align: left;
+  /* 引用内容是书名/章节/本地路径，经常出现无断点的长串；这里显式声明，
+     不依赖 .qa-bubble 的继承值（气泡样式若回退，徽标右侧的内容会重新溢出）。 */
+  overflow-wrap: anywhere;
 }
 .qa-citation:hover {
   border-color: var(--accent);
@@ -529,6 +536,9 @@
   margin-top: 3px;
   font-size: 13px;
   font-weight: 600;
+  /* 无空格长标题会把整张卡片（乃至 .echo-side）撑宽，而 .echo-side 只设了
+     overflow-y: auto，横向会跟着变成 auto 出现滚动条。 */
+  overflow-wrap: anywhere;
 }
 .echo-card-body {
   display: -webkit-box;

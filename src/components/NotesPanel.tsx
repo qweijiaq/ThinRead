@@ -2,6 +2,7 @@ import { bridge } from '../lib/bridge.js'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { ChapterContent, GeneratePartial, GenerationMode, Note, NoteColor, NoteDraft, NotePatch, NoteReport, ReaderMark, RelatedNote } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
+import { messageOf } from '../lib/errors.js'
 import { buildChapterMarkdown, markdownFilename, todayStamp } from '../lib/export.js'
 import { backlinksFor, buildNoteIndex } from '../lib/note-index.js'
 import { relatedNotes, snippet } from '../lib/links.js'
@@ -49,6 +50,9 @@ interface NotesPanelProps {
   onRevealMark(quote: string): void
   compareModels?: string[]
 }
+
+/** 「已复制 / 已导出」成功态在按钮上停留的时长。 */
+const EXPORT_FLASH_MS = 1800
 
 /**
  * 只存中文原文：模块级 `t()` 会在 import 时刻把译文固化（切语言不重算），
@@ -290,6 +294,8 @@ function NotesPanelImpl({
   const [includeCards, setIncludeCards] = useState(false)
   const [exportState, setExportState] = useState<'idle' | 'copied' | 'saved'>('idle')
   const [exportError, setExportError] = useState<string | null>(null)
+  // 「已复制 / 已导出」的复位计时器：句柄只留一个，切章与卸载都要清（#111）。
+  const exportTimerRef = useRef<number | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
   const [compareOpen, setCompareOpen] = useState(false)
   const [compareBusy, setCompareBusy] = useState(false)
@@ -303,6 +309,11 @@ function NotesPanelImpl({
   useEffect(() => {
     // 在途的批量配色作废（循环每轮开头检查），不会继续写上一章的笔记。
     colorRunRef.current += 1
+    // 上一章的成功态提示连带它的计时器一起作废，否则 1.8s 后会把新章的提示提前清掉。
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current)
+      exportTimerRef.current = null
+    }
     setExportState('idle')
     setExportError(null)
     setSentenceCheck(false)
@@ -319,6 +330,11 @@ function NotesPanelImpl({
     return () => {
       // 卸载同样让在途 run 失效。
       colorRunRef.current += 1
+      // 卸载后不再对已卸载组件写 state（#111）。
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current)
+        exportTimerRef.current = null
+      }
     }
   }, [chapter?.id])
 
@@ -335,15 +351,27 @@ function NotesPanelImpl({
     })
   }
 
+  /**
+   * 唯一的成功态闪烁入口：先清旧计时器再排新的，1.8s 内连点「复制全文 / 导出 .md」
+   * 不会出现「后一次的成功态被前一次的计时器提前打回 idle」的闪烁（#111）。
+   */
+  function flashExportState(state: 'copied' | 'saved'): void {
+    if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current)
+    setExportState(state)
+    exportTimerRef.current = window.setTimeout(() => {
+      exportTimerRef.current = null
+      setExportState('idle')
+    }, EXPORT_FLASH_MS)
+  }
+
   async function copyDraft(): Promise<void> {
     if (!condensedNote) return
     setExportError(null)
     try {
       await bridge.copyText(markdown())
-      setExportState('copied')
-      window.setTimeout(() => setExportState('idle'), 1800)
+      flashExportState('copied')
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : String(err))
+      setExportError(messageOf(err))
     }
   }
 
@@ -355,12 +383,9 @@ function NotesPanelImpl({
         markdownFilename(bookTitle, chapter?.title ?? ''),
         markdown(),
       )
-      if (result.saved) {
-        setExportState('saved')
-        window.setTimeout(() => setExportState('idle'), 1800)
-      }
+      if (result.saved) flashExportState('saved')
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : String(err))
+      setExportError(messageOf(err))
     }
   }
 
@@ -633,9 +658,16 @@ function NotesPanelImpl({
                 onChange={setIncludeCards}
                 label={t('附卡片')}
               />
+              {/* 之前两个分支都是空串（`text-button${cond ? '' : ''}`）：开/关只有文案变化，
+                  与 aria-pressed 的状态不一致。补上 is-active + 内联选中样式（#112）。 */}
               <button
                 type="button"
-                className={`text-button${sentenceCheck ? '' : ''}`}
+                className={`text-button${sentenceCheck ? ' is-active' : ''}`}
+                style={
+                  sentenceCheck
+                    ? { background: 'var(--paper-3)', borderRadius: 4, color: 'var(--ink)', fontWeight: 600 }
+                    : undefined
+                }
                 aria-pressed={sentenceCheck}
                 onClick={() => setSentenceCheck((value) => !value)}
               >

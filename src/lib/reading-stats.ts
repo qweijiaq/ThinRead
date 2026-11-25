@@ -1,4 +1,5 @@
 import { bridge } from '../lib/bridge.js'
+import { reportRendererError } from './report-error.js'
 const STORAGE_KEY = 'reading-notes-reading-stats'
 /** 缓存损坏时先把原始字符串备份到这里，等数据库快照修好缓存后再靠它人工排查。 */
 const BACKUP_KEY = `${STORAGE_KEY}-bak`
@@ -21,6 +22,9 @@ function emptyStats(): StoredStats {
   return { total: 0, days: {}, books: {} }
 }
 
+/** 统计里所有日期键都必须是 `YYYY-MM-DD`（本文件自己写、主进程也按这个形态存）。 */
+const DAY_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
+
 function dateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
@@ -31,6 +35,9 @@ function pickDays(value: unknown): Record<string, number> {
   const days: Record<string, number> = {}
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     for (const [key, seconds] of Object.entries(value)) {
+      // 非日期键（旧版本/手工改过的缓存）既进不了热力图也进不了月/年统计，
+      // 留着只会让 `longestStreak` 多算一天，所以读取时就丢掉。
+      if (!DAY_KEY_PATTERN.test(key)) continue
       if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) days[key] = seconds
     }
   }
@@ -129,21 +136,33 @@ function mergeStats(left: StoredStats, right: Partial<StoredStats>): StoredStats
 
 /** 应用启动时同步统计：数据库为空时用本机缓存做首次迁移；否则以数据库为准，保证备份恢复可回滚。 */
 export async function hydrateReadingStats(): Promise<void> {
-  if (typeof window === 'undefined' || !bridge?.getReadingStats) return
+  if (typeof window === 'undefined') return
   try {
+    // `bridge` 是 Proxy（src/lib/bridge.ts）：属性读取本身就会在 `window.api` 未注入时
+    // 抛 `渲染层桥接不可用: bridge.getReadingStats`。守卫放在 try 外，`App.tsx:548` 的
+    // 并发调用就会拿到一个 rejected promise（注释说的「失败不阻塞启动」落空）。
+    const getStats = bridge?.getReadingStats
+    if (typeof getStats !== 'function') return
+    // 同上，先取引用；旧 preload 缺这个 channel 时退化成「只写本地合并结果」而不是整体失败。
+    const mergeRemote = bridge?.mergeReadingStats
     const stored = readStored()
     // 缓存坏了就先留档，再让数据库快照把它冲掉；否则这段原始内容会彻底消失。
     backupCorrupted(stored)
-    const local = stored.stats
-    const remote = await bridge.getReadingStats()
+    const remote = await getStats()
     const hasRemote =
       remote.total > 0 || Object.keys(remote.days).length > 0 || Object.keys(remote.books).length > 0
     if (!hasRemote) {
       // 数据库也没有数据：坏缓存里仍可用的部分（mergeStats 会逐条校验）作为迁移源，
       // 原始串已在上面备份，所以这次覆盖不会丢内容。
-      const merged = mergeStats(local, remote)
-      save(merged)
-      await bridge.mergeReadingStats(merged)
+      //
+      // 合并基准必须重新读一次缓存：`stored` 是 `await getStats()` **之前**的快照，而 IPC 往返
+      // 期间 Reader 的 15s 计时完全可能已经 `addReadingSeconds()` 写入新增量；用旧快照
+      // `save()` 会把这段时长从缓存里抹掉（对应的 recordReading 若也失败就是永久丢失）。
+      const merged = mergeStats(load(), remote)
+      // 主进程返回的是权威合并结果，以前被直接丢弃、只写了本地算出来的那份：缓存与数据库
+      // 归一化后的口径（四舍五入、按天取大、非法条目剔除）可能不一致，下次启动又会「跳变」。
+      const authoritative = typeof mergeRemote === 'function' ? await mergeRemote(merged) : merged
+      save(authoritative)
       return
     }
     save({
@@ -153,6 +172,32 @@ export async function hydrateReadingStats(): Promise<void> {
     })
   } catch {
     // 统计同步失败不阻塞启动；下一次阅读会继续写入本地缓存。
+  }
+}
+
+/** 同一个会话里只报第一次写入失败：窗口销毁 / preload 失败会让每次 tick 都失败，逐条上报会把日志刷爆。 */
+let recordFailureReported = false
+
+/**
+ * 把一段阅读时长交给主进程。
+ * `bridge` 是 Proxy：属性读取本身就可能抛（`window.api` 未注入、窗口已销毁），而调用方
+ * `Reader.tsx` 在 15 秒计时器回调里调用本函数，异常冒出去会让阅读主流程报错——与
+ * 「统计失败不影响阅读」的设计目标冲突，所以整段兜住。
+ * 失败也不再彻底静默：数据库是启动时的权威数据源，静默丢掉的一笔会在下次启动被覆盖掉。
+ */
+function pushReading(key: string, seconds: number, bookId: string | null): void {
+  try {
+    const record = bridge?.recordReading
+    if (typeof record !== 'function') return
+    void record(key, seconds, bookId).catch((error: unknown) => {
+      if (recordFailureReported) return
+      recordFailureReported = true
+      reportRendererError('reading-stats.record', error)
+    })
+  } catch (error) {
+    if (recordFailureReported) return
+    recordFailureReported = true
+    reportRendererError('reading-stats.record', error)
   }
 }
 
@@ -166,9 +211,7 @@ export function addReadingSeconds(seconds: number, bookId?: string | null): void
     // 缓存内容已损坏：只把这一笔交给数据库（权威数据源），不覆盖写本地缓存。
     // 否则「只有这一条增量」的对象会把历史 total/days/books 整体冲掉且无法恢复。
     backupCorrupted(stored)
-    if (typeof window !== 'undefined' && bridge?.recordReading) {
-      void bridge.recordReading(key, seconds, bookId ?? null).catch(() => undefined)
-    }
+    if (typeof window !== 'undefined') pushReading(key, seconds, bookId ?? null)
     return
   }
   const stats = stored.stats
@@ -176,15 +219,22 @@ export function addReadingSeconds(seconds: number, bookId?: string | null): void
   stats.days[key] = (stats.days[key] ?? 0) + seconds
   if (bookId) stats.books[bookId] = (stats.books[bookId] ?? 0) + seconds
   save(stats)
-  if (typeof window !== 'undefined' && bridge?.recordReading) {
-    void bridge.recordReading(key, seconds, bookId ?? null).catch(() => undefined)
-  }
+  if (typeof window !== 'undefined') pushReading(key, seconds, bookId ?? null)
 }
 
 function shiftKey(key: string, delta: number): string {
-  const [year, month, day] = key.split('-').map(Number)
-  const date = new Date(year!, (month ?? 1) - 1, day ?? 1)
-  date.setDate(date.getDate() + delta)
+  const step = Number.isFinite(delta) ? Math.trunc(delta) : 0
+  const match = DAY_KEY_PATTERN.exec(key.trim())
+  const base = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null
+  // 回读校验：`2026-02-30` 会被 `Date` 自动进位成 3 月 2 日，按非法键处理。
+  const valid =
+    base !== null && base.getMonth() === Number(match![2]) - 1 && base.getDate() === Number(match![3])
+  // 非法键回退到「今天 + step」。**不能**原样返回 key：`computeStreaks` 的
+  // `while ((days[cursor] ?? 0) > 0)` 会在 shiftKey 变成恒等函数时原地打转。
+  // 原实现用 `year!` 掩盖了 NaN，`new Date(NaN, 0, 1)` 是 Invalid Date，
+  // dateKey 于是返回 'NaN-NaN-NaN'，连续天数被静默算错且毫无痕迹。
+  const date = valid ? base : new Date()
+  date.setDate(date.getDate() + step)
   return dateKey(date)
 }
 

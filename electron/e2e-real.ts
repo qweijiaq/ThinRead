@@ -19,12 +19,38 @@ const CHAPTER_TEXT = [
   '这并不是否认意志的作用，而是把意志用在设计环境上，而不是用在每一次抵抗诱惑上。',
 ].join('')
 
+/** 这些服务商在本机跑，不需要 API Key。 */
+const LOCAL_PROVIDERS = new Set<string>(['ollama', 'lmstudio'])
+
+const TASK_LABELS: Record<string, string> = { notes: '读薄', compose: '成稿', lab: '实验室' }
+
+type RealModelTask = 'notes' | 'compose' | 'lab' | undefined
+
+/**
+ * 真实模型前置校验：必须在**花钱之前**把本函数会用到的每个任务都检查一遍。
+ * 原实现只校验 notes，compose/lab/默认任务若还是 demo 或缺少 Key，会在 notes 已经把 token
+ * 花完之后才中途失败（且 `composeBook` 只校验 apiKey，provider='demo' 时报错信息毫无意义）。
+ */
+function assertRealModelReady(task: RealModelTask) {
+  const settings = getActiveSettings(task)
+  const label = task ? (TASK_LABELS[task] ?? task) : '默认'
+  if (settings.provider === 'demo') {
+    throw new Error(`SETUP REQUIRED：${label}任务仍指向演示模型，请先在设置里选择真实模型。`)
+  }
+  if (!settings.model?.trim()) {
+    throw new Error(`SETUP REQUIRED：${label}任务没有配置模型名。`)
+  }
+  if (!settings.apiKey && !LOCAL_PROVIDERS.has(settings.provider)) {
+    throw new Error(`SETUP REQUIRED：${label}任务缺少 API Key，请先在设置里填写。`)
+  }
+  return settings
+}
+
 /** 需要真实 API Key 的端到端检查；由 --e2e-real 触发，不写用户数据库。 */
 export async function runRealE2e(): Promise<void> {
-  const notesSettings = getActiveSettings('notes')
-  if (notesSettings.provider === 'demo' || (!notesSettings.apiKey && notesSettings.provider !== 'ollama' && notesSettings.provider !== 'lmstudio')) {
-    throw new Error('SETUP REQUIRED：请先在设置里配置一个真实模型和 API Key。')
-  }
+  const notesSettings = assertRealModelReady('notes')
+  const composeSettings = assertRealModelReady('compose')
+  const labSettings = assertRealModelReady('lab')
   const notesConfig = {
     provider: notesSettings.provider,
     baseUrl: notesSettings.baseUrl,
@@ -48,7 +74,6 @@ export async function runRealE2e(): Promise<void> {
   )
   if (notes.notes.length === 0) throw new Error('真实模型没有返回任何笔记。')
 
-  const composeSettings = getActiveSettings('compose')
   const composeConfig = {
     provider: composeSettings.provider,
     baseUrl: composeSettings.baseUrl,
@@ -72,7 +97,6 @@ export async function runRealE2e(): Promise<void> {
   })
   if (!article.markdown.trim()) throw new Error('真实模型成稿为空。')
 
-  const labSettings = getActiveSettings('lab')
   // 这本书只用于跑真实模型链路，用完必须删掉：否则每次 --e2e-real 都会在用户书库里留一本幽灵书。
   const book = insertBook(
     { title: '真实模型 E2E', author: '', format: 'text', filePath: path.join(os.tmpdir(), 'thinread-e2e-real.txt') },

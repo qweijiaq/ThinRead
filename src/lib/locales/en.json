@@ -538,6 +538,7 @@
   "读书笔记": "Reading notes",
   "页边 · 读书笔记": "ThinRead · Reading notes",
   "读书笔记发布包": "Reading notes package",
+  "《{title}》读书笔记发布包": "“{title}” Reading notes package",
   "把整个文件夹上传到任意静态托管即可（GitHub Pages、Netlify、Vercel、Cloudflare Pages 等）。": "Upload the whole folder to any static host (GitHub Pages, Netlify, Vercel, Cloudflare Pages, etc.).",
   "index.html 是文章首页；cover.png 同时用作页面封面和 Open Graph 图片。": "index.html is the article page; cover.png is used as both the page cover and the Open Graph image.",
   "citation.bib / citation.ris / citation.txt 提供 BibTeX、RIS 和 APA 引用。": "citation.bib / citation.ris / citation.txt provide BibTeX, RIS, and APA citations.",
@@ -2168,5 +2169,10 @@
   "先关闭，合并会在后台继续": "Close now — merging continues in the background",
   "正文已变动，请重新选择要重写的段落。": "The text changed — select the passage to rewrite again.",
   "张卡片配色，": "cards coloured, ",
-  "张失败，可以再试一次。": "failed — you can try again."
+  "张失败，可以再试一次。": "failed — you can try again.",
+  "应用失败：": "Apply failed: ",
+  "删除失败：": "Delete failed: ",
+  "当前环境不支持写入剪贴板。": "This environment does not allow clipboard writes.",
+  "已复制选中文字。": "Selected text copied.",
+  "保存失败：": "Save failed: "
 }

@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
@@ -76,19 +76,27 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
   const coverStale = includeCover && !coverReady
   const coverReplacing = coverStale && cover !== ''
 
+  // 只在「打开」这一刻重置。`title` / `markdown` / `book.title` 必须留在依赖里（关着的时候
+  // 换了内容，下次打开要按新内容初始化），但它们在对话框**开着**时的变化（AI 改写回调、
+  // 草稿自动保存、markdown 重新构建）绝不能再把用户手改的标题/摘要覆盖掉（#124）。
+  const prevOpenRef = useRef(false)
   useEffect(() => {
-    if (!open) return
-    setDisplayTitle(title || book.title)
-    setDescription(summaryOf(markdown, 140))
-    setIncludeCover(true)
-    setIncludeMarkdown(true)
-    setCoverStyle('paper')
-    setError(null)
-    setNotice(null)
-    setCoverError('')
-    // 换书/换文章时必须丢掉上一份封面，否则会把它导出进当前发布包。
-    setCover('')
-    setCoverFingerprints('')
+    if (open && !prevOpenRef.current) {
+      setDisplayTitle(title || book.title)
+      setDescription(summaryOf(markdown, 140))
+      setIncludeCover(true)
+      setIncludeMarkdown(true)
+      setCoverStyle('paper')
+      setError(null)
+      setNotice(null)
+      setCoverError('')
+      // 上次导出异常中断会把 busy 留在 true，重开时按钮会一直显示「正在打包…」。
+      setBusy(false)
+      // 换书/换文章时必须丢掉上一份封面，否则会把它导出进当前发布包。
+      setCover('')
+      setCoverFingerprints('')
+    }
+    prevOpenRef.current = open
   }, [open, title, markdown, book.title])
 
   useEffect(() => {

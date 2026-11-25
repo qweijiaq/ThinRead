@@ -11,8 +11,21 @@ import type {
   WeeklyReviewRecord,
 } from '../shared/types.js'
 import { getDatabase } from './database.js'
+import { logWarn } from './logger.js'
 
 const database = getDatabase
+
+/**
+ * 页码归一化的唯一入口。
+ * `Math.max(1, Math.round(NaN))` 仍是 NaN（= 绑定成 NULL / 写入不可用的位置记录），
+ * 而同文件的 `scrollRatio`/`scrollTop` 都用 `Number(x) || 0` 兜底 —— 这里也统一：
+ * 非有限数视作「没有页码可写」，返回 `null` 让调用方保留原有位置，而不是写进一个坏值。
+ */
+function normalizeReadingPage(value: unknown): number | null {
+  const page = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(page) || page < 1) return null
+  return Math.round(page)
+}
 
 function mapOcrJob(row: {
   id: string
@@ -203,13 +216,21 @@ export function saveReadingPosition(input: {
       input.bookId,
       Math.min(1, Math.max(0, Number(input.scrollRatio) || 0)),
       Math.max(0, Number(input.scrollTop) || 0),
-      input.page == null ? null : Math.max(1, Math.round(input.page)),
+      input.page == null ? null : normalizeReadingPage(input.page),
       now,
     )
 }
 
 /** PDF 原版查看只更新页码，保留章节滚动位置。 */
 export function saveReadingPage(chapterId: string, bookId: string, page: number): void {
+  // `page` 由 `reading:page-save` 的 `Number(page)` 直接透传，非数字会变成 NaN。
+  // 原写法 `Math.max(1, Math.round(NaN))` 仍是 NaN，写进 page 列后位置记录不可用；
+  // 这里归一化失败就不写（保留上一次的有效页码），并留一条 warn 便于定位。
+  const normalized = normalizeReadingPage(page)
+  if (normalized === null) {
+    logWarn('db-reading', '阅读页码无效，已跳过写入。', { chapterId, bookId, page })
+    return
+  }
   const now = new Date().toISOString()
   database()
     .prepare(
@@ -219,7 +240,7 @@ export function saveReadingPage(chapterId: string, bookId: string, page: number)
          page = excluded.page,
          updated_at = excluded.updated_at`,
     )
-    .run(chapterId, bookId, Math.max(1, Math.round(page)), now)
+    .run(chapterId, bookId, normalized, now)
 }
 
 export interface ReadingStatsRecord {
@@ -322,8 +343,6 @@ export function recordReadingStats(day: string, seconds: number, bookId?: string
   if (!READING_DAY_PATTERN.test(day)) return
   const value = Math.floor(Number(seconds))
   if (!Number.isFinite(value) || value <= 0) return
-  const current = getReadingStatsRecord()
-  const nextTotal = Math.min(MAX_TOTAL_SECONDS, current.total + Math.min(MAX_DAY_SECONDS, value))
   const conn = database()
   conn.exec('BEGIN IMMEDIATE')
   try {
@@ -341,6 +360,27 @@ export function recordReadingStats(day: string, seconds: number, bookId?: string
         )
         .run(bookId, value)
     }
+    // meta.total 在事务内按「日合计」重算，而不是拿事务外的旧值加上本次完整 value：
+    // 日合计被 MIN(MAX_DAY_SECONDS, …) 截断时，实际增量小于 value，而 getReadingStatsRecord
+    // 取 max(stored, summed)，虚高的 total 永远不会回落，用户看到的总时长会持续膨胀。
+    const summed = Math.floor(
+      Number(
+        (conn.prepare('SELECT COALESCE(SUM(seconds), 0) AS total FROM reading_stats_days').get() as
+          | { total: number | null }
+          | undefined)?.total ?? 0,
+      ),
+    )
+    const storedTotal = Math.floor(
+      Number(
+        (conn.prepare("SELECT value FROM reading_stats_meta WHERE key = 'total'").get() as
+          | { value: string }
+          | undefined)?.value ?? 0,
+      ),
+    )
+    const nextTotal = Math.min(
+      MAX_TOTAL_SECONDS,
+      Math.max(Number.isFinite(storedTotal) ? storedTotal : 0, Number.isFinite(summed) ? summed : 0),
+    )
     conn
       .prepare(
         `INSERT INTO reading_stats_meta (key, value) VALUES ('total', ?)
@@ -577,29 +617,26 @@ export function deleteReadingPlan(bookId: string): void {
   database().prepare('DELETE FROM reading_plans WHERE book_id = ?').run(bookId)
 }
 
-export function listBookmarks(bookId: string): BookmarkRecord[] {
-  const rows = database()
-    .prepare(
-      `SELECT b.id, b.book_id, b.chapter_id, c.title AS chapter_title, b.scroll_ratio,
+interface BookmarkRow {
+  id: string
+  book_id: string
+  chapter_id: string
+  chapter_title: string
+  scroll_ratio: number
+  scroll_top: number
+  page: number | null
+  label: string
+  quote: string | null
+  created_at: string
+}
+
+const BOOKMARK_SELECT = `SELECT b.id, b.book_id, b.chapter_id, c.title AS chapter_title, b.scroll_ratio,
               b.scroll_top, b.page, b.label, b.quote, b.created_at
        FROM bookmarks b
-       JOIN chapters c ON c.id = b.chapter_id
-       WHERE b.book_id = ?
-       ORDER BY b.created_at DESC`,
-    )
-    .all(bookId) as unknown as Array<{
-    id: string
-    book_id: string
-    chapter_id: string
-    chapter_title: string
-    scroll_ratio: number
-    scroll_top: number
-    page: number | null
-    label: string
-    quote: string | null
-    created_at: string
-  }>
-  return rows.map((row) => ({
+       JOIN chapters c ON c.id = b.chapter_id`
+
+function mapBookmark(row: BookmarkRow): BookmarkRecord {
+  return {
     id: row.id,
     bookId: row.book_id,
     chapterId: row.chapter_id,
@@ -610,7 +647,20 @@ export function listBookmarks(bookId: string): BookmarkRecord[] {
     label: row.label,
     quote: row.quote,
     createdAt: row.created_at,
-  }))
+  }
+}
+
+/** 单条查询：不再「全量 listBookmarks + find + `!`」，缺少行时返回 null 由调用方显式处理。 */
+function getBookmark(id: string): BookmarkRecord | null {
+  const row = database().prepare(`${BOOKMARK_SELECT} WHERE b.id = ?`).get(id) as unknown as BookmarkRow | undefined
+  return row ? mapBookmark(row) : null
+}
+
+export function listBookmarks(bookId: string): BookmarkRecord[] {
+  const rows = database()
+    .prepare(`${BOOKMARK_SELECT} WHERE b.book_id = ? ORDER BY b.created_at DESC`)
+    .all(bookId) as unknown as BookmarkRow[]
+  return rows.map(mapBookmark)
 }
 
 export function createBookmark(input: {
@@ -623,6 +673,10 @@ export function createBookmark(input: {
   quote?: string | null
 }): BookmarkRecord {
   const scrollTop = Math.max(0, Number(input.scrollTop) || 0)
+  const scrollRatio = Math.min(1, Math.max(0, Number(input.scrollRatio) || 0))
+  const page = input.page == null ? null : normalizeReadingPage(input.page)
+  const label = input.label.trim()
+  const quote = input.quote?.trim() ?? ''
   const existing = database()
     .prepare(
       `SELECT id FROM bookmarks
@@ -630,7 +684,24 @@ export function createBookmark(input: {
        ORDER BY created_at DESC LIMIT 1`,
     )
     .get(input.bookId, input.chapterId, scrollTop) as { id: string } | undefined
-  if (existing) return listBookmarks(input.bookId).find((item) => item.id === existing.id)!
+  if (existing) {
+    // 同一滚动位置的重复书签不再新建，但用户这次输入的 label / quote / page 必须生效：
+    // 原写法直接返回旧记录，用户刚输入的自定义名称与摘录既不更新也不提示，
+    // 表现为「保存了但改动没生效」。空 label / 空摘录不覆盖已存内容。
+    database()
+      .prepare(
+        `UPDATE bookmarks
+         SET label = COALESCE(NULLIF(?, ''), label),
+             quote = COALESCE(NULLIF(?, ''), quote),
+             page = COALESCE(?, page),
+             scroll_ratio = ?
+         WHERE id = ?`,
+      )
+      .run(label, quote, page, scrollRatio, existing.id)
+    const updated = getBookmark(existing.id)
+    if (!updated) throw new Error('书签保存失败：重复的那条书签已被删除。')
+    return updated
+  }
 
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -639,18 +710,11 @@ export function createBookmark(input: {
       `INSERT INTO bookmarks (id, book_id, chapter_id, scroll_ratio, scroll_top, page, label, quote, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(
-      id,
-      input.bookId,
-      input.chapterId,
-      Math.min(1, Math.max(0, Number(input.scrollRatio) || 0)),
-      scrollTop,
-      input.page == null ? null : Math.max(1, Math.round(input.page)),
-      input.label.trim() || '书签',
-      input.quote?.trim() || null,
-      now,
-    )
-  return listBookmarks(input.bookId).find((item) => item.id === id)!
+    .run(id, input.bookId, input.chapterId, scrollRatio, scrollTop, page, label || '书签', quote || null, now)
+  const created = getBookmark(id)
+  // 章节可能恰好在这两条语句之间被删除（`listBookmarks` 用 JOIN chapters，行会被过滤掉）。
+  if (!created) throw new Error('书签保存失败：写入后读不到这条记录。')
+  return created
 }
 
 export function deleteBookmark(id: string): void {

@@ -3,11 +3,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { closeDatabase, getDatabase, setDatabase } from './database.js'
+import { closeDatabase, getDatabase, setDatabase, withTransaction } from './database.js'
 import { artifactSource, contentAsMarkdown, contentKindForTool, getContent } from './db-content.js'
 import { getBookStyle, getChapter, listBooks, saveBookStyle, saveChapterFormat } from './db-books.js'
 import { createNote, getNote, listChapterNotes, listNotes, parseNoteReport, replaceAiNotes, saveNoteReport } from './db-notes.js'
 import { migrateWeeklyReviewNotes } from './db-reading.js'
+import { logWarn } from './logger.js'
 import { markInterruptedBackgroundTasksPaused, pruneBackgroundTasks } from './tasks.js'
 export { closeDatabase }
 export { getDataHealth } from './db-health.js'
@@ -24,9 +25,13 @@ import { formatArtifactSchema, notesArtifactSchema } from '../shared/schemas.js'
 
 export function initDatabase(dataDir: string): void {
   fs.mkdirSync(dataDir, { recursive: true })
+  // 先关旧连接再开新的：否则切换数据目录 / 恢复备份时会同时持有两个 DatabaseSync
+  // （旧句柄 + 它的 -wal/-shm 文件句柄），旧连接上未 checkpoint 的写入也可能被悄悄丢掉。
+  closeDatabase()
   const conn = new DatabaseSync(path.join(dataDir, 'reading-notes.db'))
   setDatabase(conn)
-  conn.exec(`
+  try {
+    conn.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
@@ -249,10 +254,20 @@ export function initDatabase(dataDir: string): void {
       value TEXT NOT NULL
     );
   `)
-  runMigrations(conn)
-  migrateWeeklyReviewNotes()
-  markInterruptedBackgroundTasksPaused()
-  pruneBackgroundTasks()
+    runMigrations(conn)
+    migrateWeeklyReviewNotes()
+    markInterruptedBackgroundTasksPaused()
+    pruneBackgroundTasks()
+    // 撤销快照是进程内状态，绑在「写出它的那个数据库世代」上：恢复备份 / 切换数据目录后
+    // 旧 token 不能还有效，否则撤销会把上一个库的 HTML 或笔记写进刚恢复的库。
+    resetContentUndo()
+  } catch (error) {
+    // 初始化中途失败（库损坏、磁盘满、迁移报错）时不能把半成品连接留在全局状态里：
+    // 否则 getDatabase() 会拿到一个表结构残缺的句柄继续跑，main.ts 的 recoverCorruptDatabase
+    // 也会因为连接未关而 rename 不动损坏的库文件。关掉再抛，让调用方从干净状态重试。
+    closeDatabase()
+    throw error
+  }
 }
 
 export const SCHEMA_VERSION = 10
@@ -395,12 +410,16 @@ const MIGRATIONS: SchemaMigration[] = [
   },
   {
     version: 10,
-    // 笔记颜色标签。
+    // 笔记颜色标签。注意：新库的 `CREATE TABLE notes` 里并没有 color 列（只有
+    // section/importance/role/expansion），补列同样依赖这条 ALTER，注释不能写成「新库已有」。
     run(conn) {
       try {
         conn.exec('ALTER TABLE notes ADD COLUMN color TEXT')
-      } catch {
-        // 新库建表时已经包含 color。
+      } catch (error) {
+        // 只忽略「列已存在」；磁盘满、表被锁、DDL 写错都必须上抛，
+        // 否则迁移照样被标记为已应用（user_version = 10），库结构永久缺列。
+        const message = error instanceof Error ? error.message : String(error)
+        if (!/duplicate column name/i.test(message)) throw error
       }
     },
   },
@@ -426,7 +445,17 @@ function runMigrations(conn: DatabaseSync): void {
       conn.exec('COMMIT')
       current = migration.version
     } catch (error) {
-      conn.exec('ROLLBACK')
+      // 被 catch 的异常本身可能就是 SQLite 强制回滚造成的（SQLITE_FULL / SQLITE_BUSY / IO 错误），
+      // 此时这条 ROLLBACK 会再抛 "cannot rollback - no transaction is active"，
+      // 把真正的迁移错误盖掉，启动失败时几乎无法定位原因。回滚失败只记 warn，始终抛原始 error。
+      try {
+        conn.exec('ROLLBACK')
+      } catch (rollbackError) {
+        logWarn('db', '迁移失败后回滚也失败（事务可能已被 SQLite 回滚）。', {
+          version: migration.version,
+          error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        })
+      }
       throw error
     }
   }
@@ -644,19 +673,46 @@ function rememberContentUndo(entry: { kind: 'format' | 'notes'; chapterId: strin
   return token
 }
 
+/** 清空撤销栈：换库（initDatabase）时必须调用，否则旧 token 会把上一个库的内容写进新库。 */
+function resetContentUndo(): void {
+  contentUndoStack.clear()
+}
+
+/**
+ * 用 SAVEPOINT 把一组多步写操作变成原子的。
+ * 不能直接 `BEGIN IMMEDIATE`：`replaceAiNotes` 内部已经开了事务，嵌套 BEGIN 会直接报错；
+ * SAVEPOINT 可以嵌套，且失败时只回滚这一组，不会把调用方的事务一起掀掉。
+ */
+function inContentSavepoint<T>(_name: string, fn: () => T): T {
+  return withTransaction(fn)
+}
+
+/** 快照字符串损坏时给出业务错误，而不是把原始英文 SyntaxError 抛给 UI。 */
+function parseUndoSnapshot(content: string): unknown {
+  try {
+    return JSON.parse(content)
+  } catch {
+    throw new Error('撤销快照已损坏。')
+  }
+}
+
 /** 撤销最近一次“应用到章节”；只保留当前进程内最近 20 次。 */
 export function undoContentApply(token: string): ContentApplyResult {
   const entry = contentUndoStack.get(token)
   if (!entry) throw new Error('这次应用已经无法撤销。')
-  contentUndoStack.delete(token)
+  // token 只在整组写操作成功后才消费：中途失败（章节已被删除等）时用户还能重试，
+  // 原写法先 delete 再执行，一次失败这条快照就永久消失。
   if (entry.kind === 'format') {
-    const parsed = formatArtifactSchema.safeParse(JSON.parse(entry.content))
+    const parsed = formatArtifactSchema.safeParse(parseUndoSnapshot(entry.content))
     if (!parsed.success) throw new Error('撤销快照已损坏。')
-    saveChapterFormat(entry.chapterId, parsed.data.html, parsed.data.removed)
-    if (parsed.data.style && entry.bookId) saveBookStyle(entry.bookId, parsed.data.style)
+    inContentSavepoint('content_undo', () => {
+      saveChapterFormat(entry.chapterId, parsed.data.html, parsed.data.removed)
+      if (parsed.data.style && entry.bookId) saveBookStyle(entry.bookId, parsed.data.style)
+    })
+    contentUndoStack.delete(token)
     return { appliedTo: 'chapter', chapterId: entry.chapterId, message: '已撤销上次排版应用。' }
   }
-  const parsed = notesArtifactSchema.safeParse(JSON.parse(entry.content))
+  const parsed = notesArtifactSchema.safeParse(parseUndoSnapshot(entry.content))
   if (!parsed.success) throw new Error('撤销快照已损坏。')
   const generated: GeneratedNote[] = parsed.data.notes.map((note) => ({
     kind: note.kind,
@@ -670,8 +726,11 @@ export function undoContentApply(token: string): ContentApplyResult {
     role: note.role,
     divergences: note.divergences,
   }))
-  replaceAiNotes(entry.chapterId, generated)
-  if (parsed.data.report) saveNoteReport(entry.chapterId, parsed.data.report)
+  inContentSavepoint('content_undo', () => {
+    replaceAiNotes(entry.chapterId, generated)
+    if (parsed.data.report) saveNoteReport(entry.chapterId, parsed.data.report)
+  })
+  contentUndoStack.delete(token)
   return { appliedTo: 'chapter', chapterId: entry.chapterId, message: '已撤销上次笔记恢复。' }
 }
 
@@ -687,16 +746,17 @@ export function applyContent(id: string, action: ContentApplyAction): ContentApp
   }
 
   if (action === 'source') {
-    if (!item.chapterId) throw new Error('这份内容没有关联章节。')
+    const chapterId = item.chapterId
+    if (!chapterId) throw new Error('这份内容没有关联章节。')
     if (item.kind === 'format') {
-      const parsed = formatArtifactSchema.safeParse(JSON.parse(item.content))
+      const parsed = formatArtifactSchema.safeParse(parseUndoSnapshot(item.content))
       if (!parsed.success) throw new Error('这份排版的格式异常，无法应用。')
-      const chapter = getChapter(item.chapterId)
+      const chapter = getChapter(chapterId)
       const currentHtml = chapter.formattedHtml ?? chapter.html ?? ''
       const undoToken = currentHtml.trim()
         ? rememberContentUndo({
             kind: 'format',
-            chapterId: item.chapterId,
+            chapterId,
             bookId: item.bookId,
             content: JSON.stringify({
               html: currentHtml,
@@ -705,23 +765,28 @@ export function applyContent(id: string, action: ContentApplyAction): ContentApp
             }),
           })
         : undefined
-      saveChapterFormat(item.chapterId, parsed.data.html, parsed.data.removed)
-      if (parsed.data.style && item.bookId) saveBookStyle(item.bookId, parsed.data.style)
-      database()
-        .prepare("UPDATE lab_artifact_versions SET status = 'adopted', updated_at = ? WHERE id = ?")
-        .run(new Date().toISOString(), id)
-      return { appliedTo: 'chapter', chapterId: item.chapterId, message: '排版已应用到章节。', undoToken }
+      // 「章节正文 → 书籍样式 → artifact 状态」三步必须同生共死：
+      // 中途失败会留下「正文已改写但 artifact 未标记 adopted」或「样式写了、正文没写」的不一致状态，
+      // 而 undo token 已经入栈，调用方也拿不到返回值去提示用户回滚。
+      inContentSavepoint('content_apply', () => {
+        saveChapterFormat(chapterId, parsed.data.html, parsed.data.removed)
+        if (parsed.data.style && item.bookId) saveBookStyle(item.bookId, parsed.data.style)
+        database()
+          .prepare("UPDATE lab_artifact_versions SET status = 'adopted', updated_at = ? WHERE id = ?")
+          .run(new Date().toISOString(), id)
+      })
+      return { appliedTo: 'chapter', chapterId, message: '排版已应用到章节。', undoToken }
     }
     if (item.kind === 'notes') {
-      const parsed = notesArtifactSchema.safeParse(JSON.parse(item.content))
+      const parsed = notesArtifactSchema.safeParse(parseUndoSnapshot(item.content))
       if (!parsed.success) throw new Error('这份记录的格式异常，无法恢复笔记。')
       // 快照必须按章节取：replaceAiNotes 是按 chapter 删的，按 bookId 取会漏掉能撤销的旧笔记。
-      const existing = listChapterNotes(item.chapterId).filter((note) => note.author === 'ai' && !note.edited)
-      const chapter = getChapter(item.chapterId)
+      const existing = listChapterNotes(chapterId).filter((note) => note.author === 'ai' && !note.edited)
+      const chapter = getChapter(chapterId)
       const undoToken = existing.length > 0
         ? rememberContentUndo({
             kind: 'notes',
-            chapterId: item.chapterId,
+            chapterId,
             bookId: item.bookId,
             content: JSON.stringify({ notes: existing, report: chapter.noteReport }),
           })
@@ -738,12 +803,16 @@ export function applyContent(id: string, action: ContentApplyAction): ContentApp
         role: note.role,
         divergences: note.divergences,
       }))
-      replaceAiNotes(item.chapterId, generated)
-      if (parsed.data.report) saveNoteReport(item.chapterId, parsed.data.report)
-      database()
-        .prepare("UPDATE lab_artifact_versions SET status = 'adopted', updated_at = ? WHERE id = ?")
-        .run(new Date().toISOString(), id)
-      return { appliedTo: 'chapter', chapterId: item.chapterId, message: '这组笔记已恢复到章节。', undoToken }
+      // 笔记分支同理：replaceAiNotes 内部自带事务，用 SAVEPOINT 才能把
+      // 「换笔记 → 写报告 → 标记 adopted」三步合成一次原子操作。
+      inContentSavepoint('content_apply', () => {
+        replaceAiNotes(chapterId, generated)
+        if (parsed.data.report) saveNoteReport(chapterId, parsed.data.report)
+        database()
+          .prepare("UPDATE lab_artifact_versions SET status = 'adopted', updated_at = ? WHERE id = ?")
+          .run(new Date().toISOString(), id)
+      })
+      return { appliedTo: 'chapter', chapterId, message: '这组笔记已恢复到章节。', undoToken }
     }
     throw new Error('这份内容不能直接应用到来源章节。')
   }

@@ -77,29 +77,44 @@ const SERIF = SHARE_SERIF
 const SANS = SHARE_SANS
 const MONO = SHARE_MONO
 
-const TEMPLATE_KICKER: Record<ShareTemplate, string> = {
-  quote: t('QUOTE / 原文摘录'),
-  knowledge: t('IDEA / 观点'),
-  condensed: t('DIGEST / 改写'),
-  book: t('BOOK / 整本书'),
-  deck: t('EXCERPTS / 摘录集'),
-  badge: t('MILESTONE / 里程碑'),
+/**
+ * 文案必须**渲染时**求值：`t()` 读的是 i18n 模块里可变的 `locale`（src/lib/i18n.ts），
+ * 顶层求值只会在模块首次 import 时算一次；用户运行时 `setLocale()` 切换语言后本模块
+ * 不会被重新 import，卡片页眉的模板名会永远停在首次加载时的语言（英文界面仍显示中文）。
+ */
+const TEMPLATE_KICKER: Record<ShareTemplate, () => string> = {
+  quote: () => t('QUOTE / 原文摘录'),
+  knowledge: () => t('IDEA / 观点'),
+  condensed: () => t('DIGEST / 改写'),
+  book: () => t('BOOK / 整本书'),
+  deck: () => t('EXCERPTS / 摘录集'),
+  badge: () => t('MILESTONE / 里程碑'),
 }
 
 const MARGIN = 88
 const HEADER_TOP = 64
+/** 「读薄」版正文最多几条支持条目（主角之外）。 */
+const MAX_REST_POINTS = 3
+/** 画布底部留白：幽灵序号（height-176）、字数行（height-160）与页脚都要占位。 */
+const CONTENT_BOTTOM_RESERVE = 260
 
 function toPlainText(markdown: string): string {
   return markdown
-    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/g, ''))
+    // 围栏语言标记不只是小写字母：```JSON、```c++、```objective-c 原来会留下语言名。
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[\w+#.-]*\n?/g, ''))
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^>\s?/gm, '')
     .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/^\s*\d+\.\s+/gm, '')
-    .replace(/(\*\*|__)(.*?)\1/g, '$2')
-    .replace(/(\*|_)(.*?)\1/g, '$2')
+    // 强调标记必须**成对**且两侧非空白：原来的 `(\*|_)(.*?)\1` 会把单词里的下划线和
+    // 独立的星号一并吃掉（`foo_bar_baz` → `foo_barbaz`、`2 * 3 * 4` → `2 3 4`），
+    // 而这些输入全部来自用户笔记/原文，属于内容损坏。
+    .replace(/(^|[^\w*])\*\*(?!\s)([^*]+?)(?<!\s)\*\*/g, '$1$2')
+    .replace(/(^|[^\w_])__(?!\s)([^_]+?)(?<!\s)__/g, '$1$2')
+    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*/g, '$1$2')
+    .replace(/(^|[^\w_])_(?!\s)([^_\n]+?)(?<!\s)_/g, '$1$2')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/^-{3,}$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
@@ -417,12 +432,13 @@ function drawKnowledge(
 
 type PointKind = 'contrast' | 'method' | 'question' | 'number' | 'idea'
 
-const POINT_TAG: Record<PointKind, string> = {
-  contrast: t('反常识'),
-  method: t('方法'),
-  question: t('问题'),
-  number: t('数据'),
-  idea: t('观点'),
+/** 同 `TEMPLATE_KICKER`：模块顶层求值会让知识点标签在切换语言后不再更新。 */
+const POINT_TAG: Record<PointKind, () => string> = {
+  contrast: () => t('反常识'),
+  method: () => t('方法'),
+  question: () => t('问题'),
+  number: () => t('数据'),
+  idea: () => t('观点'),
 }
 
 /** 判断一个知识点属于哪种“说法”，用于给卡片加一点编辑层次。 */
@@ -454,9 +470,15 @@ function drawCondensed(
   const right = width - MARGIN
   const contentWidth = right - left
   const compact = height < 1200
-  const sourceParts = input.source.split(' · ')
-  const kicker = sourceParts[0]?.trim()
-  const chapter = sourceParts[sourceParts.length - 1]?.trim()
+  // `source` 是「书名 · 章节」的拼接串。不含分隔符时（只写了书名，或用「 / 」「—」）
+  // 整串就是出处，不能同时当成章节名：否则 `genericTitle && chapter` 会把整串出处
+  // 当卡片标题，`bodyText.startsWith(chapter)` 还会把正文开头静默吃掉。
+  const sourceParts = input.source
+    .split(' · ')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const kicker = sourceParts[0]
+  const chapter = sourceParts.length > 1 ? sourceParts[sourceParts.length - 1] : undefined
   let bodyText = toPlainText(input.body)
   if (chapter && bodyText.startsWith(chapter)) bodyText = bodyText.slice(chapter.length).trim()
   const points = input.points && input.points.length > 0 ? input.points : keyPoints(bodyText, compact ? 3 : 4)
@@ -488,9 +510,12 @@ function drawCondensed(
     0,
   )
   const hero = points[heroIndex] ?? points[0] ?? ''
-  const rest = points.filter((_, index) => index !== heroIndex).slice(0, compact ? 3 : 3)
+  // 上限统一为 3，与 `compact` 无关：紧凑版与非紧凑版的差别已经体现在上面
+  // `keyPoints(bodyText, compact ? 3 : 4)` 的观点预算里（主角占一条，剩余最多 3 条）。
+  // 原来的 `compact ? 3 : 3` 是死条件，读起来像「紧凑版少放一条」而实际没有。
+  const rest = points.filter((_, index) => index !== heroIndex).slice(0, MAX_REST_POINTS)
 
-  const heroTag = POINT_TAG[pointKind(hero)]
+  const heroTag = POINT_TAG[pointKind(hero)]()
   const heroBlock = fitBlock(ctx, hero, {
     width: contentWidth,
     maxHeight: compact ? 230 : 280,
@@ -512,16 +537,28 @@ function drawCondensed(
     }),
   )
   const heroHeight = heroBlock.lines.length * heroBlock.lineHeight
-  const restHeight = restBlocks.reduce(
-    (sum, block) => sum + Math.max(block.lines.length * block.lineHeight, 36),
-    0,
-  )
-  const rawTotal = 26 + heroHeight + 34 + restHeight + Math.max(0, rest.length - 1) * gap
+  const blockHeight = (block: { lines: string[]; lineHeight: number }): number =>
+    Math.max(block.lines.length * block.lineHeight, 36)
+  // 正文可用高度：下面留给幽灵序号（height-176）、字数行（height-160）和页脚。
+  const available = height - CONTENT_BOTTOM_RESERVE - y
+  const measureTotal = (): number =>
+    26 + heroHeight + 34 +
+    restBlocks.reduce((sum, block) => sum + blockHeight(block), 0) +
+    Math.max(0, rest.length - 1) * gap
+  // 溢出保护：条目块各自有 maxHeight，但 hero(≤280) + 3×132 + gap 的最坏情况会超过
+  // square 画布的可用高度，原实现只把 `spread` 夹到 ≥0，超限时正文直接画到页脚/字数行之外
+  // 被静默裁掉（封面同时也是 OG 图，用户看不到缺失）。这里从尾部丢条目，宁可少一条。
+  while (rest.length > 0 && measureTotal() > available) {
+    rest.pop()
+    restBlocks.pop()
+  }
+  const rawTotal = measureTotal()
   // 观点少的时候把空白摊到条目之间，而不是全堆在底部。
-  const extra = Math.max(0, height - 260 - y - rawTotal)
+  const extra = Math.max(0, available - rawTotal)
   const spread = Math.min(compact ? 52 : 76, extra / Math.max(1, rest.length + 1))
   const totalHeight = rawTotal + spread * (rest.length + 1)
-  const listTop = y + Math.min(40, Math.max(16, (height - 260 - y - totalHeight) / 3))
+  // `totalHeight ≤ available` 已由上面的裁剪保证，这里最多再下移 40px 也不会碰到页脚。
+  const listTop = y + Math.min(40, Math.max(16, (available - totalHeight) / 3))
 
   let cursor = listTop
   drawTracked(ctx, heroTag, left, cursor, `500 10px ${SANS}`, palette.accent, 2)
@@ -543,7 +580,7 @@ function drawCondensed(
 
   rest.forEach((point, index) => {
     const block = restBlocks[index]!
-    const kind = POINT_TAG[pointKind(point)]
+    const kind = POINT_TAG[pointKind(point)]()
     ctx.fillStyle = palette.accent
     ctx.font = `500 20px ${SERIF}`
     ctx.fillText(String(index + 2).padStart(2, '0'), left, cursor + 2)
@@ -732,7 +769,7 @@ function renderDeck(canvas: HTMLCanvasElement, input: ShareCardInput): void {
   const left = MARGIN
   const right = width - MARGIN
   const contentWidth = right - left
-  drawMasthead(ctx, palette, left, right, HEADER_TOP, TEMPLATE_KICKER.deck)
+  drawMasthead(ctx, palette, left, right, HEADER_TOP, TEMPLATE_KICKER.deck())
 
   const headTitle = fitBlock(ctx, cleanShareTitle(input.title || t('读书摘录')), {
     width: contentWidth,
@@ -878,7 +915,7 @@ export function renderShareCard(canvas: HTMLCanvasElement, input: ShareCardInput
 
   ctx.textBaseline = 'top'
   paintSharePage(ctx, width, height, palette, 32)
-  drawMasthead(ctx, palette, MARGIN, width - MARGIN, HEADER_TOP, TEMPLATE_KICKER[input.template])
+  drawMasthead(ctx, palette, MARGIN, width - MARGIN, HEADER_TOP, TEMPLATE_KICKER[input.template]())
 
   if (input.template === 'badge') drawBadges(ctx, palette, width, height)
   else if (input.template === 'quote') drawQuote(ctx, input, palette, width, height)

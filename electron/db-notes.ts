@@ -22,8 +22,9 @@ import type {
   TrashedNote,
 } from '../shared/types.js'
 import { generatedNoteListSchema, noteKindSchema, noteSchema, tagListSchema } from '../shared/schemas.js'
-import { getDatabase } from './database.js'
+import { getDatabase, withTransaction } from './database.js'
 import { markCorruptRow } from './db-health.js'
+import { logWarn } from './logger.js'
 
 const database = getDatabase
 
@@ -79,8 +80,11 @@ export function getNoteQuality(): NoteQualitySummary {
 }
 
 export function trashNote(noteId: string): Note | null {
+  // getNote() 在笔记不存在时抛错，所以必须先自己做存在性判断：
+  // 重复删除（同步/回收站清理已处理过）应当安静返回 null，而不是把 promise 拒给渲染层。
+  const exists = database().prepare('SELECT 1 FROM notes WHERE id = ?').get(noteId)
+  if (!exists) return null
   const note = getNote(noteId)
-  if (!note) return null
   const conn = database()
   conn.exec('BEGIN IMMEDIATE')
   try {
@@ -101,53 +105,64 @@ export function restoreTrashedNote(noteId: string): Note | null {
     | { payload: string; book_id: string | null; chapter_id: string | null }
     | undefined
   if (!row || !row.book_id) return null
+  // 只有「快照解析/校验」这类不可恢复的失败才返回 null（UI 据此提示原书或章节已不存在）；
+  // 写库失败（磁盘满、约束冲突、连接错误）必须上抛，否则 UI 会误报「恢复失败」而库已被改动。
+  let note: Note
   try {
     const parsed = noteSchema.safeParse(JSON.parse(row.payload) as unknown)
     if (!parsed.success) return null
-    const note: Note = { ...parsed.data, bookId: row.book_id, chapterId: row.chapter_id }
-    const bookExists = database().prepare('SELECT 1 FROM books WHERE id = ?').get(note.bookId)
-    if (!bookExists) return null
-    if (note.chapterId) {
-      const chapterExists = database().prepare('SELECT 1 FROM chapters WHERE id = ?').get(note.chapterId)
-      if (!chapterExists) note.chapterId = null
-    }
-    const conn = database()
-    conn.exec('BEGIN IMMEDIATE')
-    try {
-      conn
-        .prepare(
-          `INSERT OR REPLACE INTO notes
-           (id, book_id, chapter_id, kind, title, content, quote, quote_verified, author, edited, tags, section, importance, role, expansion, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          note.id,
-          note.bookId,
-          note.chapterId,
-          note.kind,
-          note.title,
-          note.content,
-          note.quote,
-          note.quoteVerified ? 1 : 0,
-          note.author,
-          note.edited ? 1 : 0,
-          JSON.stringify(note.tags),
-          note.section,
-          note.importance,
-          note.role,
-          JSON.stringify(note.divergences ?? []),
-          note.createdAt,
-          new Date().toISOString(),
-        )
-      conn.prepare('DELETE FROM note_trash WHERE id = ?').run(noteId)
-      conn.exec('COMMIT')
-    } catch (error) {
-      conn.exec('ROLLBACK')
-      throw error
-    }
-    return getNote(noteId)
+    note = { ...parsed.data, bookId: row.book_id, chapterId: row.chapter_id }
   } catch {
     return null
+  }
+  const bookExists = database().prepare('SELECT 1 FROM books WHERE id = ?').get(note.bookId)
+  if (!bookExists) return null
+  if (note.chapterId) {
+    const chapterExists = database().prepare('SELECT 1 FROM chapters WHERE id = ?').get(note.chapterId)
+    if (!chapterExists) note.chapterId = null
+  }
+  const now = new Date().toISOString()
+  const conn = database()
+  conn.exec('BEGIN IMMEDIATE')
+  try {
+    conn
+      .prepare(
+        `INSERT OR REPLACE INTO notes
+         (id, book_id, chapter_id, kind, title, content, quote, quote_verified, author, edited, tags, section, importance, role, expansion, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        note.id,
+        note.bookId,
+        note.chapterId,
+        note.kind,
+        note.title,
+        note.content,
+        note.quote,
+        note.quoteVerified ? 1 : 0,
+        note.author,
+        note.edited ? 1 : 0,
+        JSON.stringify(note.tags),
+        note.section,
+        note.importance,
+        note.role,
+        JSON.stringify(note.divergences ?? []),
+        note.createdAt,
+        now,
+      )
+    conn.prepare('DELETE FROM note_trash WHERE id = ?').run(noteId)
+    conn.exec('COMMIT')
+  } catch (error) {
+    conn.exec('ROLLBACK')
+    throw error
+  }
+  // COMMIT 已经成功：笔记确实恢复了，也从回收站移除了。此后的回读失败只是读不到，
+  // 不能返回 null（UI 会说「恢复失败 / 原书不存在」）——降级成 warn 并回填刚写入的内容。
+  try {
+    return getNote(noteId)
+  } catch (error) {
+    logWarn('db-notes', '恢复笔记后回读失败，返回已写入的内容。', { noteId, error })
+    return { ...note, updatedAt: now }
   }
 }
 
@@ -375,9 +390,13 @@ function libraryNoteFilter(filter: LibraryFilter = {}): {
   }
 }
 
+/** 单页最多返回多少条：分页 UI 与「取满 N 条」的批量调用共用同一上限。 */
+const LIBRARY_NOTES_PAGE_MAX = 200
+const LIBRARY_NOTES_DEFAULT_LIMIT = 300
+
 export function listLibraryNotesPage(filter: LibraryFilter = {}): PageResult<LibraryNote> {
   const { from, params } = libraryNoteFilter(filter)
-  const limit = Math.min(Math.max(filter.limit ?? 30, 1), 200)
+  const limit = Math.min(Math.max(filter.limit ?? 30, 1), LIBRARY_NOTES_PAGE_MAX)
   const offset = Math.max(filter.offset ?? 0, 0)
   const total = Number(
     (database().prepare(`SELECT COUNT(*) AS total ${from}`).get(...params) as { total: number } | undefined)?.total ?? 0,
@@ -447,8 +466,32 @@ export function getLibraryNoteAudit(filter: LibraryFilter = {}): LibraryNoteAudi
   }
 }
 
+/**
+ * 取满 `filter.limit` 条笔记（默认 300）。
+ * `listLibraryNotesPage` 单页上限是 200，早先这里直接请求 300，静默只拿到 200 条，
+ * 而调用方（知识库检索 / AI 上下文）把结果当成完整集合用 → 笔记看起来「消失」。
+ * 这里改成按 offset 循环翻页，直到取满所需条数或数据用尽。
+ */
 export function listLibraryNotes(filter: LibraryFilter = {}): LibraryNote[] {
-  return listLibraryNotesPage({ ...filter, limit: filter.limit ?? 300 }).items
+  const requested = Number(filter.limit ?? LIBRARY_NOTES_DEFAULT_LIMIT)
+  const wanted = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : LIBRARY_NOTES_DEFAULT_LIMIT
+  const start = Math.max(Math.floor(Number(filter.offset) || 0), 0)
+  const items: LibraryNote[] = []
+  let offset = start
+  for (;;) {
+    const remaining = wanted - items.length
+    if (remaining <= 0) break
+    const page = listLibraryNotesPage({
+      ...filter,
+      limit: Math.min(remaining, LIBRARY_NOTES_PAGE_MAX),
+      offset,
+    })
+    items.push(...page.items)
+    offset += page.items.length
+    // 空页 = 数据用尽；已取到 total 条 = 没有更多匹配项。
+    if (page.items.length === 0 || offset - start >= page.total) break
+  }
+  return items
 }
 
 export function listLibraryTags(bookId?: string | null): TagCount[] {
@@ -1011,8 +1054,8 @@ export function replaceAiNotes(chapterId: string, generated: GeneratedNote[]): N
   }
   const conn = database()
   const now = new Date().toISOString()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  // 走可嵌套事务：本函数可能被 applyContent 的 savepoint 包着调用。
+  return withTransaction(() => {
     conn.prepare("DELETE FROM notes WHERE chapter_id = ? AND author = 'ai' AND edited = 0").run(chapterId)
     const insert = conn.prepare(
       `INSERT INTO notes (id, book_id, chapter_id, kind, title, content, quote, quote_verified, author, edited, tags, section, importance, role, expansion, created_at, updated_at)
@@ -1037,12 +1080,8 @@ export function replaceAiNotes(chapterId: string, generated: GeneratedNote[]): N
         now,
       )
     }
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
-  return listNotes(chapterBookId(chapterId), chapterId)
+    return listNotes(chapterBookId(chapterId), chapterId)
+  })
 }
 
 function chapterBookId(chapterId: string): string {

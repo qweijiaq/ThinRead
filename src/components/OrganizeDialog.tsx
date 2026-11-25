@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 
 import { t, useLocale } from '../lib/i18n.js'
+import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { Checkbox } from './Checkbox.js'
 import { confirmDialog } from './ConfirmDialog.js'
@@ -12,15 +13,32 @@ import type {
   ClassifyResult,
 } from '../../shared/types.js'
 
+/**
+ * 只存中文原文：本组件是 lazy 加载的，模块级 `t()` 会在**第一次打开对话框**那一刻
+ * 把译文固化，之后 `useLocale()` 触发的重渲染也不会重算常量（en 加载后切回 zh 仍显示英文）。
+ * 翻译统一发生在渲染处。注释同理适用于本文件其它常量。
+ */
 const KIND_LABEL: Record<ChapterKind, string> = {
-  content: t('正文'),
-  front: t('前言/序'),
-  nav: t('目录'),
-  cover: t('封面'),
-  copyright: t('版权页'),
-  ad: t('广告'),
-  index: t('索引'),
-  unknown: t('无法识别'),
+  content: '正文',
+  front: '前言/序',
+  nav: '目录',
+  cover: '封面',
+  copyright: '版权页',
+  ad: '广告',
+  index: '索引',
+  unknown: '无法识别',
+}
+
+/**
+ * `chapter.kind` 来自 SQLite / 主进程，可能落在联合类型之外：查表拿 undefined 会把标签渲染成空。
+ * 用 `hasOwnProperty` 而不是裸下标，避免 `constructor` / `toString` 这类键沿原型链取到函数（#120）。
+ */
+function kindLabel(kind: string | null | undefined): string {
+  const label =
+    kind && Object.prototype.hasOwnProperty.call(KIND_LABEL, kind)
+      ? KIND_LABEL[kind as ChapterKind]
+      : KIND_LABEL.unknown
+  return t(label)
 }
 
 interface OrganizeDialogProps {
@@ -57,6 +75,13 @@ export function OrganizeDialog({
   useLocale()
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [applying, setApplying] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  // 用户手动动过的章节（勾上或取消），自动并入建议时不再覆盖它们（#116）。
+  const touchedRef = useRef(new Set<string>())
+  // 上一次由建议自动加进去的章节，建议撤销时跟着撤回。
+  const autoRef = useRef(new Set<string>())
+  const wasOpenRef = useRef(false)
+  const aliveRef = useRef(true)
 
   const suggestionById = useMemo(() => {
     const map = new Map<string, ChapterSuggestion>()
@@ -65,13 +90,60 @@ export function OrganizeDialog({
   }, [suggestions])
 
   useEffect(() => {
-    if (!open) return
-    setSelected(new Set(suggestions.filter((item) => item.hidden).map((item) => item.chapterId)))
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
+
+  // 「打开」那一刻用建议集合初始化；之后每次识别结果更新（点「✦ 识别无关章节」）只做合并：
+  // 自动加上新判为隐藏的章节、撤回已不隐藏的自动项，用户手动勾过的一律不动。
+  // 原来的写法依赖 `[open, suggestions]` 且直接 `setSelected(新集合)`，每点一次识别都会静默
+  // 丢弃用户已经勾好的章节（#116）。
+  useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false
+      return
+    }
+    const hiddenIds = suggestions.filter((item) => item.hidden).map((item) => item.chapterId)
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true
+      touchedRef.current = new Set()
+      autoRef.current = new Set(hiddenIds)
+      setSelected(new Set(hiddenIds))
+      setApplying(false)
+      setActionError(null)
+      return
+    }
+    const previousAuto = autoRef.current
+    autoRef.current = new Set(hiddenIds)
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const chapterId of previousAuto) {
+        if (!hiddenIds.includes(chapterId) && !touchedRef.current.has(chapterId)) next.delete(chapterId)
+      }
+      for (const chapterId of hiddenIds) {
+        if (!touchedRef.current.has(chapterId)) next.add(chapterId)
+      }
+      return next
+    })
   }, [open, suggestions])
 
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy && !applying) onClose() }, 'button')
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, requestClose, 'button')
 
   if (!open) return null
+
+  /** 关闭的统一入口：识别 / 应用 / 删除进行中不允许关闭，避免卸载后结果无处可看（#119）。 */
+  function requestClose(): void {
+    if (busy || applying) return
+    onClose()
+  }
+
+  function onBackdropMouseDown(event: ReactMouseEvent<HTMLDivElement>): void {
+    // 只认落在遮罩自身的左键（右键/中键不该关窗）。
+    if (event.button !== 0 || event.target !== event.currentTarget) return
+    requestClose()
+  }
 
   const ordered = [...chapters].sort((a, b) => a.idx - b.idx)
   const allSelected = ordered.length > 0 && ordered.every((chapter) => selected.has(chapter.id))
@@ -79,6 +151,7 @@ export function OrganizeDialog({
   const someSelected = !allSelected && ordered.some((chapter) => selected.has(chapter.id))
 
   function toggle(chapterId: string): void {
+    touchedRef.current.add(chapterId)
     setSelected((current) => {
       const next = new Set(current)
       if (next.has(chapterId)) next.delete(chapterId)
@@ -88,12 +161,14 @@ export function OrganizeDialog({
   }
 
   function toggleAll(): void {
+    for (const chapter of ordered) touchedRef.current.add(chapter.id)
     setSelected(allSelected ? new Set() : new Set(ordered.map((chapter) => chapter.id)))
   }
 
   async function applySelected(hidden: boolean): Promise<void> {
-    if (selected.size === 0) return
+    if (selected.size === 0 || applying) return
     setApplying(true)
+    setActionError(null)
     try {
       const flags: ChapterFlag[] = [...selected].map((chapterId) => {
         const suggestion = suggestionById.get(chapterId)
@@ -108,9 +183,17 @@ export function OrganizeDialog({
           : { chapterId, hidden, classifiedBy: 'user' }
       })
       await onApply(flags)
-      setSelected(new Set())
+      // 只有成功才清空选择：失败时保留，用户可以直接重试（#117）。
+      if (aliveRef.current) {
+        touchedRef.current = new Set()
+        autoRef.current = new Set()
+        setSelected(new Set())
+      }
+    } catch (err) {
+      // 调用处是 `void applySelected(...)`：这里不接住就会变成未处理的 rejection，用户看不到任何提示。
+      if (aliveRef.current) setActionError(`${t('应用失败：')}${messageOf(err)}`)
     } finally {
-      setApplying(false)
+      if (aliveRef.current) setApplying(false)
     }
   }
 
@@ -123,17 +206,26 @@ export function OrganizeDialog({
       danger: true,
     })
     if (!confirmed) return
+    if (applying) return
     setApplying(true)
+    setActionError(null)
     try {
       await onDelete([...selected])
-      setSelected(new Set())
+      // 删除是破坏性操作：失败时保留选择，用户可以看清楚是哪几节没删掉再重试（#118）。
+      if (aliveRef.current) {
+        touchedRef.current = new Set()
+        autoRef.current = new Set()
+        setSelected(new Set())
+      }
+    } catch (err) {
+      if (aliveRef.current) setActionError(`${t('删除失败：')}${messageOf(err)}`)
     } finally {
-      setApplying(false)
+      if (aliveRef.current) setApplying(false)
     }
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" onMouseDown={onBackdropMouseDown}>
       <div
         ref={dialogRef}
         className="modal organize-modal"
@@ -147,7 +239,13 @@ export function OrganizeDialog({
             <h2>{t('整理目录')}</h2>
             <p className="modal-subtitle">{t('识别目录、版权页、广告和乱码页；隐藏可恢复，删除会进入章节回收站。')}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={requestClose}
+            disabled={busy || applying}
+            aria-label={t('关闭')}
+          >
             ×
           </button>
         </div>
@@ -170,6 +268,7 @@ export function OrganizeDialog({
         </div>
 
         {error ? <div className="inline-error" role="alert">{error}</div> : null}
+        {actionError ? <div className="inline-error" role="alert">{actionError}</div> : null}
 
         <div className="organize-list">
           <div className="organize-row organize-row-head" onClick={toggleAll}>
@@ -204,14 +303,14 @@ export function OrganizeDialog({
                     {suggestion ? (
                       <>
                         {' · '}
-                        {suggestion.reason || t(KIND_LABEL[suggestion.kind])}
+                        {suggestion.reason || kindLabel(suggestion.kind)}
                         {' · '}
                         {Math.round(suggestion.confidence * 100)}%
                       </>
                     ) : null}
                   </span>
                 </span>
-                <span className={`kind-tag kind-${kind}`}>{t(KIND_LABEL[kind])}</span>
+                <span className={`kind-tag kind-${kind}`}>{kindLabel(kind)}</span>
                 <span className={`organize-status${chapter.hidden ? ' hidden' : ''}`}>
                   {chapter.hidden ? t('已隐藏') : t('可见')}
                 </span>
@@ -248,10 +347,20 @@ export function OrganizeDialog({
             >
               {applying ? t('处理中…') : t('隐藏选中')}
             </button>
-            <button type="button" className="text-button muted" onClick={onOpenTrash}>
+            <button
+              type="button"
+              className="text-button muted"
+              onClick={onOpenTrash}
+              disabled={busy || applying}
+            >
               {t('章节回收站')}
             </button>
-            <button type="button" className="text-button muted" onClick={onClose}>
+            <button
+              type="button"
+              className="text-button muted"
+              onClick={requestClose}
+              disabled={busy || applying}
+            >
               {t('关闭')}
             </button>
           </div>

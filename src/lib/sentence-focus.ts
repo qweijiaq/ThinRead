@@ -26,6 +26,33 @@ interface SentenceChunk {
   leading: string
 }
 
+/** 句末标点（中英文）。换行单独作为断句点处理。 */
+const SENTENCE_STOPS = new Set(['。', '！', '？', '!', '?', '；', ';', '.'])
+
+/** 常见缩写：`Mr. Smith` / `etc.` 里的点不是句末。 */
+const ABBREVIATIONS = new Set([
+  'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'vs', 'etc', 'fig', 'al', 'eg', 'ie', 'cf', 'inc', 'ltd', 'no', 'vol',
+])
+
+/**
+ * `.` 是否算句末。
+ * 原来的写法只允许句末匹配一个字符（`[。！？!?；;.]?`），多余标点被永久丢弃（`Wow!!!` → `Wow!`），
+ * 而 `.` 同时在排除类里，小数（`3.14`）和缩写（`Mr. Smith`）会被错切并补空格，正文被改写。
+ * 现在的判据：后面必须紧跟空白/引号/结尾，且不是缩写或首字母缩写。
+ */
+function isSentenceDot(text: string, index: number): boolean {
+  const next = text[index + 1]
+  // `3.14`、`v1.2`、`U.S.`、`e.g.`、域名：点后还能接字符，一定不是句末。
+  if (next !== undefined && !/[\s"'”’)）】》]/.test(next)) return false
+  const word = /[A-Za-z.]+$/.exec(text.slice(0, index))?.[0] ?? ''
+  if (!word) return true
+  if (ABBREVIATIONS.has(word.toLowerCase())) return false
+  // 单字母缩写（`J. K. Rowling`）与首字母缩写（`U.S.`）都不当句末。
+  if (/^[A-Z]$/.test(word)) return false
+  if (/^(?:[A-Za-z]\.)+[A-Za-z]$/.test(word)) return false
+  return true
+}
+
 /**
  * 切句时把句子之间的分隔文本一并保留下来。
  * 之前只按 `/.!?$/` 猜着补一个空格，导致 `；`、中文句号后的空格、换行全部被吞，
@@ -33,19 +60,39 @@ interface SentenceChunk {
  */
 function splitSentences(text: string): { chunks: SentenceChunk[]; trailing: string } {
   const chunks: SentenceChunk[] = []
-  const pattern = /[^。！？!?；;.\n]+[。！？!?；;.]?/g
   let cursor = 0
-  let match: RegExpExecArray | null
-  while ((match = pattern.exec(text)) !== null) {
-    const raw = match[0]
+  let start = 0
+
+  const flush = (end: number): void => {
+    const raw = text.slice(start, end)
     const trimmed = raw.trim()
     if (trimmed) {
       // raw 前导的空白属于「分隔文本」，跟着这一句一起记下来。
       const offset = raw.indexOf(trimmed)
-      chunks.push({ text: trimmed, leading: text.slice(cursor, match.index + offset) })
+      chunks.push({ text: trimmed, leading: text.slice(cursor, start + offset) })
+      // cursor 落在**去掉首尾空白后**的句尾：句末的换行/空格属于下一句的 leading，
+      // 与原文「按 match 之间的间隙补 leading」的语义一致，`<br>` 之外的换行不会丢。
+      cursor = start + offset + trimmed.length
     }
-    cursor = match.index + raw.length
+    // 纯空白段不单独成句，留给下一句的 leading（或最后的 trailing），保证 textContent 不变。
+    start = end
   }
+
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!
+    if (char === '\n') {
+      flush(index + 1)
+      continue
+    }
+    if (!SENTENCE_STOPS.has(char)) continue
+    if (char === '.' && !isSentenceDot(text, index)) continue
+    // 连续标点（`Wow!!!`、`太好了！！！`）整体归入这一句，不再只保留一个字符。
+    let end = index + 1
+    while (end < text.length && SENTENCE_STOPS.has(text[end]!)) end++
+    flush(end)
+    index = end - 1
+  }
+  flush(text.length)
   return { chunks, trailing: chunks.length > 0 ? text.slice(cursor) : '' }
 }
 
@@ -86,6 +133,14 @@ function buildFragment(block: Element): DocumentFragment | null {
   return count > 0 ? fragment : null
 }
 
+/**
+ * 包装前的原始子节点快照。
+ * 还原时直接放回去：`span.replaceWith(textNode)` 只替换 span，`buildFragment` 额外插入的
+ * 分隔空白节点会一直留在段落里，反复开关「逐句专注」空白就会累积；而且对每个 span 都调
+ * `parent.normalize()`，同一段落内是 O(n²) 的文本节点合并。
+ */
+const originalChildren = new WeakMap<Element, Node[]>()
+
 /** 把纯文本段落拆成句子 span；返回是否实际包装了内容。 */
 export function wrapSentences(root: HTMLElement): boolean {
   let wrapped = false
@@ -93,6 +148,8 @@ export function wrapSentences(root: HTMLElement): boolean {
     if (!canWrap(block)) continue
     const fragment = buildFragment(block)
     if (!fragment) continue
+    // 快照必须在 replaceChildren 之前取，否则拿到的已经是 span 结构。
+    originalChildren.set(block, Array.from(block.childNodes, (node) => node.cloneNode(true)))
     block.replaceChildren(fragment)
     wrapped = true
   }
@@ -103,10 +160,24 @@ export function wrapSentences(root: HTMLElement): boolean {
 /** 还原成普通文本节点，避免影响后续选择、引用和复制。 */
 export function unwrapSentences(root: HTMLElement): void {
   detachKeyActivation(root)
+  for (const block of root.querySelectorAll(BLOCK_SELECTOR)) {
+    if (!block.querySelector('.reader-sentence')) continue
+    const snapshot = originalChildren.get(block)
+    if (snapshot) {
+      // 精确还原到包装前的子节点：分隔空白一并消失，textContent 与原文逐字符一致。
+      block.replaceChildren(...snapshot.map((node) => node.cloneNode(true)))
+      originalChildren.delete(block)
+      continue
+    }
+    // 没有快照（正文在开关之间被重排过）：退化成逐句还原，但同一段落只 normalize 一次。
+    for (const span of Array.from(block.querySelectorAll('.reader-sentence'))) {
+      span.replaceWith(document.createTextNode(span.textContent ?? ''))
+    }
+    block.normalize()
+  }
+  // 兜底：不在 BLOCK_SELECTOR 之内的残留 span（理论上不该出现）。
   for (const span of root.querySelectorAll('.reader-sentence')) {
-    const parent = span.parentNode
     span.replaceWith(document.createTextNode(span.textContent ?? ''))
-    if (parent instanceof HTMLElement) parent.normalize()
   }
 }
 

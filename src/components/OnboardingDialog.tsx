@@ -1,6 +1,7 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 
 import { t, useLocale } from '../lib/i18n.js'
+import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
 interface OnboardingDialogProps {
@@ -72,22 +73,45 @@ export function OnboardingDialog({
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 导入是异步的：resolve 时引导可能已经被关掉（× / 遮罩 / 跳过）。之后既不能再写 state，
+  // 也不能把用户刚触发的导航覆盖成「打开示例书」（#113）。StrictMode 下 effect 会挂载两次，
+  // 所以 body 里要重新置 true。
+  const aliveRef = useRef(true)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+    }
+  }, [])
 
   async function importSample(): Promise<void> {
+    // setBusy 要等下一帧才生效，同帧连点会发两次导入。
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError(null)
     try {
       const bookId = await onImportSample()
+      if (!aliveRef.current) return
       if (bookId) onOpenSample(bookId)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (aliveRef.current) setError(messageOf(err))
     } finally {
-      setBusy(false)
+      busyRef.current = false
+      if (aliveRef.current) setBusy(false)
     }
   }
 
+  function onBackdropMouseDown(event: ReactMouseEvent<HTMLDivElement>): void {
+    // 只响应落在遮罩自身的左键：右键唤出上下文菜单、中键点击都不该顺手把引导关掉，
+    // 而 onClose 会写入 onboarding-done 标记 —— 误关之后引导就再也不出现了（#114）。
+    if (event.button !== 0 || event.target !== event.currentTarget) return
+    onClose()
+  }
+
   return (
-    <div className="modal-backdrop onboarding-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop onboarding-backdrop" onMouseDown={onBackdropMouseDown}>
       <div
         ref={dialogRef}
         className="onboarding-card"
@@ -129,7 +153,12 @@ export function OnboardingDialog({
               <p>{t('两章、带小标题和例子，足够看出「读薄」和「卡片」到底长什么样。')}</p>
               <div className="onboarding-actions">
                 {hasSample ? (
-                  <button type="button" className="primary-button small" onClick={() => onOpenSample()}>
+                  <button
+                    type="button"
+                    className="primary-button small"
+                    onClick={() => onOpenSample()}
+                    disabled={busy}
+                  >
                     {t('打开示例书')}
                   </button>
                 ) : (
@@ -137,7 +166,7 @@ export function OnboardingDialog({
                     {busy ? t('正在导入…') : t('导入并打开示例书')}
                   </button>
                 )}
-                <button type="button" className="text-button" onClick={onOpenImport}>
+                <button type="button" className="text-button" onClick={onOpenImport} disabled={busy}>
                   {t('导入我自己的书')}
                 </button>
               </div>
@@ -150,7 +179,7 @@ export function OnboardingDialog({
               <h3>{t('点一次「改写成文章」')}</h3>
               <p>{t('打开示例书后，点右侧「✦ 改写成文章」。演示模式会给出固定样例，但流程和真实生成一致。')}</p>
               <div className="onboarding-actions">
-                <button type="button" className="ghost-button small" onClick={() => onOpenSample()} disabled={!hasSample}>
+                <button type="button" className="ghost-button small" onClick={() => onOpenSample()} disabled={!hasSample || busy}>
                   {t('打开示例书')}
                 </button>
               </div>
@@ -167,7 +196,7 @@ export function OnboardingDialog({
                   : t('当前已经配置了真实模型。建议先跑一章快速档，确认质量和费用，再跑整本。')}
               </p>
               <div className="onboarding-actions">
-                <button type="button" className="ghost-button small" onClick={onOpenSettings}>
+                <button type="button" className="ghost-button small" onClick={onOpenSettings} disabled={busy}>
                   {t('打开模型设置')}
                 </button>
               </div>
