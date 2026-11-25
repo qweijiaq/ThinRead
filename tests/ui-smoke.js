@@ -436,8 +436,13 @@
   assert(closeChapterTrash, '章节回收站没有关闭按钮')
   closeChapterTrash.click()
   await waitFor(() => !document.querySelector('.trash-modal'), '关闭章节回收站')
-  const closeOrganize = organizeModal.querySelector('button[aria-label="关闭"]')
-  if (closeOrganize) closeOrganize.click()
+  // 重新取一次：上面的 organizeModal 是打开章节回收站之前的引用，可能是已卸载的节点。
+  const openOrganize = document.querySelector('.organize-modal')
+  assert(openOrganize, '章节回收站关闭后整理目录不见了')
+  const closeOrganize = openOrganize.querySelector('button[aria-label="关闭"]')
+  assert(closeOrganize, '整理目录没有关闭按钮')
+  assert(!closeOrganize.disabled, '整理目录的关闭按钮被禁用')
+  closeOrganize.click()
   await waitFor(() => !document.querySelector('.organize-modal'), '关闭整理目录')
 
   const bookmarkButton = [...document.querySelectorAll('.chapter-head-actions button')].find(

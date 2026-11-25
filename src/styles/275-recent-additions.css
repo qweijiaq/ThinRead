@@ -14,8 +14,12 @@
   position: relative;
 }
 
-.chapter-rename,
-.chapter-delete {
+/* 只作用于目录行的按钮（ChapterList 里它们是 .chapter-row 的直接子节点）。
+   不收窄作用域会连带命中 .part-row 里的「重命名分篇」和 .sidebar-bookmark-row 的
+   删除按钮：这两处没有 position: relative 祖先，按钮会跑到 sidebar 的角落里，
+   又因为 pointer-events: none 只被 .chapter-row 恢复而永远点不到。 */
+.chapter-row > .chapter-rename,
+.chapter-row > .chapter-delete {
   position: absolute;
   top: 50%;
   right: 4px;
@@ -46,6 +50,15 @@
 .chapter-row.active .chapter-delete {
   opacity: 0;
   pointer-events: none;
+}
+
+/* 选中行悬停/聚焦时仍要能点到重命名与删除：下面的规则与 .active 同特异性，靠顺序生效。 */
+.chapter-row.active:hover .chapter-rename,
+.chapter-row.active:hover .chapter-delete,
+.chapter-row.active:focus-within .chapter-rename,
+.chapter-row.active:focus-within .chapter-delete {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .chapter-row:hover .chapter-item,

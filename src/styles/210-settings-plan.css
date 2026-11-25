@@ -3,7 +3,10 @@
 .app-lock-screen {
   position: fixed;
   inset: 0;
-  z-index: 200;
+  /* 锁屏必须盖住所有浮层：仓库里最高的浮层是 300（.ui-select-popover），
+     relation-graph 210 / confirm 220 / deep-parse 230 都在 200 之上，
+     原来的 200 会让书名、进度等内容显示在锁屏之上，且按钮仍可点击。 */
+  z-index: 1000;
   display: grid;
   place-items: center;
   padding: 24px;

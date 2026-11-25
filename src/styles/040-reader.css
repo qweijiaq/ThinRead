@@ -415,7 +415,9 @@
 }
 
 .chapter-html table {
-  display: block;
+  /* 必须是 table：改成 block 会让列宽不再由同列单元格共同决定，
+     border-collapse 的合并边框也会失效（th/td 边框断开或重复）。 */
+  display: table;
   max-width: 100%;
   margin: 1.5em 0;
   overflow-x: visible;

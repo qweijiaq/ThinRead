@@ -3,8 +3,38 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
-const markedPath = path.join(process.cwd(), 'node_modules/.pnpm/marked@16.4.2/node_modules/marked/lib/marked.esm.js')
-const { marked } = await import(pathToFileURL(markedPath).href)
+// marked 目前只是 storybook 的传递依赖，不在 package.json 里。优先按包名导入（一旦显式声明
+// devDependency 就自然生效），否则退回 pnpm 的虚拟目录，并且不硬编码版本号与 peer hash。
+async function loadMarked() {
+  try {
+    return (await import('marked')).marked
+  } catch {
+    const storeDir = path.join(process.cwd(), 'node_modules', '.pnpm')
+    if (!fs.existsSync(storeDir)) {
+      throw new Error('没有找到 marked：请先 pnpm install，或把 marked 加入 devDependencies。')
+    }
+    const versions = fs
+      .readdirSync(storeDir)
+      .map((name) => /^marked@(\d+\.\d+\.\d+)/.exec(name))
+      .filter((match) => match !== null)
+      .map((match) => match[1])
+      .sort((a, b) => {
+        const left = a.split('.').map(Number)
+        const right = b.split('.').map(Number)
+        for (let index = 0; index < 3; index += 1) {
+          if (left[index] !== right[index]) return left[index] - right[index]
+        }
+        return 0
+      })
+    for (const version of versions.reverse()) {
+      const entry = path.join(storeDir, `marked@${version}`, 'node_modules', 'marked', 'lib', 'marked.esm.js')
+      if (fs.existsSync(entry)) return (await import(pathToFileURL(entry).href)).marked
+    }
+    throw new Error('没有找到 marked：请先 pnpm install，或把 marked 加入 devDependencies。')
+  }
+}
+
+const marked = await loadMarked()
 
 const source = fs.readFileSync('docs/user-manual.md', 'utf8')
 let body = marked.parse(source, { gfm: true, breaks: false })

@@ -7,9 +7,23 @@ guard let image = NSImage(contentsOfFile: src) else { fatalError("cannot read \(
 var proposed = NSRect(x: 0, y: 0, width: 1024, height: 1024)
 guard let cg = image.cgImage(forProposedRect: &proposed, context: nil, hints: nil) else { fatalError("no cg") }
 
-// 原图的金色圆角边框在 72..952 之间；裁掉外面的深色方形底。
-let cropRect = CGRect(x: 72, y: 72, width: 880, height: 880)
-guard let crop = cg.cropping(to: cropRect) else { fatalError("crop failed") }
+// 原图的金色圆角边框在 72..952 之间（以 1024×1024 像素为基准）；裁掉外面的深色方形底。
+// cgImage(forProposedRect:) 返回的是像素尺寸，与 point 尺寸在 DPI≠72 时并不一致，
+// 所以按实际像素尺寸换算裁剪框；比例不符就报错，避免产出一个尺寸错误却「成功」的图标。
+let baseSide: CGFloat = 1024
+guard cg.width == cg.height else {
+    FileHandle.standardError.write("source is not square: \(cg.width)x\(cg.height)\n".data(using: .utf8)!)
+    exit(1)
+}
+let ratio = CGFloat(cg.width) / baseSide
+if cg.width != Int(baseSide) {
+    FileHandle.standardError.write("warning: source is \(cg.width)x\(cg.height), scaling crop rect by \(ratio)\n".data(using: .utf8)!)
+}
+let cropRect = CGRect(x: 72 * ratio, y: 72 * ratio, width: 880 * ratio, height: 880 * ratio).integral
+guard let crop = cg.cropping(to: cropRect) else {
+    FileHandle.standardError.write("crop failed: \(cropRect) outside \(cg.width)x\(cg.height)\n".data(using: .utf8)!)
+    exit(1)
+}
 
 let side = 1024
 let inset: CGFloat = 100

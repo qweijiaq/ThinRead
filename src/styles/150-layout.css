@@ -307,8 +307,15 @@ body,
   display: grid;
 }
 @container (max-width: 860px) {
+  /* 与 @media (max-width: 980px) 分支同样的滚动补偿：堆叠后正文会比容器高，
+     没有 flex: none + overflow-y: auto 就会被 .content-view 的 overflow: hidden 直接裁掉。
+     滚动只能落在 .content-layout 上 —— .content-view 是这条容器查询的容器本身，
+     容器查询命中不到自己的容器元素。 */
   .content-layout:not(.is-list-collapsed) {
     display: block;
+    flex: none;
+    min-height: 0;
+    overflow-y: auto;
   }
   .content-layout:not(.is-list-collapsed) .content-list {
     max-height: 38vh;

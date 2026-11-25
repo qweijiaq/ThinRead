@@ -106,15 +106,39 @@ if totalPages == 0 || rangePages == 0 || startPage > totalPages {
     exit(1)
 }
 
+/// 损坏或恶意 PDF 的 MediaBox 可能是 NaN / inf / 超大值：`Int(...)` 会直接 trap，
+/// 超大页面还会分配出几 GB 位图。这里先校验再截断到安全上限。
+/// 返回 0 表示该页尺寸不可用，由调用方记为失败页。
+func rasterSize(_ bounds: CGRect, scale: CGFloat, limit: CGFloat = 6000) -> (width: Int, height: Int) {
+    let width = bounds.width * scale
+    let height = bounds.height * scale
+    guard width.isFinite, height.isFinite, width >= 1, height >= 1 else { return (0, 0) }
+    let clamped = (min(width, limit), min(height, limit))
+    return (Int(clamped.0.rounded()), Int(clamped.1.rounded()))
+}
+
+// 渲染失败的页码要显式上报：静默丢页会让用户拿到一本「看着完整」但中间缺页的书。
+var failedPages: [Int] = []
+
 for pageNumber in startPage...endPage {
     autoreleasepool {
         guard let page = document.page(at: pageNumber - 1) else {
+            failedPages.append(pageNumber)
+            FileHandle.standardError.write("page \(pageNumber) skipped: page not found\n".data(using: .utf8)!)
             return
         }
         let bounds = page.bounds(for: .mediaBox)
         let scale: CGFloat = 2
-        let width = max(1, Int(bounds.width * scale))
-        let height = max(1, Int(bounds.height * scale))
+        let size = rasterSize(bounds, scale: scale)
+        let width = size.width
+        let height = size.height
+        if width == 0 || height == 0 {
+            failedPages.append(pageNumber)
+            FileHandle.standardError.write(
+                "page \(pageNumber) skipped: invalid page size \(bounds.width)x\(bounds.height)\n".data(using: .utf8)!
+            )
+            return
+        }
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: width,
@@ -127,6 +151,8 @@ for pageNumber in startPage...endPage {
             bytesPerRow: 0,
             bitsPerPixel: 0
         ) else {
+            failedPages.append(pageNumber)
+            FileHandle.standardError.write("page \(pageNumber) skipped: cannot allocate bitmap\n".data(using: .utf8)!)
             return
         }
         NSGraphicsContext.saveGraphicsState()
@@ -144,6 +170,16 @@ for pageNumber in startPage...endPage {
            let line = String(data: data, encoding: .utf8) {
             print(line)
             fflush(stdout)
+        } else {
+            // JSON 序列化失败同样是丢页，不能悄悄跳过。
+            failedPages.append(pageNumber)
+            FileHandle.standardError.write("page \(pageNumber) skipped: cannot serialize result\n".data(using: .utf8)!)
         }
     }
+}
+
+if !failedPages.isEmpty {
+    let joined = failedPages.map(String.init).joined(separator: ",")
+    FileHandle.standardError.write("\(failedPages.count) page(s) failed: \(joined)\n".data(using: .utf8)!)
+    exit(4)
 }
