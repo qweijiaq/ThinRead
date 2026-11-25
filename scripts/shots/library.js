@@ -3,6 +3,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const q = (selector) => document.querySelector(selector)
 const qa = (selector) => Array.from(document.querySelectorAll(selector))
 const textOf = (element) => ((element && element.textContent) || '').trim()
+/** 截图过程中收集到的提示条文本：失败提示直接抛异常，普通提示随结果返回便于排查。 */
+const notices = []
 /** 在 scope 下的 button 里按文案找目标；zh/en 文案都传进来，避免绑定单一语言。 */
 const findButton = (scope, texts) => {
   const wanted = texts.map((item) => item.toLowerCase())
@@ -44,9 +46,32 @@ const must = (result) => {
   }
   return result
 }
-/** 清掉提示条/横幅，避免它们进截图。 */
+/** 提示条里出现这些词说明页面已经坏了（成书报错、模型调用失败…）。 */
+const FAILURE_NOTICE = /失败|错误|出错|异常|无法|error|failed|exception/i
+/**
+ * 清掉提示条/横幅，避免它们进截图。和旧实现的两点区别：
+ * 1. 只隐藏（display:none !important），不再 element.remove()：这些节点由渲染层 React 托管，
+ *    绕过 Fiber 直接摘除后，状态再变时 React 会对已移除的节点执行 removeChild，
+ *    抛 NotFoundError 把截图页拍成白屏。
+ * 2. 不再无条件当成功：失败类提示正是「页面已经坏了」的证据，命中关键字直接抛异常，
+ *    绝不把报错页洗成一张干净的成功截图。
+ */
 const clearOverlays = () => {
-  qa('.inline-notice,.toast,.update-banner').forEach((element) => element.remove())
+  const texts = []
+  qa('.inline-notice,.toast,.update-banner').forEach((element) => {
+    const text = textOf(element)
+    if (text) {
+      texts.push(text)
+      notices.push(text)
+    }
+    if (text && FAILURE_NOTICE.test(text)) {
+      throw new Error('[shots] 页面出现失败提示，拒绝截图：' + text.slice(0, 200))
+    }
+    if (element.dataset && element.dataset.shotHidden === '1') return
+    if (element.dataset) element.dataset.shotHidden = '1'
+    element.style.setProperty('display', 'none', 'important')
+  })
+  return texts
 }
 /** 打开书架里第一本真实书籍：跳过加载中的骨架卡片（.sk-book-card），并确认进入阅读页。 */
 const openFirstBook = async (timeout) => {
@@ -65,5 +90,5 @@ const openFirstBook = async (timeout) => {
   clearOverlays()
   await sleep(300)
   clearOverlays()
-  return { ok: true, steps: ['wait-library'], books: qa('.book-card:not(.sk-book-card)').length }
+  return { ok: true, notices: notices, steps: ['wait-library'], books: qa('.book-card:not(.sk-book-card)').length }
 })()

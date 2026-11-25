@@ -12,6 +12,14 @@ export interface SourceLanguage {
   foreign: boolean
 }
 
+/**
+ * 语言粗判只看相对占比，不看绝对字符数：
+ * 短外文章节（前言、献词、PDF 拆出的半页）按旧阈值会被判成中文，
+ * translate.ts 于是直接拒绝翻译。未覆盖的文字系统统一兜底成「其他外文」。
+ */
+const MIN_SAMPLE_CHARS = 60
+const MIN_SCRIPT_CHARS = 30
+
 /** 粗判原文语言：只用来决定默认输出中文还是跟随原文，不做严格语种识别。 */
 export function detectSourceLanguage(text: string): SourceLanguage {
   const sample = text.slice(0, 12_000)
@@ -19,11 +27,25 @@ export function detectSourceLanguage(text: string): SourceLanguage {
   const kana = (sample.match(/[\u3040-\u30ff]/g) ?? []).length
   const hangul = (sample.match(/[\uac00-\ud7af]/g) ?? []).length
   const cyrillic = (sample.match(/[\u0400-\u04ff]/g) ?? []).length
-  const latin = (sample.match(/[A-Za-z]/g) ?? []).length
-  if (kana > 80 && kana > cjk * 0.4) return { name: '日文', foreign: true }
-  if (hangul > 80 && hangul > cjk * 0.5) return { name: '韩文', foreign: true }
-  if (cyrillic > 80) return { name: '俄文等西里尔文字', foreign: true }
-  if (latin > 200 && latin > cjk * 2) return { name: '英文等拉丁字母文字', foreign: true }
+  const latin = (sample.match(/[A-Za-z\u00c0-\u024f]/g) ?? []).length
+  // 希腊文、阿拉伯文、泰文、希伯来文、天城文等：不在上面的统计里，单独计数。
+  const otherScript = (
+    sample.match(
+      /[\u0370-\u03ff\u1f00-\u1fff\u0590-\u05ff\u0600-\u06ff\u0750-\u077f\u0900-\u097f\u0e00-\u0e7f\u10a0-\u10ff]/g,
+    ) ?? []
+  ).length
+  const total = cjk + kana + hangul + cyrillic + latin + otherScript
+  if (total < MIN_SAMPLE_CHARS) return { name: '中文', foreign: false }
+
+  const ratio = (count: number): number => count / total
+  const significant = (count: number): boolean => count >= MIN_SCRIPT_CHARS && ratio(count) >= 0.2
+
+  if (significant(kana)) return { name: '日文', foreign: true }
+  if (significant(hangul)) return { name: '韩文', foreign: true }
+  if (significant(cyrillic)) return { name: '俄文等西里尔文字', foreign: true }
+  if (significant(otherScript)) return { name: '其他外文', foreign: true }
+  // 拉丁字母占多数即视为外文，不再要求 200 个以上字符。
+  if (latin > 0 && ratio(latin) > 0.5) return { name: '英文等拉丁字母文字', foreign: true }
   return { name: '中文', foreign: false }
 }
 
@@ -44,8 +66,13 @@ export function looksLikeList(text: string): boolean {
     .map((line) => line.trim())
     .filter(Boolean)
   if (lines.length < 3) return false
+  // 中文清单常写成「一、概述」「1.第一步」「•要点」（标记后紧跟汉字，没有空格），
+  // 旧正则要求 `\s+` 会整片漏判，notes.ts 也就不会对「读薄稿被写成清单」重试。
+  // `\d+[.)、]` 要求标记后不是数字，避免把「1.2 万」当成列表项。
   const listy = lines.filter((line) =>
-    /^([-*+•]|\d+[.)、]|[一二三四五六七八九十]+[、.])\s+/.test(line),
+    /^(?:[-*+•·—◦※]|\d+[.)](?!\d)|[一二三四五六七八九十]+[、.](?=[\u4e00-\u9fff]))(?:\s+|[\u4e00-\u9fff])/.test(
+      line,
+    ),
   ).length
   return listy >= Math.max(2, Math.ceil(lines.length * 0.35))
 }

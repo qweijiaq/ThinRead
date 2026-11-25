@@ -58,6 +58,22 @@ function missingRecordError(key: string, method: string, url: string): Error {
   return new Error(`没有找到 AI 回放记录：${key}（${method} ${url}）`)
 }
 
+/**
+ * 录制时存的是已解码的文本，而原响应头里的 content-length/content-encoding 描述的是压缩后的字节，
+ * 直接回放会被 SDK 二次解压或校验长度而截断。逐跳头对回放也没有意义。
+ */
+const UNSAFE_REPLAY_HEADER = /^(content-length|content-encoding|transfer-encoding|connection|keep-alive)$/i
+/** `new Response` 不接受这些状态码（null body 状态 / 越界）。 */
+const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304])
+
+function replayStatus(status: number, file: string): number {
+  const value = Math.floor(Number(status))
+  if (!Number.isFinite(value) || value < 200 || value > 599 || NULL_BODY_STATUS.has(value)) {
+    throw new Error(`AI 回放记录的状态码不可用：${String(status)}（${file}）`)
+  }
+  return value
+}
+
 export function installFetchReplay(options: { recordDir?: string; replayDir?: string }): void {
   if (!originalFetch) originalFetch = globalThis.fetch
   const base = originalFetch
@@ -66,7 +82,9 @@ export function installFetchReplay(options: { recordDir?: string; replayDir?: st
 
   const patched = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-    const method = init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')
+    // SDK 传入的 method 大小写不固定；统一成大写再参与哈希，否则录制/回放对不上同一个 key。
+    const rawMethod = init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')
+    const method = String(rawMethod ?? 'GET').toUpperCase()
     // 只有开了录制/回放才需要请求体；否则读不出来也不该影响真实请求。
     const body = replayDir || recordDir ? readBody(init) : ''
     const key = requestKey(url, method, body)
@@ -84,13 +102,14 @@ export function installFetchReplay(options: { recordDir?: string; replayDir?: st
       }
       const recorded = parseRecorded(raw, file)
       return new Response(recorded.body, {
-        status: recorded.status,
-        headers: recorded.headers,
+        status: replayStatus(recorded.status, file),
+        headers: recorded.headers.filter(([name]) => !UNSAFE_REPLAY_HEADER.test(name)),
       })
     }
 
     const response = await base(input, init)
     if (recordDir) {
+      let temp: string | null = null
       try {
         const text = await response.clone().text()
         // fixture 里是完整提示词（也就是书的内容），只允许当前用户读写。
@@ -101,12 +120,22 @@ export function installFetchReplay(options: { recordDir?: string; replayDir?: st
           headers: [...response.headers.entries()],
           body: text,
         }
-        fs.writeFileSync(path.join(recordDir, `${key}.json`), JSON.stringify(recorded), {
-          encoding: 'utf8',
-          mode: 0o600,
-        })
-      } catch {
-        // 录制失败不能影响真实请求。
+        const target = path.join(recordDir, `${key}.json`)
+        // 先写唯一临时文件再 rename：进程被中断时不会留下半截 JSON 被当成有效 fixture。
+        temp = `${target}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`
+        fs.writeFileSync(temp, JSON.stringify(recorded), { encoding: 'utf8', mode: 0o600 })
+        fs.renameSync(temp, target)
+        temp = null
+      } catch (error) {
+        // 录制失败不能影响真实请求，但要留痕：否则只会表现为「fixture 缺失/不完整」。
+        if (temp) {
+          try {
+            fs.unlinkSync(temp)
+          } catch {
+            // 临时文件可能已随 rename 消失。
+          }
+        }
+        console.warn('[ai-replay] 录制失败', key, error instanceof Error ? error.message : String(error))
       }
     }
     return response

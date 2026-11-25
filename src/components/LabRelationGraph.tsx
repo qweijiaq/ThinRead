@@ -112,6 +112,94 @@ const EDGE_KIND_LABEL: Record<RelationEdge['kind'], string> = {
   other: '其他',
 }
 
+function asText(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function asTextList(value: unknown): string[] | undefined {
+  return Array.isArray(value) ? value.map(asText).filter(Boolean) : undefined
+}
+
+const NODE_KINDS: RelationNode['kind'][] = ['person', 'organization', 'place', 'event', 'concept']
+const NODE_ROLES: RelationNode['role'][] = [
+  'detective',
+  'killer',
+  'victim',
+  'witness',
+  'suspect',
+  'protagonist',
+  'supporting',
+  'other',
+]
+const EDGE_KINDS: RelationEdge['kind'][] = ['family', 'ally', 'rival', 'suspect', 'motive', 'clue', 'event', 'other']
+
+/**
+ * 校验从 SQLite 读出的关系图。
+ *
+ * `JSON.parse(...) as RelationGraph` 只是编译期断言，只校验 `nodes` 是不够的：下游大量直接用
+ * `graph.edges.filter(...)` / `graph.edges.length` / `graph.edges.map(...)`（布局 effect、
+ * relation-meta、exportGraph、selectedRelations），旧格式或 AI 输出缺 `edges`/`title` 会让
+ * 渲染期抛 TypeError 整块白屏。这里补齐默认值、丢弃非法节点，并过滤掉 source/target 指向
+ * 不存在节点的悬空边（它们会污染布局与统计）。
+ */
+function normalizeGraph(raw: unknown, fallbackTitle: string): RelationGraph | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const rawNodes = Array.isArray(row.nodes) ? row.nodes : []
+  const nodes: RelationNode[] = []
+  const ids = new Set<string>()
+  for (const item of rawNodes as unknown[]) {
+    if (!item || typeof item !== 'object') continue
+    const node = item as Record<string, unknown>
+    const id = asText(node.id)
+    const label = asText(node.label)
+    if (!id || !label || ids.has(id)) continue
+    ids.add(id)
+    nodes.push({
+      id,
+      label,
+      kind: NODE_KINDS.includes(node.kind as RelationNode['kind']) ? (node.kind as RelationNode['kind']) : 'concept',
+      role: NODE_ROLES.includes(node.role as RelationNode['role']) ? (node.role as RelationNode['role']) : 'other',
+      importance: typeof node.importance === 'number' && Number.isFinite(node.importance) ? node.importance : 2,
+      identity: asText(node.identity),
+      rank: asText(node.rank),
+      affiliation: asText(node.affiliation),
+      aliases: asTextList(node.aliases) ?? [],
+      realWorld: node.realWorld === true,
+      encyclopedia: asText(node.encyclopedia),
+      description: asText(node.description),
+      chapters: asTextList(node.chapters),
+    })
+  }
+  if (nodes.length === 0) return null
+  const rawEdges = Array.isArray(row.edges) ? row.edges : []
+  const edges: RelationEdge[] = []
+  for (const item of rawEdges as unknown[]) {
+    if (!item || typeof item !== 'object') continue
+    const edge = item as Record<string, unknown>
+    const source = asText(edge.source)
+    const target = asText(edge.target)
+    if (!ids.has(source) || !ids.has(target) || source === target) continue
+    edges.push({
+      source,
+      target,
+      label: asText(edge.label),
+      reverseLabel: asText(edge.reverseLabel),
+      kind: EDGE_KINDS.includes(edge.kind as RelationEdge['kind']) ? (edge.kind as RelationEdge['kind']) : 'other',
+      description: asText(edge.description),
+      chapters: asTextList(edge.chapters),
+    })
+  }
+  return {
+    title: asText(row.title) || fallbackTitle,
+    genre: asText(row.genre),
+    summary: asText(row.summary),
+    plot: asText(row.plot),
+    nodes,
+    edges,
+  }
+}
+
 const MINIMAP_WIDTH = 148
 const MINIMAP_HEIGHT = 104
 
@@ -257,14 +345,18 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
     if (!bookId) return
     void bridge.getLabArtifact('relation-graph', `book:${bookId}`).then((artifact) => {
       if (cancelled || !artifact) return
+      let parsed: unknown = null
       try {
-        const parsed = JSON.parse(artifact.content) as RelationGraph
-        if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
-          setGraph(parsed)
-          setSelectedId(parsed.nodes[0]?.id ?? null)
-        }
+        parsed = JSON.parse(artifact.content)
       } catch {
         // 旧格式不是关系图，忽略。
+        return
+      }
+      if (cancelled) return
+      const graphData = normalizeGraph(parsed, artifact.title)
+      if (graphData) {
+        setGraph(graphData)
+        setSelectedId(graphData.nodes[0]?.id ?? null)
       }
     }).catch((err: unknown) => {
       if (!cancelled) setError(`${t('加载已保存的人物关系失败')}：${err instanceof Error ? err.message : String(err)}`)
@@ -665,10 +757,14 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
       `# ${graph.title}`,
       graph.genre ? `${t('体裁：')}${graph.genre}` : '',
       graph.summary ? `\n${graph.summary}` : '',
-      graph.plot ? `${t('\n## 情节梗概（含剧透）\n\n')}n\n${graph.plot}` : '',
-      t('\n## 关系图\n'),
+      // 旧写法把「换行 + Markdown 标题 + 换行」整串当作翻译 key，后面还多拼了一个字面量 n，
+      // 于是导出文件里会凭空出现一行 "n"，而带换行的 key 在词典里永远命不中（英文用户导出仍是
+      // 中文标题，等于一次无效查表）。现在 `##` 属于 Markdown 语法、不参与翻译，换行由这里
+      // 显式拼接，标题只翻正文。
+      graph.plot ? `\n## ${t('情节梗概（含剧透）')}\n\n${graph.plot}` : '',
+      `\n## ${t('关系图')}\n`,
       mermaidFence(mermaidSource),
-      t('\n## 节点\n'),
+      `\n## ${t('节点')}\n`,
       ...graph.nodes.map((node) => {
         const facts = [node.identity, node.rank, node.affiliation].filter(Boolean).join(' / ')
         const role =
@@ -676,7 +772,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
         const chapters = node.chapters?.length ? `${t(' · 出处：')}${node.chapters.join('、')}` : ''
         return `- **${node.label}**（${t(NODE_LABEL[node.kind])}${role}${facts ? ` · ${facts}` : ''}）${node.description ? `：${node.description}` : ''}${chapters}`
       }),
-      t('\n## 关系\n'),
+      `\n## ${t('关系')}\n`,
       ...graph.edges.map((edge) => {
         const source = nodeById.get(edge.source)?.label ?? edge.source
         const target = nodeById.get(edge.target)?.label ?? edge.target

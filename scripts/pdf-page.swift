@@ -3,25 +3,38 @@ import AppKit
 import PDFKit
 import Vision
 
-func ocr(image: CGImage) -> [String] {
+enum PageError: Error {
+    case ocrFailed(String)
+}
+
+func ocr(image: CGImage) throws -> [String] {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.recognitionLanguages = ["zh-Hans", "en-US"]
     request.usesLanguageCorrection = true
     let handler = VNImageRequestHandler(cgImage: image, options: [:])
-    try? handler.perform([request])
+    // 以前这里是 `try?`：OCR 失败也照样输出空 stdout 并以 0 退出，调用方
+    // （electron/ai/lab.ts）会把真实故障当成「这一页没有文字，可能是空白页」。
+    do {
+        try handler.perform([request])
+    } catch {
+        throw PageError.ocrFailed(error.localizedDescription)
+    }
     return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+}
+
+func fail(_ message: String, code: Int32) -> Never {
+    FileHandle.standardError.write("pdf-page.swift: \(message)\n".data(using: .utf8)!)
+    exit(code)
 }
 
 let args = CommandLine.arguments
 guard args.count >= 3, let pageNumber = Int(args[2]), pageNumber > 0 else {
-    FileHandle.standardError.write("usage: pdf-page.swift <pdf> <page> [output.png]\n".data(using: .utf8)!)
-    exit(2)
+    fail("usage: pdf-page.swift <pdf> <page> [output.png]", code: 2)
 }
 let url = URL(fileURLWithPath: args[1])
 guard let document = PDFDocument(url: url), let page = document.page(at: pageNumber - 1) else {
-    FileHandle.standardError.write("cannot open pdf page\n".data(using: .utf8)!)
-    exit(1)
+    fail("cannot open pdf page \(args[2]) of \(args[1])", code: 1)
 }
 let bounds = page.bounds(for: .mediaBox)
 let scale: CGFloat = 2
@@ -30,30 +43,42 @@ let scale: CGFloat = 2
 let rawWidth = bounds.width * scale
 let rawHeight = bounds.height * scale
 guard rawWidth.isFinite, rawHeight.isFinite, rawWidth >= 1, rawHeight >= 1 else {
-    FileHandle.standardError.write("invalid page size \(bounds.width)x\(bounds.height)\n".data(using: .utf8)!)
-    exit(1)
+    fail("invalid page size \(bounds.width)x\(bounds.height)", code: 1)
 }
 let limit: CGFloat = 6000
 let width = Int(min(rawWidth, limit).rounded())
 let height = Int(min(rawHeight, limit).rounded())
 guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
-    FileHandle.standardError.write("cannot allocate \(width)x\(height) bitmap\n".data(using: .utf8)!)
-    exit(1)
+    fail("cannot allocate \(width)x\(height) bitmap", code: 1)
+}
+// 先确认上下文建起来了再画：`NSGraphicsContext(bitmapImageRep:)` 可失败，
+// 上下文为 nil 时后面的 fill/draw 全是静默空操作，只会产出一张空白页。
+guard let context = NSGraphicsContext(bitmapImageRep: rep) else {
+    fail("cannot create graphics context for \(width)x\(height)", code: 1)
 }
 NSGraphicsContext.saveGraphicsState()
-NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+NSGraphicsContext.current = context
 NSColor.white.setFill()
 NSRect(x: 0, y: 0, width: width, height: height).fill()
-guard let ctx = NSGraphicsContext.current?.cgContext else {
-    FileHandle.standardError.write("cannot create graphics context\n".data(using: .utf8)!)
-    exit(1)
-}
-ctx.scaleBy(x: scale, y: scale)
-page.draw(with: .mediaBox, to: ctx)
+context.cgContext.scaleBy(x: scale, y: scale)
+page.draw(with: .mediaBox, to: context.cgContext)
 NSGraphicsContext.restoreGraphicsState()
-if args.count >= 4, let data = rep.representation(using: .png, properties: [:]) {
-    try? data.write(to: URL(fileURLWithPath: args[3]))
+if args.count >= 4 {
+    guard let data = rep.representation(using: .png, properties: [:]) else {
+        fail("cannot encode png for page \(pageNumber)", code: 5)
+    }
+    do {
+        try data.write(to: URL(fileURLWithPath: args[3]))
+    } catch {
+        fail("cannot write \(args[3]): \(error.localizedDescription)", code: 5)
+    }
 }
-if let cg = rep.cgImage {
-    for line in ocr(image: cg) { print(line) }
+// 取不到位图同样不能以 0 退出：调用方拿到的空 stdout 会被误读成「空白页」。
+guard let cg = rep.cgImage else {
+    fail("cannot read back rendered bitmap of page \(pageNumber)", code: 4)
+}
+do {
+    for line in try ocr(image: cg) { print(line) }
+} catch {
+    fail("ocr failed on page \(pageNumber): \(error)", code: 4)
 }

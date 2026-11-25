@@ -15,12 +15,111 @@ function failureSummary(failures: TaskFailure[]): string {
   return `${t('失败')} ${failures.length} ${t('节：')}${titles.join('、')}${failures.length > titles.length ? ` ${t('等')}` : ''}`
 }
 
+const TASK_KINDS = new Set<BackgroundTask['kind']>(['notes', 'format', 'compose', 'translate', 'import'])
+const RETRY_KINDS = new Set<TaskRetry['kind']>(['notes', 'format', 'compose', 'translate'])
+const TASK_STATUSES = new Set<BackgroundTask['status']>([
+  'running',
+  'paused',
+  'done',
+  'error',
+  'cancelled',
+])
+
+function finiteCount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null
+}
+
+function normalizeFailure(value: unknown): TaskFailure | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  if (typeof raw.chapterId !== 'string' || typeof raw.title !== 'string' || typeof raw.message !== 'string') {
+    return null
+  }
+  return { chapterId: raw.chapterId, title: raw.title, message: raw.message }
+}
+
+function normalizeComposeOptions(value: unknown): BookComposeOptions | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as { length?: unknown; voice?: unknown }
+  return {
+    length: raw.length === 'full' ? 'full' : 'tight',
+    voice: raw.voice === 'sharp' ? 'sharp' : raw.voice === 'personal' ? 'personal' : 'calm',
+  }
+}
+
+function normalizeFormatOptions(value: unknown): FormatChapterOptions | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  return { skipReferences: (value as { skipReferences?: unknown }).skipReferences === true }
+}
+
+function normalizeRetry(value: unknown): TaskRetry | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  if (typeof raw.kind !== 'string' || !RETRY_KINDS.has(raw.kind as TaskRetry['kind'])) return undefined
+  if (typeof raw.bookId !== 'string' || !raw.bookId) return undefined
+  const retry: TaskRetry = {
+    kind: raw.kind as TaskRetry['kind'],
+    bookId: raw.bookId,
+    chapterIds: Array.isArray(raw.chapterIds)
+      ? raw.chapterIds.filter((id): id is string => typeof id === 'string')
+      : [],
+  }
+  if (typeof raw.chapterId === 'string') retry.chapterId = raw.chapterId
+  if (retry.kind === 'compose') {
+    const options = normalizeComposeOptions(raw.composeOptions)
+    if (options) retry.composeOptions = options
+  }
+  if (retry.kind === 'format') {
+    const options = normalizeFormatOptions(raw.formatOptions)
+    if (options) retry.formatOptions = options
+  }
+  return retry
+}
+
+/**
+ * localStorage 里的任务来自上一次会话，可能是旧版本结构或被手工篡改。
+ * 这里逐字段校验并重建：数组、`{}`、缺 `title` 的对象都不再被当成 BackgroundTask
+ * 丢给任务中心渲染，非法 `retry` 也不会带着坏参数去调 IPC。
+ */
+function normalizeTask(value: unknown): BackgroundTask | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  if (typeof raw.id !== 'string' || !raw.id) return null
+  if (typeof raw.kind !== 'string' || !TASK_KINDS.has(raw.kind as BackgroundTask['kind'])) return null
+  if (typeof raw.status !== 'string' || !TASK_STATUSES.has(raw.status as BackgroundTask['status'])) return null
+  if (typeof raw.title !== 'string' || typeof raw.detail !== 'string') return null
+  const done = finiteCount(raw.done)
+  const total = finiteCount(raw.total)
+  if (done === null || total === null) return null
+  const task: BackgroundTask = {
+    id: raw.id,
+    kind: raw.kind as BackgroundTask['kind'],
+    title: raw.title,
+    detail: raw.detail,
+    done,
+    total,
+    status: raw.status as BackgroundTask['status'],
+  }
+  if (typeof raw.bookId === 'string') task.bookId = raw.bookId
+  if (typeof raw.chapterId === 'string') task.chapterId = raw.chapterId
+  if (Array.isArray(raw.failures)) {
+    const failures = raw.failures
+      .map(normalizeFailure)
+      .filter((failure): failure is TaskFailure => failure !== null)
+    if (failures.length > 0) task.failures = failures
+  }
+  const retry = normalizeRetry(raw.retry)
+  if (retry) task.retry = retry
+  return task
+}
+
 function loadBackgroundTasks(): BackgroundTask[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(TASKS_KEY) ?? '[]') as unknown
     if (!Array.isArray(parsed)) return []
     return parsed
-      .filter((item): item is BackgroundTask => Boolean(item) && typeof item === 'object')
+      .map(normalizeTask)
+      .filter((task): task is BackgroundTask => task !== null)
       .filter((task) => shouldRestoreTask(task.status))
       .slice(0, 6)
   } catch {
@@ -124,7 +223,9 @@ function taskFromAiJob(job: AiJobSnapshot): BackgroundTask {
   const title = `${prefix} · ${job.title}`
   const failed =
     job.status === 'error' && job.error
-      ? [{ chapterId: job.chapterId, title, message: job.error }]
+      ? // TaskFailure.title 会被任务中心渲染成粗体、并被 failureSummary 拼进「」，这里必须是
+        // 章节名（job.title），用上面拼好的「读薄 · 第三章」会出现前缀重复。
+        [{ chapterId: job.chapterId, title: job.title, message: job.error }]
       : undefined
   const retry: TaskRetry | undefined =
     failed && job.kind === 'compose'
@@ -177,8 +278,21 @@ export function useTasks(options: {
   const { notify, onBooksChanged } = options
   const [tasks, setTasks] = useState<BackgroundTask[]>(loadBackgroundTasks)
   const jobStatusRef = useRef(new Map<string, AiJobSnapshot['status']>())
+  // 每个任务已知的最新 updatedAt（毫秒）。listAiJobs 是异步快照，可能晚于实时事件返回，
+  // 用它做单调守卫，避免把已经 done/error 的任务重新写回 running 并永久卡在「进行中」。
+  const jobUpdatedRef = useRef(new Map<string, number>())
   const visibilityRef = useRef(options.isJobVisible)
   visibilityRef.current = options.isJobVisible
+
+  /** 记录 AI 任务快照的时间戳；返回 false 表示这份快照比已知状态更旧，应当丢弃。 */
+  function acceptJobStamp(job: AiJobSnapshot): boolean {
+    const stamp = Date.parse(job.updatedAt)
+    if (Number.isNaN(stamp)) return true
+    const known = jobUpdatedRef.current.get(job.id)
+    if (known !== undefined && stamp <= known) return false
+    jobUpdatedRef.current.set(job.id, stamp)
+    return true
+  }
 
   function desktopNotify(title: string, body: string): void {
     if (typeof document !== 'undefined' && document.hasFocus()) return
@@ -191,6 +305,9 @@ export function useTasks(options: {
       for (const record of records) {
         // 已完成/已取消的历史任务不恢复到任务中心，避免每次启动都看到旧任务。
         if (!shouldRestoreTask(record.status)) continue
+        // 单章 AI 任务在 background_tasks 里以同一个 id（如 ai-notes:xxx）落盘，但只有 done
+        // 0/1 的粗粒度进度；正在跑的时候不能用它覆盖实时进度/detail，否则会回退成「已完成 0/1 节」。
+        if (jobStatusRef.current.get(record.id) === 'running') continue
         const task = taskFromRecord(record)
         const index = next.findIndex((item) => item.id === task.id)
         if (index >= 0) next[index] = task
@@ -211,6 +328,8 @@ export function useTasks(options: {
     setTasks((current) => {
       const next = [...current]
       for (const job of jobs) {
+        // 快照比已知状态更旧 → 丢弃（实时事件已经推过更新的终态）。
+        if (!acceptJobStamp(job)) continue
         jobStatusRef.current.set(job.id, job.status)
         if (job.status !== 'running' && job.status !== 'error') continue
         const task = taskFromAiJob(job)
@@ -246,6 +365,9 @@ export function useTasks(options: {
     }
 
     const offAiJob = bridge.onAiJobUpdate((job) => {
+      // 实时事件是权威源：先记下它的时间戳，之后到达的旧 listAiJobs 快照会被 acceptJobStamp 丢弃。
+      const stamp = Date.parse(job.updatedAt)
+      if (!Number.isNaN(stamp)) jobUpdatedRef.current.set(job.id, stamp)
       const previous = jobStatusRef.current.get(job.id)
       jobStatusRef.current.set(job.id, job.status)
       const task = taskFromAiJob(job)

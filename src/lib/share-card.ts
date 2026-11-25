@@ -42,6 +42,11 @@ export interface ShareBook {
   author: string
   chapterCount: number
   noteCount: number
+  /**
+   * 真实知识点数量。`cards` 受版式限制会被截断（最多 3 张），
+   * 统计数字必须用它而不是 `cards.length`，否则分享图会把知识点数写成被截断后的值。
+   */
+  pointCount?: number
   cards: Array<{ title: string; content: string }>
 }
 
@@ -629,7 +634,14 @@ function drawBook(
   const statY = y
   drawStat(ctx, palette, left, statY, String(book?.chapterCount ?? '—'), t('章节'))
   drawStat(ctx, palette, left + 190, statY, String(book?.noteCount ?? '—'), t('笔记'))
-  drawStat(ctx, palette, left + 380, statY, String(book?.cards.length ?? 0), t('知识点'))
+  drawStat(
+    ctx,
+    palette,
+    left + 380,
+    statY,
+    String(book?.pointCount ?? book?.cards.length ?? 0),
+    t('知识点'),
+  )
   y = statY + 92
   drawHairline(ctx, palette, left, right, y)
   y += 34

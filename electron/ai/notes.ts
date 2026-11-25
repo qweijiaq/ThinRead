@@ -284,9 +284,16 @@ export async function generateChapterNotes(
 ): Promise<GenerateResult> {
   const startedAt = Date.now()
   const scope = `${args.bookTitle} / ${args.chapterTitle}`
+  // 入参只读：内部会填 imageSignature / usage / chapterImages / visionDisabled / onStageError。
+  // 直接改调用方对象的话，同一 args 重跑或并发生成会互相污染（token 双计、误关视觉输入、
+  // onStageError 指向上一轮已结束的 degraded）。这里克隆一份本轮上下文再用。
+  const ctx: GenerateArgs = {
+    ...args,
+    usage: args.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+  }
   try {
-    args.imageSignature ??= chapterImageSignature(args.chapterHtml)
-    const cached = await readNotesCache(args, signal)
+    ctx.imageSignature ??= chapterImageSignature(ctx.chapterHtml)
+    const cached = await readNotesCache(ctx, signal)
     if (cached) {
       onPartial({ progress: { phase: 'cards', done: 1, total: 1, cards: cached.report.cards } })
       traceAiStep({
@@ -301,7 +308,7 @@ export async function generateChapterNotes(
       })
       return cached
     }
-    const result = await generateChapterNotesInner(args, onPartial, signal)
+    const result = await generateChapterNotesInner(ctx, onPartial, signal)
     // 子步骤（condense / cards / audit）已经记录了 token；这里只留一条汇总行，避免双计。
     traceAiStep({
       step: 'chapter-notes',
@@ -340,8 +347,8 @@ async function generateChapterNotesInner(
   const startedAt = Date.now()
   const mode = args.mode ?? 'standard'
   const model = createLanguageModel(args.config)
+  // usage 已由 generateChapterNotes 注入到本轮克隆上下文；这里不再回写调用方对象。
   const usage: TokenUsage = args.usage ?? { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
-  args.usage = usage
   const rawSections = buildSections(args.chapterHtml, args.chapterText)
   if (rawSections.length === 0) throw new Error('这一章没有可读的正文。')
   const sections = await prepareSectionsImages(rawSections, args, signal)
@@ -1066,7 +1073,9 @@ async function extractCardsWithAudit(
         parsed && typeof parsed === 'object' && !Array.isArray(parsed)
           ? (parsed as { cards?: unknown; missing?: unknown })
           : null
-      const cards = normalizeCards(object?.cards ?? parsed, args.chapterText).slice(0, range.max)
+      // 不在这里截断：超限时由调用方走 refilterCards 做一次合并/优先级筛选。
+      // 直接 slice 会静默砍掉后段卡片，且让上限那层质量保障永远不生效。
+      const cards = normalizeCards(object?.cards ?? parsed, args.chapterText)
       if (cards.length > 0) {
         return {
           cards,
@@ -1144,7 +1153,8 @@ async function extractCardsWithAudit(
         }
       }
     }
-    const cards = dedupeCards(splitCards).slice(0, range.max)
+    // 同上：拆半路径也不截断，交给调用方的超限筛选处理。
+    const cards = dedupeCards(splitCards)
     if (cards.length > 0) {
       if (splitFailed) {
         args.onStageError?.('extract-cards', lastError ?? new Error('部分卡片提炼失败'), 2, 1)
@@ -1164,11 +1174,14 @@ async function refilterCards(
   max: number,
   signal: AbortSignal,
 ): Promise<Card[]> {
+  // 提示词要求模型「每张保留 point/role/evidence/section/concepts/importance」，
+  // 入参少了 concepts，模型只能编造或留空，下游 tags 与跨书召回都会退化。
   const list = cards.map((card) => ({
     point: card.point,
     role: card.role,
     evidence: card.evidence,
     section: card.section,
+    concepts: card.concepts,
     importance: card.importance,
   }))
   const prompt = [
@@ -1271,13 +1284,18 @@ function cardFromValue(value: unknown, chapterText: string): Card | null {
   if (section && cleanPoint(section) === point) return null
   const rawEvidence = textOfValue(pickField(value, ['evidence', 'quote', 'source', '依据', 'citation'])).slice(0, 400)
   const matched = rawEvidence ? bestEvidence(rawEvidence, chapterText) : ''
+  // findSupportingSentence 的返回值必然来自章节原文（verifyQuote 恒为真），
+  // 但它只是「由知识点反查出来的近似句」，不能打上「已校验的作者原话」标记。
   const evidence = matched || findSupportingSentence(point, chapterText)
+  // 「已校验」只认模型给出的引文本身逐字命中原文，模糊命中保留引文但不标为已验证。
+  const evidenceVerified =
+    Boolean(rawEvidence.trim()) && verifyQuote(rawEvidence.trim().replace(/^[“”"'‘’「」『』]+|[“”"'‘’「」『』]+$/g, ''), chapterText)
   const importanceValue = Number(pickField(value, ['importance', 'weight', 'score', 'priority']) ?? 3)
   return {
     point,
     role: textOfValue(pickField(value, ['role', 'function', '作用', 'position'])),
     evidence,
-    evidenceVerified: evidence ? verifyQuote(evidence, chapterText) : false,
+    evidenceVerified,
     section,
     concepts: coerceStrings(pickField(value, ['concepts', 'keywords', 'terms', '概念']), 6),
     importance: Number.isFinite(importanceValue)
@@ -1366,6 +1384,9 @@ async function expandCards(
   return new Map()
 }
 
+/** 单张卡片延伸的硬超时；与 trace 里的 timeoutMs 保持一致，避免 abort 先于记录的超时生效。 */
+const EXPAND_TIMEOUT_MS = 90_000
+
 /** 单张卡片按需延伸。 */
 export async function expandPoint(args: {
   bookTitle: string
@@ -1375,6 +1396,8 @@ export async function expandPoint(args: {
   section: string
   config: ModelConfig
   relatedNotes?: RelatedContext[]
+  /** 调用方可传自己的 signal（关闭窗口 / 取消操作），内部再叠加硬超时。 */
+  signal?: AbortSignal
 }): Promise<NoteDivergence[]> {
   if (args.config.provider === 'demo') return demoDivergences(args.point, args.relatedNotes ?? [])
   const model = createLanguageModel(args.config)
@@ -1401,7 +1424,7 @@ export async function expandPoint(args: {
     maxOutputTokens: 2_000,
     ...(providerOptions ? { providerOptions } : {}),
     maxRetries: 1,
-    abortSignal: AbortSignal.timeout(60_000),
+    abortSignal: requestTimeout(args.signal ?? new AbortController().signal, EXPAND_TIMEOUT_MS),
   })
   const parsed = parseJsonFromText(response.text)
   if (

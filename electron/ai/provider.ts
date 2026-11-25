@@ -35,8 +35,10 @@ export function createLanguageModel(config: ModelConfig): LanguageModel {
   const headers = clientRequestHeaders(config.provider)
 
   if (config.provider === 'anthropic') {
+    // Anthropic 没有本地部署，Key 必填：留空时 SDK 会在请求阶段抛英文技术错误。
+    if (!config.apiKey) throw new Error('还没有配置 API Key。')
     const provider = createAnthropic({
-      apiKey: config.apiKey ?? '',
+      apiKey: config.apiKey,
       headers,
       ...(config.baseUrl.trim() ? { baseURL: config.baseUrl.trim() } : {}),
     })

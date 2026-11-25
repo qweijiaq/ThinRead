@@ -27,6 +27,44 @@ function migrateNames(raw: unknown, groups: LabMergeGroup[]): Record<string, str
   return next
 }
 
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+/**
+ * 校验 `suggestConceptMerges()` 的结果。
+ *
+ * `groups` 是 AI provider 的输出经 IPC 透传过来的，`LabMergeGroup[]` 只是编译期断言，
+ * 运行时模型完全可能返回缺字段/类型错乱的对象：`group.tags` 不是数组会让
+ * `group.tags.map(...)` 抛错整块白屏，`group.tags` 里的非字符串会原样进
+ * `bridge.mergeNoteTags(group.tags, ...)` 写进 SQLite。这里逐字段兜底并去重：
+ * 组内重复标签、以及 key 完全相同的分组都会被丢掉（`groupKey` 是标签集合，重复组会撞 React key）。
+ */
+function normalizeGroups(raw: unknown): LabMergeGroup[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const groups: LabMergeGroup[] = []
+  for (const item of raw as unknown[]) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    const canonical = text(row.canonical).trim()
+    const rawTags = Array.isArray(row.tags) ? row.tags : []
+    const tags = [...new Set(rawTags.map((tag) => text(tag).trim()).filter(Boolean))]
+    if (!canonical || tags.length < 2) continue
+    const group: LabMergeGroup = {
+      canonical,
+      tags,
+      reason: text(row.reason),
+      noteCount: typeof row.noteCount === 'number' && Number.isFinite(row.noteCount) ? row.noteCount : tags.length,
+    }
+    const key = groupKey(group)
+    if (seen.has(key)) continue
+    seen.add(key)
+    groups.push(group)
+  }
+  return groups
+}
+
 export function LabMergeConcepts(): JSX.Element {
   const [groups, setGroups] = useState<LabMergeGroup[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
@@ -51,15 +89,16 @@ export function LabMergeConcepts(): JSX.Element {
       if (artifact) {
         try {
           const parsed = JSON.parse(artifact.content) as {
-            groups?: LabMergeGroup[]
+            groups?: unknown
             names?: unknown
-            done?: number | null
+            done?: unknown
           }
           if (Array.isArray(parsed.groups)) {
-            setGroups(parsed.groups)
-            setNames(migrateNames(parsed.names, parsed.groups))
+            const restored = normalizeGroups(parsed.groups)
+            setGroups(restored)
+            setNames(migrateNames(parsed.names, restored))
           }
-          if (parsed.done != null) setDone(parsed.done)
+          if (typeof parsed.done === 'number' && Number.isFinite(parsed.done)) setDone(parsed.done)
         } catch {
           // 忽略旧格式。
         }
@@ -84,14 +123,20 @@ export function LabMergeConcepts(): JSX.Element {
         title: t('概念合并'),
         content: JSON.stringify({ groups, names, done }),
       })
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        // local-first 应用里写盘失败必须可见：否则界面看起来正常，重启后编辑过的标准名全丢。
+        if (!aliveRef.current) return
+        setError(
+          `${t('保存失败，标准名改动可能不会被保留')}：${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
   }, [hydrated, groups, names, done])
 
   async function load(): Promise<void> {
     setLoading(true)
     setError(null)
     try {
-      const result = await bridge.suggestConceptMerges()
+      const result = normalizeGroups(await bridge.suggestConceptMerges())
       if (!aliveRef.current) return
       setGroups(result)
       setNames(Object.fromEntries(result.map((group) => [groupKey(group), group.canonical])))
@@ -114,8 +159,18 @@ export function LabMergeConcepts(): JSX.Element {
     // 全局串行：并发合并会基于同一份 groups 快照分别删除，导致删错分组。
     if (merging !== null || loading) return
     const group = groups.find((item) => groupKey(item) === key)
-    const canonical = (names[key] ?? group?.canonical ?? '').trim()
-    if (!group || !canonical) return
+    if (!group) {
+      // 同一个 key 找不到分组只可能是「重新分析」把列表换掉了。
+      setError(t('这个分组已不存在，请重新分析后再合并。'))
+      return
+    }
+    const canonical = (names[key] ?? group.canonical).trim()
+    if (!canonical) {
+      // 清空输入框（'' 不是 nullish，不会回退到 canonical）后点「合并」原本静默 return，
+      // 按钮看起来没反应；这里给出明确的行内提示。
+      setError(t('标准名不能为空，请填写要合并成的标签名。'))
+      return
+    }
     setMerging(key)
     setError(null)
     try {
@@ -146,7 +201,15 @@ export function LabMergeConcepts(): JSX.Element {
           {loading ? t('分析中…') : t('重新分析')}
         </button>
         {loading ? (
-          <button type="button" className="ghost-button small" onClick={() => void bridge.cancelLab()}>
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={() => {
+              void bridge.cancelLab().catch((err: unknown) => {
+                if (aliveRef.current) setError(`${t('取消分析失败')}：${err instanceof Error ? err.message : String(err)}`)
+              })
+            }}
+          >
             {t('取消')}
           </button>
         ) : null}

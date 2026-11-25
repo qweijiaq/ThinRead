@@ -6,6 +6,18 @@ import { messageOf } from '../lib/errors.js'
 
 import type { ToastState } from './useToast.js'
 
+/**
+ * 「用户主动取消」的文案判定。
+ *
+ * 主进程在 aborted 分支下发的是中文 `翻译已取消`（electron/ipc.ts），provider 侧
+ * 也可能是 `请求已中断`。原先的 `/abort|cancel/i` 完全匹配不到中文，用户点了取消
+ * 反而会看到红色错误条；而它又会误吞「Cancelled by upstream」这类真实错误。
+ * 这里只认「整条消息就是在说用户取消」，并要求英文形式是完整短句（可带 by user/client），
+ * 从而不吞掉带上下文的真实错误。理想方案是让事件带结构化 `cancelled` 标记（需改 electron）。
+ */
+const USER_CANCELLED =
+  /^\s*(?:翻译已取消|已取消|请求已中断|已中断|(?:request\s+)?(?:cancell?ed|aborted)(?:\s+by\s+(?:user|client))?)\s*[.。]?\s*$/i
+
 interface TranslationOptions {
   chapter: ChapterContent | null
   setChapter(updater: (current: ChapterContent | null) => ChapterContent | null): void
@@ -74,7 +86,13 @@ export function useTranslation(options: TranslationOptions): TranslationState {
           ? {
               ...current,
               translatedText: event.text,
-              translatedHtml: event.html || current.translatedHtml,
+              // 以事件为准覆盖：`event.html || 旧值` 会把「新译文文本 + 旧译文 HTML」混在一起，
+              // 而 Reader 优先渲染 translatedHtml，用户看到的仍是上一轮译文。
+              translatedHtml: event.html.trim()
+                ? event.html
+                : event.text.trim()
+                  ? '' // 只有纯文本译文：清掉旧 HTML，让 Reader 回退到 translatedText
+                  : current.translatedHtml, // 本次没有译文内容，保留上一轮
               translatedAt: event.translatedAt,
             }
           : current,
@@ -85,7 +103,11 @@ export function useTranslation(options: TranslationOptions): TranslationState {
       setTranslating(false)
       setProgress(null)
       const message = event.message
-      if (/abort|cancel/i.test(message)) return
+      if (USER_CANCELLED.test(message)) {
+        // 用户主动取消不是错误：清掉可能残留的错误文案，不再弹红色提示。
+        setError(null)
+        return
+      }
       setError(message)
       notify({ kind: 'error', text: message })
     })

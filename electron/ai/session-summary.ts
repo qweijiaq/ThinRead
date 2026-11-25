@@ -1,5 +1,6 @@
 import type { Note, SessionSummary } from '../../shared/types.js'
 
+import { stripMarkdownFence } from './model-output.js'
 import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
@@ -93,7 +94,8 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
       throw new Error('阅读小结被截断，请重试或换一个模型。')
     }
   }
-  const markdown = result.text.trim()
+  // 整份小结被包进 ```markdown 时，存成笔记后会被渲染成一个大代码块，入库前先剥掉。
+  const markdown = stripMarkdownFence(result.text)
   if (!markdown) throw new Error('模型没有返回阅读小结。')
   return { title: `阅读小结 · ${args.chapterTitle}`, markdown }
 }

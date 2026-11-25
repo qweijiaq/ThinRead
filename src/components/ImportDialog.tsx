@@ -87,6 +87,14 @@ export function ImportDialog({
     return bridge.onDoclingProgress((event) => setDoclingProgress(event))
   }, [open])
 
+  /**
+   * 每次打开都回到默认值：这个对话框**不记忆**任何跨次状态。
+   * 只重置一部分字段（旧实现只清表单、把 deepPdf/visionPdf 与整份 OPDS 状态留着）会同时
+   * 产生三类问题：OPDS 列表/分页链接指向上一次的地址（可能导错书）、opdsPass 明文密码在
+   * 关闭后仍驻留 renderer 内存、doclingProgress 在下次打开时闪现旧进度。
+   * 解析选项也一并复位（而不是当偏好保留），是为了避免「上次勾了忽略参考文献、这次忘了
+   * 取消」这种静默丢内容的情况——代价只是连续导入多本同参数 PDF 时要重新勾选。
+   */
   useEffect(() => {
     if (!open) return
     setMode('file')
@@ -98,23 +106,41 @@ export function ImportDialog({
     setOcrEnd('')
     setMergeHighlights(false)
     setSkipReferences(false)
+    setDeepPdf(false)
+    setVisionPdf(false)
+    setVisionMaintain(false)
+    setVisionPages('')
+    setVisionStructure(true)
+    setOpdsUrl('')
+    setOpdsEntries([])
+    setOpdsNext(null)
+    setOpdsSearchTemplate(null)
+    setOpdsQuery('')
+    setOpdsUser('')
+    setOpdsPass('')
+    // opdsBusy / busy 故意不重置：它们是「真有一条链路在跑」的事实，关掉对话框再打开
+    // 不能让界面以为可以再发一次导入；由各自 Promise 的 finally 收尾。
+    setDoclingProgress(null)
+    setOcrJobs([])
     setError(null)
     void bridge.listOcrJobs().then(setOcrJobs).catch(() => setOcrJobs([]))
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === 'Escape' && !busy) onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [open, busy, onClose])
-
+  // Esc 只由 useDialogFocus 处理（捕获阶段 + 只认栈顶 + 下拉弹层优先）。
+  // 旧实现在 document 冒泡阶段另注册了一份，绕过了那些保护：下拉展开时按 Esc 会把整个
+  // 导入对话框关掉、已填表单被丢弃；它依赖 busy，还会在每次 busy 变化时重挂监听。
   const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, 'button')
+  /**
+   * 所有互斥入口共用一个「有导入在进行」判定。
+   * `busy`（文件/文本/网页/划线/OCR）与 `opdsBusy`（OPDS 浏览/搜索/导入）原本互不感知，
+   * 两条链路可以同时跑，而取消按钮调的是全局 `bridge.cancelBookImport()`，会取消掉另一条
+   * 链路上正在进行的导入。注意每条链路的 finally 只清自己的标志，`importing` 因此不会提前变回 false。
+   */
+  const importing = busy || opdsBusy !== null
   if (!open) return null
 
   async function chooseFile(): Promise<void> {
+    if (importing) return
     setBusy(true)
     setError(null)
     setDoclingProgress(null)
@@ -137,6 +163,7 @@ export function ImportDialog({
   }
 
   async function chooseScannedPdf(): Promise<void> {
+    if (importing) return
     // null = 留空，undefined = 非法输入；不能用 `startPage && ...` 判断，0/NaN 都是 falsy。
     const startPage = parsePageInput(ocrStart)
     const endPage = parsePageInput(ocrEnd)
@@ -171,6 +198,7 @@ export function ImportDialog({
   }
 
   async function syncReadwise(): Promise<void> {
+    if (importing) return
     setBusy(true)
     setError(null)
     try {
@@ -184,6 +212,7 @@ export function ImportDialog({
   }
 
   async function resumeOcr(job: OcrJob): Promise<void> {
+    if (importing) return
     setBusy(true)
     setError(null)
     try {
@@ -200,6 +229,7 @@ export function ImportDialog({
   }
 
   async function chooseHighlights(): Promise<void> {
+    if (importing) return
     setBusy(true)
     setError(null)
     try {
@@ -213,6 +243,7 @@ export function ImportDialog({
   }
 
   async function chooseWechatHighlights(): Promise<void> {
+    if (importing) return
     setBusy(true)
     setError(null)
     try {
@@ -226,7 +257,7 @@ export function ImportDialog({
   }
 
   async function browseOpds(): Promise<void> {
-    if (!opdsUrl.trim() || opdsBusy) return
+    if (!opdsUrl.trim() || importing) return
     setOpdsBusy('list')
     setError(null)
     try {
@@ -242,7 +273,7 @@ export function ImportDialog({
   }
 
   async function searchOpds(): Promise<void> {
-    if (!opdsSearchTemplate || !opdsQuery.trim() || opdsBusy) return
+    if (!opdsSearchTemplate || !opdsQuery.trim() || importing) return
     setOpdsBusy('search')
     setError(null)
     try {
@@ -267,7 +298,7 @@ export function ImportDialog({
   }
 
   async function loadMoreOpds(): Promise<void> {
-    if (!opdsNext || opdsBusy) return
+    if (!opdsNext || importing) return
     setOpdsBusy('more')
     setError(null)
     try {
@@ -282,7 +313,7 @@ export function ImportDialog({
   }
 
   async function importOpds(entry: InputOpdsEntry): Promise<void> {
-    if (opdsBusy) return
+    if (importing) return
     setOpdsBusy(entry.url)
     setError(null)
     try {
@@ -296,7 +327,7 @@ export function ImportDialog({
   }
 
   async function importText(): Promise<void> {
-    if (!text.trim() || busy) return
+    if (!text.trim() || importing) return
     setBusy(true)
     setError(null)
     try {
@@ -315,7 +346,7 @@ export function ImportDialog({
   }
 
   async function importUrl(): Promise<void> {
-    if (!url.trim() || busy) return
+    if (!url.trim() || importing) return
     setBusy(true)
     setError(null)
     try {
@@ -487,14 +518,14 @@ export function ImportDialog({
               </label>
             </div>
             <div className="import-actions">
-              <button type="button" className="primary-button" onClick={() => void chooseFile()} disabled={busy}>
+              <button type="button" className="primary-button" onClick={() => void chooseFile()} disabled={importing}>
                 {busy ? t('正在解析…') : t('选择电子书文件')}
               </button>
               <button
                 type="button"
                 className="ghost-button"
                 onClick={() => void chooseScannedPdf()}
-                disabled={busy || !isMac}
+                disabled={importing || !isMac}
                 title={isMac ? undefined : t('扫描版 OCR 目前只支持 macOS')}
               >
                 {t('扫描版 PDF（OCR）')}{isMac ? '' : ` · ${t('仅 macOS')}`}
@@ -512,7 +543,7 @@ export function ImportDialog({
                   type="button"
                   className="ghost-button small"
                   onClick={() => void resumeOcr(ocrJobs.find((job) => job.status !== 'done')!)}
-                  disabled={busy}
+                  disabled={importing}
                 >
                   {t('继续')}
                 </button>
@@ -538,7 +569,7 @@ export function ImportDialog({
             </label>
             <div className="import-actions">
               <span className="muted">{text.trim().length.toLocaleString()} {t('字')}</span>
-              <button type="button" className="primary-button" onClick={() => void importText()} disabled={busy || text.trim().length < 20}>
+              <button type="button" className="primary-button" onClick={() => void importText()} disabled={importing || text.trim().length < 20}>
                 {busy ? t('正在整理…') : t('导入文本')}
               </button>
             </div>
@@ -554,13 +585,13 @@ export function ImportDialog({
               label={t('合并到同名书（书名和作者都匹配时追加划线）')}
             />
             <div className="import-actions">
-              <button type="button" className="primary-button" onClick={() => void chooseHighlights()} disabled={busy}>
+              <button type="button" className="primary-button" onClick={() => void chooseHighlights()} disabled={importing}>
                 {busy ? t('正在整理划线…') : t('选择划线文件')}
               </button>
-              <button type="button" className="ghost-button" onClick={() => void chooseWechatHighlights()} disabled={busy}>
+              <button type="button" className="ghost-button" onClick={() => void chooseWechatHighlights()} disabled={importing}>
                 {t('导入微信读书笔记')}
               </button>
-              <button type="button" className="ghost-button" onClick={() => void syncReadwise()} disabled={busy}>
+              <button type="button" className="ghost-button" onClick={() => void syncReadwise()} disabled={importing}>
                 {t('同步 Readwise')}
               </button>
             </div>
@@ -585,7 +616,7 @@ export function ImportDialog({
                     if (event.key === 'Enter') void searchOpds()
                   }}
                 />
-                <button type="button" className="ghost-button" onClick={() => void searchOpds()} disabled={opdsBusy !== null || !opdsQuery.trim()}>
+                <button type="button" className="ghost-button" onClick={() => void searchOpds()} disabled={importing || !opdsQuery.trim()}>
                   {opdsBusy === 'search' ? t('搜索中…') : t('搜索')}
                 </button>
                 {opdsQuery ? (
@@ -596,7 +627,7 @@ export function ImportDialog({
                       setOpdsQuery('')
                       void browseOpds()
                     }}
-                    disabled={opdsBusy !== null}
+                    disabled={importing}
                   >
                     {t('清除')}
                   </button>
@@ -614,7 +645,7 @@ export function ImportDialog({
               />
             </div>
             <div className="import-actions">
-              <button type="button" className="primary-button" onClick={() => void browseOpds()} disabled={opdsBusy !== null || !opdsUrl.trim()}>
+              <button type="button" className="primary-button" onClick={() => void browseOpds()} disabled={importing || !opdsUrl.trim()}>
                 {opdsBusy === 'list' ? t('正在读取…') : t('浏览书库')}
               </button>
             </div>
@@ -626,7 +657,7 @@ export function ImportDialog({
                       <strong>{entry.title}</strong>
                       <span>{entry.author || t('未知作者')} · {entry.format}</span>
                     </div>
-                    <button type="button" className="text-button" onClick={() => void importOpds(entry)} disabled={opdsBusy !== null}>
+                    <button type="button" className="text-button" onClick={() => void importOpds(entry)} disabled={importing}>
                       {opdsBusy === entry.url ? t('导入中…') : t('导入')}
                     </button>
                   </div>
@@ -635,7 +666,7 @@ export function ImportDialog({
             ) : null}
             {opdsNext ? (
               <div className="import-actions">
-                <button type="button" className="ghost-button" onClick={() => void loadMoreOpds()} disabled={opdsBusy !== null}>
+                <button type="button" className="ghost-button" onClick={() => void loadMoreOpds()} disabled={importing}>
                   {opdsBusy === 'more' ? t('正在读取…') : t('加载更多')}
                 </button>
               </div>
@@ -650,7 +681,7 @@ export function ImportDialog({
             <p className="import-hint">{t('会抓取网页正文，去掉导航和广告，并把正文图片下载到本地；失败的图片会跳过。也可以直接导入本地 HTML 文件。')}</p>
             <div className="import-actions">
               <span className="muted">{t('只支持公开的 http / https 页面')}</span>
-              <button type="button" className="primary-button" onClick={() => void importUrl()} disabled={busy || !url.trim()}>
+              <button type="button" className="primary-button" onClick={() => void importUrl()} disabled={importing || !url.trim()}>
                 {busy ? t('正在抓取…') : t('抓取并导入')}
               </button>
             </div>

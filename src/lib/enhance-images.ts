@@ -3,25 +3,54 @@ import { t } from './i18n.js'
 
 const WRAP_CLASS = 'reader-image-wrap'
 const ACTION = 'reader-image-action'
+/** 状态文案（已复制/复制失败）停留多久后复位为按钮默认文案。 */
+const STATUS_RESET_MS = 1_500
+/** 读取远程图片的超时时间：无超时会一直转，窗口卡在「复制中」。 */
+const IMAGE_FETCH_TIMEOUT_MS = 10_000
+/** 单张图片体积上限：整体转 base64 再经 IPC 传给主进程，过大会明显卡顿甚至 OOM。 */
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024
+
+/** 每个按钮当前挂着的复位定时器，连续点击/重建按钮时用它取消上一次，避免状态被提前冲掉。 */
+const statusTimers = new WeakMap<HTMLButtonElement, number>()
 
 function setButtonStatus(button: HTMLButtonElement, text: string, fallback: string): void {
+  const pending = statusTimers.get(button)
+  if (pending !== undefined) window.clearTimeout(pending)
   button.textContent = text
-  window.setTimeout(() => {
-    if (button.isConnected) button.textContent = fallback
-  }, 1_500)
+  // 视觉文本变了，读屏用的 aria-label 也要同步，否则仍播报「复制图片」。
+  button.setAttribute('aria-label', text)
+  const timer = window.setTimeout(() => {
+    statusTimers.delete(button)
+    if (!button.isConnected) return
+    button.textContent = fallback
+    button.setAttribute('aria-label', fallback)
+  }, STATUS_RESET_MS)
+  statusTimers.set(button, timer)
 }
 
 async function imageToDataUrl(src: string): Promise<string> {
   if (/^data:image\//i.test(src)) return src
-  const response = await fetch(src)
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
-  const blob = await response.blob()
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result ?? ''))
-    reader.onerror = () => reject(reader.error ?? new Error(t('读取图片失败')))
-    reader.readAsDataURL(blob)
-  })
+  // `file://` 在 Chromium 里会直接拒绝（Not allowed to load local resource），
+  // 图像能显示却 fetch 不到；给出可解释的错误而不是原始的英文拒绝信息。
+  if (/^file:/i.test(src)) throw new Error(t('无法读取本地图片'))
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), IMAGE_FETCH_TIMEOUT_MS)
+  try {
+    const response = await fetch(src, { signal: controller.signal })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const declared = Number(response.headers.get('content-length') ?? 0)
+    if (declared > MAX_IMAGE_BYTES) throw new Error(t('图片过大，无法复制'))
+    const blob = await response.blob()
+    if (blob.size > MAX_IMAGE_BYTES) throw new Error(t('图片过大，无法复制'))
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result ?? ''))
+      reader.onerror = () => reject(reader.error ?? new Error(t('读取图片失败')))
+      reader.readAsDataURL(blob)
+    })
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 /**
@@ -83,8 +112,12 @@ export function handleImageCopyClick(event: MouseEvent, root: HTMLElement): bool
       if (!copyImage) throw new Error(t('剪贴板不可用'))
       await copyImage(await imageToDataUrl(src))
       setButtonStatus(button, t('已复制图片'), fallback)
-    } catch {
-      setButtonStatus(button, t('复制失败'), fallback)
+    } catch (error) {
+      // 把具体原因（剪贴板不可用 / 读取图片失败 / HTTP 4xx / 图片过大）展示出来，
+      // 否则精心准备的文案全成死代码，用户与排障者都判断不出卡在哪一步。原始错误仍留在控制台。
+      if (typeof console !== 'undefined') console.debug('[image-copy]', error)
+      const message = error instanceof Error ? error.message.trim() : ''
+      setButtonStatus(button, message || t('复制失败'), fallback)
     }
   })()
   return true

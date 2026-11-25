@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -10,6 +10,33 @@ export const NOTES_PROMPT_VERSION = 'notes-v8'
 
 const NOTES_CACHE_VERSION = 1
 const NOTES_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000
+
+/**
+ * `Date.parse` 对缺失/非法时间戳返回 NaN，而 `NaN > TTL` 恒为 false，
+ * 会让损坏条目变成「永不过期」被无限期命中。非法时间戳一律视为失效。
+ */
+function isFresh(createdAt: unknown): boolean {
+  if (typeof createdAt !== 'string') return false
+  const created = Date.parse(createdAt)
+  if (!Number.isFinite(created)) return false
+  return Date.now() - created <= NOTES_CACHE_TTL_MS
+}
+
+/**
+ * 临时文件名只用 `process.pid` 区分是不够的：同一进程内同一章并发生成两次
+ * （用户重复点击、批量任务与前台任务重叠）会写同一个临时文件，交错出半截 JSON，
+ * 先完成的一方 rename 后另一方 rename 抛 ENOENT 并被静默吞掉，表现为「缓存写了没生效」。
+ */
+async function writeAtomically(file: string, data: string): Promise<void> {
+  const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
+  try {
+    await writeFile(temp, data, 'utf8')
+    await rename(temp, file)
+  } catch (error) {
+    await unlink(temp).catch(() => undefined)
+    throw error
+  }
+}
 
 interface NotesCacheEntry {
   version: number
@@ -47,8 +74,11 @@ export async function readNotesCache(args: GenerateArgs, signal: AbortSignal): P
     const file = path.join(args.cacheDir, 'notes', `${notesCacheKey(args)}.json`)
     const entry = JSON.parse(await readFile(file, 'utf8')) as NotesCacheEntry
     if (entry.version !== NOTES_CACHE_VERSION) return null
-    if (Date.now() - Date.parse(entry.createdAt) > NOTES_CACHE_TTL_MS) return null
-    if (!Array.isArray(entry.notes) || !Array.isArray(entry.cards) || !entry.report) return null
+    if (!isFresh(entry.createdAt)) return null
+    // report 只做真值判断会让字符串/数组被 `{...}` 展开成畸形对象（`{0:'x',…}`），
+    // 下游 cached.report.cards/.model 全是 undefined。这里要求它是普通对象。
+    if (!Array.isArray(entry.notes) || !Array.isArray(entry.cards)) return null
+    if (!entry.report || typeof entry.report !== 'object' || Array.isArray(entry.report)) return null
     const notes = generatedNoteListSchema.safeParse(entry.notes)
     if (!notes.success) return null
     return {
@@ -73,7 +103,6 @@ export async function writeNotesCache(args: GenerateArgs, result: GenerateResult
     const dir = path.join(args.cacheDir, 'notes')
     await mkdir(dir, { recursive: true })
     const file = path.join(dir, `${notesCacheKey(args)}.json`)
-    const temp = `${file}.${process.pid}.tmp`
     const entry: NotesCacheEntry = {
       version: NOTES_CACHE_VERSION,
       createdAt: new Date().toISOString(),
@@ -81,8 +110,7 @@ export async function writeNotesCache(args: GenerateArgs, result: GenerateResult
       report: result.report,
       cards,
     }
-    await writeFile(temp, JSON.stringify(entry), 'utf8')
-    await rename(temp, file)
+    await writeAtomically(file, JSON.stringify(entry))
   } catch {
     // 缓存写入失败不影响生成结果。
   }
@@ -117,7 +145,7 @@ export async function readNotesCheckpoint(args: GenerateArgs): Promise<Map<strin
     const file = path.join(args.cacheDir, 'notes-checkpoint', `${notesCacheKey(args)}.json`)
     const entry = JSON.parse(await readFile(file, 'utf8')) as NotesCheckpointEntry
     if (entry.version !== NOTES_CHECKPOINT_VERSION) return result
-    if (Date.now() - Date.parse(entry.createdAt) > NOTES_CACHE_TTL_MS) return result
+    if (!isFresh(entry.createdAt)) return result
     for (const [key, value] of Object.entries(entry.chunks ?? {})) {
       if (typeof value?.compressed !== 'string' || !value.compressed.trim()) continue
       result.set(key, {
@@ -140,7 +168,6 @@ export async function writeNotesCheckpoint(
     const dir = path.join(args.cacheDir, 'notes-checkpoint')
     await mkdir(dir, { recursive: true })
     const file = path.join(dir, `${notesCacheKey(args)}.json`)
-    const temp = `${file}.${process.pid}.tmp`
     const entry: NotesCheckpointEntry = {
       version: NOTES_CHECKPOINT_VERSION,
       createdAt: new Date().toISOString(),
@@ -151,8 +178,7 @@ export async function writeNotesCheckpoint(
         ]),
       ),
     }
-    await writeFile(temp, JSON.stringify(entry), 'utf8')
-    await rename(temp, file)
+    await writeAtomically(file, JSON.stringify(entry))
   } catch {
     // 检查点失败不影响本次生成。
   }

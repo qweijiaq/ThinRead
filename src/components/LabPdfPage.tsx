@@ -1,9 +1,26 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type JSX } from 'react'
+import { messageOf } from '../lib/errors.js'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import type { BookSummary, LabReport } from '../../shared/types.js'
 import { Markdown } from './Markdown.js'
 import { Select } from './Select.js'
+
+/**
+ * 「用户取消」与「真失败」要分开：点「取消」后 `analyzePdfPage` 会以 abort/cancel 异常 reject，
+ * 把它当普通错误用 `role="alert"` 展示原文，用户看到的是「失败了」而不是「已取消」。
+ * 与 BookCompose / ReadingSummaryDialog 同一套判据（主进程用文案表示取消，boundary 外）。
+ */
+function isCancellation(err: unknown): boolean {
+  if (err instanceof Error && err.name === 'AbortError') return true
+  const message = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  return message.includes('取消') || message.includes('cancel') || message.includes('abort')
+}
+
+/** 按页缓存的作用域；读写必须用同一个构造，否则「保存了但读不到」。 */
+function pageScope(bookId: string, page: number): string {
+  return `pdf:${bookId}:${page}`
+}
 
 interface LabPdfPageProps {
   books: BookSummary[]
@@ -16,6 +33,11 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
   const [result, setResult] = useState<LabReport | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** 非阻断提示（归档失败、已取消）：不能当 error 展示，但也不能静默。 */
+  const [notice, setNotice] = useState<string | null>(null)
+  /** 当前选择的最新值：`analyze()` await 期间用户可能改了书/页，返回后要据此丢弃过期结果。 */
+  const currentRef = useRef({ bookId, page })
+  currentRef.current = { bookId, page }
 
   useEffect(() => {
     let cancelled = false
@@ -24,10 +46,13 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
         return
       }
       try {
-        const parsed = JSON.parse(artifact.content) as { bookId?: string; page?: number; result?: LabReport }
-        if (parsed.bookId && pdfs.some((book) => book.id === parsed.bookId)) setBookId(parsed.bookId)
-        if (parsed.page) setPage(String(parsed.page))
-        if (parsed.result) setResult(parsed.result)
+        const parsed = JSON.parse(artifact.content) as { bookId?: unknown; page?: unknown }
+        // 只回填「上次看的是哪本书、哪一页」，**不再**直接回填 `result`：
+        // 这里（tool 的 latest 记录）与下面按 `pdf:book:page` 读缓存的 effect 曾各自无条件
+        // 写 `result`，mount 时谁后完成谁赢——scope 里没有记录就会 `setResult(null)` 把刚
+        // 恢复出来的结果抹掉，反之亦然。现在 result 只有一个数据源：按页缓存。
+        if (typeof parsed.bookId === 'string' && pdfs.some((book) => book.id === parsed.bookId)) setBookId(parsed.bookId)
+        if (typeof parsed.page === 'number' && Number.isFinite(parsed.page) && parsed.page >= 1) setPage(String(parsed.page))
       } catch {
         // 忽略旧格式。
       }
@@ -48,19 +73,34 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
     const pageNumber = Number(page)
     if (!Number.isFinite(pageNumber) || pageNumber < 1) return
     let cancelled = false
+    const wanted = pageScope(bookId, pageNumber)
     void bridge
-      .getLabArtifact('lab-pdf-page', `pdf:${bookId}:${pageNumber}`)
+      .getLabArtifact('lab-pdf-page', wanted)
       .then((artifact) => {
         if (cancelled) return
         if (!artifact) {
           setResult(null)
           return
         }
+        // 主进程 `getLabArtifact(tool, scope)` 在该 scope 没有记录时会**回退到该工具最新的
+        // 任意 scope 记录**（旧数据兼容）。不核对归属的话，没缓存的页会显示别的书/别的页的
+        // 结果。以 scope 或 payload 里的 {bookId, page} 为准，不匹配就当没有缓存。
+        let belongs = artifact.scope === wanted
         try {
-          const parsed = JSON.parse(artifact.content) as { result?: LabReport }
-          setResult(parsed.result ?? { title: artifact.title, markdown: artifact.content })
+          const parsed = JSON.parse(artifact.content) as { bookId?: unknown; page?: unknown; result?: unknown }
+          if (!belongs && parsed.bookId === bookId && parsed.page === pageNumber) belongs = true
+          if (!belongs) {
+            setResult(null)
+            return
+          }
+          const restored = parsed.result as LabReport | undefined
+          setResult(
+            restored && typeof restored === 'object' && typeof restored.markdown === 'string'
+              ? restored
+              : { title: artifact.title, markdown: artifact.content },
+          )
         } catch {
-          setResult({ title: artifact.title, markdown: artifact.content })
+          setResult(belongs ? { title: artifact.title, markdown: artifact.content } : null)
         }
       })
       .catch((err: unknown) => {
@@ -74,22 +114,40 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
   async function analyze(): Promise<void> {
     const pageNumber = Number(page)
     if (!bookId || !Number.isFinite(pageNumber) || pageNumber < 1 || busy) return
+    const requestedBookId = bookId
+    const requestedPage = pageNumber
     setBusy(true)
     setError(null)
+    setNotice(null)
     setResult(null)
     try {
-      const next = await bridge.analyzePdfPage(bookId, pageNumber)
-      setResult(next)
-      void bridge
-        .saveLabArtifact({
+      const next = await bridge.analyzePdfPage(requestedBookId, requestedPage)
+      // 识别期间「选择 PDF」「页码」两个控件仍可改（busy 只禁了按钮）。返回时若选择已经变了，
+      // 就把结果写到它真正所属的按页 scope，但不覆盖当前界面的 result——否则界面顶部是
+      // 新书/新页、正文却是旧那一页的内容。
+      const stillCurrent =
+        currentRef.current.bookId === requestedBookId && currentRef.current.page === String(requestedPage)
+      if (stillCurrent) setResult(next)
+      const scope = pageScope(requestedBookId, requestedPage)
+      try {
+        await bridge.saveLabArtifact({
           tool: 'lab-pdf-page',
-          scope: `pdf:${bookId}:${pageNumber}`,
+          scope,
           title: next.title,
-          content: JSON.stringify({ bookId, page: pageNumber, result: next }),
+          content: JSON.stringify({ bookId: requestedBookId, page: requestedPage, result: next }),
         })
-        .catch(() => undefined)
+      } catch (saveErr) {
+        // 归档失败原本是空 catch：结果看起来已经出来了，下次进这页却连缓存都没有，凭空消失。
+        setNotice(`${t('分析结果已显示，但未能保存：')}${messageOf(saveErr)}`)
+      }
+      if (!stillCurrent) setNotice(t('识别完成的是原先选择的那一页；当前页未更新，请重新识别。'))
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      // 取消要走中性提示，不能把 abort 文案当错误甩给用户。
+      if (isCancellation(err)) {
+        setNotice(t('已取消识别。'))
+        return
+      }
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -119,18 +177,31 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
           {busy ? t('识别中…') : result ? t('重新识别') : t('理解这一页')}
         </button>
         {busy ? (
-          <button type="button" className="ghost-button small" onClick={() => void bridge.cancelLab()}>
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={() => {
+              void bridge.cancelLab().catch((err: unknown) => setNotice(`${t('取消识别失败')}：${messageOf(err)}`))
+            }}
+          >
             {t('取消')}
           </button>
         ) : null}
       </div>
       <p className="lab-run-hint">{t('用 macOS Vision 在本机渲染并识别这一页；图表会按坐标轴、关键数据和趋势解释。')}</p>
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
+      {notice ? <p className="lab-run-hint" role="status">{notice}</p> : null}
       {result ? (
         <div className="lab-result">
           <div className="lab-result-head">
             <h3>{result.title}</h3>
-            <button type="button" className="text-button" onClick={() => void bridge.copyText(result.markdown)}>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                void bridge.copyText(result.markdown).catch((err: unknown) => setNotice(`${t('复制失败')}：${messageOf(err)}`))
+              }}
+            >
               {t('复制全文')}
             </button>
           </div>

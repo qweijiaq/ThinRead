@@ -4,12 +4,28 @@ export interface AiLimiter {
   active(): number
 }
 
+/** 非法入参（NaN、负数、非数字）退回的默认并发；与模块底部的默认值保持一致。 */
+const DEFAULT_CONCURRENCY = 6
+/** 并发上限：再大就等于不限流，仍会把服务商打爆。 */
+const MAX_CONCURRENCY = 32
+
+/**
+ * `limit` 可能是 IPC 配置或 `Number(undefined)` 得来的值：
+ * NaN 会让 `activeCount < max` 恒为 false（所有请求永久排队、AI 链路挂死），
+ * Infinity 则等于完全不限流。两种都钳制到合理区间。
+ */
+function normalizeLimit(limit: number): number {
+  const value = Math.floor(Number(limit))
+  if (!Number.isFinite(value) || value < 1) return DEFAULT_CONCURRENCY
+  return Math.min(MAX_CONCURRENCY, value)
+}
+
 /**
  * 所有非流式模型请求共用一个并发上限。
  * 读薄、排版、成稿、工作台可能同时跑；各自并发叠加会让服务商限流或超时。
  */
 export function createLimiter(limit: number): AiLimiter {
-  const max = Math.max(1, Math.floor(limit))
+  const max = normalizeLimit(limit)
   let activeCount = 0
   const waiters: Array<() => void> = []
 
@@ -51,4 +67,4 @@ export function createLimiter(limit: number): AiLimiter {
 }
 
 const configured = Number(process.env.THINREAD_AI_CONCURRENCY)
-export const aiLimiter = createLimiter(Number.isFinite(configured) && configured > 0 ? configured : 6)
+export const aiLimiter = createLimiter(Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_CONCURRENCY)

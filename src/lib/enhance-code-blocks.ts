@@ -3,6 +3,9 @@ import { detectCodeLanguage, shouldCollapseCode } from './code-language.js'
 import { highlightCode } from './highlight.js'
 import { t } from './i18n.js'
 
+/** 「已复制」状态停留多久后复位为「复制」；与 CodeBlock.tsx 的复位时长保持一致。 */
+const COPY_FEEDBACK_MS = 1_400
+
 /**
  * 正文 HTML 由 dangerouslySetInnerHTML 渲染，无法直接换成 React 组件；
  * 这里在 DOM 层把 pre 包成带工具栏的代码块，和 Markdown 的 CodeBlock 共用样式。
@@ -89,11 +92,17 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
     if (highlightTarget.dataset.highlighted !== 'true') {
       highlightTarget.dataset.highlighted = 'true'
       const target = highlightTarget
-      void highlightCode(source, language).then((result) => {
-        if (!target.isConnected) return
-        target.innerHTML = result.html
-        target.classList.add('hljs')
-      })
+      void highlightCode(source, language)
+        .then((result) => {
+          if (!target.isConnected) return
+          target.innerHTML = result.html
+          target.classList.add('hljs')
+        })
+        .catch(() => {
+          // `loadHighlighter()` 的动态 import 失败（分包加载失败、离线）会 reject：
+          // 复位标记，MutationObserver 再次触发时还能重试，代码块保持原始文本可见。
+          target.dataset.highlighted = 'false'
+        })
     }
   }
 }
@@ -116,15 +125,31 @@ export function handleCodeBlockClick(event: MouseEvent, root: HTMLElement): bool
   }
 
   if (action.dataset.codeAction === 'copy') {
-    const copyText = bridge?.copyText
-    if (!copyText) return true
     const code = wrapper.querySelector('pre')?.textContent ?? ''
-    void copyText(code).then(() => {
-      action.textContent = t('已复制')
+    const reset = (): void => {
       window.setTimeout(() => {
         if (action.isConnected) action.textContent = t('复制')
-      }, 1_400)
-    }).catch(() => undefined)
+      }, COPY_FEEDBACK_MS)
+    }
+    const show = (text: string): void => {
+      action.textContent = text
+      reset()
+    }
+    let copyText: typeof bridge.copyText | undefined
+    try {
+      copyText = bridge.copyText
+    } catch {
+      // window.api 未就绪（Storybook / 浏览器预览）：走下面的可见失败反馈。
+      copyText = undefined
+    }
+    if (!copyText) {
+      // 不再静默吞掉点击：非 Electron 环境没有复制通道时也要给用户反馈。
+      show(t('复制失败'))
+      return true
+    }
+    void copyText(code)
+      .then(() => show(t('已复制')))
+      .catch(() => show(t('复制失败')))
     return true
   }
   return false

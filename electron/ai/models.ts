@@ -34,6 +34,38 @@ function endpointUrl(provider: ProviderId, baseUrl: string): string {
   return parsed.toString()
 }
 
+/** Node fetch 的常见网络错误码 → 中文原因；用户看不到 ENOTFOUND 才算可读。 */
+const NETWORK_ERROR_HINTS: Record<string, string> = {
+  ENOTFOUND: '域名解析失败，请检查 Base URL',
+  EAI_AGAIN: 'DNS 暂时不可用，请检查网络',
+  ECONNREFUSED: '连接被拒绝，本地服务商请确认服务已启动',
+  ECONNRESET: '连接被重置',
+  ETIMEDOUT: '连接超时',
+  EHOSTUNREACH: '主机不可达',
+  CERT_HAS_EXPIRED: 'HTTPS 证书已过期',
+  DEPTH_ZERO_SELF_SIGNED_CERT: 'HTTPS 证书是自签名的，系统不信任',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'HTTPS 证书链无法验证',
+}
+
+/**
+ * `fetch` 失败时抛的是 `TypeError: fetch failed`，真实原因（DNS / 拒绝连接 / TLS）
+ * 藏在 `error.cause` 里；abort 触发的错误也没有「超时」字样。统一转成可读中文。
+ */
+function describeFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  if (error.name === 'TimeoutError' || error.name === 'AbortError' || /abort|timeout/i.test(error.message)) {
+    return '请求超时（15 秒）'
+  }
+  const cause = error.cause as { code?: unknown } | undefined
+  const code = typeof cause?.code === 'string' ? cause.code : ''
+  if (code) {
+    const hint = NETWORK_ERROR_HINTS[code] ?? (cause instanceof Error ? cause.message : '')
+    return hint ? `${code} — ${hint}` : code
+  }
+  if (error.cause instanceof Error && error.cause.message) return error.cause.message
+  return error.message
+}
+
 function extractModels(payload: unknown): string[] {
   if (Array.isArray(payload)) {
     return payload
@@ -60,7 +92,9 @@ function extractModels(payload: unknown): string[] {
 export async function listProviderModels(input: AiModelListInput): Promise<AiModelListResult> {
   const provider = input.provider ?? 'demo'
   const preset = PROVIDER_PRESETS.find((item) => item.id === provider)
-  if (!preset || provider === 'demo') return { models: [], error: '演示模式没有模型列表。' }
+  if (provider === 'demo') return { models: [], error: '演示模式没有模型列表。' }
+  // 未知/已下线的 provider 单独报错：说成「演示模式」会把排障带到错误方向。
+  if (!preset) return { models: [], error: `未知的服务商：${String(provider)}。` }
 
   const baseUrl = trimBase(input.baseUrl ?? '') || trimBase(preset.baseUrl ?? '')
   // Anthropic 允许留空（endpointFor 会兜底到官方端点），其它服务商必须填。
@@ -105,7 +139,7 @@ export async function listProviderModels(input: AiModelListInput): Promise<AiMod
   } catch (error) {
     return {
       models: [],
-      error: `读取模型列表失败：${error instanceof Error ? error.message : String(error)}`,
+      error: `读取模型列表失败：${describeFetchError(error)}`,
     }
   }
 }

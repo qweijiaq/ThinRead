@@ -96,7 +96,15 @@ function looksLikeHtml(code: string): boolean {
 function looksLikeCss(code: string): boolean {
   const trimmed = code.trim()
   if (!/[{}]/.test(trimmed)) return false
-  if (/\b(function|const|let|var|=>|class\s+\w+\s*\{)\b/.test(trimmed)) return false
+  // 拆成独立分支：`=>` 和 `class Foo {` 两侧都是非单词字符，原先共用的 `\b(...)\b`
+  // 让这两个分支永远匹配不到（`x => y`、`class Foo {\n`），带箭头函数/类的片段仍会被判成 CSS。
+  if (
+    /\b(function|const|let|var)\b/.test(trimmed) ||
+    /=>/.test(trimmed) ||
+    /\bclass\s+\w+\s*\{/.test(trimmed)
+  ) {
+    return false
+  }
   return (
     /(^|\n)\s*[.#]?[a-z][\w-]*(?:\s+[.#]?[a-z][\w-]*)*\s*[{,]/.test(trimmed) &&
     /[a-z-]+\s*:\s*[^;{\n]+;/.test(trimmed)
@@ -104,7 +112,9 @@ function looksLikeCss(code: string): boolean {
 }
 
 function looksLikeSql(code: string): boolean {
-  return /\b(select|insert\s+into|update\s+\w+\s+set|delete\s+from|create\s+(table|index|view)|alter\s+table)\b/i.test(
+  // 要求成对结构，而不是出现单个关键词：否则网页正文里的
+  // “Select the passage to highlight.” 会被直接标成 SQL。
+  return /(?:\bselect\b[\s\S]*?\bfrom\b|\binsert\s+into\b|\bupdate\s+[\w."`]+\s+set\b|\bdelete\s+from\b|\bcreate\s+(?:table|index|view)\b|\balter\s+table\b)/i.test(
     code,
   )
 }
@@ -123,7 +133,10 @@ function looksLikeYaml(code: string): boolean {
 function looksLikePython(code: string): boolean {
   return (
     /^\s*(def|class)\s+\w+.*:/m.test(code) ||
-    /^\s*(from\s+[\w.]+\s+import|import\s+[\w.]+)/m.test(code) ||
+    /^\s*from\s+[\w.]+\s+import\s+\w+/m.test(code) ||
+    // `import` 必须到行尾结束（可带 as 或逗号列表）：排除 ES 模块的
+    // `import React from 'react'` 和 Java 的 `import java.util.List;`。
+    /^\s*import\s+[\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+)*\s*$/m.test(code) ||
     /^\s*(if|for|while|try|with)\s+.*:\s*$/m.test(code)
   )
 }
@@ -132,6 +145,7 @@ function looksLikeJavaScript(code: string): boolean {
   return (
     /^\s*(const|let|var)\s+[\w{[]/m.test(code) ||
     /^\s*(export\s+)?(async\s+)?function\s+\w+/m.test(code) ||
+    /^\s*(export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+\w+/m.test(code) ||
     /^\s*export\s+(const|let|var|class|interface|type)\s+/m.test(code) ||
     /=>/.test(code) ||
     /^\s*(import|export)\s+.*\bfrom\b/m.test(code) ||
@@ -163,7 +177,14 @@ function looksLikeJvm(code: string): boolean {
 }
 
 function looksLikeKotlin(code: string): boolean {
-  return /^\s*fun\s+\w+/m.test(code) || /^\s*(data\s+)?class\s+\w+/m.test(code)
+  // 必须命中 Kotlin 专有语法，不能只靠行首 `class 名称`：JS/TS 的
+  // `class ReaderState { constructor(book) {...} }` 完全满足那个条件，会被标成 Kotlin。
+  return (
+    /^\s*fun\s+\w+/m.test(code) ||
+    /^\s*data\s+class\s+\w+/m.test(code) ||
+    /^\s*(?:val|var)\s+\w+\s*:\s*[\w<>?]+/m.test(code) ||
+    /^\s*when\s*\(/m.test(code)
+  )
 }
 
 function looksLikeSwift(code: string): boolean {

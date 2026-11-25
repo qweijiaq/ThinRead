@@ -5,9 +5,11 @@ import { generateText } from 'ai'
 
 import { getAiBudget, getAiPricing } from '../settings.js'
 import { aiLimiter } from './limiter.js'
-import { readAiUsage } from './usage.js'
+import { estimateTokenCost, priceOf, readAiUsage } from './usage.js'
 
 let traceDir: string | null = null
+/** 预算护栏按「数据目录」读 ai-traces；由 initAiTrace 直接记住，不靠 trace 目录反推。 */
+let traceDataDir: string | null = null
 
 /** 即使调用方忘了传 timeoutMs，也不允许模型请求无限挂住。 */
 const DEFAULT_HARD_TIMEOUT_MS = 10 * 60 * 1000
@@ -32,11 +34,29 @@ function currentMonthCost(dataDir: string): number {
 }
 
 /**
+ * 每次成功记录 token 后把这次调用的花费增量累加进缓存。
+ * 只靠 10 秒 TTL 重算的话，读薄/成稿这种几秒内连发几十次的批量任务
+ * 可以整段跑完都碰不到护栏；增量累加让「到上限即拒绝」成立。
+ */
+function addSpent(meta: TraceMeta, usage: { inputTokens?: number | undefined; outputTokens?: number | undefined } | null | undefined): void {
+  if (!budgetCache || !usage) return
+  if (meta.aggregate || meta.cached) return
+  let pricing: ReturnType<typeof getAiPricing>
+  try {
+    pricing = getAiPricing()
+  } catch {
+    return
+  }
+  const price = meta.model ? priceOf(pricing, meta.model, meta.provider) : null
+  budgetCache.spent += estimateTokenCost(usage.inputTokens ?? 0, usage.outputTokens ?? 0, price)
+}
+
+/**
  * 月度预算护栏。按设置里的模型价格估算，到上限后拒绝新的模型调用；
  * 已经生成的内容和本地功能不受影响。价格没填时费用估算为 0，护栏不会误伤。
  */
 function assertBudget(): void {
-  if (!traceDir) return
+  if (!traceDataDir) return
   let budget: { monthlyCny: number; enabled: boolean }
   try {
     budget = getAiBudget()
@@ -48,7 +68,7 @@ function assertBudget(): void {
 
   const now = Date.now()
   if (!budgetCache || now - budgetCache.at > 10_000 || budgetCache.limit !== budget.monthlyCny) {
-    budgetCache = { at: now, limit: budget.monthlyCny, spent: currentMonthCost(path.dirname(traceDir)) }
+    budgetCache = { at: now, limit: budget.monthlyCny, spent: currentMonthCost(traceDataDir) }
   }
   if (budgetCache.spent >= budgetCache.limit) {
     throw new AiBudgetExceededError(
@@ -114,7 +134,9 @@ async function withHardTimeout<T>(
 
 /** 由主进程在确定用户数据目录后初始化；未初始化时（例如单元测试）不写文件。 */
 export function initAiTrace(dataDir: string): void {
+  traceDataDir = dataDir
   traceDir = path.join(dataDir, 'ai-traces')
+  budgetCache = null
   pruneOldTraces(traceDir)
 }
 
@@ -244,6 +266,7 @@ export async function tracedGenerateText(meta: TraceMeta, options: GenerateTextO
       durationMs: Date.now() - startedAt,
       ok: true,
     })
+    addSpent(meta, result.usage)
     return result
   } catch (error) {
     traceAiStep({

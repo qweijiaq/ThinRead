@@ -2,9 +2,70 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 
-const url = process.env.SB_URL
-const out = process.env.SB_OUT
-const stories = JSON.parse(process.env.SB_STORIES || '[]')
+/**
+ * 入参全部来自环境变量，缺一个就会在后面爆成与真实原因无关的错：
+ * `fs.mkdirSync(undefined)` 是 `ERR_INVALID_ARG_TYPE`，`loadURL('undefined/iframe.html…')`
+ * 是 `Invalid URL`，`SB_STORIES` 不是合法 JSON 时还会在 `app.whenReady()` 之前裸抛。
+ * 这里统一校验并给出可操作的中文提示，退出码 2（和「截图失败」的 1 区分开）。
+ */
+function readEnv() {
+  const problems = []
+  const url = (process.env.SB_URL || '').trim().replace(/\/+$/, '')
+  const out = (process.env.SB_OUT || '').trim()
+  if (!url) {
+    problems.push('缺少 SB_URL（Storybook 静态服务地址，例如 http://127.0.0.1:6100）')
+  } else {
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        problems.push(`SB_URL 必须是 http(s) 地址，当前是 ${parsed.protocol}`)
+      }
+    } catch (error) {
+      problems.push(`SB_URL 不是合法地址：${url}（${error instanceof Error ? error.message : String(error)}）`)
+    }
+  }
+  if (!out) {
+    problems.push('缺少 SB_OUT（截图输出目录的绝对路径）')
+  } else if (!path.isAbsolute(out)) {
+    problems.push(`SB_OUT 必须是绝对路径，当前是 ${out}`)
+  }
+
+  let stories = []
+  const rawStories = (process.env.SB_STORIES || '').trim()
+  if (!rawStories) {
+    problems.push('缺少 SB_STORIES（story id 的 JSON 数组）')
+  } else {
+    let parsed
+    try {
+      parsed = JSON.parse(rawStories)
+    } catch (error) {
+      problems.push(`SB_STORIES 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (parsed !== undefined) {
+      if (!Array.isArray(parsed)) {
+        problems.push('SB_STORIES 必须是 story id 的 JSON 数组')
+      } else if (parsed.length === 0) {
+        // 空数组只会写出一份空 manifest，让下次 --check 误判「基线齐全」。
+        problems.push('SB_STORIES 是空数组，没有可截图的 story')
+      } else {
+        const invalid = parsed.filter((item) => typeof item !== 'string' || item.trim().length === 0)
+        if (invalid.length > 0) {
+          problems.push(`SB_STORIES 里只能放非空字符串：${JSON.stringify(invalid.slice(0, 3))}`)
+        } else {
+          stories = parsed
+        }
+      }
+    }
+  }
+
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`[storybook-capture] ${problem}`)
+    process.exit(2)
+  }
+  return { url, out, stories }
+}
+
+const { url, out, stories } = readEnv()
 
 /**
  * story id 来自环境变量（外部可控），直接拼进 path 会被 ../ 穿越到输出目录之外。

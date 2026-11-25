@@ -10,6 +10,28 @@ function trimTrailingDot(value: string): string {
 }
 
 /**
+ * DOI 常见三种形态：`10.x/y`、`doi:10.x/y`、`https://doi.org/10.x/y`（或 dx.doi.org）。
+ * 统一剥成纯 DOI，否则 APA 会拼出 `https://doi.org/https://doi.org/...` 的坏链接，
+ * BibTeX/RIS 写入非纯 DOI 后文献管理器也识别不了。
+ */
+function normalizeDoi(value: string | null | undefined): string {
+  return clean(value)
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+    .replace(/^doi:\s*/i, '')
+    .trim()
+}
+
+/**
+ * 从年份元数据里提取四位年份。导入的年份可能是 `1998, 2003`、`n.d.`、`c1998`
+ * 或带 `#`/`%`/大括号，直接拼进 citation key 会提前终止 key、写坏整条 BibTeX 记录。
+ * 用前后非数字断言只取独立四位数字（`12345` 不会被截成 `1234`）。
+ */
+function citationYear(value: string | null | undefined): string {
+  const match = clean(value).match(/(?<!\d)\d{4}(?!\d)/)
+  return match ? match[0] : ''
+}
+
+/**
  * BibTeX 特殊字符的转义表。反斜杠必须一起处理：值里出现 `C:\dir` 或末尾单个 `\` 时，
  * 不转义反斜杠会让后面拼上的 `}` 被它转义掉，产出大括号不平衡的 .bib 文件
  * （BibTeX / Zotero 直接解析失败）。`&` `%` `#` `_` 不转义会让 bibtex 编译报错，
@@ -41,16 +63,19 @@ function citationKey(meta: CitationMeta): string {
     .split(/\s+/)
     .find(Boolean)
     ?.replace(/[^\p{L}\p{N}]/gu, '')
-  return `${author || 'thinread'}${clean(meta.year) || 'nd'}${title || 'book'}`.slice(0, 64)
+  return `${author || 'thinread'}${citationYear(meta.year) || 'nd'}${title || 'book'}`.slice(0, 64)
 }
 
 export function formatCitation(style: CitationStyle, meta: CitationMeta): string {
-  const title = trimTrailingDot(clean(meta.title)) || t('未命名')
-  const author = trimTrailingDot(clean(meta.author)) || t('佚名')
+  // 机器可读格式（BibTeX / RIS）保留原值：`Smith, J.` 这类姓名缩写、`U.S.` 结尾的句点
+  // 都是元数据的一部分，无差别 trimTrailingDot 会把它们截成 `Smith, J` / `U.S`。
+  // 只有 APA 展示分支需要处理结尾标点。
+  const title = clean(meta.title) || t('未命名')
+  const author = clean(meta.author) || t('佚名')
   const year = clean(meta.year) || 'n.d.'
-  const publisher = trimTrailingDot(clean(meta.publisher))
+  const publisher = clean(meta.publisher)
   const url = clean(meta.url)
-  const doi = clean(meta.doi)
+  const doi = normalizeDoi(meta.doi)
 
   if (style === 'bibtex') {
     const fields: Array<[string, string]> = [
@@ -82,8 +107,8 @@ export function formatCitation(style: CitationStyle, meta: CitationMeta): string
     return `${lines.filter((line) => !/^(PY|PB|UR|DO)  - $/.test(line)).join('\n')}\n`
   }
 
-  const parts = [`${author}.`, `(${year}).`, `${title}.`]
-  if (publisher) parts.push(`${publisher}.`)
+  const parts = [`${trimTrailingDot(author)}.`, `(${year}).`, `${trimTrailingDot(title)}.`]
+  if (publisher) parts.push(`${trimTrailingDot(publisher)}.`)
   if (url) parts.push(url)
   if (doi) parts.push(`https://doi.org/${doi}`)
   return `${parts.join(' ')}\n`

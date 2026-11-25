@@ -27,8 +27,9 @@ function plainText(markdown: string): string {
     .trim()
 }
 
-function fallback(title: string, body: string): ShareCopyResult {
-  const plain = plainText(body).replace(/^第[0-9一二三四五六七八九十百零]+章\s*[^，。！？]{0,12}\s+/, '').trim()
+/** `source` 必须是已经 `plainText()` 处理过的正文，避免同一次请求里清洗两遍。 */
+function fallback(title: string, source: string): ShareCopyResult {
+  const plain = source.replace(/^第[0-9一二三四五六七八九十百零]+章\s*[^，。！？]{0,12}\s+/, '').trim()
   const sentences = plain
     .split(/(?<=[。！？!?])/)
     .map((sentence) => sentence.trim())
@@ -60,49 +61,62 @@ function cleanJson(text: string): unknown {
 /** 把一条笔记改写成适合分享的标题和 3 条要点。 */
 export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyResult> {
   const source = plainText(args.body).slice(0, 12_000)
-  if (args.demo) return fallback(args.title, args.body)
+  // 空正文校验放在 demo 分支之前：否则演示模式会返回空标题 + 一条空白要点。
+  if (!source) throw new Error('没有可以优化的正文。')
+  if (args.demo) return fallback(args.title, source)
   if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
     throw new Error('还没有配置 API Key，无法优化文案。')
   }
-  if (!source) throw new Error('没有可以优化的正文。')
 
   const xhs = args.kind === 'xhs'
   const providerOptions = nonThinkingProviderOptions(args.config)
-  const { text } = await tracedGenerateText(
-    {
-      step: 'share-copy',
-      provider: args.config.provider,
-      model: args.config.model,
-      promptVersion: xhs ? 'xhs-cover-copy-v1' : 'share-copy-v2',
-    },
-    {
-      model: createLanguageModel(args.config),
-      system: xhs
-        ? '你是小红书读书博主，擅长写让人想点开的封面标题。保留原意，不编造事实，不夸张承诺，不使用 Markdown 或 emoji。'
-        : '你是中文阅读分享编辑。把用户给出的笔记改写成适合社交平台分享的短文案，保留原意，不编造事实，不使用 Markdown。',
-      prompt: xhs
-        ? [
-            '根据下面的读书笔记，起 1 个适合小红书封面的标题，并给出 3 句可以直接放进图文的金句。',
-            '标题要求：14–22 字；具体、有钩子，可以用反差、提问或数字；像人在分享，不要像论文标题；不要用“必看”“震惊”这类标题党。',
-            '金句要求：每句 18–40 字，来自笔记本身，彼此不重复。',
-            '只输出 JSON：{"title":"...","points":["...","...","..."]}',
-            '',
-            `原章节：${args.title}`,
-            `笔记：${source}`,
-          ].join('\n')
-        : [
-            '把下面的笔记改写成 1 个标题和 3 条要点。',
-            '要求：标题 12–20 字；每条要点 18–45 字，彼此不重复；语气克制、具体，不要口号。',
-            '只输出 JSON：{"title":"...","points":["...","...","..."]}',
-            '',
-            `原标题：${args.title}`,
-            `正文：${source}`,
-          ].join('\n'),
-      temperature: xhs ? 0.7 : 0.4,
-      maxOutputTokens: 800,
-      ...(providerOptions ? { providerOptions } : {}),
-    },
-  )
+  const run = (): Promise<{ text: string }> =>
+    tracedGenerateText(
+      {
+        step: 'share-copy',
+        provider: args.config.provider,
+        model: args.config.model,
+        promptVersion: xhs ? 'xhs-cover-copy-v1' : 'share-copy-v2',
+      },
+      {
+        model: createLanguageModel(args.config),
+        system: xhs
+          ? '你是小红书读书博主，擅长写让人想点开的封面标题。保留原意，不编造事实，不夸张承诺，不使用 Markdown 或 emoji。'
+          : '你是中文阅读分享编辑。把用户给出的笔记改写成适合社交平台分享的短文案，保留原意，不编造事实，不使用 Markdown。',
+        prompt: xhs
+          ? [
+              '根据下面的读书笔记，起 1 个适合小红书封面的标题，并给出 3 句可以直接放进图文的金句。',
+              '标题要求：14–22 字；具体、有钩子，可以用反差、提问或数字；像人在分享，不要像论文标题；不要用“必看”“震惊”这类标题党。',
+              '金句要求：每句 18–40 字，来自笔记本身，彼此不重复。',
+              '只输出 JSON：{"title":"...","points":["...","...","..."]}',
+              '',
+              `原章节：${args.title}`,
+              `笔记：${source}`,
+            ].join('\n')
+          : [
+              '把下面的笔记改写成 1 个标题和 3 条要点。',
+              '要求：标题 12–20 字；每条要点 18–45 字，彼此不重复；语气克制、具体，不要口号。',
+              '只输出 JSON：{"title":"...","points":["...","...","..."]}',
+              '',
+              `原标题：${args.title}`,
+              `正文：${source}`,
+            ].join('\n'),
+          temperature: xhs ? 0.7 : 0.4,
+          maxOutputTokens: 800,
+        ...(providerOptions ? { providerOptions } : {}),
+      },
+    )
+
+  let text: string
+  try {
+    text = (await run()).text
+  } catch (error) {
+    // 网络失败 / 401 / 429 / 超时 / 预算耗尽是英文技术文案，透传到渲染进程用户读不懂；
+    // 与「JSON 解析失败」保持一致，降级到本地提炼。用户主动取消除外。
+    if (error instanceof Error && (error.name === 'AbortError' || /取消/.test(error.message))) throw error
+    const reason = error instanceof Error ? error.message : String(error)
+    return { ...fallback(args.title, source), note: `模型调用失败，已使用本地提炼：${reason.slice(0, 120)}` }
+  }
 
   const parsed = cleanJson(text) as { title?: unknown; points?: unknown } | null
   const points = Array.isArray(parsed?.points)
@@ -112,7 +126,7 @@ export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyRe
         .slice(0, 3)
     : []
   if (points.length < 2) {
-    return { ...fallback(args.title, args.body), note: '模型输出无法解析，已使用本地提炼。' }
+    return { ...fallback(args.title, source), note: '模型输出无法解析，已使用本地提炼。' }
   }
   return {
     title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 24) : args.title,

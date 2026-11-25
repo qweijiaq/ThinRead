@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import vm from 'node:vm'
 
 /**
  * scripts/shots/*.js 是「注入渲染进程执行的字符串脚本」（electron/main.ts 的 --exec-file），
@@ -64,4 +65,67 @@ test('截图脚本用多语言文案找按钮，而不是只写中文', () => {
   )
   const lab = readText('lab.js')
   assert.ok(lab.includes('AI 工具'), 'lab.js 必须按 TopBar 的真实文案「AI 工具」找入口')
+})
+
+/**
+ * 提示条（.inline-notice/.toast/.update-banner）由渲染层 React 托管：
+ * 直接 `element.remove()` 会让状态再变时 React 对已移除节点执行 removeChild 抛 NotFoundError，
+ * 且会把「成书报错」这类失败证据一起抹掉，把报错页洗成一张干净的成功截图。
+ * 这里用假 DOM 真跑一遍 helper，锁住「只隐藏不删除」和「失败提示直接抛异常」两条契约。
+ */
+interface FakeOverlay {
+  textContent: string
+  dataset: Record<string, string>
+  style: { setProperty: (name: string, value: string, priority?: string) => void; applied: string[] }
+  removed: boolean
+  remove: () => void
+}
+
+function runHelperWithOverlays(texts: string[]) {
+  const overlays: FakeOverlay[] = texts.map((text) => {
+    const overlay: FakeOverlay = {
+      textContent: text,
+      dataset: {},
+      style: {
+        applied: [],
+        setProperty(name, value, priority) {
+          overlay.style.applied.push(`${name}:${value}${priority ? `!${priority}` : ''}`)
+        },
+      },
+      removed: false,
+      remove: () => {
+        overlay.removed = true
+      },
+    }
+    return overlay
+  })
+  const document = {
+    querySelector: () => null,
+    querySelectorAll: (selector: string) => (selector === '.inline-notice,.toast,.update-banner' ? overlays : []),
+  }
+  // 从任意一个截图脚本取内联块（上面的用例已经断言它们与 _helpers.js 完全一致）。
+  const block = extractBlock(readText(shotFiles[0]!), shotFiles[0]!)
+  const context = vm.createContext({ document, setTimeout, Error, RegExp, Array, Promise, console })
+  vm.runInContext(`${block}\n;globalThis.__clearOverlays = clearOverlays`, context, { filename: 'shots-helper.js' })
+  const clear = (context as unknown as { __clearOverlays: () => string[] }).__clearOverlays
+  return { overlays, clear }
+}
+
+test('clearOverlays 只隐藏提示条，不删除 React 托管的节点', () => {
+  const { overlays, clear } = runHelperWithOverlays(['已保存'])
+  // vm 里返回的数组属于另一个 realm，先拷回本 realm 再比（否则 deepEqual 会因为原型不同失败）。
+  assert.deepEqual([...clear()], ['已保存'])
+  assert.equal(overlays[0]!.removed, false, 'clearOverlays 不能用 remove() 摘除 React 托管的节点')
+  assert.deepEqual(
+    (overlays[0]!.style as unknown as { applied: string[] }).applied,
+    ['display:none!important'],
+    '隐藏方式必须是 display:none !important',
+  )
+  assert.equal(overlays[0]!.dataset.shotHidden, '1', '要打标记，避免重复处理')
+})
+
+test('clearOverlays 遇到失败提示时抛异常，不把报错页截成成功图', () => {
+  const { overlays, clear } = runHelperWithOverlays(['这本书还没有读薄稿，无法成书'])
+  assert.throws(() => clear(), /页面出现失败提示/, '失败类提示必须变成真实异常')
+  assert.equal(overlays[0]!.removed, false, '抛异常时也不该摘除节点')
 })

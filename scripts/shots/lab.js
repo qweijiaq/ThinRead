@@ -3,6 +3,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const q = (selector) => document.querySelector(selector)
 const qa = (selector) => Array.from(document.querySelectorAll(selector))
 const textOf = (element) => ((element && element.textContent) || '').trim()
+/** 截图过程中收集到的提示条文本：失败提示直接抛异常，普通提示随结果返回便于排查。 */
+const notices = []
 /** 在 scope 下的 button 里按文案找目标；zh/en 文案都传进来，避免绑定单一语言。 */
 const findButton = (scope, texts) => {
   const wanted = texts.map((item) => item.toLowerCase())
@@ -44,9 +46,32 @@ const must = (result) => {
   }
   return result
 }
-/** 清掉提示条/横幅，避免它们进截图。 */
+/** 提示条里出现这些词说明页面已经坏了（成书报错、模型调用失败…）。 */
+const FAILURE_NOTICE = /失败|错误|出错|异常|无法|error|failed|exception/i
+/**
+ * 清掉提示条/横幅，避免它们进截图。和旧实现的两点区别：
+ * 1. 只隐藏（display:none !important），不再 element.remove()：这些节点由渲染层 React 托管，
+ *    绕过 Fiber 直接摘除后，状态再变时 React 会对已移除的节点执行 removeChild，
+ *    抛 NotFoundError 把截图页拍成白屏。
+ * 2. 不再无条件当成功：失败类提示正是「页面已经坏了」的证据，命中关键字直接抛异常，
+ *    绝不把报错页洗成一张干净的成功截图。
+ */
 const clearOverlays = () => {
-  qa('.inline-notice,.toast,.update-banner').forEach((element) => element.remove())
+  const texts = []
+  qa('.inline-notice,.toast,.update-banner').forEach((element) => {
+    const text = textOf(element)
+    if (text) {
+      texts.push(text)
+      notices.push(text)
+    }
+    if (text && FAILURE_NOTICE.test(text)) {
+      throw new Error('[shots] 页面出现失败提示，拒绝截图：' + text.slice(0, 200))
+    }
+    if (element.dataset && element.dataset.shotHidden === '1') return
+    if (element.dataset) element.dataset.shotHidden = '1'
+    element.style.setProperty('display', 'none', 'important')
+  })
+  return texts
 }
 /** 打开书架里第一本真实书籍：跳过加载中的骨架卡片（.sk-book-card），并确认进入阅读页。 */
 const openFirstBook = async (timeout) => {
@@ -58,32 +83,44 @@ const openFirstBook = async (timeout) => {
 }
 // --- shots helper end ---
 
+/**
+ * 界面文案集中在这里：都是 i18n key 的中英两版（见 src/lib/locales/en.json），
+ * 文案调整时只改这一处，不会散落在各步骤里静默失配。
+ * 作用域也一并写死：只在对应容器里找按钮，避免全局 button 文本匹配撞到同名按钮。
+ */
+const LAB_SHOTS = {
+  entry: { scope: '.topbar-nav', texts: ['AI 工具', 'AI tools', 'AI 工作台', 'AI lab'] },
+  tool: { scope: '.lab-rail', texts: ['双人播客', 'Two-host podcast'] },
+  run: { scope: '.lab-run-row', texts: ['运行', 'Run'] },
+  running: { scope: '.lab-run-row', texts: ['生成中…', 'Generating…'] },
+}
+
 ;(async () => {
   const steps = []
   await openFirstBook()
   steps.push('open-book')
 
   // TopBar 入口文案是 t('AI 工具')（title 才是「AI 工作台」），旧脚本找的「工作台」并不存在。
-  const labButton = await waitFor(() => findButton('.topbar-nav', ['AI 工具', 'AI tools', 'AI 工作台', 'AI lab']), 8000)
+  const labButton = await waitFor(() => findButton(LAB_SHOTS.entry.scope, LAB_SHOTS.entry.texts), 8000)
   must(assertAndClick('open-lab', labButton, 'TopBar 没有「AI 工具」入口（.topbar-nav）'))
   steps.push('open-lab')
 
-  const railButton = await waitFor(() => findButton('.lab-rail', ['双人播客', 'Two-host podcast']), 8000)
+  const railButton = await waitFor(() => findButton(LAB_SHOTS.tool.scope, LAB_SHOTS.tool.texts), 8000)
   must(assertAndClick('select-tool', railButton, '工作台侧栏没有「双人播客」工具（.lab-rail）'))
   steps.push('select-tool')
 
-  const runButton = await waitFor(() => findButton('.lab-run-row', ['运行', 'Run']), 8000)
+  const runButton = await waitFor(() => findButton(LAB_SHOTS.run.scope, LAB_SHOTS.run.texts), 8000)
   must(assertAndClick('run-tool', runButton, '工具面板没有「运行」按钮（.lab-run-row）'))
   steps.push('run-tool')
 
   // 先确认进入「生成中」，再等回到可点状态 —— 不能靠固定 sleep 猜。
-  await waitFor(() => findButton('.lab-run-row', ['生成中…', 'Generating…']), 2000)
+  await waitFor(() => findButton(LAB_SHOTS.running.scope, LAB_SHOTS.running.texts), 2000)
   const finished = await waitFor(() => {
-    const button = findButton('.lab-run-row', ['运行', 'Run'])
+    const button = findButton(LAB_SHOTS.run.scope, LAB_SHOTS.run.texts)
     return button && !button.disabled ? button : null
   }, 30000)
   must({ ok: Boolean(finished), step: 'run-tool', hint: '30s 内任务没有结束（运行按钮一直 disabled）' })
 
   clearOverlays()
-  return { ok: true, steps: steps }
+  return { ok: true, notices: notices, steps: steps }
 })()

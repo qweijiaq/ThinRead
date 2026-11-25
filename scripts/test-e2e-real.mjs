@@ -2,26 +2,14 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import electronPath from 'electron'
 
-import { electronEnv } from './electron-env.mjs'
+import { electronEnv, packageDataDir } from './electron-env.mjs'
 
-/**
- * 正式实例的 userData 目录。Electron 的 app.getName() 取的就是 package.json 的 name，
- * 所以这里按包名推导而不是再抄一遍字符串，改名后不会静默指向错误目录。
- */
-function productionDataDir(name) {
-  const base =
-    process.platform === 'darwin'
-      ? path.join(os.homedir(), 'Library', 'Application Support')
-      : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
-  return path.join(base, name)
-}
-
-const pkgName = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).name
-const prodDir = productionDataDir(pkgName)
+// 正式实例的 userData 目录统一由 electron-env.mjs 推导（含 Windows 的 %APPDATA%
+// 与 Linux 的 XDG_CONFIG_HOME），避免每个脚本各抄一份平台分支。
+const prodDir = packageDataDir()
 const sameDir = (left, right) => path.resolve(left) === path.resolve(right)
 
 const explicitDir = (process.env.THINREAD_DATA_DIR || '').trim()

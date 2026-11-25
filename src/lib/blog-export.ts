@@ -80,6 +80,15 @@ function withAnchors(body: string): { article: string; toc: Array<{ id: string; 
     node.attr('id', id)
     toc.push({ id, text, level: Number(node.prop('tagName')?.slice(1)) || 2 })
   })
+  // 导出页是纯静态 HTML（没有 <script>），应用内的交互态在这里全是死链接：
+  // · wiki 链接是 <button class="wiki-link">，点击毫无反应、本页也没有对应样式，降级为纯文本；
+  // · `#` 锚点依赖 JS scrollIntoView，这里去掉 href 让它不再跳到不存在的 id。
+  $('button.wiki-link').each((_index, element) => {
+    $(element).replaceWith($(element).text())
+  })
+  $('a[href^="#"]').each((_index, element) => {
+    $(element).removeAttr('href')
+  })
   return { article: $.html(), toc }
 }
 
@@ -92,7 +101,10 @@ export async function buildBookBlogHtml(args: BookBlogArgs): Promise<string> {
   const body = await renderMermaidInHtml(rendered.article)
   const title = escapeHtml(args.bookTitle)
   const author = escapeHtml(args.author || '')
-  const description = escapeHtml(args.description?.trim() || bookDescription(args.markdown))
+  // 原文与转义版分开：meta 属性需要 HTML 转义，JSON-LD 里再转义会出现 `&amp;` 这类双重
+  // 实体码（抓取方拿到的摘要带实体），且与同对象里未转义的 headline/author 策略不一致。
+  const rawDescription = args.description?.trim() || bookDescription(args.markdown)
+  const description = escapeHtml(rawDescription)
   const readingMinutes = Math.max(1, Math.round(args.markdown.replace(/\s+/g, '').length / 420))
   const date = sanitizePublishDate(args.date)
   const coverSrc = sanitizeCoverSrc(args.coverSrc)
@@ -114,7 +126,7 @@ export async function buildBookBlogHtml(args: BookBlogArgs): Promise<string> {
     '@context': 'https://schema.org',
     '@type': 'Article',
     headline: args.bookTitle,
-    description,
+    description: rawDescription,
     author: args.author ? { '@type': 'Person', name: args.author } : undefined,
     ...(date ? { datePublished: date } : {}),
     inLanguage: getLocale() === 'en' ? 'en' : 'zh-CN',

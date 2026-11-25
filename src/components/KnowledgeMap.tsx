@@ -35,6 +35,7 @@ import type {
   KnowledgeMapData,
   KnowledgeMapEdge,
   KnowledgeMapNode,
+  LibraryFilter,
   LibraryNote,
 } from '../../shared/types.js'
 import { exportFlowImage, graphImageFilename } from '../lib/flow-image.js'
@@ -83,10 +84,37 @@ type MapEdgeData = {
 
 type MapFlowEdge = Edge<MapEdgeData>
 
+/**
+ * 只存中文原文 key，**不要**在模块顶层调用 `t()`：模块级常量在 import 时就求值，
+ * 译文会被固化在那一刻，运行期切语言不会重算（组件里的 `useLocale()` 只能触发重渲染）。
+ * 渲染处统一 `t(EDGE_KIND_LABEL[kind])` 翻一次。
+ */
 const EDGE_KIND_LABEL: Record<KnowledgeMapEdge['kind'], string> = {
-  book: t('书 · 概念'),
-  semantic: t('概念共现'),
-  tag: t('标签共现'),
+  book: '书 · 概念',
+  semantic: '概念共现',
+  tag: '标签共现',
+}
+
+/** 详情面板拉取笔记样本的条数上限（用于跨书分布 / 最近更新 / 笔记列表）。 */
+const DETAIL_NOTE_LIMIT = 60
+/** 详情面板里直接列出的笔记条数。 */
+const DETAIL_NOTE_SHOWN = 10
+/** `mapNotice` 的展示时长：普通提示与「已保存到 …」两档。 */
+const NOTICE_MS = 1800
+const SAVE_NOTICE_MS = 2400
+
+/**
+ * 详情面板的笔记查询条件。注意这是**样本**查询（`limit: DETAIL_NOTE_LIMIT`）：
+ * 跨书分布 / 最近更新 / 「还有 N 条…」都基于它，而面板顶部的「N 本书 / N 条笔记」来自
+ * 全量边聚合（`conceptBooks` / `node.noteCount`）。UI 上必须标出样本口径，否则两套数字
+ * 会互相矛盾（例如「5 本书」但分组只有 3 本）。要彻底统一需要 `listLibraryNotes` 支持
+ * 按 tag 聚合计数，属主进程契约变更。
+ */
+function buildDetailFilter(node: KnowledgeMapNode): LibraryFilter {
+  if (node.type === 'concept') {
+    return node.id === UNTAGGED_NODE_ID ? { untagged: true, limit: DETAIL_NOTE_LIMIT } : { tag: node.label, limit: DETAIL_NOTE_LIMIT }
+  }
+  return { bookId: node.bookId, limit: DETAIL_NOTE_LIMIT }
 }
 
 const MINIMAP_WIDTH = 148
@@ -222,12 +250,34 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [mapNotice, setMapNotice] = useState<string | null>(null)
+  const noticeTimerRef = useRef<number | null>(null)
   const [imageBusy, setImageBusy] = useState(false)
   const [nodes, setNodes, onNodesChange] = useNodesState<MapFlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<MapFlowEdge>([])
   const flowRef = useRef<ReactFlowInstance<MapFlowNode, MapFlowEdge> | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const centerByIdRef = useRef<Map<string, { x: number; y: number }>>(new Map())
+
+  /**
+   * 所有 `mapNotice` 的唯一写入口：先清掉上一个定时器再排新的。
+   * 旧写法每处都直接 `setMapNotice(...) + setTimeout(...)`，连点导出会叠加多个定时器，
+   * 先注册的旧定时器会把刚出现的新提示提前冲掉；组件卸载后也仍会对已卸载组件 setState。
+   */
+  function showNotice(text: string, ms: number): void {
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+    setMapNotice(text)
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null
+      setMapNotice(null)
+    }, ms)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current)
+      noticeTimerRef.current = null
+    }
+  }, [])
 
   async function load(): Promise<void> {
     setLoading(true)
@@ -519,12 +569,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
     let cancelled = false
     setDetailLoading(true)
     setDetailError(null)
-    const filter =
-      selectedNode.type === 'concept'
-        ? selectedNode.id === UNTAGGED_NODE_ID
-          ? { untagged: true, limit: 60 }
-          : { tag: selectedNode.label, limit: 60 }
-        : { bookId: selectedNode.bookId, limit: 60 }
+    const filter = buildDetailFilter(selectedNode)
     void bridge
       .listLibraryNotes(filter)
       .then((notes) => {
@@ -619,8 +664,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
     const text = mermaidFence(knowledgeMapToMermaid(data))
     try {
       await bridge.copyText(text)
-      setMapNotice(t('Mermaid 已复制'))
-      window.setTimeout(() => setMapNotice(null), 1800)
+      showNotice(t('Mermaid 已复制'), NOTICE_MS)
     } catch {
       try {
         await navigator.clipboard.writeText(text)
@@ -634,8 +678,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
         document.execCommand('copy')
         area.remove()
       }
-      setMapNotice(t('Mermaid 已复制'))
-      window.setTimeout(() => setMapNotice(null), 1800)
+      showNotice(t('Mermaid 已复制'), NOTICE_MS)
     }
   }
 
@@ -650,8 +693,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
         filename: graphImageFilename(t('知识地图')),
       })
       if (result.saved) {
-        setMapNotice(`${t('已保存到')} ${result.path ?? t('图片')}`)
-        window.setTimeout(() => setMapNotice(null), 2400)
+        showNotice(`${t('已保存到')} ${result.path ?? t('图片')}`, SAVE_NOTICE_MS)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -717,6 +759,13 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
     }
     return [...groups.values()].sort((a, b) => b.count - a.count || a.title.localeCompare(b.title))
   }, [detailNotes])
+  /** 详情笔记列表是否只拿到了样本（顶到上限就说明后面还有）。 */
+  const detailSampled = detailNotes.length >= DETAIL_NOTE_LIMIT
+  /** 该节点在全量聚合里的真实笔记数（不是样本数）。 */
+  const detailTotalNotes = selectedNode?.noteCount ?? null
+  /** 已列出的条数之后还剩多少条，按全量计数算（样本长度会低估）。 */
+  const detailShown = Math.min(detailNotes.length, DETAIL_NOTE_SHOWN)
+  const detailRemaining = Math.max(0, (detailTotalNotes ?? detailNotes.length) - detailShown)
   const detailRange = useMemo(() => {
     if (detailNotes.length === 0) return null
     const dates = detailNotes.map((note) => note.updatedAt).filter(Boolean).sort()
@@ -894,6 +943,9 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
             edgesReconnectable={false}
             zoomOnDoubleClick={false}
             multiSelectionKeyCode={null}
+            // nodes/edges 是从 data 派生的一次性状态，没有「重新生成」的触发路径；
+            // 默认 Backspace/Delete 会真删掉选中节点与相连边，误按一次只能靠「重新布局」恢复。
+            deleteKeyCode={null}
             minZoom={0.3}
             maxZoom={3}
           >
@@ -1007,7 +1059,9 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
             ) : null}
             {selectedNode.type === 'concept' && detailBookGroups.length > 0 ? (
               <div className="map-detail-books">
-                <span className="map-detail-books-label">{t('跨书分布')}</span>
+                <span className="map-detail-books-label">
+                  {detailSampled ? `${t('跨书分布')}（${t('按最近')} ${DETAIL_NOTE_LIMIT} ${t('条笔记统计')}）` : t('跨书分布')}
+                </span>
                 {detailBookGroups.slice(0, 6).map((group) => (
                   <button key={group.bookId} type="button" onClick={() => onOpenBook(group.bookId)}>
                     <strong>《{group.title}》</strong>
@@ -1043,7 +1097,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               {detailLoading ? <p className="muted">{t('正在加载…')}</p> : null}
               {detailError ? <p className="inline-error" role="alert">{detailError}</p> : null}
               {!detailLoading && detailNotes.length === 0 ? <p className="muted">{t('没有可显示的笔记。')}</p> : null}
-              {detailNotes.slice(0, 10).map((note) => (
+              {detailNotes.slice(0, DETAIL_NOTE_SHOWN).map((note) => (
                 <button key={note.id} type="button" className="map-detail-note" onClick={() => openLibraryNote(note)}>
                   <strong>{noteDisplayTitle(note)}</strong>
                   <em>
@@ -1052,7 +1106,12 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
                   </em>
                 </button>
               ))}
-              {detailNotes.length > 10 ? <p className="muted">{t('还有')} {detailNotes.length - 10} {t('条…')}</p> : null}
+              {detailRemaining > 0 ? (
+                <p className="muted">
+                  {t('还有')} {detailRemaining} {t('条…')}
+                  {detailSampled ? `（${t('仅列出最近')} ${DETAIL_NOTE_LIMIT} ${t('条')}）` : ''}
+                </p>
+              ) : null}
             </div>
             <div className="map-detail-actions">
               <button type="button" className="ghost-button small" onClick={() => focusNode(selectedNode.id)}>

@@ -27,15 +27,22 @@ const MIN_IMAGE_BYTES = 256
 const MAX_INPUT_BYTES = 12 * 1024 * 1024
 const MAX_OUTPUT_BYTES = 1_500_000
 const MAX_TOTAL_IMAGE_BYTES = 6 * 1024 * 1024
+/**
+ * 英文关键字必须带词边界：无边界时 `cover` 会命中 `recover`/`discover`/`coverage`、
+ * `icon` 命中 `iconic`，被标成装饰图后连图注都不会进 prompt（内容直接丢失）。
+ */
 const DECORATIVE_IMAGE =
-  /logo|icon|二维码|qr\s*code|封面|cover|装饰|divider|spacer|bullet|tracking|pixel/i
+  /\b(?:logo|icon|divider|spacer|bullet|tracking|pixel|cover|decorative)\b|二维码|qr\s*code|封面|装饰/i
 
 /** 根据模型名做保守判断；不认识的模型走 auto 时不会发送图片，用户可切到「总是发送」。 */
 export function supportsVision(config: ModelConfig): boolean {
   const model = config.model.toLowerCase()
   if (/llava|vision|qwen.*(vl|omni)|minicpm-v|pixtral|internvl|gemma-?3|llama.*vision/.test(model)) return true
   if (config.provider === 'anthropic') return /claude-(3|4|5|sonnet|opus|haiku)/.test(model)
-  if (config.provider === 'openai') return /gpt-(4o|4\.1|5|6)|o[34]/.test(model)
+  if (config.provider === 'openai') {
+    // 补上 gpt-4.5 / gpt-4-vision-preview；推理模型的 o3/o4 加边界，避免子串误命中。
+    return /gpt-(?:4o|4\.\d|4-(?:turbo-)?vision|5|6)|(?:^|[^a-z0-9])o[34](?:$|[^0-9])/.test(model)
+  }
   if (config.provider === 'zhipu') return /glm.*(v|vision)/.test(model)
   if (config.provider === 'alibaba') return /qwen.*(vl|omni)/.test(model)
   if (config.provider === 'moonshot') return /vision|kimi.*(vl|vision)/.test(model)
@@ -87,20 +94,35 @@ export function isDecorativeImage(alt: string, caption: string): boolean {
   return DECORATIVE_IMAGE.test(`${alt} ${caption}`)
 }
 
+/**
+ * MIME 之后允许带参数（`data:image/png;charset=utf-8;base64,...`），
+ * 之前要求 `;base64,` 紧贴 MIME，带参数的图会被静默丢弃。
+ */
+const DATA_URL = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]*)*;base64,([\s\S]+)$/i
+
+/**
+ * `Buffer.from(str, 'base64')` 对非法字符只会截断、不会抛错，
+ * 所以必须显式校验字符集，否则损坏的 base64 会被当成合法图片送去解码。
+ */
+function decodeBase64(input: string): Buffer | null {
+  const compact = input.replace(/\s+/g, '')
+  if (!compact || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return null
+  if (compact.length % 4 === 1) return null
+  const bytes = Buffer.from(compact, 'base64')
+  return bytes.length > 0 ? bytes : null
+}
+
 function parseDataUrl(dataUrl: string): { mediaType: string; bytes: Buffer } | null {
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(dataUrl.trim())
+  const match = DATA_URL.exec(dataUrl.trim())
   if (!match) return null
   // base64 每 4 个字符对应 3 字节；先按长度估算，超限的图连 Buffer 都不分配。
   const estimated = Math.floor((match[2]!.length * 3) / 4)
   if (estimated > MAX_INPUT_BYTES) return null
-  try {
-    const bytes = Buffer.from(match[2]!, 'base64')
-    if (bytes.length < MIN_IMAGE_BYTES) return null
-    if (bytes.length > MAX_INPUT_BYTES) return null
-    return { mediaType: match[1]!.toLowerCase(), bytes }
-  } catch {
-    return null
-  }
+  const bytes = decodeBase64(match[2]!)
+  if (!bytes) return null
+  if (bytes.length < MIN_IMAGE_BYTES) return null
+  if (bytes.length > MAX_INPUT_BYTES) return null
+  return { mediaType: match[1]!.toLowerCase(), bytes }
 }
 
 type CanvasModule = typeof import('@napi-rs/canvas')
@@ -108,10 +130,21 @@ let canvasModule: Promise<CanvasModule> | null = null
 
 function loadCanvas(): Promise<CanvasModule> {
   if (!canvasModule) {
-    canvasModule = import('@napi-rs/canvas').then((module) => {
-      const resolved = (module as CanvasModule & { default?: CanvasModule }).default
-      return resolved ?? (module as CanvasModule)
-    })
+    canvasModule = import('@napi-rs/canvas')
+      .then((module) => {
+        const resolved = (module as CanvasModule & { default?: CanvasModule }).default
+        return resolved ?? (module as CanvasModule)
+      })
+      .catch((error: unknown) => {
+        // 首次加载失败（asar 内原生模块解包失败、权限抖动、ABI 不匹配）不能把
+        // rejected promise 永久留在缓存里：否则整个进程生命周期内所有图片都会被静默丢弃。
+        canvasModule = null
+        console.warn(
+          '[note-images] 加载 @napi-rs/canvas 失败，本次图片只保留图注：',
+          error instanceof Error ? error.message : String(error),
+        )
+        throw error
+      })
   }
   return canvasModule
 }

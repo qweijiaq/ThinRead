@@ -1,5 +1,6 @@
 import type { ComposeSectionRewriteResult } from '../../shared/types.js'
 
+import { stripMarkdownFence } from './model-output.js'
 import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
@@ -11,6 +12,15 @@ interface RewriteSectionArgs {
   start: number
   end: number
   signal?: AbortSignal
+}
+
+/** 模型有时会回显提示词里的分段标记，或加一句「以下是重写结果：」的前言。 */
+const ECHOED_MARKER_LINE = /^【(?:前文|后文|选中片段|选段)】.*$/gm
+const RESULT_PREAMBLE = /^(?:好的[，,]?\s*)?(?:以下是|下面是|这是)?[^。\n]{0,10}(?:重写|修改)(?:后)?[^。\n]{0,10}[：:]\s*/i
+
+function cleanRewrite(text: string): string {
+  const withoutFence = stripMarkdownFence(text)
+  return withoutFence.replace(ECHOED_MARKER_LINE, '').replace(RESULT_PREAMBLE, '').trim()
 }
 
 /** 只重写用户选中的一小段，保留上下文、事实和引用，返回可直接替换的片段。 */
@@ -59,7 +69,15 @@ export async function rewriteComposeSection(args: RewriteSectionArgs): Promise<C
   if (result.finishReason === 'length') {
     throw new Error('重写结果被截断，没有应用。请缩小选区或换一个模型重试。')
   }
-  const rewritten = result.text.trim()
+  const rewritten = cleanRewrite(result.text)
   if (!rewritten) throw new Error('模型没有返回重写片段。')
+  // 结果会直接替换正文选区，用户点「应用」后原文就没了；长度明显异常时宁可报错也不落到正文。
+  const selectedLength = selected.trim().length
+  if (rewritten.length < Math.floor(selectedLength * 0.3)) {
+    throw new Error('重写结果明显短于原文，可能是截断或只返回了片段，没有应用。请重试或换一个模型。')
+  }
+  if (rewritten.length > Math.ceil(selectedLength * 3)) {
+    throw new Error('重写结果明显长于原文，可能把前后文一起返回了，没有应用。请缩小选区后重试。')
+  }
   return { text: rewritten }
 }

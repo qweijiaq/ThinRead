@@ -122,10 +122,20 @@ export async function combineAudioSegments(
   let totalSamples = 0
   try {
     for (const [index, segment] of segments.entries()) {
-      const bytes = base64ToBytes(segment.base64)
-      const arrayBuffer = new ArrayBuffer(bytes.byteLength)
-      new Uint8Array(arrayBuffer).set(bytes)
-      const decoded = await context.decodeAudioData(arrayBuffer)
+      // 逐段捕获：atob 遇到非法 base64、decodeAudioData 遇到损坏音频都会抛浏览器原生
+      // 英文 DOMException，长章节里任何一段失败都会中断整次导出。这里补上段序号和 mime，
+      // 用户能判断是哪一段坏了、重生成后再导出，而不是看到一句 "Unable to decode audio data"。
+      let decoded: AudioBuffer
+      try {
+        const bytes = base64ToBytes(segment.base64)
+        const arrayBuffer = new ArrayBuffer(bytes.byteLength)
+        new Uint8Array(arrayBuffer).set(bytes)
+        decoded = await context.decodeAudioData(arrayBuffer)
+      } catch {
+        throw new Error(
+          `${t('音频片段解码失败')} (${index + 1}/${segments.length}${segment.mime ? `, ${segment.mime}` : ''})`,
+        )
+      }
       const mono = await resampleMono(toMono(decoded), decoded.sampleRate, sampleRate)
       parts.push(mono)
       totalSamples += mono.length
