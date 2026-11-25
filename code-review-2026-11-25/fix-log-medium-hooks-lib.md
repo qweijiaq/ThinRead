@@ -118,3 +118,40 @@
 | 83 | src/lib/enhance-images.ts:86 | FIXED | `catch {}` 改为 `catch (error)`：展示具体原因（剪贴板不可用/读取图片失败/HTTP 状态/图片过大），并把原始错误 `console.debug` 保留——精心准备的文案不再是死代码，用户与排障者能区分失败环节。
 | 84 | src/lib/errors.ts:11 | FIXED | `401/402/404/429` 全部加 `\b` 边界（`timeout after 14010ms`/`status_code: 40199` 不再误判密钥失效）；`token` 收窄为 `access token` 或 `token` 后紧跟 invalid|expired，`Invalid request: max_tokens` 不再误报成 API Key 问题。
 | 85 | src/lib/errors.ts:36 | FIXED | `image|vision|multimodal` 规则改为要求「明确不支持」的上下文（`does not support…image` / `…unsupported|invalid|media_type`），并整体移到 timeout/network 之后：多模态请求超时/带图上传失败不再被判成「模型不支持图片」、给出相反建议。
+
+## 第四批（86–105，目标 20 条）
+
+纪律：不预写 PENDING 占位，处理完一条立即落终态再开下一条。
+
+| # | 文件:行 | 判定 | 说明 |
+|---|---------|------|------|
+| 86 | src/lib/errors.ts:54 | FIXED | 新增 `rawMessage(error)`：字符串直取、`Error` 取 `message \|\| name`、纯对象依次取 `message`/`error`/`reason`/`detail`（字符串或嵌套 `Error`）、再 `JSON.stringify` 兜底（try/catch 挡循环引用与 BigInt）、`null`/`undefined` 走集中常量 `EMPTY_ERROR_ZH`（新增 en 键）。`messageOf` 不再出现 "[object Object]"/"null"，IPC reject 出来的 `{ message, code }` 也能命中 FRIENDLY 规则；顺带 `trim()`，避免纯空白消息穿透成空气泡。 |
+| 87 | src/lib/errors.ts:56 | FIXED | 匹配前把消息里的空白折叠成单空格（`probe`），等价于给全部规则加 `s` 标志：`invalid.*api key`、`context.*length`、`.{0,30}image` 这类跨行写法不再因 `\n` 失配而落到「把技术堆栈原样抛给用户」的兜底分支。返回给用户的仍是未折叠的原始 message，规则本身一字未改（不需要逐个补 `s` 漏项）。 |
+| 88 | src/lib/export.ts:5 | FIXED | `DIVERGENCE_LABELS` 只存中文原文并改类型为 `Record<DivergenceType, string>`（从 `shared/types.ts` 追加 `import type { DivergenceType }`）：不再在模块顶层调 `t()` 把文案固化在首次 import 的语言上，用户切英文后导出的延伸标签会跟着变；`shared/types.ts` 新增延伸类型时编译期就会报缺项。 |
+| 89 | src/lib/export.ts:37 | FIXED | `card.divergences.length` 改 `card.divergences?.length`：`divergences` 在 `Note` 上是必填，但卡片来自 IPC 反序列化的历史/导入/合并数据，缺字段时原写法抛 TypeError 会让「复制/导出读薄稿」整条链路失败；与 `electron/smoke.ts` 的 `note.divergences?.length ?? 0` 口径一致。循环在同一个 optional-chain 守卫内（TS 收窄）沿用同一个可能为空的字段。 |
+| 90 | src/lib/export.ts:40 | FIXED | 用 `Object.hasOwn(DIVERGENCE_LABELS, divergence.type)` 判定后再取值：`type` 来自 AI 输出/数据库 JSON，取 `'toString'`/`'constructor'` 时原写法会命中原型链上的函数（真值，`??` 不生效）并把 `function toString() { [native code] }` 写进导出稿。配合 #88 映射表只存中文原文，这里也只剩一次 `t()`，不再是二次翻译。 |
+| 91 | src/lib/flow-image.ts:139 | FIXED | `getViewportForBounds(bounds, w, h, 0.2, 2, 0.06)` 的 zoom 下限改 0（新增常量 `FLOW_PADDING=0.06`、`MAX_FLOW_ZOOM=2`，`0.2` 这个「可读下限」正是裁切元凶）：画布长边已被 `MAX_LONG_SIDE=2400` 截断，长边 ≳ 12000px 的地图 zoom 会被抬到 0.2 而装不下，超出部分被 `toPng` 静默裁掉。现在总是取「刚好装下」的 zoom，宁可整体偏小（`PIXEL_RATIO=2` 仍有 2 倍像素）也不输出残图；上界 2 保留。顺带 `imageSize()` 改为直接吃 `bounds`，不再重复调用 `getNodesBounds()`。**取舍**：没有按 bounds 反推去放大画布——2400×2400 CSS 的画布在 `pixelRatio=2` 下已是 4800²，继续放大到能容纳 12000px 地图需要 ~11000² CSS / 22000² 设备像素，html-to-image 会直接爆内存，故选择「完整优先于可读」。 |
+| 92 | src/lib/flow-image.ts:141 | FIXED | 双层兜底：①`inlineSvgStyles` 内部 try/catch，遍历中途抛错（节点已卸载导致 `getComputedStyle` 异常、内存不足）时先 `restore()` 已写入的元素再向上抛，并把 `previous` 清空防重复恢复；②调用点从 `try` 之外移进 `try` 内（`restoreSvgStyles` 先初始化为空函数），配合 `finally` 保证任何一步抛错都会摘掉内联样式。此前一旦抛错，实时画布的 fill/stroke 会被永久钉死在导出那一刻的计算值上，之后切主题/深浅色都不再生效。 |
+| 93 | src/lib/highlight.ts:46 | FIXED | `hljsPromise` 补 `.catch`：加载/注册失败时把缓存置回 `null` 再把错误抛给本次调用方。此前 rejected promise 被永久缓存，`Promise.all` 一旦失败（dockerfile chunk 加载失败、`registerLanguage` 抛错），本次会话内所有后续高亮都必然失败且无重试机会。 |
+| 94 | src/lib/highlight.ts:76 | FIXED | `await loadHighlighter()` 移进 `try`：动态 import 失败时不再 reject 出函数，而是走已有 catch 返回 `escapeHtml(code)`。此前两个调用方（`components/CodeBlock.tsx`、`lib/enhance-code-blocks.ts`）都是 `void ...then()` 且无 `.catch`，会产生 unhandled rejection 且 `<code>` 永远拿不到兜底 innerHTML（内容空白）。配合 #93，加载失败后还能重试恢复。 |
+| 95 | src/lib/i18n.ts:28 | FIXED | 复核：`localStorage.setItem` 已不在与 `applyLang` 同一个 try 里（早前提交 `2e64716` 已修，清单描述的是旧写法）。本批补齐剩余两点：把 `applyLang(next)` 提到持久化**之前**（顺序显式化，DOM 一定先于可能抛错的 `setItem` 落地）、并把误导性的注释改成实际口径——catch 只影响「下次启动」的语言，本次文案与 `<html lang>` 都已生效（`node:test` 里 `localStorage` 不存在抛 ReferenceError，同样走这条）。 |
+| 96 | src/lib/i18n.ts:33 | FIXED | 通知循环改为先 `[...listeners]` 拍快照再遍历，并逐个 `try/catch`（失败落 `console.error('i18n listener failed', …)`）：`Set` 迭代器会反映迭代中的增删，监听器内部挂载/卸载组件或再次 `setLocale` 会导致漏通知/重通知甚至递归；原来只要有一个监听器抛错，后面的全部收不到通知，部分界面永久停在旧语言。 |
+| 97 | src/lib/i18n.ts:68 | FIXED | `t()` 改为与 `hasTranslation()` 同一口径的「自有属性」判定（`Object.prototype.hasOwnProperty`），并对取到的值再判 `typeof === 'string' && trim()`：`t('constructor')`/`t('toString')`/`t('valueOf')` 不再返回函数、`t('__proto__')` 不再返回 `Object.prototype`（`??` 只挡 null/undefined，原型链上的真值全漏过去了），译文为空串时回退中文原文而不是渲染空白。`hasTranslation` 覆盖率测试与 `t()` 行为从此一致。 |
+| 98 | src/lib/lab-artifacts.ts:27 | FIXED | 序列化与写入分段 `try/catch`，统一抛新增的 `LabArtifactSaveError`（文案走已有 en 键 `保存失败，请稍后重试。`，原始错误挂 `cause`）：①`JSON.stringify(meta)` 遇到循环引用/BigInt 不再冒泡英文 `TypeError`；②IPC 失败（主进程因 tool 为空 / content 非字符串抛的技术文案）也归一成可读提示。调用点（`LabReport` / `LabChat` 等）仍是 fire-and-forget，现在可以用 `instanceof LabArtifactSaveError` 区分并把「AI 生成内容没存下来」提示给用户（组件侧接线不在本线范围）。 |
+| 99 | src/lib/lab-artifacts.ts:39 | FIXED | `parseArtifactMeta` 去掉无校验断言，改为逐字段收窄：`request` 走 `parseLabRequest()`（`tool` 必须是 `LAB_TOOLS` 里的现存 id，`bookIds` 过滤成字符串数组，`chapterId`/`question`/`text` 只收字符串；不合法整条丢弃 → `LabReport` 回到「按当前工具定义重算」而不是带着非法结构再发一次 IPC）；`bookId`/`sourceKey`/`label` 要求非空字符串；`page` 要求有限、≥1 并取整（历史字符串页码 `"12"` 顺手救回），与 `LabPdfPage` 的口径一致。`JSON.parse` 单独 try/catch，不再把解析和校验混在一次断言里。 |
+| 100 | src/lib/lab-scope.ts:21 | FIXED | `books:` 键改为 `new Set(bookIds.map(trim).filter(Boolean))` + `sort()` 再拼接：同一组书的不同勾选顺序/重复项不再生成不同 scope（此前 `['a','a','b']` 与 `['a','b']` 会被拆成两条缓存与历史）。空集合单独一支显式返回 `books:`——**没有**采纳「改成 `books:none`」：`LabReport.attribution()`（组件，本线不可改）会 `slice('books:'.length).split(',').filter(Boolean)`，`none` 会变成一个真实 `bookId` 并写进保存路径；`books:` 解析出空数组、回落当前选择，是这条约定唯一安全的形式。 |
+| 101 | src/lib/lab-scope.ts:22 | NEEDS-DECISION | 根因成立（空 `chapterId` 得到 `chapter:`，与所有「没选章节」的历史产物串键），但**修法必须跨线**：`LabReport.attribution()`（`src/components/LabReport.tsx:204-212`）按 `chapter:` 前缀字面截取 id，然后原样交给 `onSave(...)` 落库。单独把哨兵换成 `chapter:none` 会让 `attribution()` 产出 `chapterId: 'none'`，保存路径开始往一个不存在的章节写笔记——把「串键」换成「写坏数据」。正确做法是哨兵 + `attribution()` 里把 `none`/空串归一为 `''`（约 3 行，位于组件层，本线不可改）。本次只在 `scopeKey` 里加注释固化这条约束（`if (chapterId)` 分支 + 说明），行为未变。 |
+| 102 | src/lib/lab-tools.ts:39 | FIXED | 删掉 `author-roundtable` 上失效的 `questionLabel: '你想问作者什么？'`：`LabView.tsx:219` 只在 `kind === 'report' && tool.question` 时渲染该标签，chat 分支走 `LabChat`（自带「继续追问…」输入框），全仓再无第二处消费 `questionLabel`（grep 确认）。保留一行注释说明为什么这里"不该有"该字段，避免后续维护者误以为圆桌面板有独立提问框。en.json 里对应的翻译键保留不动（无引用但无害）。 |
+| 103 | src/lib/links.ts:5 | FIXED | 新增 `tagsOf(note)`：`!Array.isArray(tags)` 直接返回 `[]`，并过滤掉非字符串项；`relatedNotes` 的两处（`flatMap` 建集合与 `note.tags.some`）都走它。`tags` 在 `Note` 上虽是必填 `string[]`，但笔记来自 SQLite 反序列化 + IPC，旧行/导入数据缺字段时原写法抛 TypeError，整个笔记面板渲染崩溃。 |
+| 104 | src/lib/links.ts:16 | FIXED | `snippet` 入参放宽到 `string \| null \| undefined` 并 `String(value ?? '')` 归一：调用方传的是 `note.content` 这类持久层/IPC 字段，历史数据可能为 null/undefined，原写法在 `value.replace` 处抛 TypeError（`NotesPanel` / `NotesLibrary` 都在渲染路径里直接调用）。 |
+| 105 | src/lib/listen-script.ts:21 | FIXED | `.replace(/[*_`~]/g, '')` 换成成对匹配：`**x**`、`*x*`（要求两侧非单词字符、不做贪婪跨行）、`` `x` ``、`~~x~~` 去掉标记保留内容，单个 `*`/`_`/`~` 不再被吞。实测：`20~30 分钟` / `2*3 = 6` / `snake_case_name` / `a_b_c` / `__init__` 全部原样保留，`**加粗**` `*斜体*` `` `code` `` `~~删除~~` `_斜体_` 正常还原。**取舍**：没有采纳 `__x__` 双下划线规则——它与 Python dunder 无法区分，宁可留下 `__init__`（有意义的标识符）也不把代码片段读成「init」。 |
+
+### 第四批小结（86–105）
+
+- 判定：**FIXED 19、NEEDS-DECISION 1（#101）、SKIPPED 0、PENDING 0**。
+- 涉及文件（均在 `src/lib/`）：`errors.ts`、`export.ts`、`flow-image.ts`、`highlight.ts`、`i18n.ts`、`lab-artifacts.ts`、`lab-scope.ts`、`lab-tools.ts`、`links.ts`、`listen-script.ts`、`locales/en.json`（新增 1 条兜底文案的英文翻译）。
+- 门禁：`pnpm typecheck` 绿；`pnpm test` 326 项 / 325 通过 / 1 跳过 / 0 失败；`pnpm check:boundaries` PASSED。
+- 模式归类：`untrusted-input`（持久层/IPC 数据逐字段收窄：#86 #89 #99 #103 #104）、`no-cache-poison`（失败不写死缓存：#93 #97）、`restore-on-throw`（#92）、`i18n-at-render`（常量里不调 `t()`：#88 #90 #97）、`paired-markup`（#105）。
+- 本批**未做**的两处跨线事项：
+  1. #101 的 `chapter:` 空键哨兵需要 `src/components/LabReport.tsx` 的 `attribution()` 同步把哨兵归一为空串，否则会把 `none` 写成真实章节 id。
+  2. `LabArtifactSaveError` 已可由组件侧 `instanceof` 区分（#98），但 `LabReport` / `LabChat` 的 fire-and-forget 调用点尚未据此提示用户。

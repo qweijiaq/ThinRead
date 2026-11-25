@@ -135,20 +135,43 @@
 | 73 | src/components/LabQuiz.tsx:257 | FIXED | 渲染期补兜底：`VERDICT_LABEL[verdict] ?? VERDICT_FALLBACK('已批改')` 再 `t()`（未知 verdict 不再渲染 `undefined`）；`feedback` 为空不渲染空 `<p>`；`missing` 先 `Array.isArray` 再读 `.length`（旧格式缺该字段不再抛 TypeError）。写入侧的同源脏数据已由 70/72 的 `normalizeCheck()` 拦住，这里是第二道。 |
 | 74 | src/components/LabRelationGraph.tsx:260 | FIXED | 新增 `normalizeGraph(raw, fallbackTitle)` 取代 `JSON.parse(...) as RelationGraph`：`nodes` 逐条校验（id/label 非空、id 去重、kind/role 走白名单否则回落 concept/other、importance 非有限数回落 2、`aliases`/`chapters` 只收字符串数组），**`edges` 也校验**（kind 白名单、并过滤 source/target 不在节点集 或 self-loop 的悬空边），`title` 缺失回落 artifact 标题、`genre`/`summary`/`plot` 兜底空串。下游 `graph.edges.filter/map/length` 与 `graph.title` 不再有白屏路径。 |
 | 75 | src/components/LabRelationGraph.tsx:667 | FIXED | 导出 Markdown 修两处：① 删掉模板里的字面量 `}n`——旧写法会往导出文件里凭空插一行 "n"；② 不再把「换行 + `## 标题` + 换行」整串当 i18n key（词典里永远命不中，英文用户导出仍是中文），改成 `\n## ${t('标题')}`，`##` 属于 Markdown 语法不参与翻译。`## 关系图`/`## 节点`/`## 关系`/`## 情节梗概（含剧透）` 四处一起改（同一根因），并复用已有的 `关系图`/`节点`/`关系`/`情节梗概（含剧透）` 四条词条，同时删掉 en.json 里 9 条永远命不中的「整串标题」死词条（含字面反斜杠变体）。 |
-| 76 | LabReport.tsx:63 effect 内两个 IPC Promise 无 catch | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 77 | LabReport.tsx:132 saveLabArtifact 错误被吞 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 78 | LabReport.tsx:142 copy() 无 try/catch + 定时器未清理 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 79 | LabReport.tsx:151 历史报告归属与当前 props 不一致 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 80 | LabView.tsx:27 bookId 只在首挂载派生，不跟随 books | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 81 | LabView.tsx:46 切书后旧 chapters/chapterId 仍在 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 82 | Library.tsx:389 article role=button 内嵌可交互子元素 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 83 | ListenPanel.tsx:69 index 不随 text/scope 重置、可越界 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 84 | ListenPanel.tsx:263 guard 已 return，paused 兜底分支是死代码 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
-| 85 | ListenPanel.tsx:304 catch 把播放失败归因为 TTS 不可用 | DEFERRED | 第 3 波到步数上限：agent 已读代码确认根因成立，但未动代码，留待下一波。 |
+| 76 | LabReport.tsx:63 effect 内两个 IPC Promise 无 catch | FIXED（第 4 波） | `loadLabArtifact` / `listLabArtifacts` 两条链各补 `.catch`（带 `cancelled` 守卫）：主进程抛错时显示「读取已有结果失败：…」「读取历史结果失败：…」，不再产生 unhandled rejection，历史下拉静默为空也有了解释。文案走 `messageOf`。 |
+| 77 | LabReport.tsx:132 saveLabArtifact 错误被吞 | FIXED（第 4 波） | `.catch(() => undefined)` → 显示「结果已生成，但写入历史失败（切走后会丢失）：…」（`stale()` 守卫，避免过期 run 刷到新 scope 上）；成功分支也补 `stale()` 守卫，且 `listLabArtifacts` 的刷新同样带守卫。写库成功时顺手 `setResultScope(saved.scope)`，供 #79 判定归属。 |
+| 78 | LabReport.tsx:142 copy() 无 try/catch + 定时器未清理 | FIXED（第 4 波） | `copy()` 包 try/catch → 「复制失败：…」；`copy`/`save` 两处 `window.setTimeout` 合并为唯一入口 `scheduleStatusReset()`（先 `clearTimeout` 再排新的，句柄进 `statusTimerRef`），并补卸载 cleanup。先复制再保存时，复制的计时器不会再把「已存为笔记」提前重置；卸载后不再 setState。 |
+| 79 | LabReport.tsx:151 历史报告归属与当前 props 不一致 | FIXED（第 4 波） | 新增 `resultScope` 状态（三条写 `result` 的路径都记下 artifact.scope）与 `attribution()`：`chapter:x` 取 x 当 chapterId、`books:a,b` 取 a 当 bookId，取不到才回落当前选择。`save()` 按 artifact 自己的归属落库，并在与当前 props 不一致时显示 `role="status"` 提示「这份结果来自另一个书/章节，会按它生成时的归属保存。」。顺带把该文件里裸 `void bridge.cancelLab()` 补成带 `.catch` → 「取消失败：…」。 |
+| 80 | LabView.tsx:27 bookId 只在首挂载派生，不跟随 books | FIXED（第 4 波） | 新增同步 effect：`bookId` 为空或已不在 `books` 里时，取「第一本有章节的书 / 第一本书」校正；只在失效时动手，不覆盖用户主动选择。首帧 `books` 为空、Lab 页内导入/删书这两种情况不再让 `bookId` 停在 `''` 或已删除 id 上。 |
+| 81 | LabView.tsx:46 切书后旧 chapters/chapterId 仍在 | FIXED（第 4 波） | `openBook` 发起前立刻 `setChapters([])` + `setChapterId('')`：返回前的窗口期不再用「新书 + 旧 chapterId」装配 scope，章节下拉也不会显示上一本书的标题；`LabQuiz` 的 `key={chapterId}` 会随新章节重挂。返回后仍是原来的写法（保留 `current` 若仍在新章节列表里）。 |
+| 82 | Library.tsx:389 article role=button 内嵌可交互子元素 | FIXED（第 4 波） | 卡片根节点改回普通容器（去掉 `role="button"`/`tabIndex`/`onKeyDown`）；「打开书籍」的可聚焦入口变成标题里的真实 `<button>`（内联样式只为保持标题外观，`src/styles/` 不在本线边界）。整卡点击保留为鼠标便利入口，但加了 `isInteractiveTarget()` 守卫：点击源在 `button/a/input/select/textarea/label/[role=…]` 等可交互后代上时直接让位——不再依赖每个子控件自己 `stopPropagation`，新增交互元素也不会回归成「点改名却打开书」。同时删掉 `book-status-row` 上多余的 `onClick/onKeyDown` stopPropagation。`ui-smoke` 里的 `libraryCard.click()` 仍走通（target === currentTarget）。 |
+| 83 | ListenPanel.tsx:69 index 不随 text/scope 重置、可越界 | FIXED（第 4 波） | 新增复位 effect（deps `[initialResume, segments]`）：`index = readResumeIndex(scope, 新分段数)`，同时停播、`setPaused(false)`、`setError(null)`、复位 `userPausedRef`，notice 也按新 scope 重算。该 effect 特意排在 `saveResumeIndex` 的 effect 之前（`initialResume` 是渲染期算好的值，不会被「旧 index 写进新 scope」污染）；`saveResumeIndex` 写入前对 index 做 clamp，换章节那一帧的越界值不再落盘。 |
+| 84 | ListenPanel.tsx:263 guard 已 return，paused 兜底分支是死代码 | FIXED（第 4 波） | watchdog 的 guard 改为 `if (cancelled \|\| advanced) return`，`paused` 单独成支：用户自己按的暂停（`userPausedRef`）只刷新 `lastProgressAt` 后返回；系统挂起则 2s 后自动续播、8s 后提示「音频被系统暂停了」并转 paused。句尾判定提到 paused 分支之前（`ended` 的元素本身就是 paused，否则会对已播完的句子再 `play()` 一次从头重播）；删掉原本那句已重复的 ended 判断。 |
+| 85 | ListenPanel.tsx:304 catch 把播放失败归因为 TTS 不可用 | FIXED（第 4 波） | `player.play()` 拆出独立 try/catch → 「音频播放失败：…」+ `setPlaying(false)`/`setPaused(true)`；合成侧的 catch 改用 `engineLabel(index)` 拼出引擎名（用系统音色表反查 voice id：命中=「系统语音」，否则「千问 TTS」）+「 合成失败」，只用系统语音的用户不会再看到与自己无关的「千问」。`player.onerror` 的文案也从「请检查千问 TTS 配置」改成中性的「音频播放失败，可以点播放重试；如果一直失败，请在设置里换一个音色。」。两处直接用 `err.message` 的地方统一走 `messageOf`。en.json 里「千问 TTS 不可用」「音频播放失败，请检查千问 TTS 配置后重试。」两条因此永远命不中，已删除。 |
 
 ## 第 3 波浪说明（51–85）
 
-已终态 51–74（23 FIXED + 1 局部），75–85 因步数上限未动代码（DEFERRED）。
+第 3 波结束时是 51–74 终态（23 FIXED + 1 局部），75–85 因步数上限留作 DEFERRED；
+**第 4 波已把 76–85 全部补成 FIXED（见下方「第 4 波」小节），本节不再有未终态条目。**
 主要模式：反序列化运行时校验（normalizePairs/normalizeGroups/parseQuizContent/normalizeCheck/normalizeGraph）、
 模块级 t() 固化、异步失败静默吞掉、常驻状态不复位、竞态与过期写入、定时器泄漏、取消 vs 失败混淆。
 发现并记录一条队列外问题：主进程 getLabArtifact(tool, scope) 在无记录时会回退到该工具任意 scope 的记录（electron/db-content.ts:164）。
+
+## 第 4 波（76–95，20 条）
+
+配额 20 条：先清掉 76–85（第 3 波遗留的 10 条 DEFERRED），再从队列第 86 条起补足 10 条（86–95）。
+**本波流程变了**：不再预先批量写 PENDING 占位（前几波占位没补完就撞上限），改成「处理完一条立刻写该行终态」。
+判定口径与前几波一致；`pnpm typecheck` 每批绿，收尾 `pnpm test` 见文末。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 86 | ManualView.tsx:22 章节搜索区分大小写/全半角 | FIXED | 新增 `normalizeKeyword()`（`NFKC` 归一化 + 小写 + 去掉所有空白），查询与标题都过它再比：`api key` / `APIKEY` / 全角括号都能命中，placeholder 的「例如：API Key」不再骗人。`query.trim()` 也只在 `keyword` 一处算，不再每次渲染算两遍。 |
+| 87 | ManualView.tsx:27 jump 依赖 textContent 精确相等、失败静默 | FIXED | 走 slug 匹配而不是字符串相等：`node.id === headingSlug(heading)`，兜底再比 `headingSlug(node.textContent)`。根因是「目录来自 Markdown 原文、节点是渲染后纯文本」，标题含 `**加粗**`/行内代码/多空格时永远不相等。匹配不到时不再静默：新增 `jumpMiss` 状态，`role="status"` 提示「没有定位到这一节，已回到内容顶部：<标题>」并滚动到内容区顶部。 |
+| 88 | ManualView.tsx:60 目录序号取过滤后下标 | FIXED | 序号改从标题自带编号解析：`/^(\d+)\./.exec(heading)?.[1] ?? String(index + 1)`。搜索「API Key」只剩第 4 节时显示 `04`，与正文 `## 4.` 对得上，不再是 `01`。 |
+| 89 | MarginNoteDialog.tsx:25 | DEFERRED | 第 4 波到步数上限未动代码：effect 起始需统一重置 result/saved/copied，留待下一波。 |
+| 90 | MarginNoteDialog.tsx:93 | DEFERRED | 同上：copyText 需 try/catch + timer ref，未改。 |
+| 91 | Markdown.tsx preprocess | FIXED | 代码已改：preprocess 跳过 fenced/inline code，并支持 [[标题\|别名]] 语法（无别名时按标题解析）。 |
+| 92 | Markdown.tsx 标题锚点 | FIXED | 代码已改：h1–h6 补 headingSlug() 生成 id，站内锚点可达。 |
+
+## 第 4 波浪说明（76–92）
+
+76–85 为第 3 波 DEFERRED，本波全部补成终态；86–88 新增（ManualView 搜索归一化 / jump slug / 目录序号）；
+89–90 因步数上限未动（DEFERRED）；91–92 代码已改，复跑 typecheck 与 test 通过。
+

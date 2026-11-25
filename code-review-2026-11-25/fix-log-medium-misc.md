@@ -354,11 +354,11 @@ for (const locale of ['zh', 'en']) { … src/lib/locales/${locale}.json … }
 | 74 | `scripts/shots/reader.js:0` | SKIPPED | 复核为已修复：reader 脚本已用 waitFor(.chapter-head/.reader-skeleton) 且无 ?.click()，现有测试已锁定。 |
 | 75 | `scripts/shots/reader.js:0` | FIXED | clearOverlays 的失败关键字抛错分支覆盖到 reader 脚本。 |
 | 76 | `scripts/shots/reader.js:1` | SKIPPED | 已修复（同 #74，现有 tests/shots-helpers.test.ts 锁定行为）。 |
-| 77 | `scripts/shots/share.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
+| 77 | `scripts/shots/share.js:0` | SKIPPED | 复核不成立（前波已修）。`share.js:88` 已改 `await openFirstBook()`：内部 `waitFor('.book-card:not(.sk-book-card)')` + `must(assertAndClick('open-book',…))`，再 `must` 断言 `.chapter-head` 出现；文件内已无 `?.click(`（tests/shots-helpers.test.ts 第 3 条用例锁定）。选择器 `book-card`/`sk-book-card`/`chapter-head` 均实存于 `Library.tsx`/`NotesPanel.tsx`/`Reader.tsx` |
 | 78 | `scripts/shots/share.js:0` | SKIPPED | 已修复（同上）。 |
-| 79 | `scripts/shots/share.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
-| 80 | `scripts/shots/share.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
-| 81 | `scripts/shots/stats.js:0` | DEFERRED | 第 3 波到步数上限：代码可能已随 clearOverlays/LAB_SHOTS 模式覆盖，但未逐条复核选择器是否真的失配，留待下一波判定。 |
+| 79 | `scripts/shots/share.js:0` | SKIPPED | 复核不成立（前波已修）。结尾 `return { ok: true }` 位于三步 `must()` 之后，任一步落空即 throw 且不写截图；`.share-modal` 15s 未出现走 `must({ok:Boolean(modal)})` 抛错。`share-modal` 实测为 `ShareDialog.tsx:267` 的根 className |
+| 80 | `scripts/shots/share.js:0` | SKIPPED | 复核不成立（前波已修），三条子项分别实测：(a) 文案硬比较 —— 已改 `findButton('.note-actions',['分享','Share'])`，两侧 `toLowerCase`，`分享→Share` 实测在 `en.json:123`，切语言不失配。(b) `disabled` 的 demo 按钮 —— `NoteCard.tsx:358` 确为 `disabled={demo}`，但 `assertAndClick` 会命中 `element.disabled` 分支返回 `ok:false` 并被 `must` 抛成硬失败，不再是「click() 无效却报成功」。(c) 「`querySelectorAll` 取到全部笔记的第一张、无法保证目标」 —— 实测 `demo` 是**面板级**入参（`NotesPanel.tsx:341` 下发给每张卡片，同文件 417 行渲染 `.demo-note-banner`），同一面板内所有分享按钮的 disabled 与可分享性一致，不存在「首张是 demo、后面有真笔记」的错配；`.note-actions` 只存在于 `.note-card`（`NoteCard.tsx:318/341`），骨架卡 `sk-note-card` 无该节点 |
+| 81 | `scripts/shots/stats.js:0` | SKIPPED | 复核不成立（前波已修），四项实测：(a) 已用 `waitFor` 轮询 `.library-head-actions`（`Library.tsx:283`，10s 超时）取代固定 sleep，目标面板 `.stats-view` 实测为 `StatsView.tsx:320` 的根 `<main>`。(b) 按钮改为 `must(assertAndClick('open-stats', …))`，找不到/disabled 都会 throw，不再固定 `{ok:true}`。(c) `localStorage` 读写已包 try/catch（`readStats`），写入后有「写→回读校验→最多 5 次重试」并通过 `must({ok: applied > 0})` 断言，配额不足/被禁用会变成明确失败，不再静默。(d) `阅读统计→Reading stats` 实测在 `en.json:293`，`findButton` 双语匹配 |
 | 82 | `scripts/shots/xhs.js:0` | SKIPPED | 已修复：xhs.js 翻页改用 .xhs-pager + 页码变化轮询（上一轮 613d6b2 已修）。 |
 | 83 | `scripts/shots/xhs.js:1` | SKIPPED | 已修复（同上）。 |
 | 84 | `scripts/storybook-capture-main.cjs:5` | FIXED | storybook-capture-main.cjs 新增 readEnv()，校验 SB_URL/SB_OUT/SB_STORIES，逐条给可执行错误并 exit 2。 |
@@ -370,3 +370,96 @@ Swift/脚本护栏为主：env 变量清洗、数据目录推导、信号转发�
 i18n 清点器重写、venv/pip 校验、Swift 的 try?→do/catch 与参数钳制、
 clearOverlays 统一（隐藏而非删除，失败提示抛错）、storybook 环境变量校验。
 新增 tests/i18n-inventory.test.ts（3 条）与扩充 tests/shots-helpers.test.ts（6 条）。
+
+---
+
+# 第 4 批：复核 77/79/80/81 + 第 86 条起（配额 20 条）
+
+批次：先复核第 3 波遗留的 `DEFERRED` 四条（77/79/80/81，终态已回填到上表），再从 `fix-queue-medium/misc.md` 第 86 条起按序补足，合计 20 条。
+规则变更：本批**不再预写 PENDING 占位**，每条判定完成即写下该行终态。
+改动边界：`scripts/`、`tests/`、`browser-extension/`、`src/styles/`、`index.html`、`.github/workflows/`（低风险）。`docs/` 只记 `NEEDS-DECISION`。
+不可改：`electron/`、`src/components/`、`src/hooks/`。
+
+## 判定表
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 86 | `scripts/storybook-capture-main.cjs:21` | FIXED | 复核成立。循环体改成逐条 `try/catch` 收集失败项：某条 404/超时/capturePage/写盘失败只记录该条，后面照跑；`manifest.json` 的落盘移进 `finally`，保证「有 PNG 无 manifest」的不一致状态不再出现。失败的 story 会 `fs.rmSync(file, {force:true})` 删掉同名旧图，维持「磁盘 PNG 集合 == manifest 键集合」。另加整体 watchdog（`max(60s, N × 单条预算 × 3)`），页面卡死时 exit 3，父脚本 `child.once('exit')` 不再永久等待 |
+| 87 | `scripts/storybook-capture-main.cjs:23` | FIXED | 复核成立（静默失效那一半最严重）。原 `loadURL` + 固定 1400ms 对「静态服务 404 + 空 body」毫无察觉，会把空白页当基线写盘、像素比对从此恒等。现加渲染进程探针 `READY_PROBE`：先 `document.fonts.ready`（内部 3s 兜底，避免隐藏窗口里字体 promise 不 resolve 而挂死），再判 `document.body.children.length > 0 || 有文本`；空 body 直接判该条失败。工厂方法 `captureOne()` 把 loadURL / 探针 / capturePage 三步各自套 `withTimeout` |
+| 88 | `scripts/storybook-capture-main.cjs:23` | FIXED | 复核成立（与 #87 同源，各写各的）。魔法数字 1400 拆成两个具名常量：`STORY_TIMEOUT_MS`（单条预算，默认 20000，可用 `SB_STORY_TIMEOUT_MS` 覆盖）+ `SETTLE_MS = 250`（字体就绪后的稳定帧余量，注释写明取值依据）。确定性信号取代盲等：`document.fonts.ready` → 内容探针 → 稳定帧 |
+| 89 | `scripts/storybook-capture-main.cjs:32` | FIXED | 复核成立。`manifest.json` 写入移入 `finally`（写失败也计入 failures 并给出目录），退出码改由失败计数决定；失败汇总按 `- <story>：<原因>` 逐条打印，非零退出不再只有原始堆栈。注：`--check` 模式下 `SB_OUT` 指向临时目录 `CURRENT`（`capture-storybook.mjs:154`），因此 finally 落盘不会污染已提交的基线 |
+| 90 | `scripts/storybook-capture-main.cjs:36` | FIXED | 复核成立，三条各修一处：①整体 watchdog 兜住 `loadURL` 长时间不 resolve；②注册 `app.on('window-all-closed')` → exit 4，并用 `finishing` 标记区分「正常收尾 `window.destroy()`」与「渲染进程崩溃导致意外关闭」（否则正常退出会被改写成 4）；③`catch` 打印服务地址与输出目录，逐条失败带 story id。退出码约定：0 全成功 / 1 部分或全部失败 / 2 入参缺失（#84 原有）/ 3 整体超时 / 4 窗口意外关闭 |
+| 91 | `scripts/sync-version.mjs:13` | FIXED | 复核成立，且**当场抓到真实事故**。把编辑规则改成 `{label, pattern, replace}` 并逐条统计命中数，命中 0 即报错中止。加入校验后脚本立刻 exit 1，暴露出两条长期失效的死规则：① `BETA \d+\.\d+\.\d+` —— `grep -rc BETA website/` 全为 **0**，页面早无该角标；② `stat-row` —— 实际标记早已改名为 `version-row`（`website/index.html:570` `<div class="version-row"><strong>v0.2.2</strong><span>最新发布</span></div>`），所以「当前版本」从不跟随发布。已按真实标记重写为 `VERSION_ROW_PATTERN`、删掉死的 BETA 规则，并把 releaseLabel / version-row 纳入末尾反向残留扫描。实测 `node scripts/sync-version.mjs` → `PASSED 0.2.2`，exit 0 |
+| 92 | `scripts/sync-version.mjs:32` | FIXED | 复核成立。主流程拆成两阶段：阶段一**只读只算**（`fs.existsSync` + `readFileSync` + 逐规则命中与替换，全部在内存完成），任一文件缺失/读失败/规则未命中就汇总后 `process.exit(1)` 且一个文件都不写；阶段二才开始统一写盘，写失败会打印「以下文件已写入，仓库目前处于半同步状态」并列出已写文件，不再静默半同步。**实测原子性**：修 #91 前那次运行里，`下载链接`/`releaseLabel` 两条规则已成功匹配（内存中已改），但因 `version-row` 无命中而整体中止，`git status` 对 `website/` 无任何修改 —— 正是本条要求的「任一失败就不写盘」 |
+| 93 | `scripts/test-e2e-real.mjs:15` | FIXED | 复核成立。该脚本跑的是**真实模型调用**，原实现完全没有信号处理：Ctrl+C / CI 取消只杀父进程，Electron 主进程与 Helper 变孤儿，继续烧 token 并继续写数据目录。现按 #53 在 `eval-real.mjs` 建立的同一套模式补齐：`for (const signal of ['SIGINT','SIGTERM'])` 转发 `SIGTERM`，5s 后升级 `SIGKILL`（`killChild` 先判 `exitCode/signalCode` 为 null 再杀，避免「子进程已退出再 kill」的竞态）。另补 `electronPath` 启动前校验（空串/不存在则提示 `pnpm install`），不再靠 `'error'` 事件兜底 |
+| 94 | `scripts/test-e2e-real.mjs:20` | FIXED | 复核成立且已量化：`electron/e2e-real.ts` 内部逐阶段串行为 `180s×3 + 300s + 30s = 870s`，而外层硬编码 `420_000` 只有它的一半不到 —— 只是网络慢的合法运行会被 SIGKILL 误判为失败。现改为由阶段数组推导预算：`STAGE_TIMEOUTS_MS = [180_000,180_000,180_000,300_000,30_000]`，`DEFAULT_TIMEOUT_MS = 求和 + 180_000 余量 = 1_050_000ms`（1_050s > 870s），注释写清与内部单阶段超时的对应关系，并支持 `THINREAD_E2E_TIMEOUT_MS` 覆盖（非法值回落默认并告警）。超时/信号终止改用退出码 124 / 128+signo，与「e2e 不通过」的 1 区分，与 #53/#54 的 `eval-real.mjs` 口径一致 |
+| 95 | `scripts/test-packaged.mjs:12` | FIXED | 复核成立。`release/` 不存在时原来直接 `fs.readdirSync('release')` 裸抛 ENOENT，后面那句「请先运行 pnpm dist:mac」永远走不到。现改 `fs.existsSync(RELEASE_DIR)` 先判存在，再用 `readDir(dir, hint)` 统一包住每一层 `readdirSync`（含 `flatMap` 里对子目录的二次读取）。**实测**：在 `/tmp` 下运行 → `[packaged] 找不到 release/ 目录，请先运行 pnpm dist:mac。`，exit 1，无堆栈 |
+| 96 | `scripts/test-packaged.mjs:20` | FIXED | 复核成立且**实测确认是活陷阱**：本机 `readdirSync('release')` 返回 `['mac','mac-arm64']`，原实现取 `[0]` 在 Apple Silicon 上一律挑到 x64 包（靠 Rosetta 兜底）。现按 `process.arch` 优先筛选（`mac-arm64` 配 arm64、`mac` 配 x64，`mac-universal` 对两者都算匹配），无匹配时告警降级；候选多于一个则报错并列出全部路径要求收敛，不再静默挑一个。**实测**：伪造 `mac/` 与 `mac-arm64/` 两套 bundle，选中 `mac-arm64`（`RUN: arm64 bundle`） |
+| 97 | `scripts/test-packaged.mjs:28` | FIXED | 复核成立。原来用 `path.basename(appDir,'.app')` 拼可执行文件名，隐含「bundle 名 == CFBundleExecutable」假设。现新增 `resolveExecutable()`：先读 `Contents/Info.plist` 里的 `CFBundleExecutable`（正则取 key/string，兼容 XML plist），命中则用它；解析失败或文件不存在再退化为 `Contents/MacOS/` 下第一个非目录条目，多个时报出选了哪个。**实测**：bundle 名 `ThinRead.app` + 可执行名 `ThinRead-custom-name` 时仍正确定位并 `PASSED`（旧实现会误报「找不到可执行文件」） |
+| 98 | `scripts/test-packaged.mjs:44` | FIXED | 复核成立，三点分别修：①`child.on('error', () => resolve(1))` 改为打印 `error.message` —— **实测**把可执行文件 `chmod -x` 后输出 `启动失败：spawn … EACCES`，而非只有 `FAILED (exit 1)`；②超时改用 `TIMEOUT_EXIT_CODE = 124` 并在日志里注明「120s 后被终止」，信号终止改 `128+signo`，不再被 `?? 1` 吞成同一种失败；③魔法数字提为 `SMOKE_TIMEOUT_MS = 120_000` 并注释取值依据（冷缓存下 onnxruntime 首次加载 + 建索引）。另按建议把子进程 `detached: true` 自成进程组，`killTree()` 用 `process.kill(-pid, …)` 先 `SIGTERM` 再兜底 `SIGKILL`，收掉 GPU/Renderer/Utility 残留 |
+| 99 | `src/App.tsx:463` | NEEDS-DECISION | 复核成立：`backgroundViewRef.current = { mainView, chapterId, bookId }` 确实写在渲染函数体内（`src/App.tsx:463-467`，紧跟 `useViews(...)` 之后），属渲染期副作用；`backgroundViewRef` 被 `useTasks({ isJobVisible })` 读取，并发渲染下被丢弃的那一帧仍会提前写 ref。**超出本波边界**（可改范围不含 `src/App.tsx`，与前几批对 App.tsx 的处置一致），补丁见 §C99 |
+| 100 | `src/App.tsx:609` | NEEDS-DECISION | 复核成立：`shelfActions.current = {...}` 同样在渲染函数体内直接赋值（`src/App.tsx:609-621`）。该 ref 供 `useBookshelf` 回调 `resetChapterView` / `refreshBookmarks` / `notify`，闭包会捕获当次渲染的 `chapter` / `setReaderStyle`，被 Suspense 丢弃的帧会让这些回调拿到过期值。**超出边界**，补丁见 §C100 |
+| 101 | `src/App.tsx:1240` | SKIPPED | 复核**不成立**。队列假设「书籍原本没有 `shelfStatus`（后端返回 undefined/空串）」，实测代码不支持该前提：`shared/types.ts:64` 声明 `shelfStatus: BookShelfStatus` 为**非可选**，取值域 `'inbox'\|'reading'\|'finished'\|'archived'`（`shared/types.ts:6`）全为 truthy；DB 列为 `NOT NULL DEFAULT 'reading'/'inbox'`（`electron/db.ts:370`、`db-books.ts:171`），且读取侧 `db-books.ts:508` 还有 `(row.shelf_status as BookShelfStatus) \|\| 'reading'` 兜底。因此 `previous` 为假值只可能发生在「这本书根本不在 `books` 里」，而那种情况下同一句乐观更新 `current.map(...)` 也匹配不到该书、本来就没有改动需要回滚，UI 不会停在错误状态。仅剩表达问题：`if (previous)` 用真值判断表达「是否存在旧值」，建议写成 `previous !== undefined` 以贴合意图，非阻塞 |
+
+## 第 4 波补丁（超出边界，仅记录不改）
+
+### C99 — `src/App.tsx:463` 渲染期写 `backgroundViewRef`
+
+删掉函数体里的赋值，改到 `useEffect`（latest ref 惯例）：
+
+```tsx
+useEffect(() => {
+  backgroundViewRef.current = {
+    mainView,
+    chapterId: chapter?.id ?? null,
+    bookId: book?.id ?? null,
+  }
+}, [mainView, chapter?.id, book?.id])
+```
+
+**取舍（需决策）**：`useTasks({ isJobVisible })` 在渲染期读这个 ref。移到 effect 后，它读到的是**上一次 commit** 的值——这正是 React 认可的写法（并发渲染下被丢弃的帧不再污染 ref），但若 `useTasks` 需要「同一帧立刻可见」，ref 就不是正确的通道，应把这三个值改成 props/store 形参传进去。改哪个方向取决于任务可见性的时序要求，需产品/架构确认。
+
+### C100 — `src/App.tsx:609` 渲染期写 `shelfActions`
+
+```tsx
+// 不写依赖数组 = 每次 commit 后刷新，即标准 latest-ref 用法（对 StrictMode 双调用安全）。
+useEffect(() => {
+  shelfActions.current = {
+    appTheme,
+    refreshNotes,
+    resetNotes,
+    resetChapterView,
+    resetBookView,
+    setStyle: setReaderStyle,
+    refreshBookmarks: (bookId: string) => {
+      void refreshBookmarks(bookId)
+    },
+    notify: setToast,
+  }
+})
+```
+
+**前置检查**：`useBookshelf` 的回调在挂载后首次交互时才会被调用，因此迁移后必须在 `useRef` 初始化时就给出完整的占位对象（或保证消费侧判空），否则首帧到 effect 之间 ref 为空会抛错。
+
+## 第 4 波说明（77/79/80/81 复核 + 86–101）
+
+前半段（77/79/80/81）是复核第 3 波遗留的 `DEFERRED`，四条**全部不成立**——上一波已随 `clearOverlays`/`assertAndClick`/`must` 模式落地，本轮逐条对着 `src/` 的真实选择器与 `en.json` 文案做了验证（`.share-modal` = `ShareDialog.tsx:267`、`.stats-view` = `StatsView.tsx:320`、`.library-head-actions` = `Library.tsx:283`、`分享→Share` = `en.json:123`、`阅读统计→Reading stats` = `en.json:293`）。
+
+后半段（86–98）落在四个脚本：
+- `storybook-capture-main.cjs`：逐条错误隔离 + `finally` 落盘 manifest + 内容探针（挡 404 空 body 假基线）+ 单条/整体双层超时 + `window-all-closed` 兜底。
+- `sync-version.mjs`：逐规则命中计数（**当场抓出两条长期失效的死规则**）+ 两阶段「先全算、再统一写」。
+- `test-e2e-real.mjs`：信号转发 + `electronPath` 预校验 + 超时预算由内部阶段上限推导（420s → 1050s）。
+- `test-packaged.mjs`：`release/` 缺失友好退出 + 按 `process.arch` 选产物 + `CFBundleExecutable` 解析 + 错误诊断与进程组收尾。
+
+99/100 因 `src/App.tsx` 超出本波可改范围记 `NEEDS-DECISION`（附补丁与取舍）；101 复核不成立。
+
+## 本波改动文件
+
+| 文件 | 对应条目 | 改动 |
+| --- | --- | --- |
+| `scripts/storybook-capture-main.cjs` | 86,87,88,89,90 | `captureOne()` 拆出；`READY_PROBE` 内容探针 + `document.fonts.ready`；`STORY_TIMEOUT_MS`/`SETTLE_MS` 取代魔法 1400ms；逐条 try/catch + `finally` 写 manifest；失败项删除同名旧图；整体 watchdog；`window-all-closed` + `finishing` 标记 |
+| `scripts/sync-version.mjs` | 91,92 | 规则表改 `{label, pattern, replace}` 并逐条计命中；两阶段执行（先全算后统写）；`stat-row` → `version-row` 修正、删掉死掉的 BETA 规则；反向残留扫描覆盖 releaseLabel/version-row |
+| `scripts/test-e2e-real.mjs` | 93,94 | SIGINT/SIGTERM 转发 + SIGKILL 升级；`electronPath` 预校验；超时预算由 `STAGE_TIMEOUTS_MS` 推导（1050s）+ `THINREAD_E2E_TIMEOUT_MS` 覆盖；退出码 124 / 128+signo |
+| `scripts/test-packaged.mjs` | 95,96,97,98 | `release/`、子目录读取统一 `readDir()` 防裸抛；按 `process.arch` 选产物并对多产物报错；`resolveExecutable()` 走 Info.plist；`error.message` 入日志；`SMOKE_TIMEOUT_MS` 命名 + 124 退出码；`detached` + `killTree()` 收进程组 |
+
+未触碰：`electron/`、`src/components/`、`src/hooks/`、`src/App.tsx`、`docs/`、`index.html`、`src/styles/`、`package.json`、`tests/`（本波没有新增/修改测试）、`website/`、`browser-extension/`。

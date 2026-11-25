@@ -75,10 +75,10 @@
 | 66 | electron/ai/notes.ts:1161 | FIXED | 卡片补 concepts 字段。 |
 | 67 | electron/ai/notes.ts:1274 | FIXED | evidenceVerified 只认模型原引文逐字命中。 |
 | 68 | electron/ai/notes.ts:1397 | FIXED | expandPoint 的 abortSignal 改为 requestTimeout(args.signal, EXPAND_TIMEOUT_MS)，EXPAND_TIMEOUT_MS 不再未使用（本行由我补完并跑的 typecheck）。 |
-| 69 | electron/ai/notes.ts:1794 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
+| 69 | electron/ai/notes.ts:1794 | FIXED | 模式「列表标记精确剥离」：`stripBullet` 不再用 `^[-*•\d.、\s]+` 无差别剥离，改为只认 `-/*/•`（后接空白）、`1./1)/1、`（后接空白）、`(1)/（1）` 三类标记；「2008年，金融危机…」「3.1 系统动力学」原样保留。`.replace` 换成一次 `exec` + `slice`，顺带修掉原字符类把前导空白当内容吃掉的老问题。 |
 | 70 | electron/ai/provider.ts:37 | FIXED | anthropic 分支前置 `if (!config.apiKey) throw new Error('还没有配置 API Key。')`，与非 anthropic 分支口径一致，不再把英文技术错误抛到 UI。
-| 71 | electron/ai/relation-candidates.ts:172 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
-| 72 | electron/ai/relation-candidates.ts:189 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
+| 71 | electron/ai/relation-candidates.ts:172 | FIXED | 模式「分词整词补收」：`consume` 的 `else` 分支（词库把名字整体切成一个词）不再只 `flush()`，先 `addRaw(word)` 补上裁剪基线，再用新增的 `looksLikeEntityWord()`（姓氏开头/称号后缀/PERSON_ROLE）决定是否进 `counts`，普通词不会淹掉名单；只收 2–5 字纯汉字词。「范闲」「司理理」「四顾剑」这类此前完全召回不到的实体现在能进候选。 |
+| 72 | electron/ai/relation-candidates.ts:189 | FIXED | 模式「入口一次性规整入参」：新增 `normalizeTextList()`（丢弃非字符串/空串），`extractCharacterCandidates` 进来即把 `chapterTexts`/`notes` 规整成 `texts`/`noteTexts`，后续 `consume`、地点扫描、`segmentWords`、长度统计全部只用规整后的数组；`candidateSnippets` 的 `.replace` 前也走同一函数，元素为 undefined/null 时不再整张关系图 TypeError。 |
 | 73 | electron/ai/replay.ts:43 | FIXED | `method` 统一 `String(...).toUpperCase()` 后再参与哈希，SDK 传 `post` 也能命中录制时的 `POST`。
 | 74 | electron/ai/replay.ts:53 | FIXED | 回放时过滤 `content-length/content-encoding/transfer-encoding/connection/keep-alive`（录制体是已解码文本），并新增 `replayStatus()` 拦下 null-body 状态（101/103/204/205/304）与越界码，损坏 fixture 给出可读错误。
 | 75 | electron/ai/replay.ts:70 | FIXED | 模式「原子落盘 + 留痕」：录制改为 `<key>.json.<pid>.<uuid>.tmp` + `renameSync`，失败时清理临时文件并 `console.warn('[ai-replay] 录制失败', key, …)`，不再静默。
@@ -91,7 +91,23 @@
 | 82 | electron/ai/share-copy.ts:70 | FIXED | 模型调用包 try/catch：非取消失败降级到 `fallback(source)` 并把原因写进 `note`（截 120 字），与「JSON 解析失败」路径行为一致；用户主动取消（AbortError/「请求已取消」）仍照常抛出。
  83 | electron/ai/trace.ts:51 | FIXED | 模式「预算护栏口径」：`initAiTrace` 记住 `dataDir` 供 `currentMonthCost` 使用（不再靠 `dirname(traceDir)` 反推目录布局），并新增 `addSpent()` 在每次成功调用后按 pricing 增量累加 `budgetCache.spent`，批量任务不会在 10 秒 TTL 内冲破月度上限。
  84 | electron/ai/trace.ts:219 | SKIPPED | 复核不成立：`aiLimiter.acquire(signal)` 入口即判 `signal.aborted`，排队中被取消会从 `waiters` 摘除并 reject，等待槽位本身已可被 abort 打断（前一波随 limiter 改造完成），无需再提前检查。
-| 85 | electron/ai/translate.ts:159 | DEFERRED | 本波（第 3 波）到步数上限未处理，代码未改，留待下一波。 |
+| 85 | electron/ai/translate.ts:159 | FIXED | 模式「超长块先切片再分批」：新增 `buildUnits()`，把每个块用既有的 `splitLongParagraph()` 摊平成翻译单元（>6k 字的 `<p>`/`<td>` 会按句读切开），`batchBlocks` → `batchUnits`，译文按 `blockIndex` 收进 `translatedParts` 后用新增的 `joinParts()` 拼回块（中文直连、拉丁字母/数字间补空格）。超长块不再整块塞进一次请求被 `maxOutputTokens` 截断后静默留原文；进度总量从「块数」改为「单元数」。 |
+| 86 | electron/ai/translate.ts:227 | FIXED | 模式「单块失败保留原文 + 错误中文化」：`translatePlainText` 逐块 try/catch，失败块保留原文继续（与 HTML 路径一致），取消仍立刻抛「翻译已取消」；新增 `userFacingReason()` 把 401/403、429、超时、连接失败等 SDK 英文错误收敛成中文提示，全部块都失败时抛「整章翻译失败：…」，不再静默落原文还报成功。 |
+| 87 | electron/ai/translate.ts:261 | FIXED | 模式「取消优先于兜底」：`translateChapter` 的整批 catch 先判 `args.signal.aborted` 直接抛「翻译已取消」，逐段兜底循环内每一轮也先判取消（内层 catch 同样判），点「取消」后不再返回一份「最后一批仍是原文」的结果被当成成功落库。 |
+| 88 | electron/ai/tutor.ts:188 | FIXED | 模式「两条路径同一套归一化」：抽出 `normalizeFeynman()`（`feedback.trim()` + `stringList()` 过滤空串并截 8 条），流式分支 `return normalizeFeynman(output)`、非流式分支也走它，模型返回 `["", "  ", …]` 或几十条时不再原样持久化。 |
+| 89 | electron/ai/tutor.ts:275 | FIXED | 模式「引用键归一」：`normalizeCitations` 先用 `normalizeForMatch(quote)` 得到 `key`，去重与 `chapter.includes()` 都用它（大小写/引号/标点差异不再算两条），并把最短长度从 3 提到新增常量 `MIN_VERIFIED_QUOTE_CHARS = 10`，避免 3 字常见片段被标成 `verified: true`。 |
+| 90 | electron/ai/usage.ts:58 | FIXED | 模式「数值入口归一」：新增 `countOf()`（非有限/负数→0，再 `Math.floor`）与 `finitePrice()`，`estimateTokenCost` 内部对 token 与价格都做 `Number.isFinite` 处理并保证返回值有限；`readAiUsage` 里 4 处 `Math.floor(Number(...) || 0)` 全部改走 `countOf`，`totalTokens` 写 `1e999` 也不再让 `totalCost` 变 NaN 而让月度预算护栏 fail-open。 |
+| 91 | electron/ai/usage.ts:113 | FIXED | 模式「无效时间戳回退」：新增 `entryDayKey()`，`new Date(at)` 的 `getTime()` 为 NaN 时返回 null（不再是 `"NaN-NaN-NaN"`），`const day = entryDayKey(entry.at) ?? fileDay` 让回退真正生效，手工改过的日志不会再整行被丢；`dateKey(today)` 提到循环外存成 `todayKey`，不再每行重算。 |
+| 92 | electron/ai/usage.ts:153 | FIXED | 模式「缓存 token 单独计价」：`estimateTokenCost` 新增第 4 个参数 `cache: { read, write }`，把 `inputTokens` 拆成「普通输入 + 缓存读（0.1x）+ 缓存写（1.25x）」三段计价，不再按输入全价重复收缓存部分；`TraceLine` 里原本没人读的 `cacheReadTokens/cacheWriteTokens` 现在真正参与计费，`trace.ts:addSpent` 同步传入 `inputTokenDetails`，预算增量与统计口径一致。 |
+| 93 | electron/ai/vision-model.ts:95 | FIXED | 模式「按服务商真实 id 回退」：`modelMatches` 换成 `matchListedModel()`（返回 `/models` 里实际存在的那一条，大小写以服务商为准），并新增 `sameModel()` 做排除项的大小写归一；`resolveVisionModel` 的当前模型判定与候选筛选都改用它，不会再出现「列表里是 `Qwen3-VL-Plus` 却发出 `qwen3-vl-plus`」或排除项因大小写失效而重复选中不支持图片的模型。 |
+| 94 | electron/ai/xhs-coverage.ts:68 | FIXED | 模式「AI 调用失败中文化」：`tracedGenerateText` 外包 try/catch，新增 `readableError()`（401/403 → 鉴权失败、429 → 限流、TimeoutError/abort → 超时、ENOTFOUND/`fetch failed` → 网络不可达，预算拦截等中文业务错误原样保留），抛 `覆盖检查失败：<原因>`，对话框不再显示英文堆栈原文。 |
+| 95 | electron/app-lock.ts:9 | FIXED | 模式「口令归一化单一入口」：新增 `normalizePasscode()`（trim，非字符串→空串），`createAppLock` 与 `verifyAppLock` 都先归一化再 `scryptSync`，粘贴/输入法带入首尾空格不再造成「设置成功却解锁不了」；`createAppLock` 自身用 `isUsablePasscode` 前置校验，空串/纯空格不再能生成一条合法锁记录；`settings.ts:450` 的 `passcode.trim()` 去掉，归一化只留一处。 |
+| 96 | electron/backup.ts:38 | FIXED | 模式「跳过即报错」：`unzipBackup` 的 `filter` 里把超 `MAX_BACKUP_FILE_BYTES` 的成员记进 `skippedOversized`，解压结束后抛「备份中有 N 个文件超过 512MB（…），无法完整恢复」，不再静默返回不完整结果——数据库被跳过时不会再误报「备份里没有数据库文件。」，v1 备份里超标的 `books/*` 也不会在恢复完成后无声消失。 |
+| 97 | electron/backup.ts:519 | FIXED | 模式「恢复失败不留空库」：`recoverCorruptDatabase` 的 catch 里先 `closeDatabase()`，再删掉 `restoreBackup` 失败分支 `initDatabase()` 建出的空库（`.db`/`-wal`/`-shm`），最后把 `movedTo` 的损坏库 rename 回原位，返回 `recovered: false` 且不再谎报 `movedTo`；主进程因此停在「数据库损坏」的明确错误上，不会对着空库继续跑每日备份并轮换掉可用历史。 |
+| 98 | electron/book-language.ts:43 | FIXED | 模式「入参先廉价判空」：`for (const text of Array.isArray(texts) ? texts : [])`，元素不是字符串或为空串直接跳过——不再为每章 `trim()` 复制一份数 MB 的字符串，上游给 NULL/改名后的字段也不会让整个 IPC 请求抛 TypeError。 |
+| 99 | electron/book-language.ts:54 | FIXED | 模式「阈值具名化 + 收紧」：抽出 `MIN_KANA/MIN_HANGUL/MIN_CYRILLIC/MIN_OTHER_SCRIPT/MIN_LATIN/…` 常量，假名/韩文/西里尔的判定从「> 汉字 × 0.2/0.4」收紧为 `> 汉字 × SCRIPT_DOMINANCE(1)`：中文书里夹日语例句/术语不再把整书判成日文并开放翻译。 |
+| 100 | electron/book-language.ts:71 | FIXED | 模式「兜底分支可识别」：`count()` 增加 `other`（`\p{L}` 总数减去已统计的 CJK/假名/韩文/西里尔/拉丁），阿拉伯文、希伯来文、希腊文、泰文、天城文等不再一律兜底成「中文」+`foreign: false`，超过阈值时返回 `foreign: true` + 中性文案「其他外文」；完全没有可识别正文时返回「无法识别」，与真正的中文书区分开。 |
+| 101 | electron/book-translate.ts:73 | FIXED | 模式「选项真正生效」：`selectTranslatableChapters` 读取 `options.onlyMissing`，新增 `db-books.listTranslatedChapterIds()`（`getChapters()` 只查元数据、不含 `translated_html`，所以单独查一次）过滤掉已有译文的章节；任务中心带 `onlyMissing: true` 重试时不再整章重翻、重复付费。类型与 schema 保持不变。 |
 
 ## 批次说明：第 21–50 条
 
@@ -107,3 +123,21 @@ LOW-VALUE 2 条（#48、#49 的注释与展开语义）；NEEDS-DECISION 2 条�
 14 个模式，见日志各行说明。本波到步数上限，54–68 中 6 条 code 已改、
 69/71/72/85 未处理（DEFERRED）；#68 由我补完（expandPoint 接 requestTimeout），
 并修掉因此暴露的 EXPAND_TIMEOUT_MS 未使用编译错误。
+
+## 第 4 波浪说明（69/71/72/85 补完 + 86–101，共 20 条）
+
+本波按新规则执行：**处理完一条立刻把该行写成终态**，不再预写 PENDING 占位。
+20 条全部为 `FIXED`，没有 SKIPPED / LOW-VALUE / NEEDS-DECISION，也没有遗留 DEFERRED。
+
+补完的 4 条 DEFERRED：
+- #69 列表标记精确剥离（`stripBullet` 不再吞掉「2008年」「3.1」这类数字开头正文）
+- #71 分词整词补收（`范闲`/`司理理`/`四顾剑` 这类被词库整词命中的实体能进候选）
+- #72 入口一次性规整入参（`chapterTexts`/`notes` 含 undefined 不再整张关系图 TypeError）
+- #85 超长块先切片再分批（>6k 字的长 `<p>` 不再被 `maxOutputTokens` 截断后静默留原文）
+
+新处理的 16 条（86–101）集中在 8 个模式：取消优先于兜底（#87）、单块失败保留原文 + 错误中文化（#86/#94）、
+两条路径同一套归一化（#88）、引用键归一（#89）、数值/日期入口归一（#90/#91）、缓存 token 单独计价（#92）、
+按服务商真实 id 回退（#93）、口令归一化单一入口（#95）、跳过即报错（#96）、恢复失败不留空库（#97）、
+入参廉价判空 + 阈值具名化 + 兜底可识别（#98/#99/#100）、选项真正生效（#101）。
+
+验证：`pnpm exec tsc --noEmit -p tsconfig.node.json` 与 `pnpm test` 均通过。
