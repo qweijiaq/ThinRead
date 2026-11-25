@@ -1,4 +1,6 @@
-import { t } from '../lib/i18n.js'
+import type { CitationMeta } from '../../shared/types.js'
+import { formatCitation } from './citation.js'
+
 export interface CitationInput {
   title: string
   author: string
@@ -11,65 +13,46 @@ export interface CitationInput {
  * 编号（`Issue 12345`）都会被当成 1234/1730 年。
  * 取不到时输出 APA 惯例的 `n.d.`，而不是把「当前年份」当事实写进导出文件。
  */
-function yearOf(date: string): string {
-  const match = /(^|\D)(\d{4})(?!\d)/.exec(date)
+function yearOf(date: string | null | undefined): string {
+  const match = /(^|\D)(\d{4})(?!\d)/.exec(date ?? '')
   const year = match?.[2] ? Number(match[2]) : Number.NaN
   if (!Number.isFinite(year) || year < 1000 || year > 2999) return 'n.d.'
   return String(year)
 }
 
-function clean(value: string): string {
-  return value.replace(/\s+/g, ' ').trim()
-}
-
 /**
- * BibTeX 特殊字符转义。以前直接 `.replace(/[{}]/g, '')` 删掉大括号，既丢原信息，
- * 又让 `%`、`\`、`&`、`#`、`_` 原样写进 .bib：`%` 会把后面内容当注释吃掉，
- * 其余字符会让 bibtex 编译直接报错。做法与 `citation.ts` 的 `bibtexEscape` 保持一致。
+ * 发布包（`publish-package.ts`）用的引用文本。
+ *
+ * 这里原来有一整套与 `citation.ts` 并行的 APA / BibTeX / RIS 生成逻辑：键名规则、转义策略、
+ * 缺失值兜底都不同，而且本文件版本更弱（`clean()` 遇到 NULL 列直接抛 TypeError、空标题产出
+ * `佚名. (2026). .`、bibtex slug 只认 ASCII 与 CJK 所以日文/俄文/带重音标题全部退化成同一个
+ * `thinread-note`，同一个 .bib 里重复键会让文献管理器报 duplicate entry）。修一处漏一处的
+ * 分叉已经出现过，所以这里改成 `formatCitation` 的薄封装：格式规则只剩一份。
+ *
+ * 只保留两件本文件独有的事：把 `date` 归一成**经过区间校验**的年份（`formatCitation` 的
+ * `meta.year` 是原样透传的，`ISBN 978-1234567897` 会被当成 1234），以及 APA 分支结尾不带换行
+ * （调用方自己控制行尾）。
  */
-const BIBTEX_ESCAPES: Record<string, string> = {
-  '\\': '\\textbackslash{}',
-  '{': '\\{',
-  '}': '\\}',
-  '&': '\\&',
-  '%': '\\%',
-  '#': '\\#',
-  '_': '\\_',
-}
-
-function bibtexEscape(value: string): string {
-  return value.replace(/[\\{}&%#_]/g, (char) => BIBTEX_ESCAPES[char] ?? char)
+function toMeta(input: CitationInput): CitationMeta {
+  return {
+    // SQLite 列可以是 NULL、IPC/导入数据也可能缺字段：运行期并不受 TS 类型约束。
+    title: input.title ?? '',
+    author: input.author ?? '',
+    year: yearOf(input.date),
+    publisher: '',
+    url: '',
+    doi: '',
+  }
 }
 
 export function apaCitation(input: CitationInput): string {
-  const author = clean(input.author) || t('佚名')
-  return `${author}. (${yearOf(input.date)}). ${clean(input.title)}.`
+  return formatCitation('apa', toMeta(input)).trimEnd()
 }
 
 export function bibtexCitation(input: CitationInput): string {
-  const slug =
-    clean(input.title)
-      .toLowerCase()
-      .replace(/[^a-z0-9一-鿿]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 40) || 'thinread-note'
-  const author = bibtexEscape(clean(input.author))
-  const title = bibtexEscape(clean(input.title))
-  return [
-    `@book{${slug},`,
-    `  title = {${title}},`,
-    ...(author ? [`  author = {${author}},`] : []),
-    `  year = {${yearOf(input.date)}},`,
-    '  note = {Reading notes generated with ThinRead}',
-    '}',
-    '',
-  ].join('\n')
+  return formatCitation('bibtex', toMeta(input))
 }
 
 export function risCitation(input: CitationInput): string {
-  const author = clean(input.author)
-  const lines = ['TY  - BOOK', `TI  - ${clean(input.title)}`]
-  if (author) lines.push(`AU  - ${author}`)
-  lines.push(`PY  - ${yearOf(input.date)}`, 'ER  - ', '')
-  return lines.join('\n')
+  return formatCitation('ris', toMeta(input))
 }

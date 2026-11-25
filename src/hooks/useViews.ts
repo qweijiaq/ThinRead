@@ -77,10 +77,28 @@ export function useViews(options: ViewOptions): ViewState {
     [bookId, openBook],
   )
 
-  // 通过搜索等方式切换了书，但视图仍在成书页时，直接为当前书挂载。
+  /**
+   * 成书页的挂载目标只在**进入** compose 时确定（`openCompose` 显式设置），之后即使 `bookId`
+   * 变了也不再改写它。
+   *
+   * 原来这里是 `if (mainView === 'compose' && bookId) setComposeMountedBookId(bookId)`，
+   * 只在 `mainView`/`bookId` 变化时跑：用户正在成书页看生成结果或写草稿时，任何导致
+   * `bookId` 变化的动作（搜索切书、`refreshBook`、翻页重新 open）都会把挂载目标换掉，
+   * `App.tsx` 的 `<BookCompose key={book.id}>` 随之重挂载，进度与未保存的编辑一起丢掉——
+   * 与「成书页一旦打开就保持挂载」的契约相反。
+   *
+   * 只保留两件确实需要 effect 的事：
+   * 1) 进入 compose 时还没有挂载目标（不是走 `openCompose` 进来的）→ 用当前书兜底；
+   * 2) 书被关闭/删除且没有挂载目标 → 退回阅读器/书架，不要停在空白成书页。
+   */
   useEffect(() => {
-    if (mainView === 'compose' && bookId) setComposeMountedBookId(bookId)
-  }, [mainView, bookId])
+    if (mainView !== 'compose') return
+    if (!bookId && !composeMountedBookId) {
+      setMainView('reader')
+      return
+    }
+    setComposeMountedBookId((current) => current ?? bookId)
+  }, [mainView, bookId, composeMountedBookId])
 
   return {
     settingsOpen,

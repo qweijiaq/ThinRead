@@ -45,9 +45,29 @@ if (initialProtocolUrl) {
 // 恢复备份会触发 reload；did-finish-load 会再次执行，脚本只能跑一次。
 let execRan = false
 
+/** 反复推迟投递说明兜底时机也没命中，超过这个次数就留一条日志，别再静默滞留。 */
+const MAX_DEEP_LINK_DEFERRALS = 3
+let deepLinkDeferrals = 0
+
 function deliverDeepLink(target: DeepLinkTarget, window: BrowserWindow | null = mainWindow): void {
   pendingDeepLink = target
-  if (!window || window.isDestroyed() || window.webContents.isLoading()) return
+  if (!window || window.isDestroyed() || window.webContents.isLoading()) {
+    // 页面里还有子框架/懒加载资源时，`did-finish-load` 之后 `isLoading()` 仍可能为 true，
+    // 而单页应用不会再触发 `did-finish-load`。这样返回只是「推迟」，`did-stop-loading` 会再投一次。
+    deepLinkDeferrals += 1
+    if (deepLinkDeferrals >= MAX_DEEP_LINK_DEFERRALS) {
+      // 只记 id 与是否带引文：引文是书籍正文，不能进日志。
+      logWarn('main:deep-link', '深链接多次推迟投递，界面可能收不到跳转', {
+        attempts: deepLinkDeferrals,
+        bookId: target.bookId,
+        chapterId: target.chapterId,
+        hasQuote: Boolean(target.quote),
+        loading: !window || window.isDestroyed() ? 'no-window' : 'loading',
+      })
+    }
+    return
+  }
+  deepLinkDeferrals = 0
   pendingDeepLink = null
   if (window.isMinimized()) window.restore()
   window.show()
@@ -143,11 +163,52 @@ process.on('uncaughtException', (error) => {
 process.on('unhandledRejection', (reason) => {
   logError('main:unhandledRejection', reason)
 })
-app.on('render-process-gone', (_event, _contents, details) => {
+/** 无人值守运行（截图、冒烟、真实模型 e2e/eval、THINREAD_HEADLESS）不能弹阻塞式对话框。 */
+function isHeadlessRun(): boolean {
+  return (
+    process.env.THINREAD_HEADLESS === '1' ||
+    Boolean(screenshotPath) ||
+    dumpDom ||
+    isSmoke ||
+    isRealE2e ||
+    isRealNotesE2e ||
+    isRealEval ||
+    isRealBookEval
+  )
+}
+
+/** 渲染进程崩溃后最多自动重载两次，且每次重载之间要有间隔，避免崩溃循环把进程拖死。 */
+const RENDERER_RELOAD_LIMIT = 2
+const RENDERER_RELOAD_WINDOW_MS = 5 * 60 * 1000
+let rendererReloads = 0
+let lastRendererReloadAt = 0
+
+app.on('render-process-gone', (_event, contents, details) => {
   logError('main:render-process-gone', new Error(`渲染进程退出：${details.reason}`), {
     reason: details.reason,
     exitCode: details.exitCode,
   })
+  // 只落日志的话，crash / killed / OOM 之后窗口会永久白屏，用户只能自己重启。
+  const now = Date.now()
+  if (now - lastRendererReloadAt > RENDERER_RELOAD_WINDOW_MS) rendererReloads = 0
+  if (rendererReloads < RENDERER_RELOAD_LIMIT && !contents.isDestroyed()) {
+    rendererReloads += 1
+    lastRendererReloadAt = now
+    logWarn('main:render-process-gone', `渲染进程已自动重载（第 ${rendererReloads} 次）`)
+    try {
+      contents.reload()
+      return
+    } catch (error) {
+      logError('main:render-process-gone', error)
+    }
+  }
+  // 无人值守运行（截图/冒烟/e2e）不能弹阻塞式对话框，否则脚本会一直挂住。
+  if (isHeadlessRun()) return
+  try {
+    dialog.showErrorBox('页边渲染进程异常', '界面已多次异常退出，请重启应用。诊断信息已写入 logs/ 文件夹。')
+  } catch {
+    // 对话框失败时日志已经落盘。
+  }
 })
 app.on('child-process-gone', (_event, details) => {
   logWarn('main:child-process-gone', `子进程退出：${details.type} / ${details.reason}`)
@@ -341,6 +402,12 @@ function createWindow(): void {
       clearInterval(startupVisibilityInterval)
       if (visibilityTimer) clearTimeout(visibilityTimer)
     })
+  })
+
+  // `did-finish-load` 时子框架/懒加载资源可能仍在加载，`deliverDeepLink` 会推迟；
+  // 单页应用之后不再触发 `did-finish-load`，所以这里必须有第二个投递时机。
+  window.webContents.on('did-stop-loading', () => {
+    if (pendingDeepLink) deliverDeepLink(pendingDeepLink, window)
   })
 
   window.webContents.on('did-finish-load', () => {

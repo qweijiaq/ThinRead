@@ -1,12 +1,18 @@
 import { z } from 'zod'
 
+import { BOOK_SHELF_STATUSES, NOTE_KINDS, PDF_ANNOTATION_COLORS } from './types.js'
+
 /**
  * IPC 边界校验。渲染层是可被攻破的，主进程不能假设参数形状正确。
  * 只覆盖会拼路径、写库或接收大段文本的通道；其余通道沿用现有的轻量检查。
+ *
+ * 枚举取值一律从 `shared/types.ts` 的常量数组派生（不在本文件重抄一遍）：手抄的联合一旦
+ * 与类型漂移，表现是主进程用「参数无效」拒绝合法操作（切书架状态、保存标注直接报错），
+ * 而且没有任何编译期提示。
  */
 
 export const idSchema = z.string().uuid('需要合法的 UUID')
-export const noteKindSchema = z.enum(['condensed', 'summary', 'claim', 'point', 'question', 'thought', 'highlight'])
+export const noteKindSchema = z.enum(NOTE_KINDS)
 export const contentKindSchema = z.enum([
   'report',
   'chat',
@@ -33,7 +39,7 @@ export const bookIdArgs = z.tuple([idSchema])
 
 export const pdfAnnotationsArgs = z.tuple([idSchema, z.number().int().min(1).max(200_000)])
 
-const pdfAnnotationColor = z.enum(['yellow', 'green', 'blue'])
+const pdfAnnotationColor = z.enum(PDF_ANNOTATION_COLORS)
 
 export const pdfAnnotationSaveArgs = z.tuple([
   z.object({
@@ -56,10 +62,7 @@ export const pdfAnnotationUpdateArgs = z.tuple([
   }),
 ])
 
-export const bookShelfStatusArgs = z.tuple([
-  idSchema,
-  z.enum(['inbox', 'reading', 'finished', 'archived']),
-])
+export const bookShelfStatusArgs = z.tuple([idSchema, z.enum(BOOK_SHELF_STATUSES)])
 
 export const chapterIdArgs = z.tuple([idSchema])
 

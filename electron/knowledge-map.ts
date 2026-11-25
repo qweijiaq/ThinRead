@@ -4,13 +4,34 @@ import type { KnowledgeMapData, KnowledgeMapEdge, KnowledgeMapNode } from '../sh
 const MAX_NOTES = 300
 const MAX_CONCEPTS = 60
 const MAX_LINKS_PER_CONCEPT = 3
+const MAX_EDGES = 600
 const UNTAGGED_NODE_ID = 'concept:__untagged__'
 
 interface ConceptAccumulator {
   key: string
   label: string
   noteCount: number
-  bookIds: Set<string>
+  /** 这本书对该概念贡献了多少条笔记：book→concept 的边权只该反映本书记载的强度。 */
+  byBook: Map<string, number>
+}
+
+/**
+ * 标签按小写 key 去重，保留首次出现的展示形式。
+ * 概念节点本身用小写 key 建图，若这里按原始大小写去重，"AI" 与 "ai" 会各算一次，
+ * 同一条笔记给同一个概念累加两次热度。
+ */
+function dedupeTags(raw: string[]): string[] {
+  const seen = new Set<string>()
+  const tags: string[] = []
+  for (const item of raw) {
+    const tag = item.trim()
+    if (!tag) continue
+    const key = tag.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    tags.push(tag)
+  }
+  return tags
 }
 
 /**
@@ -58,7 +79,7 @@ export function buildKnowledgeMap(): KnowledgeMapData {
     }
     book.noteCount = (book.noteCount ?? 0) + 1
 
-    const tags = [...new Set(note.tags.map((tag) => tag.trim()).filter(Boolean))]
+    const tags = dedupeTags(note.tags)
     noteTags.set(note.id, tags)
     if (tags.length === 0) {
       untaggedNotes += 1
@@ -68,11 +89,11 @@ export function buildKnowledgeMap(): KnowledgeMapData {
       const key = tag.toLowerCase()
       let concept = concepts.get(key)
       if (!concept) {
-        concept = { key, label: tag, noteCount: 0, bookIds: new Set() }
+        concept = { key, label: tag, noteCount: 0, byBook: new Map() }
         concepts.set(key, concept)
       }
       concept.noteCount += 1
-      concept.bookIds.add(note.bookId)
+      concept.byBook.set(note.bookId, (concept.byBook.get(note.bookId) ?? 0) + 1)
     }
   }
 
@@ -101,10 +122,10 @@ export function buildKnowledgeMap(): KnowledgeMapData {
     }
     conceptNodes.set(concept.key, node)
     nodes.push(node)
-    for (const bookId of concept.bookIds) {
+    for (const [bookId, bookNoteCount] of concept.byBook) {
       const book = bookNodes.get(bookId)
       if (!book) continue
-      addEdge(book.id, id, 'book', Math.min(3, 1 + concept.noteCount * 0.1))
+      addEdge(book.id, id, 'book', Math.min(3, 1 + bookNoteCount * 0.1))
     }
   }
 
@@ -165,10 +186,21 @@ export function buildKnowledgeMap(): KnowledgeMapData {
     else node.weight = Math.min(16, 4 + (node.noteCount ?? 0) * 1.4)
   }
 
+  // 按权重降序截断：边是按「书边 → tag 边」插入的，直接切前 600 条会把后插入的强共现边丢掉、
+  // 留下弱边，图上出现孤立概念，且结果随笔记顺序变化。id 作次级排序键保证同一份数据输出稳定。
+  const topEdges = [...edges]
+    .sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id))
+    .slice(0, MAX_EDGES)
+
+  // 语义索引是否就绪，按「图上这批笔记是否都已建好向量」判断。
+  // 硬编码 true 会让 ipc 的 `if (!map.semanticReady && displayedNotes > 0) warmSemanticIndex()`
+  // 永远不成立，索引补齐逻辑变成死代码。
+  const semanticReady = notes.length > 0 && notes.every((note) => (note.vector?.length ?? 0) > 0)
+
   return {
     nodes,
-    edges: edges.slice(0, 600),
-    semanticReady: true,
+    edges: topEdges,
+    semanticReady,
     totalNotes: total,
     displayedNotes: notes.filter((note) => (noteTags.get(note.id) ?? []).length > 0).length,
     untaggedNotes,

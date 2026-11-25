@@ -2,8 +2,14 @@ import type { DeepLinkTarget } from './deep-link.js'
 
 export type BookFormat = 'epub' | 'pdf' | 'pdf-ocr' | 'mobi' | 'url' | 'text'
 
-/** 书架状态：待读 / 在读 / 读完 / 归档。 */
-export type BookShelfStatus = 'inbox' | 'reading' | 'finished' | 'archived'
+/**
+ * 书架状态：待读 / 在读 / 读完 / 归档。
+ * 数组是唯一来源，联合类型由它派生：`shared/ipc-schemas.ts` 直接 `z.enum(BOOK_SHELF_STATUSES)`，
+ * 不会再出现「新增状态时 schema 没同步 → 主进程用『参数无效』拒绝合法操作」。
+ */
+export const BOOK_SHELF_STATUSES = ['inbox', 'reading', 'finished', 'archived'] as const
+
+export type BookShelfStatus = (typeof BOOK_SHELF_STATUSES)[number]
 
 /** 书籍体裁只作为生成提示，不限制任何功能。 */
 export type BookGenre =
@@ -25,13 +31,23 @@ export type NotesLanguage = 'zh' | 'source'
 /** 读薄/卡片是否把章节图片作为多模态输入。 */
 export type VisionMode = 'auto' | 'always' | 'off'
 
-export type NoteKind = 'condensed' | 'summary' | 'claim' | 'point' | 'question' | 'thought' | 'highlight'
+/**
+ * 笔记类型。数组是唯一来源，`NoteKind` 由它派生，`shared/schemas.ts` 与
+ * `shared/ipc-schemas.ts` 的 `z.enum` 都读它——此前手抄了三份，新增一种 kind 时
+ * 漏改任何一处都会让合法数据在 IPC / artifact 反序列化时被静默拒绝。
+ */
+export const NOTE_KINDS = ['condensed', 'summary', 'claim', 'point', 'question', 'thought', 'highlight'] as const
+
+export type NoteKind = (typeof NOTE_KINDS)[number]
 
 export type NoteColor = 'red' | 'yellow' | 'green' | 'blue'
 
 export type NoteAuthor = 'ai' | 'user'
 
-export type DivergenceType = 'boundary' | 'crossbook' | 'transfer'
+/** 分歧类型；同上，数组为唯一来源。 */
+export const DIVERGENCE_TYPES = ['boundary', 'crossbook', 'transfer'] as const
+
+export type DivergenceType = (typeof DIVERGENCE_TYPES)[number]
 
 export interface NoteDivergence {
   type: DivergenceType
@@ -655,17 +671,24 @@ export interface LabReport {
   markdown: string
 }
 
-export type RelationNodeKind = 'person' | 'organization' | 'place' | 'event' | 'concept'
+/** 关系图节点类型；数组为唯一来源（`shared/schemas.ts` 的 `z.enum` 读它）。 */
+export const RELATION_NODE_KINDS = ['person', 'organization', 'place', 'event', 'concept'] as const
 
-export type RelationRole =
-  | 'detective'
-  | 'killer'
-  | 'victim'
-  | 'witness'
-  | 'suspect'
-  | 'protagonist'
-  | 'supporting'
-  | 'other'
+export type RelationNodeKind = (typeof RELATION_NODE_KINDS)[number]
+
+/** 叙事角色；数组为唯一来源。 */
+export const RELATION_ROLES = [
+  'detective',
+  'killer',
+  'victim',
+  'witness',
+  'suspect',
+  'protagonist',
+  'supporting',
+  'other',
+] as const
+
+export type RelationRole = (typeof RELATION_ROLES)[number]
 
 export interface RelationNode {
   id: string
@@ -690,6 +713,20 @@ export interface RelationNode {
   chapters?: string[]
 }
 
+/** 关系边的类型；数组为唯一来源（`shared/schemas.ts` 的 `z.enum` 读它）。 */
+export const RELATION_EDGE_KINDS = [
+  'family',
+  'ally',
+  'rival',
+  'suspect',
+  'motive',
+  'clue',
+  'event',
+  'other',
+] as const
+
+export type RelationEdgeKind = (typeof RELATION_EDGE_KINDS)[number]
+
 export interface RelationEdge {
   source: string
   target: string
@@ -697,7 +734,7 @@ export interface RelationEdge {
   label: string
   /** target → source 的关系，例如「被杀害」。 */
   reverseLabel: string
-  kind: 'family' | 'ally' | 'rival' | 'suspect' | 'motive' | 'clue' | 'event' | 'other'
+  kind: RelationEdgeKind
   description: string
   /** 这条关系出现的章节或页码。 */
   chapters?: string[]
@@ -1316,7 +1353,10 @@ export interface UiPreferences {
   configured: boolean
 }
 
-export type PdfAnnotationColor = 'yellow' | 'green' | 'blue'
+/** PDF 标注颜色；数组为唯一来源（`shared/ipc-schemas.ts` 的 `z.enum` 读它）。 */
+export const PDF_ANNOTATION_COLORS = ['yellow', 'green', 'blue'] as const
+
+export type PdfAnnotationColor = (typeof PDF_ANNOTATION_COLORS)[number]
 
 /** PDF 原版页面上的一块区域标注；坐标按页面宽高归一化到 0–1。 */
 export interface PdfAnnotation {
@@ -1859,8 +1899,6 @@ export interface ReadingApi {
   copyImage(dataUrl: string): Promise<void>
   notifyDesktop(title: string, body: string): Promise<void>
   expandNote(noteId: string): Promise<Note>
-  compareChapterNotes(input: CompareNotesInput): Promise<CompareNotesResult>
-  compareBookCompose(input: CompareComposeInput): Promise<CompareComposeResult>
   getSettings(): Promise<SettingsView>
   saveSettings(patch: SettingsPatch): Promise<SettingsView>
   setAppLock(passcode: string | null): Promise<boolean>

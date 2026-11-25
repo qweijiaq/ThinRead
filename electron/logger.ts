@@ -60,6 +60,64 @@ function sanitizeExtra(extra?: Record<string, unknown>): Record<string, unknown>
   return out
 }
 
+const PRUNE_INTERVAL_MS = 60 * 60 * 1000
+let lastPruneAt = 0
+
+/**
+ * 保留期清理原来只在 initLogger 里跑一次：桌面应用常开数周不重启，14 天的保留期实际失效。
+ * 写入路径上按小时补跑一次（目录就那些文件，readdir 成本可忽略），失败只警告不中断写入。
+ */
+function maybePrune(): void {
+  if (!dir) return
+  const now = Date.now()
+  if (now - lastPruneAt < PRUNE_INTERVAL_MS) return
+  lastPruneAt = now
+  try {
+    pruneOldLogs()
+  } catch (error) {
+    console.warn('[logger] 旧日志清理失败，本次跳过：', error instanceof Error ? error.message : String(error))
+  }
+}
+
+let reportedWriteFailure = false
+
+/** 日志写不进去不能影响主流程，但也不能彻底静默：首次失败提示一次，之后不再刷屏。 */
+function reportWriteFailure(error: unknown): void {
+  if (reportedWriteFailure) return
+  reportedWriteFailure = true
+  const reason = error instanceof Error ? error.message : String(error)
+  console.error('[logger] 日志写入失败，后续记录可能丢失：', reason)
+}
+
+/** 核心字段单独构造：`String(message)` 本身也可能抛（懒求值属性、抛错的 toString）。 */
+function coreEntry(level: Level, scope: string, message: unknown): Record<string, unknown> {
+  let text: string
+  try {
+    text = clip(String(message), MAX_MESSAGE_CHARS)
+  } catch {
+    text = '[无法序列化的消息]'
+  }
+  let scopeText: string
+  try {
+    scopeText = String(scope)
+  } catch {
+    scopeText = 'unknown'
+  }
+  return { at: new Date().toISOString(), level, scope: scopeText, message: text }
+}
+
+/**
+ * 序列化失败时降级为只写核心字段：`extra` 里可能有循环引用、BigInt、抛错的 toJSON，
+ * 原实现把它们和整条日志一起丢进空 catch，连「出过错」这个事实都不会留下。
+ */
+function serializeEntry(level: Level, scope: string, message: unknown, extra?: Record<string, unknown>): string {
+  try {
+    return JSON.stringify({ ...sanitizeExtra(extra), ...coreEntry(level, scope, message) })
+  } catch {
+    return JSON.stringify({ ...coreEntry(level, scope, message), extra: '[无法序列化的附加字段]' })
+  }
+}
+
 function write(level: Level, scope: string, message: string, extra?: Record<string, unknown>): void {
   const file = currentFile()
   if (!dir || !file) return
@@ -69,28 +127,32 @@ function write(level: Level, scope: string, message: string, extra?: Record<stri
     if (stat && stat.size > MAX_FILE_BYTES) {
       fs.renameSync(file, `${file}.1`)
     }
-    const entry = {
-      ...sanitizeExtra(extra),
-      at: new Date().toISOString(),
-      level,
-      scope,
-      message: clip(String(message), MAX_MESSAGE_CHARS),
-    }
-    fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf8')
-  } catch {
-    // 日志写不进去不能影响主流程。
+    fs.appendFileSync(file, `${serializeEntry(level, scope, message, extra)}\n`, 'utf8')
+  } catch (error) {
+    reportWriteFailure(error)
   }
+  maybePrune()
 }
 
 /** 由主进程在确定数据目录后调用；未初始化时所有写入都是空操作。 */
 export function initLogger(dataDir: string): void {
-  dir = path.join(dataDir, 'logs')
+  const target = path.join(dataDir, 'logs')
   try {
-    fs.mkdirSync(dir, { recursive: true })
-    pruneOldLogs()
-  } catch {
+    fs.mkdirSync(target, { recursive: true })
+  } catch (error) {
+    // 目录都建不出来，写日志只会每次抛错，只能关掉；但要让用户/开发者看到原因。
     dir = null
+    console.error('[logger] 日志目录不可用，本次运行不写日志：', error instanceof Error ? error.message : String(error))
     return
+  }
+  dir = target
+  lastPruneAt = Date.now()
+  try {
+    pruneOldLogs()
+  } catch (error) {
+    // 清理失败只影响磁盘占用。原实现把它和 mkdir 放在同一个 catch 里，
+    // 目录明明建好了，却因为清理出错让此后所有日志静默失效。
+    console.warn('[logger] 旧日志清理失败，本次跳过：', error instanceof Error ? error.message : String(error))
   }
   logInfo('app', '日志已初始化', { dir })
 }
@@ -107,12 +169,59 @@ export function logWarn(scope: string, message: string, extra?: Record<string, u
   write('warn', scope, message, extra)
 }
 
+/** 不可打印的入参不让日志变空：先试 JSON，再试 String，最后给一条可读的占位。 */
+function safeText(value: unknown): string {
+  try {
+    if (value && typeof value === 'object') {
+      const json = JSON.stringify(value)
+      if (json) return clip(json, MAX_MESSAGE_CHARS)
+    }
+  } catch {
+    // 落到 String()
+  }
+  try {
+    return clip(String(value), MAX_MESSAGE_CHARS)
+  } catch {
+    return '[无法序列化的错误]'
+  }
+}
+
+interface ErrorShape {
+  message: string
+  stack?: string
+  name?: string
+}
+
+/**
+ * 跨 `ipcMain`/`utilityProcess`/`vm` 传进来的错误、DOMException、第三方库的「伪 Error」都不是
+ * 本 realm 的 Error 实例，但结构上有 message/stack。按 `instanceof` 判定会把它们降级成
+ * `[object Object]`，正好丢掉唯一有价值的报错信息。
+ */
+function describeError(error: unknown): ErrorShape {
+  if (error instanceof Error) {
+    const shape: ErrorShape = { message: safeText(error.message) }
+    if (typeof error.stack === 'string' && error.stack) shape.stack = error.stack
+    if (typeof error.name === 'string' && error.name) shape.name = error.name
+    return shape
+  }
+  if (error && typeof error === 'object') {
+    const record = error as Record<string, unknown>
+    if (typeof record.message === 'string' && record.message) {
+      const shape: ErrorShape = { message: record.message }
+      if (typeof record.stack === 'string' && record.stack) shape.stack = record.stack
+      if (typeof record.name === 'string' && record.name) shape.name = record.name
+      return shape
+    }
+  }
+  return { message: safeText(error) }
+}
+
 export function logError(scope: string, error: unknown, extra?: Record<string, unknown>): void {
-  const isError = error instanceof Error
-  write('error', scope, isError ? error.message : String(error), {
+  const info = describeError(error)
+  write('error', scope, info.message, {
     ...(extra ?? {}),
-    ...(isError && error.stack ? { stack: clip(error.stack, MAX_STACK_CHARS) } : {}),
-    ...(isError && error.name ? { name: error.name } : {}),
+    ...(info.stack ? { stack: clip(info.stack, MAX_STACK_CHARS) } : {}),
+    ...(info.name ? { name: info.name } : {}),
   })
 }
 
@@ -138,7 +247,39 @@ function pruneOldLogs(): void {
   }
 }
 
-/** 诊断包用：按修改时间正序返回最近的日志文本，最多 maxBytes。 */
+/**
+ * 只读文件尾部 maxBytes 字节（不把 4MB 文件整个读进内存），并对齐到行首：
+ * 从中间切出来的第一段必然是残缺 JSON，诊断包里看到的就是半截记录。
+ * 单行本身超过预算时返回空串——message(2KB) + stack(6KB) 都有上限，正常不会发生。
+ */
+function readTail(file: string, maxBytes: number): string {
+  if (maxBytes <= 0) return ''
+  const fd = fs.openSync(file, 'r')
+  try {
+    const size = fs.fstatSync(fd).size
+    if (size <= 0) return ''
+    const start = Math.max(0, size - maxBytes)
+    const length = size - start
+    const buffer = Buffer.allocUnsafe(length)
+    let read = 0
+    while (read < length) {
+      const bytes = fs.readSync(fd, buffer, read, length - read, start + read)
+      if (bytes <= 0) break
+      read += bytes
+    }
+    let text = buffer.subarray(0, read).toString('utf8')
+    if (start > 0) {
+      // 起点可能落在某行中间（甚至多字节字符中间），丢掉这第一段残缺内容。
+      const newline = text.indexOf('\n')
+      text = newline >= 0 ? text.slice(newline + 1) : ''
+    }
+    return text
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** 诊断包用：按修改时间正序返回最近的日志文本，最多 maxBytes（按 UTF-8 字节计费）。 */
 export function readRecentLogs(maxBytes = 512 * 1024): string {
   if (!dir) return ''
   let names: Array<{ name: string; mtime: number }> = []
@@ -158,13 +299,15 @@ export function readRecentLogs(maxBytes = 512 * 1024): string {
     return ''
   }
   const chunks: string[] = []
-  let used = 0
-  for (let index = names.length - 1; index >= 0 && used < maxBytes; index--) {
+  let remaining = maxBytes
+  for (let index = names.length - 1; index >= 0 && remaining > 0; index--) {
     try {
-      const text = fs.readFileSync(path.join(dir, names[index]!.name), 'utf8')
-      const sliced = text.length > maxBytes - used ? text.slice(text.length - (maxBytes - used)) : text
-      chunks.unshift(sliced)
-      used += sliced.length
+      const text = readTail(path.join(dir, names[index]!.name), remaining)
+      if (!text) continue
+      chunks.unshift(text)
+      // 预算必须按 UTF-8 字节算：日志正文大量中文，按 JS 字符数计费会超发 3 倍，
+      // 挤占 diagnostics.ts 里 12MB 诊断包配额。
+      remaining -= Buffer.byteLength(text, 'utf8')
     } catch {
       // 跳过读不出来的文件。
     }

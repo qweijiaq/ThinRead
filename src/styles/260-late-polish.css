@@ -302,7 +302,11 @@
 /* ─── 侧栏宽度可拖拽 ─────────────────────────────────────── */
 
 .workspace {
-  grid-template-columns: 232px minmax(0, 1fr) 6px var(--side-width, 500px);
+  /* 侧栏轨道要跟用户拖拽值，但阅读区不能被压没：sideWidth 可持久化到 720px，
+     而主进程最小窗口是 1080，固定轨道合计 232+6+720=958 时 .reader 只剩 146px、
+     正文列 46px（实测每行约 1.9 个字）。这里按视口给它留出至少 340px 的阅读区。 */
+  grid-template-columns: 232px minmax(0, 1fr) 6px
+    clamp(340px, var(--side-width, 500px), max(340px, calc(100vw - 578px)));
 }
 .workspace.is-side-collapsed {
   grid-template-columns: 228px minmax(0, 1fr) 34px;
@@ -310,8 +314,22 @@
 .side-resizer {
   position: relative;
   z-index: 3;
+  /* 触摸拖拽：不声明 touch-action: none 时浏览器可能把手势判成滚动并发 pointercancel，
+     而 App 只监听 pointerup，中断后 body 上的 cursor/user-select 内联样式与 pointermove
+     监听都会残留。 */
+  touch-action: none;
   cursor: col-resize;
   background: transparent;
+}
+.side-resizer::after {
+  /* 轨道 6px、可见线只有 2px，实际可抓区域太窄（实测列的 ±3px 就落到 .reader /
+     .side-tabs 上）。用伪元素把命中区向两侧各扩 4px，视觉不变。 */
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  left: -4px;
 }
 .side-resizer::before {
   content: '';

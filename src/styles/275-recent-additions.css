@@ -66,6 +66,23 @@
   padding-right: 56px;
 }
 
+/* 触屏 / 无 hover 设备没有:hover 可用，图标的显示与命中都必须常驻。放在本文件末尾是
+   必须的：上面的 .chapter-row > .chapter-* 与 .chapter-row.active .chapter-* 同特异性，
+   只有后面的规则才能盖住它们的 pointer-events: none。 */
+@media (hover: none) {
+  .chapter-row > .chapter-rename,
+  .chapter-row > .chapter-delete,
+  .chapter-row.active > .chapter-rename,
+  .chapter-row.active > .chapter-delete {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .chapter-row .chapter-item {
+    /* 图标常驻，标题右内边距也要一直让出来，否则文字会压到图标下面。 */
+    padding-right: 56px;
+  }
+}
+
 .toast > button[aria-label] {
   display: grid;
   min-width: 24px;

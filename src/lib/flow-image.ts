@@ -58,11 +58,19 @@ function inlineSvgStyles(root: HTMLElement): () => void {
   try {
     for (const element of elements) {
       const computed = getComputedStyle(element)
-      const declarations = SVG_STYLE_PROPERTIES.map((name) => `${name}:${computed.getPropertyValue(name)}`).join(';')
-      if (!declarations) continue
+      // 只写真正取到值的属性。原来无脑拼 24 条 `name:`（大多数为空值），
+      // `if (!declarations) continue` 又因为 `map().join(';')` 永远非空而属于恒假分支；
+      // 一张大地图有上千个 SVG 子元素，克隆出来的内联样式因此膨胀几十 KB，
+      // toPng 复制 DOM 时要逐条解析。
+      const declarations: string[] = []
+      for (const name of SVG_STYLE_PROPERTIES) {
+        const value = computed.getPropertyValue(name).trim()
+        if (value) declarations.push(`${name}:${value}`)
+      }
+      if (declarations.length === 0) continue
       const style = element.getAttribute('style')
       previous.push({ element, style })
-      element.setAttribute('style', `${style ? `${style};` : ''}${declarations}`)
+      element.setAttribute('style', `${style ? `${style};` : ''}${declarations.join(';')}`)
     }
   } catch (error) {
     // 遍历中途抛错（节点已被卸载导致 getComputedStyle 异常、内存不足等）时，必须先把已写入的
@@ -129,6 +137,11 @@ async function composePaperBackground(
  * 现在把「一个点」渲染进一块 step×step 的离屏 tile，再用 `createPattern` + 一次 `fillRect` 铺满。
  * pattern tile 只能是整数像素，而 step 常是小数（zoom×pixelRatio），所以 tile 按 `Math.round(step)`
  * 建、再用 `scale(step / size)` 把间距校正回精确的 step——否则每行每列都会累积偏移。
+ *
+ * 点在 tile 里必须按 3×3 画 9 份（位移 -size / 0 / +size）：一个落在格点上的圆被四周 4 块 tile
+ * 各覆盖四分之一，而这 4 块 tile 里该圆的圆心分别是 (c,c)、(c-size,c)、(c,c-size)、(c-size,c-size)。
+ * 只画 -size/0 两份会漏掉圆心在 +size 方向的那两块——表现为每个点都被切掉右下侧一角
+ * （offset 恰好为 0 时整张图只剩 30% 的墨量）。
  */
 function drawDotPattern(
   context: CanvasRenderingContext2D,
@@ -148,11 +161,14 @@ function drawDotPattern(
   const tileContext = tile.getContext('2d')
   if (!tileContext) return
   tileContext.fillStyle = color
-  // 点可能在 tile 边界的两个方向上被切开，所以四个角各画一份（只有跨界的副本会落到可见区）。
-  for (const dx of [-size, 0]) {
-    for (const dy of [-size, 0]) {
+  const centerX = offsetX / scale
+  const centerY = offsetY / scale
+  const tileRadius = radius / scale
+  // 见上方注释：-size / 0 / +size 三个方向都要画，缺任何一侧都会有像素丢失。
+  for (const dx of [-size, 0, size]) {
+    for (const dy of [-size, 0, size]) {
       tileContext.beginPath()
-      tileContext.arc(offsetX / scale + dx, offsetY / scale + dy, radius / scale, 0, Math.PI * 2)
+      tileContext.arc(centerX + dx, centerY + dy, tileRadius, 0, Math.PI * 2)
       tileContext.fill()
     }
   }

@@ -252,8 +252,10 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
       setExpandingNoteId(noteId)
       try {
         const updated = await bridge.expandNote(noteId)
-        setNotes((current) => current.map((note) => (note.id === noteId ? updated : note)))
-        setAllNotes((current) => current.map((note) => (note.id === noteId ? updated : note)))
+        // 走 useNoteStore.patchNote：它是「按作用域更新一条笔记」的唯一实现（缺则补、跨章不进
+        // 当前章节列表）。原来这里手抄了一遍 map，两边一旦不同步就会出现「延伸后当前章节列表
+        // 里多了一条别的章节的笔记」。
+        patchNote(updated)
         // 延伸可能跑在别的章节上。判定要用**这条笔记自己的** chapterId（返回值里有），
         // 之前用的是当前打开章节，跨章时会白打一次 IPC，还把计数刷到不相干的章节上。
         const ownerChapterId = updated.chapterId ?? null
@@ -273,7 +275,7 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
         setExpandingNoteId(null)
       }
     },
-    [notify, setAllNotes, setChapter, setNotes],
+    [notify, patchNote, setChapter],
   )
 
   return {

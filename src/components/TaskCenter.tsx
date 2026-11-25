@@ -2,6 +2,7 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 
 import type { AiUsageSummary, BookComposeOptions, FormatChapterOptions } from '../../shared/types.js'
+import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 
 export interface TaskFailure {
@@ -44,38 +45,70 @@ interface TaskCenterProps {
   onOpenStats?(): void
 }
 
+/** `getAiUsage(days)` 的「今日」窗口：1 天。 */
+const USAGE_WINDOW_DAYS = 1
+
+/**
+ * 用量数字来自主进程 IPC，历史记录/旧版本可能缺字段：`toFixed`/`toLocaleString` 遇到
+ * `undefined` 会抛错，把整个面板（连同正在跑的任务进度）炸掉，所以入口统一做有限数兜底。
+ */
+function toFinite(value: number): number {
+  return Number.isFinite(value) ? value : 0
+}
+
 function formatTokens(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
-  return String(value)
+  const tokens = toFinite(value)
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`
+  return String(tokens)
 }
 
 function formatCost(value: number): string {
-  return `¥${value.toFixed(2)}`
+  return `¥${toFinite(value).toFixed(2)}`
 }
 
+/**
+ * 只存中文原文（i18n key），**不要**在模块作用域调 `t()`：`t()` 读的是模块级 locale，
+ * import 那一刻求值会把当时的语言永久固化，运行期切语言后 `useLocale()` 只重渲染、不会重算常量，
+ * 渲染处的 `t(STATUS_LABEL[...])` 也会退化成「翻译已翻译的字符串」。
+ */
 const STATUS_LABEL: Record<BackgroundTask['status'], string> = {
-  running: t('进行中'),
-  paused: t('已暂停'),
-  done: t('已完成'),
-  error: t('有失败'),
-  cancelled: t('已取消'),
+  running: '进行中',
+  paused: '已暂停',
+  done: '已完成',
+  error: '有失败',
+  cancelled: '已取消',
 }
+
+/** 未知状态（旧版本存档/手工改过的 localStorage）的兜底文案。 */
+const STATUS_FALLBACK = '已结束'
 
 export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }: TaskCenterProps): JSX.Element | null {
   useLocale()
   const [open, setOpen] = useState(false)
   const [usage, setUsage] = useState<AiUsageSummary | null>(null)
+  const [usageError, setUsageError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      // 面板关掉就把用量清掉：原来 re-open 会先闪一下上次的旧数字再被覆盖。
+      setUsage(null)
+      setUsageError(null)
+      return
+    }
     let cancelled = false
+    setUsageError(null)
     void bridge
-      .getAiUsage(1)
+      .getAiUsage(USAGE_WINDOW_DAYS)
       .then((next) => {
         if (!cancelled) setUsage(next)
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        // 静默吞掉会让人分不清「今天没有用量」和「读取失败」，这里明确报出来。
+        if (cancelled) return
+        setUsage(null)
+        setUsageError(`${t('读取今日用量失败：')}${messageOf(error)}`)
+      })
     return () => {
       cancelled = true
     }
@@ -128,13 +161,18 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
               ) : null}
             </div>
           ) : null}
+          {usageError ? (
+            <p className="field-hint" role="alert">
+              {usageError}
+            </p>
+          ) : null}
           {tasks.map((task) => {
             const percent = task.total > 0 ? Math.round((task.done / task.total) * 100) : 0
             return (
               <div key={task.id} className={`task-row status-${task.status}`}>
                 <div className="task-row-head">
                   <span>{task.title}</span>
-                  <em>{t(STATUS_LABEL[task.status])}</em>
+                  <em>{t(STATUS_LABEL[task.status] ?? STATUS_FALLBACK)}</em>
                 </div>
                 {task.detail ? <p>{task.detail}</p> : null}
                 {task.failures && task.failures.length > 0 ? (
@@ -164,8 +202,12 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                     </button>
                   ) : (
                     <span className="task-row-buttons">
+                      {/* retry 来自 localStorage 里 `JSON.parse` 出来的对象（useTasks 只做了 `item is
+                          BackgroundTask` 断言，没校验嵌套字段），旧记录可能是 retry 在、chapterIds 不在：
+                          直接 `.length` 会抛错把整个面板炸掉，所以先判数组。 */}
                       {task.retry &&
-                      (task.retry.kind === 'compose' || task.retry.chapterIds.length > 0) &&
+                      (task.retry.kind === 'compose' ||
+                        (Array.isArray(task.retry.chapterIds) && task.retry.chapterIds.length > 0)) &&
                       (task.status === 'error' || task.status === 'paused') ? (
                         <button type="button" className="text-button" onClick={() => onRetry(task)}>
                           {task.status === 'paused'

@@ -127,26 +127,11 @@
   text-indent: 0;
 }
 
-@media (prefers-color-scheme: dark) {
-  .code-block {
-    --code-bg: #1d1b18;
-    --code-head-bg: #25221e;
-    --code-fg: #e7e0d2;
-    --code-muted: #a59d8e;
-    --code-line: #3a352d;
-    --hljs-comment: #8b8375;
-    --hljs-keyword: #e6a07a;
-    --hljs-string: #9fd0b3;
-    --hljs-number: #e0c07a;
-    --hljs-title: #8fb4f0;
-    --hljs-builtin: #c4a6e8;
-    --hljs-meta: #b8ad9a;
-  }
-  .code-block-action:hover {
-    background: rgba(255, 255, 255, 0.09);
-    color: #f2ebdd;
-  }
-}
+/* 深色代码块只由 html.theme-night 提供（260-late-polish.css）：应用内主题是显式选择的，
+   而 :root 声明了 color-scheme: light，用 prefers-color-scheme 判断操作系统主题会让
+   「系统深色 + 应用浅色」时正文是浅色、代码块却变成 #1d1b18 的近黑块（实测夜间遮罩外的
+   正文 --paper 为 rgb(247,245,240)，代码块 rgb(29,27,24)），而且这 12 个变量与
+   theme-night 的取值逐行重复，是两处真值来源。 */
 
 /* ─── sentence-level verification ───────────────────────── */
 .sentence-check {
@@ -494,8 +479,13 @@
   z-index: 2;
   display: flex;
   gap: 4px;
+  /* opacity: 0 只是视觉隐藏：实测未 hover 时 elementFromPoint 命中的仍是「复制图片」
+     按钮（不可见按钮吞掉图片右上角的点击/双击），按钮也仍能被 Tab 聚焦。隐藏时一并
+     关掉可见性与指针事件，hover / 内部聚焦时再一起恢复。 */
+  visibility: hidden;
   opacity: 0;
-  transition: opacity 0.15s ease;
+  pointer-events: none;
+  transition: opacity 0.15s ease, visibility 0.15s ease;
 }
 .reader-image-action {
   padding: 4px 8px;
@@ -512,7 +502,9 @@
 }
 .reader-image-wrap:hover .reader-image-actions,
 .reader-image-wrap:focus-within .reader-image-actions {
+  visibility: visible;
   opacity: 1;
+  pointer-events: auto;
 }
 .reader-image-action:hover {
   background: rgba(24, 21, 17, 0.9);
@@ -522,8 +514,11 @@
   outline-offset: 2px;
 }
 @media (hover: none) {
+  /* 触屏没有 hover，按需显示退化成常驻：此时必须同时恢复命中，否则按钮可见却点不到。 */
   .reader-image-actions {
+    visibility: visible;
     opacity: 1;
+    pointer-events: auto;
   }
 }
 

@@ -5,6 +5,13 @@ export interface DiffLine {
   text: string
 }
 
+/**
+ * LCS 表单元格上限，按「内存预算」而非「循环次数」定义：4M 个 `Uint16Array` 元素 = 8MB，
+ * 这是本函数允许占用的一次性内存峰值。超过就退化成「整段删除 + 整段新增」。
+ *
+ * 顺带一个推论：LCS 长度 ≤ min(L, R) ≤ √(L·R) ≤ √4M ≈ 2000，所以表里每个格子只要 16 位
+ * （原来用 `Uint32Array`，同样的表白占一倍内存，且分配本身也要多花一次清零）。
+ */
 const MAX_LCS_CELLS = 4_000_000
 
 function splitLines(text: string): string[] {
@@ -47,7 +54,7 @@ export function diffText(before: string, after: string): DiffLine[] {
     for (const text of rightMid) result.push({ kind: 'add', text })
   } else {
     const columns = rightMid.length + 1
-    const dp = new Uint32Array((leftMid.length + 1) * columns)
+    const dp = new Uint16Array((leftMid.length + 1) * columns)
     for (let i = leftMid.length - 1; i >= 0; i--) {
       for (let j = rightMid.length - 1; j >= 0; j--) {
         dp[i * columns + j] =

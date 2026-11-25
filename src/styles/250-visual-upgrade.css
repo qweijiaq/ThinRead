@@ -6,9 +6,23 @@
  */
 
 /* 焦点与图标 */
+/* :where() 的特异性是 0，级联逐属性判定：outline: none 没有竞争者必定生效，而
+   box-shadow 会被任何自带阴影的可聚焦组件整条覆盖（实测 Tab 到 .primary-button 时
+   focus-visible 为真，但 box-shadow 只剩 --shadow-sm，既无 outline 也无焦点环）。
+   自带阴影的组件必须把焦点环叠加回去，见下面的 .primary-button 规则。 */
 :where(button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+.primary-button:focus-visible {
+  box-shadow: var(--focus-ring), var(--shadow-sm);
+}
+/* 高对比（forced-colors）下 box-shadow 不绘制，靠 outline 保留焦点提示。 */
+@media (forced-colors: active) {
+  :where(button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 .od-icon {
@@ -887,10 +901,13 @@
   }
 }
 
+/* 触屏兜底：只恢复 opacity 不够——.note-actions 与章节行按钮的隐藏都同时写了
+   pointer-events: none，可见但点不到；.chapter-rename 也漏在名单外。章节行的完整兜底
+   放在 275-recent-additions.css 里（那批规则在本文件之后加载，同特异性需要靠顺序取胜）。 */
 @media (hover: none) {
-  .note-card .note-actions,
-  .chapter-delete {
+  .note-card .note-actions {
     opacity: 1;
+    pointer-events: auto;
   }
 }
 

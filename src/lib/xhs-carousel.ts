@@ -250,7 +250,20 @@ function normalizeCard(note: Note, number: number, bookTitle: string, chapterTit
   }
 }
 
-function contentGroups(input: PlanInput): Array<{ chapterTitle: string | null; notes: Note[] }> {
+/**
+ * 分章归组。
+ *
+ * `input.chapterId` 在这里**不做过滤**，只是被用来统计「混进了别的章节的卡片」：单章模式下
+ * 调用方传的是 `[...当前章笔记, ...用户手动补充的笔记]`，补充笔记允许来自其他章节
+ * （`XhsCarouselDialog` 的 supplements 就是这么用的），硬过滤会把用户主动加进来的卡片丢掉。
+ * 所以 `chapterId` 的语义是「本次单章排版的主章节」，真正的按章取数由调用方的查询保证；
+ * 万一调用方改成传整本书的笔记，这里会返回 `foreign` 计数，上层给出可见警告，
+ * 不会再静默把别的章节的卡片混进单章输出。
+ */
+function contentGroups(input: PlanInput): {
+  groups: Array<{ chapterTitle: string | null; notes: Note[] }>
+  foreign: number
+} {
   const visible = input.chapters.filter((chapter) => !chapter.hidden).sort((left, right) => left.idx - right.idx)
   const order = new Map(visible.map((chapter, index) => [chapter.id, index]))
   const titles = new Map(visible.map((chapter) => [chapter.id, chapter.title]))
@@ -263,7 +276,10 @@ function contentGroups(input: PlanInput): Array<{ chapterTitle: string | null; n
   }
   const notes = [...unique.values()]
   if (input.scope === 'chapter') {
-    return [{ chapterTitle: input.chapterTitle ?? null, notes }]
+    const foreign = input.chapterId
+      ? notes.filter((note) => note.chapterId !== null && note.chapterId !== input.chapterId).length
+      : 0
+    return { groups: [{ chapterTitle: input.chapterTitle ?? null, notes }], foreign }
   }
   const groups = new Map<string | null, Note[]>()
   for (const note of notes) {
@@ -274,16 +290,19 @@ function contentGroups(input: PlanInput): Array<{ chapterTitle: string | null; n
     bucket.push(note)
     groups.set(key, bucket)
   }
-  return [...groups.entries()]
-    .sort(([left], [right]) => {
-      if (left === null) return 1
-      if (right === null) return -1
-      return (order.get(left) ?? 0) - (order.get(right) ?? 0)
-    })
-    .map(([chapterId, items]) => ({
-      chapterTitle: chapterId ? titles.get(chapterId) ?? null : t('未分章'),
-      notes: items,
-    }))
+  return {
+    groups: [...groups.entries()]
+      .sort(([left], [right]) => {
+        if (left === null) return 1
+        if (right === null) return -1
+        return (order.get(left) ?? 0) - (order.get(right) ?? 0)
+      })
+      .map(([chapterId, items]) => ({
+        chapterTitle: chapterId ? titles.get(chapterId) ?? null : t('未分章'),
+        notes: items,
+      })),
+    foreign: 0,
+  }
 }
 
 /**
@@ -460,7 +479,7 @@ function coverHook(cards: XhsCarouselCard[]): string {
 }
 
 export function planXhsCarousel(input: PlanInput): XhsCarouselPlan {
-  const groups = contentGroups(input)
+  const { groups, foreign: foreignNotes } = contentGroups(input)
   const cards: XhsCarouselCard[] = []
   for (const group of groups) {
     for (const note of group.notes) {
@@ -517,6 +536,12 @@ export function planXhsCarousel(input: PlanInput): XhsCarouselPlan {
   if (pages.length > 18) warnings.push(`${t('共 ')}${pages.length}${t(' 页，小红书单篇最多 18 张，建议按章节生成或分多篇发布。')}`)
   if (selectedCards.length > 60) warnings.push(t('知识点较多，整套图会很长，建议按章节拆分。'))
   if (covered !== selectedCards.length) warnings.push(`${t('有 ')}${selectedCards.length - covered}${t(' 个知识点没有排进页面。')}`)
+  if (foreignNotes > 0) {
+    // 单句 + 占位符：拆成「有 」+ 数字 + 「 张卡片…」三段翻译在英文下语序无法表达。
+    warnings.push(
+      t('有 {n} 张卡片来自其他章节（单章排版通常只包含当前章）。').replace('{n}', String(foreignNotes)),
+    )
+  }
 
   return {
     scope: input.scope,

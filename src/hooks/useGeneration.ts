@@ -1,6 +1,6 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { BookSummary, ChapterContent, GeneratePartial, Note, ReaderStyle } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
@@ -41,8 +41,15 @@ export function useGeneration(options: GenerationOptions): GenerationState {
   const [error, setError] = useState<string | null>(null)
   const [attachKey, setAttachKey] = useState(0)
 
+  // 切章后旧的生成仍在后台跑，但新章节可以独立发起：同步护栏必须跟着章节走，
+  // 否则 A 章那一轮还没 resolve 时 B 章的「生成」会被挡住。
+  useEffect(() => {
+    generatingRef.current = false
+  }, [chapterId])
+
   const resetGeneration = useCallback(() => {
     // 只重置当前界面状态；后台任务继续跑，切回章节时再重新接上。
+    generatingRef.current = false
     setGenerating(false)
     setPartial(null)
     setError(null)
@@ -94,6 +101,30 @@ export function useGeneration(options: GenerationOptions): GenerationState {
     }
   }, [chapterId, attachKey])
 
+  /**
+   * 刷新整本书的笔记列表 + 书架上的笔记数。
+   *
+   * 单章 done 与整本 done 两处原本各抄了一遍同样的 `listNotes → setAllNotes → 改 noteCount`
+   * （只有 bookId 来源不同），改错误处理时很容易漏改另一半。
+   */
+  const refreshBookNotes = useCallback(
+    async (targetBookId: string) => {
+      try {
+        const items = await bridge.listNotes(targetBookId)
+        setAllNotes(items)
+        setBooks((current) =>
+          current.map((item) => (item.id === targetBookId ? { ...item, noteCount: items.length } : item)),
+        )
+      } catch (err) {
+        // 笔记数与整本列表是次要刷新：失败时落日志 + 提示，不再静默丢掉
+        // （否则用户只看到「生成完成」，书架上的笔记数却是旧的）。
+        reportRendererError('generation-notes-refresh', err)
+        notify({ kind: 'error', text: messageOf(err) })
+      }
+    },
+    [notify, setAllNotes, setBooks],
+  )
+
   useEffect(() => {
     const offPartial = bridge.onGenerationPartial((event) => {
       if (event.chapterId !== chapterId) return
@@ -110,22 +141,9 @@ export function useGeneration(options: GenerationOptions): GenerationState {
           current && current.id === event.chapterId ? { ...current, noteReport: event.report } : current,
         )
       }
-      if (bookId) {
-        void bridge
-          .listNotes(bookId)
-          .then((items) => {
-            setAllNotes(items)
-            setBooks((current) =>
-              current.map((item) => (item.id === bookId ? { ...item, noteCount: items.length } : item)),
-            )
-          })
-          // 笔记数与整本列表是次要刷新：失败时落日志 + 提示，不再静默丢掉
-          // （否则用户只看到「生成完成」，书架上的笔记数却是旧的）。
-          .catch((err: unknown) => {
-            reportRendererError('generation-notes-refresh', err)
-            notify({ kind: 'error', text: messageOf(err) })
-          })
-      }
+      // 整本生成时每个章节的 done 事件都会刷新一次整本笔记列表与书架计数，这是有意的
+      // 实时计数刷新（一次 `listNotes` 只是一条按 bookId 的索引查询），不是漏加守卫。
+      if (bookId) void refreshBookNotes(bookId)
     })
     const offError = bridge.onGenerationError((event) => {
       if (event.chapterId !== chapterId) return
@@ -146,22 +164,19 @@ export function useGeneration(options: GenerationOptions): GenerationState {
       if (event.bookId !== bookId) return
       notify({
         kind: event.failed.length > 0 ? 'error' : 'info',
+        // 整句 key + 占位符：原来把一句话拆成五段 `t()` 再拼，英文语序、量词和单复数都没法表达
+        // （`。` 还被孤立在模板尾部，英文下会变成悬挂标点）。本项目的 `t()` 词典以中文原文为 key，
+        // 拆段之后每段都失去上下文，只能逐个硬译。
         text: event.cancelled
           ? t('整本生成已取消。')
-          : `${t('整本生成完成：新生成 ')}${event.generated}${t(' 节')}${event.failed.length > 0 ? `${t('，失败 ')}${event.failed.length}${t(' 节')}` : ''}。`,
+          : (event.failed.length > 0
+              ? t('整本生成完成：新生成 {generated} 节，失败 {failed} 节。')
+              : t('整本生成完成：新生成 {generated} 节。')
+            )
+              .replace('{generated}', String(event.generated))
+              .replace('{failed}', String(event.failed.length)),
       })
-      void bridge
-        .listNotes(event.bookId)
-        .then((items) => {
-          setAllNotes(items)
-          setBooks((current) =>
-            current.map((item) => (item.id === event.bookId ? { ...item, noteCount: items.length } : item)),
-          )
-        })
-        .catch((err: unknown) => {
-          reportRendererError('book-generation-notes-refresh', err)
-          notify({ kind: 'error', text: messageOf(err) })
-        })
+      void refreshBookNotes(event.bookId)
     })
     return () => {
       offPartial()
@@ -170,21 +185,38 @@ export function useGeneration(options: GenerationOptions): GenerationState {
       offBookDone()
       offFormatted()
     }
-  }, [chapterId, bookId, setNotes, setAllNotes, setChapter, setBooks, applyStyle, notify])
+  }, [chapterId, bookId, setNotes, setChapter, applyStyle, notify, refreshBookNotes])
 
-  const generate = useCallback(async (fresh = false) => {
-    if (!chapterId) return
-    setError(null)
-    setGenerating(true)
-    setPartial(null)
-    try {
-      await bridge.generateNotes(chapterId, { fresh })
-    } catch (err) {
-      setGenerating(false)
+  /**
+   * 生成中的同步标记。
+   *
+   * `generating` 是渲染状态，点击时读到的可能还是上一帧的值；而 `notes:generate` 这个
+   * IPC handler 要跑完整个生成才 resolve，所以双击/连点会让两次完整生成同时进行：主进程
+   * 虽然用 `beginNotesRun` + `run.isCurrent()` 让旧 run 停写，但旧的 provider 请求**已经发出**，
+   * 结果是重复计费 + 两份结果互相覆盖。App 侧的 preflight 弹窗和按钮 disabled 都只是调用方
+   * 自觉，不能当唯一防线。用 ref 做同步护栏（不把 state 放进依赖，避免回调身份频繁变化）。
+   */
+  const generatingRef = useRef(false)
+
+  const generate = useCallback(
+    async (fresh = false) => {
+      if (!chapterId || generatingRef.current) return
+      generatingRef.current = true
+      setError(null)
+      setGenerating(true)
       setPartial(null)
-      setError(messageOf(err))
-    }
-  }, [chapterId])
+      try {
+        await bridge.generateNotes(chapterId, { fresh })
+      } catch (err) {
+        setGenerating(false)
+        setPartial(null)
+        setError(messageOf(err))
+      } finally {
+        generatingRef.current = false
+      }
+    },
+    [chapterId],
+  )
 
   const cancelGeneration = useCallback(async () => {
     try {

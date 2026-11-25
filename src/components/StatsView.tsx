@@ -1,8 +1,9 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { AiUsageSummary, BookSummary, NoteQualitySummary } from '../../shared/types.js'
 import { sharePalette, type ShareTheme } from '../lib/share-card.js'
+import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 import {
   getReadingMonth,
@@ -226,6 +227,12 @@ function drawBadgeImage(summary: ReturnType<typeof getReadingSummary>, theme: Sh
   return canvas.toDataURL('image/png')
 }
 
+/** 图片导出目前占用的互斥槽位；"badge" 与月/年/对比图共用一套「正在生成图片…」禁用态。 */
+type ImageBusy = 'month' | 'year' | 'compare' | 'badge'
+
+/** 「已复制」提示的存活时间。 */
+const COPIED_MS = 1600
+
 interface StatsViewProps {
   books: BookSummary[]
   onBack(): void
@@ -240,7 +247,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
   const [heatmapDays, setHeatmapDays] = useState(365)
   const [yearOffset, setYearOffset] = useState(0)
   const [copied, setCopied] = useState(false)
-  const [imageBusy, setImageBusy] = useState<'month' | 'year' | 'compare' | null>(null)
+  const [imageBusy, setImageBusy] = useState<ImageBusy | null>(null)
   const [savingReview, setSavingReview] = useState(false)
   const [badgeTheme, setBadgeTheme] = useState<ShareTheme>(() => {
     try {
@@ -252,11 +259,21 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
   const [notice, setNotice] = useState<string | null>(null)
   const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null)
   const [noteQuality, setNoteQuality] = useState<NoteQualitySummary | null>(null)
-  const summary = useMemo(() => getReadingSummary(), [])
-  const heatmap = useMemo(() => getReadingHeatmap(heatmapDays), [heatmapDays])
-  const month = useMemo(() => getReadingMonth(offset), [offset])
-  const year = useMemo(() => getReadingYear(yearOffset), [yearOffset])
-  const previousYear = useMemo(() => getReadingYear(yearOffset - 1), [yearOffset])
+  const [qualityError, setQualityError] = useState<string | null>(null)
+  /**
+   * 失效刷新计数（#156）。统计来自三处会变的来源：本机 localStorage 里的阅读记录、
+   * 主进程的 AI 用量表、笔记表。原来 `summary`/`heatmap`/`month`/`year` 全部 `useMemo(..., [])`、
+   * 两条 IPC 也只在挂载时拉一次，于是「存为本周复盘笔记」之后笔记总数还是旧值，
+   * 同步合并写进来的阅读记录也永远不会出现在图表里。这个计数进所有派生量的依赖，
+   * `refreshStats()` 只负责让它 +1（保存成功后自动调一次，页面右上角也留了手动入口）。
+   */
+  const [statsTick, setStatsTick] = useState(0)
+  const copiedTimerRef = useRef<number | null>(null)
+  const summary = useMemo(() => getReadingSummary(), [statsTick])
+  const heatmap = useMemo(() => getReadingHeatmap(heatmapDays), [heatmapDays, statsTick])
+  const month = useMemo(() => getReadingMonth(offset), [offset, statsTick])
+  const year = useMemo(() => getReadingYear(yearOffset), [yearOffset, statsTick])
+  const previousYear = useMemo(() => getReadingYear(yearOffset - 1), [yearOffset, statsTick])
   const titleOf = useMemo(() => {
     const map = new Map(books.map((book) => [book.id, book.title]))
     return (bookId: string) => map.get(bookId) ?? t('已移除的书')
@@ -264,46 +281,80 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
 
   useEffect(() => {
     let cancelled = false
+    setQualityError(null)
     void bridge
       .getAiUsage(30)
       .then((usage) => {
         if (!cancelled) setAiUsage(usage)
       })
-      .catch(() => {
-        if (!cancelled) setAiUsage(null)
+      .catch((error: unknown) => {
+        // 失败与「今天确实没有用量」必须能区分开：这里同时清掉数据并留下可读的错误。
+        if (cancelled) return
+        setAiUsage(null)
+        setQualityError(`${t('读取 AI 用量失败：')}${messageOf(error)}`)
       })
     void bridge
       .getNoteQuality()
       .then((quality) => {
         if (!cancelled) setNoteQuality(quality)
       })
-      .catch(() => {
-        if (!cancelled) setNoteQuality(null)
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setNoteQuality(null)
+        setQualityError(`${t('读取笔记质量失败：')}${messageOf(error)}`)
       })
     return () => {
       cancelled = true
     }
+  }, [statsTick])
+
+  // 「已复制」提示的计时器：句柄进 ref，连续点击先清再排，卸载时清掉，避免对已卸载组件 setState。
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+    }
   }, [])
 
-  async function exportImage(mode: 'month' | 'year' | 'compare'): Promise<void> {
-    setImageBusy(mode)
+  function refreshStats(): void {
+    setStatsTick((value) => value + 1)
+  }
+
+  function flashCopied(): void {
+    setCopied(true)
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+    copiedTimerRef.current = window.setTimeout(() => {
+      copiedTimerRef.current = null
+      setCopied(false)
+    }, COPIED_MS)
+  }
+
+  /**
+   * 月图 / 年图 / 对比图 / 分享徽章共用一条导出链路：忙槽位、错误文案、保存提示只有一份实现，
+   * 徽章不再借用 `imageBusy === 'month'`（那样生成徽章时「导出月图」会显示成「正在生成图片…」）。
+   */
+  async function runImageExport(busy: ImageBusy, fileName: string, render: () => string): Promise<void> {
+    setImageBusy(busy)
     setNotice(null)
     try {
-      const dataUrl = drawStatsImage(summary, month, year, previousYear, titleOf, mode)
+      const dataUrl = render()
       if (!dataUrl) throw new Error(t('无法生成统计图片。'))
-      const name =
-        mode === 'compare'
-          ? `reading-stats-compare-${year.year}.png`
-          : mode === 'year'
-            ? `reading-stats-${year.year}.png`
-            : `reading-stats-${month.label}.png`
-      const result = await bridge.saveImage(dataUrl, name)
+      const result = await bridge.saveImage(dataUrl, fileName)
       if (result.saved) setNotice(`${t('已保存到')} ${result.path}`)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(messageOf(error))
     } finally {
       setImageBusy(null)
     }
+  }
+
+  async function exportImage(mode: 'month' | 'year' | 'compare'): Promise<void> {
+    const name =
+      mode === 'compare'
+        ? `reading-stats-compare-${year.year}.png`
+        : mode === 'year'
+          ? `reading-stats-${year.year}.png`
+          : `reading-stats-${month.label}.png`
+    await runImageExport(mode, name, () => drawStatsImage(summary, month, year, previousYear, titleOf, mode))
   }
 
   function weeklyMarkdown(): string {
@@ -344,13 +395,23 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               type="button"
               className="text-button"
               onClick={() => {
-                void bridge.copyText(readingCsv(month)).then(() => {
-                  setCopied(true)
-                  window.setTimeout(() => setCopied(false), 1600)
-                })
+                // IPC 剪贴板写入会 reject（主进程剪贴板不可用、平台限制），必须给用户一条可读的失败提示。
+                void (async () => {
+                  setNotice(null)
+                  try {
+                    await bridge.copyText(readingCsv(month))
+                    flashCopied()
+                  } catch (error) {
+                    setCopied(false)
+                    setNotice(`${t('复制失败：')}${messageOf(error)}`)
+                  }
+                })()
               }}
             >
               {copied ? t('已复制') : t('复制 CSV')}
+            </button>
+            <button type="button" className="text-button" onClick={refreshStats}>
+              {t('刷新')}
             </button>
             <button
               type="button"
@@ -475,27 +536,14 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
                 </button>
               </div>
               <button
-              type="button"
-              className="text-button"
-              disabled={imageBusy !== null}
-              onClick={() => {
-                void (async () => {
-                  setImageBusy('month')
-                  setNotice(null)
-                  try {
-                    const dataUrl = drawBadgeImage(summary, badgeTheme)
-                    if (!dataUrl) throw new Error(t('无法生成统计图片。'))
-                    const result = await bridge.saveImage(dataUrl, 'reading-milestones.png')
-                    if (result.saved) setNotice(`${t('已保存到')} ${result.path}`)
-                  } catch (error) {
-                    setNotice(error instanceof Error ? error.message : String(error))
-                  } finally {
-                    setImageBusy(null)
-                  }
-                })()
-              }}
-            >
-              {t('分享徽章')}
+                type="button"
+                className="text-button"
+                disabled={imageBusy !== null}
+                onClick={() => {
+                  void runImageExport('badge', 'reading-milestones.png', () => drawBadgeImage(summary, badgeTheme))
+                }}
+              >
+                {imageBusy === 'badge' ? t('正在生成图片…') : t('分享徽章')}
               </button>
             </div>
           ) : null}
@@ -543,8 +591,10 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
                   try {
                     await onSaveWeeklyReview(weeklyMarkdown())
                     setNotice(t('已存为笔记。'))
+                    // 新笔记落库后「笔记质量」的总数/通过率都变了：这里主动失效一次（#156）。
+                    refreshStats()
                   } catch (error) {
-                    setNotice(error instanceof Error ? error.message : String(error))
+                    setNotice(messageOf(error))
                   } finally {
                     setSavingReview(false)
                   }
@@ -713,7 +763,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               {t(' 条能在原文里逐字找到。')}
             </p>
           </>
-        ) : (
+        ) : qualityError ? null : (
           <p className="muted">{t('还没有笔记。')}</p>
         )}
       </section>
@@ -779,12 +829,20 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               </div>
             ) : null}
           </>
-        ) : (
+        ) : qualityError ? null : (
           <p className="muted">{t('还没有 AI 调用记录。')}</p>
         )}
       </section>
 
       {notice ? <p className="field-hint" role="status">{notice}</p> : null}
+      {qualityError ? (
+        <div className="inline-error" role="alert">
+          <p>{qualityError}</p>
+          <button type="button" className="text-button" onClick={refreshStats}>
+            {t('重试')}
+          </button>
+        </div>
+      ) : null}
       {summary.totalSeconds === 0 ? <p className="field-hint">{t('阅读满 15 秒后才会开始记录。')}</p> : null}
     </main>
   )

@@ -8,7 +8,6 @@ import type {
   LabMergeGroup,
   LabQuiz,
   Note,
-  NoteKind,
   NoteReport,
   ReaderStyle,
   RelationGraph,
@@ -16,21 +15,13 @@ import type {
   RelationRole,
   RemovedPart,
 } from './types.js'
-
-const NOTE_KINDS = [
-  'condensed',
-  'summary',
-  'claim',
-  'point',
-  'question',
-  'thought',
-  'highlight',
-] as const satisfies readonly NoteKind[]
-
-const DIVERGENCE_TYPES = ['boundary', 'crossbook', 'transfer'] as const
-const RELATION_NODE_KINDS = ['person', 'organization', 'place', 'event', 'concept'] as const
-const RELATION_ROLES = ['detective', 'killer', 'victim', 'witness', 'suspect', 'protagonist', 'supporting', 'other'] as const
-const RELATION_EDGE_KINDS = ['family', 'ally', 'rival', 'suspect', 'motive', 'clue', 'event', 'other'] as const
+/**
+ * 枚举的取值清单统一来自 `types.ts`：那几个数组是运行时唯一来源，联合类型由它们派生。
+ * 以前这里各自手抄一份 `as const satisfies readonly X[]`——`satisfies` 只保证「元素合法」，
+ * 不保证「覆盖全部成员」，新增成员时本文件的 schema 会安静地拒绝合法数据
+ * （`noteSchema` 被 `electron/db.ts` 的撤销路径用来校验 artifact，被拒绝就等于无法恢复）。
+ */
+import { DIVERGENCE_TYPES, NOTE_KINDS, RELATION_EDGE_KINDS, RELATION_NODE_KINDS, RELATION_ROLES } from './types.js'
 
 export const noteKindSchema = z.enum(NOTE_KINDS)
 export const noteDivergenceSchema = z.object({

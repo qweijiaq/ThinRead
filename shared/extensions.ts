@@ -1,10 +1,18 @@
-export type ExtensionCapability =
-  | 'browser:capture'
-  | 'reader:quote'
-  | 'notes:write'
-  | 'model:call'
-  | 'network:fetch'
-  | 'ui:panel'
+/**
+ * 扩展能力白名单：数组是运行时唯一来源，`ExtensionCapability` 由它派生。
+ * 类型是从它推出来的，所以「新增能力」只有一处要改；`scripts/check-capabilities.mjs`
+ * 目前仍自带一份同名白名单（`scripts/` 不在本线改动边界），改清单时要一并核对。
+ */
+export const EXTENSION_CAPABILITIES = [
+  'browser:capture',
+  'reader:quote',
+  'notes:write',
+  'model:call',
+  'network:fetch',
+  'ui:panel',
+] as const
+
+export type ExtensionCapability = (typeof EXTENSION_CAPABILITIES)[number]
 
 export interface ExtensionManifest {
   readonly id: string

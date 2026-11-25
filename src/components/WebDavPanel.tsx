@@ -2,6 +2,7 @@ import { useEffect, useState, type JSX } from 'react'
 
 import type { SyncSnapshot, WebDavConfigView, WebDavInspection } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
+import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
 
@@ -9,6 +10,16 @@ function formatTime(value: string): string {
   if (!value) return ''
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
+}
+
+/**
+ * 「远端有比本地更新的快照」的唯一判据：列表首项（最新）严格晚于上次拉取/推送时间。
+ * 原来这套表达式在挂载、保存并测试、推送三处各写一遍，删除分支干脆漏了。
+ */
+function remoteHasNewSnapshot(items: SyncSnapshot[], config: WebDavConfigView | null): boolean {
+  if (!config) return false
+  const latest = items[0]?.createdAt ?? ''
+  return Boolean(latest && latest > (config.lastPullAt || config.lastPushAt || ''))
 }
 
 /** WebDAV 快照同步：和本地文件夹同步一样是手动快照，不实时改动远端。 */
@@ -27,27 +38,60 @@ export function WebDavPanel(): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null)
   const [remoteNew, setRemoteNew] = useState(false)
   const [inspection, setInspection] = useState<WebDavInspection | null>(null)
+  /** `WebDavInspection` 本身不带快照名，单独记一份「这份比较结果属于哪个快照」。 */
+  const [inspectionName, setInspectionName] = useState<string | null>(null)
+  const [snapshotBusy, setSnapshotBusy] = useState(false)
+  /** 整库恢复后需要重载应用；由用户点按钮触发，不再用 800ms 定时器偷偷刷新。 */
+  const [pendingReload, setPendingReload] = useState(false)
 
   useEffect(() => {
+    let cancelled = false
     void bridge
       .getWebDavConfig()
       .then((next) => {
+        if (cancelled) return
         setConfig(next)
         setUrl(next.url)
         setUsername(next.username)
         setRemotePath(next.remotePath)
         setAutoPushDaily(next.autoPushDaily)
         setCheckOnStartup(next.checkOnStartup)
-        if (next.url) {
-          void bridge.listWebDavSnapshots().then((items) => {
-            setSnapshots(items)
-            const latest = items[0]?.createdAt ?? ''
-            setRemoteNew(Boolean(latest && latest > (next.lastPullAt || next.lastPushAt || '')))
-          }).catch(() => undefined)
-        }
+        // 「启动时检查远端更新」关掉时不在挂载阶段发 PROPFIND：主进程的
+        // runWebDavStartupTasks() 也只在开关为真时才检查远端，渲染层原来无条件拉列表，
+        // 等于让这个设置项形同虚设。需要列表时用「刷新快照列表」手动拉。
+        if (next.url && next.checkOnStartup) void refreshSnapshots(next)
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        // 吞掉的话用户看到的是「什么都没配置」的空白面板，分不清未配置和读取失败。
+        if (!cancelled) setNotice(`${t('读取 WebDAV 配置失败，请重试。')}${messageOf(error)}`)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
+
+  /**
+   * 拉一次远端快照列表并重算「远端有更新」。`source` 显式传入（不要读 state）：
+   * 保存/推送/删除之后手里已经有新的 config，读 state 会拿到上一次渲染的旧值。
+   */
+  async function refreshSnapshots(source: WebDavConfigView | null): Promise<void> {
+    if (!source?.url) {
+      setSnapshots([])
+      setRemoteNew(false)
+      return
+    }
+    setSnapshotBusy(true)
+    try {
+      const items = await bridge.listWebDavSnapshots()
+      setSnapshots(items)
+      setRemoteNew(remoteHasNewSnapshot(items, source))
+    } catch (error) {
+      // 空列表看起来就是「远端没有快照」，不说清楚会让人重新推一份。
+      setNotice(`${t('读取远端快照列表失败：')}${messageOf(error)}`)
+    } finally {
+      setSnapshotBusy(false)
+    }
+  }
 
   /**
    * 规范化并校验收入的 WebDAV 地址：去空白、去掉尾部斜杠（避免远端路径拼接出 `//`）。
@@ -108,13 +152,9 @@ export function WebDavPanel(): JSX.Element {
       setPassword('')
       const result = await bridge.testWebDav()
       setNotice(result.message)
-      if (result.ok) {
-        const items = await bridge.listWebDavSnapshots()
-        setSnapshots(items)
-        setRemoteNew(Boolean(items[0]?.createdAt && items[0].createdAt > (next.lastPullAt || next.lastPushAt || '')))
-      }
+      if (result.ok) await refreshSnapshots(next)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(messageOf(error))
     } finally {
       setBusy(null)
     }
@@ -127,11 +167,15 @@ export function WebDavPanel(): JSX.Element {
       const snapshot = notesOnly
         ? await bridge.pushWebDavNotesSnapshot(passphrase)
         : await bridge.pushWebDavSnapshot(passphrase)
-      setSnapshots(await bridge.listWebDavSnapshots())
-      setRemoteNew(false)
+      // 主进程推送成功会写 lastPushAt：不重新拉配置，「上次推送」就一直是推送前的时间，
+      // 用户会以为没推上去；remoteNew 也按新配置重算（而不是硬置 false）。
+      const [items, nextConfig] = await Promise.all([bridge.listWebDavSnapshots(), bridge.getWebDavConfig()])
+      setSnapshots(items)
+      setConfig(nextConfig)
+      setRemoteNew(remoteHasNewSnapshot(items, nextConfig))
       setNotice(`${t('已推送到 WebDAV')}：${snapshot.name}`)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(messageOf(error))
     } finally {
       setBusy(null)
     }
@@ -142,8 +186,9 @@ export function WebDavPanel(): JSX.Element {
     setNotice(null)
     try {
       setInspection(await bridge.inspectWebDavSnapshot(name, passphrase))
+      setInspectionName(name)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(messageOf(error))
     } finally {
       setBusy(null)
     }
@@ -158,7 +203,7 @@ export function WebDavPanel(): JSX.Element {
         `${t('已合并')} · ${t('书')} ${result.books} · ${t('章节')} ${result.chapters} · ${t('笔记')} ${result.notes} · ${t('标注')} ${result.annotations} · ${t('书签')} ${result.bookmarks}`,
       )
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(messageOf(error))
     } finally {
       setBusy(null)
     }
@@ -174,18 +219,20 @@ export function WebDavPanel(): JSX.Element {
       const confirmed = await confirmDialog({
         title: t('从 WebDAV 恢复整库'),
         message: t('恢复会用远端快照覆盖当前的书、笔记和设置。应用会先自动备份当前状态，但本地较新的内容不会自动合并。继续？'),
-        confirmLabel: t('恢复并重载'),
+        confirmLabel: t('恢复'),
         danger: true,
       })
       if (!confirmed) return
       setNotice(null)
       await bridge.pullWebDavSnapshot(name, passphrase)
-      setNotice(t('已从 WebDAV 恢复；应用会重新加载。'))
-      // 重载前一直保持 busy，别让用户在 800ms 窗口里再发起推送。
+      // 恢复后的重载交给用户点按钮：原来的 `window.setTimeout(() => location.reload(), 800)`
+      // 既没有清定时器，也可能在用户已经切走、正在别处写草稿时把没保存的内容冲掉。
+      // 这期间保持 busy（`reloading` 为真时不释放），避免用恢复前的内存状态继续推送/合并。
       reloading = true
-      window.setTimeout(() => window.location.reload(), 800)
+      setPendingReload(true)
+      setNotice(t('已从 WebDAV 恢复。重新加载应用后才会用上恢复后的数据。'))
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(messageOf(error))
     } finally {
       if (!reloading) setBusy(null)
     }
@@ -204,9 +251,19 @@ export function WebDavPanel(): JSX.Element {
       })
       if (!confirmed) return
       await bridge.deleteWebDavSnapshot(name)
-      setSnapshots(await bridge.listWebDavSnapshots())
+      const items = await bridge.listWebDavSnapshots()
+      setSnapshots(items)
+      // 删掉的正是「比较」结果对应的快照时，比较面板会继续展示一份已不存在的远端统计。
+      if (inspectionName === name) {
+        setInspection(null)
+        setInspectionName(null)
+      }
+      // 删掉的若是最新快照，「远端有更新」必须跟着回退，并清掉上一次失败留下的红字
+      // （旧提示挂在成功的删除上面，看起来像删除失败）。
+      setRemoteNew(remoteHasNewSnapshot(items, config))
+      setNotice(null)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(messageOf(error))
     } finally {
       setBusy(null)
     }
@@ -251,6 +308,14 @@ export function WebDavPanel(): JSX.Element {
         <button type="button" className="ghost-button small" onClick={() => void push()} disabled={busy !== null || !config?.url}>
           {busy === 'push' ? t('推送中…') : t('推送到 WebDAV')}
         </button>
+        <button
+          type="button"
+          className="ghost-button small"
+          onClick={() => void refreshSnapshots(config)}
+          disabled={busy !== null || snapshotBusy || !config?.url}
+        >
+          {snapshotBusy ? t('读取中…') : t('刷新快照列表')}
+        </button>
         <input
           type="password"
           value={passphrase}
@@ -292,6 +357,13 @@ export function WebDavPanel(): JSX.Element {
         </div>
       ) : null}
       {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
+      {pendingReload ? (
+        <div className="backup-actions">
+          <button type="button" className="primary-button small" onClick={() => window.location.reload()}>
+            {t('立即重新加载')}
+          </button>
+        </div>
+      ) : null}
       {snapshots.length > 0 ? (
         <div className="backup-list">
           {snapshots.map((item) => (

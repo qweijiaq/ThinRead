@@ -44,8 +44,10 @@
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 11px;
-  background: var(--sheet, #fffdf8);
-  box-shadow: 0 14px 40px rgba(30, 26, 20, 0.18);
+  /* --sheet 在渲染进程主题里没有定义，回退值 #fffdf8 会让夜间（--paper #15171a）的标注列表
+     变成一块近白浮层，条目文字 --ink 压在上面只有 1.22:1；阴影同样写死了浅色值。 */
+  background: var(--paper-2);
+  box-shadow: var(--shadow-lg);
 }
 
 .pdf-annotation-list-head {
@@ -85,8 +87,14 @@
   border-left-color: #6ea0f0;
 }
 
-.pdf-annotation-list-item:hover {
-  border-color: var(--accent);
+/* 只描三条边：`border-color` 是四边简写，(0,2,0) 且写在 .is-green/.is-blue 之后，
+   悬停时会把左侧 3px 的标注颜色条一起改成 --accent（实测 hover 时四条边全是
+   rgb(156,74,47)），移开又跳回绿/蓝，颜色语义失效。 */
+.pdf-annotation-list-item:hover,
+.pdf-annotation-list-item:focus-visible {
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-bottom-color: var(--accent);
 }
 
 .pdf-annotation-list-page {
@@ -333,7 +341,12 @@
 
 .xhs-save-bar {
   position: sticky;
-  bottom: -32px;
+  /* 原来是 bottom: -32px：负偏移把吸底约束矩形向下扩了 32px，未滚到底时整条栏有 32px
+     落在滚动口之外被裁掉（实测「保存全部」按钮下半 16px 不可见）。bottom: 0 让栏底正好
+     贴住滚动口内缘，滚到底时的落点与原来一致（同样留 21.9px 内边距）；-32px 的下边距保留，
+     只为让栏在文档末尾仍然通栏。 */
+  bottom: 0;
+  z-index: 1;
   margin: 0 -32px -32px;
   padding: 16px 32px;
   border-top: 1px solid var(--line);

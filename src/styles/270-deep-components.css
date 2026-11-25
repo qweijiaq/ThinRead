@@ -76,7 +76,10 @@
 .modal-footer-actions > .small,
 .import-actions > .small,
 .publish-actions > .small,
-.share-preview-actions > .small {
+.share-preview-actions > .small,
+/* .backup-actions 也在上面统一了 32px 高度，这里漏掉它会让设置/WebDAV 面板里的
+   small 按钮保持 32px（实测 .backup-actions > .small 32px vs 其它 28px）。 */
+.backup-actions > .small {
   height: 28px;
 }
 .import-actions,
@@ -534,7 +537,9 @@
 .sk-note-card:first-child {
   grid-column: 1 / -1;
 }
-.sk-note-title {
+/* 只作用于双列紧凑卡片里的标题骨架：裸 `.sk-note-title` 会把上文（第 374 行）
+   `.library-note-top` 里的笔记骨架标题也从 15px 改成 16px，一个类两个真值来源。 */
+.sk-note-card .sk-note-title {
   height: 16px;
 }
 

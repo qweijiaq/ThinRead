@@ -72,8 +72,16 @@ export function TopBar({
       document.removeEventListener('keydown', onKey)
     }
   }, [moreOpen])
-  const preset = PROVIDER_PRESETS.find((item) => item.id === settings?.provider)
-  const modelLabel = settings?.demo ? t('演示模式') : `${preset?.label ?? settings?.provider} · ${settings?.model}`
+  const preset = settings ? PROVIDER_PRESETS.find((item) => item.id === settings.provider) : undefined
+  /**
+   * `settings` 在 App 里初始值是 `null`（等 IPC 返回），旧写法直接拼模板会渲染成
+   * 「undefined · undefined」。这里按三种情况给文案：还没读到设置、演示模式、真实模型。
+   */
+  const modelLabel = !settings
+    ? t('正在读取设置…')
+    : settings.demo
+      ? t('演示模式')
+      : `${preset?.label ?? settings.provider} · ${settings.model}`
   return (
     <header className="topbar">
       <div className="topbar-left">
@@ -94,15 +102,23 @@ export function TopBar({
         {book || notesActive || mapActive || labActive || composeActive || contentActive ? (
           <>
             <span className="topbar-divider" />
-            {book && !notesActive && !mapActive && !labActive && !composeActive && !contentActive && onRenameBook ? (
-              <button
-                type="button"
-                className="topbar-book topbar-book-button"
-                onClick={onRenameBook}
-                title={t('重命名书名')}
-              >
-                {book.title}
-              </button>
+            {/* 「能不能重命名」不能和「显不显示书名」绑在同一个条件里：`onRenameBook` 是可选 prop，
+                调用方没传时书名整条消失，顶栏只剩「书架」，用户看不出当前在哪本书里。 */}
+            {book && !notesActive && !mapActive && !labActive && !composeActive && !contentActive ? (
+              onRenameBook ? (
+                <button
+                  type="button"
+                  className="topbar-book topbar-book-button"
+                  onClick={onRenameBook}
+                  title={t('重命名书名')}
+                >
+                  {book.title}
+                </button>
+              ) : (
+                <span className="topbar-book" title={book.title}>
+                  {book.title}
+                </span>
+              )
             ) : null}
             <button type="button" className="ghost-button small" onClick={onLibrary}>
               {t('书架')}

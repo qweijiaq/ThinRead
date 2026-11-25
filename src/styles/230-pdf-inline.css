@@ -135,6 +135,11 @@
 }
 
 .reader-image-status {
+  /* max-width / overflow / text-overflow 对非替换内联元素不生效，只有 white-space 生效：
+     当前能截断完全依赖父级 .chapter-head-actions 是 flex（子项被块化）。父级一旦改成普通
+     文本行，长状态文案就不再省略号、不换行地把工具栏撑高（实测父级 display:block 时
+     span 宽 445px 且无截断）。显式 inline-block 让截断与父级 display 无关。 */
+  display: inline-block;
   max-width: 220px;
   overflow: hidden;
   color: var(--muted);
@@ -142,6 +147,7 @@
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: middle;
 }
 .reader-image-status.is-error {
   color: var(--warn);
@@ -333,7 +339,10 @@
   gap: 10px;
   padding: 12px 16px 14px;
   border-top: 1px solid var(--line);
-  background: var(--sheet, #fffdf8);
+  /* --sheet 从未在渲染进程主题里定义（只存在于导出的独立 HTML），回退值 #fffdf8 是近白色：
+     夜间主题下这块面板比 --paper(#15171a) 亮 17.7 倍，正文 --ink 落在上面只有 1.22:1。
+     改用主题的抬升面令牌。 */
+  background: var(--paper-2);
 }
 
 .pdf-annotation-editor-head {

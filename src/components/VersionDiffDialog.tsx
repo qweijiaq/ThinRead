@@ -22,8 +22,15 @@ function formatVersionTime(value: string): string {
 export function VersionDiffDialog({ current, versions, onClose }: VersionDiffDialogProps): JSX.Element {
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
   const others = useMemo(() => versions.filter((item) => item.id !== current.id), [versions, current.id])
-  const [otherId, setOtherId] = useState(others[0]?.id ?? '')
-  const other = others.find((item) => item.id === otherId) ?? others[0] ?? null
+  /**
+   * 只记录「用户显式选了哪个版本」（`null` = 没选过）。旧写法用 `others[0]?.id` 当 state 初值，
+   * 等于把 props 拷贝进 state：挂载后 `versions` 再变（父组件有 refreshTick 定时刷新，
+   * 删除/新增版本都会让 `diffVersions` 更新）既不会同步、也不会提示，`find(...) ?? others[0]`
+   * 还会静默把选择重置回第一条，而 `Select value={other.id}` 展示的又不是 state 本身。
+   * 现在展示值永远等于 `other.id`，失效的选择（版本被删）才回落到第一条。
+   */
+  const [otherId, setOtherId] = useState<string | null>(null)
+  const other = others.find((item) => item.id === (otherId ?? '')) ?? others[0] ?? null
   const lines = useMemo(
     () => (other ? diffText(contentToMarkdown(other), contentToMarkdown(current)) : []),
     [current, other],
