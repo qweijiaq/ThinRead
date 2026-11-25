@@ -203,3 +203,64 @@
 | 108 | src/components/NotesPanel.tsx:177 | FIXED | `NotesPanelImpl` 首行补 `useLocale()`。组件由 `memo` 导出、props 不变时父级重渲染会被拦下，之前文件里只有 `StreamingCard` 订阅了 locale，设置里切 zh/en 后本面板所有 `t(...)` 文案会一直停在旧语言。与项目其余面板的写法对齐。 |
 | 109 | src/components/NotesPanel.tsx:228 | FIXED | 批量配色加 `colorRunRef` run 令牌：每轮循环开头 `stale()` 检查，切章（#110 的 effect）与卸载都会自增令牌，旧循环不再继续写上一章的笔记、也不会把「配色中 x/y」显示到新章节上；`finally` 里只在 run 仍有效时 `setColorBusy(false)`，不会对已卸载组件写 state。失败处理从 `Promise.all`（一条失败整批中断）改为 `Promise.allSettled` 逐条累计 `done`/`failed`，结束提示「已为 N 张卡片配色，M 张失败，可以再试一次。」——用户能知道实际改了多少、只重试剩下的。 |
 | 110 | src/components/NotesPanel.tsx:272 | FIXED | 切章重置补齐：`colorFilter`、`verifyOnly`、`includeCards`、`panelTab`、`colorBusy`/`colorProgress`、`compareOpen`/`compareDiff`/`compareError` 一并复位（原来只清 4 项）。A 章开着「只看待核对」或颜色筛选后切到 B 章，不会再把四个分组整块过滤成空、且界面上没有任何生效中筛选提示；旧的模型对比弹窗也不会挂在新章节上。effect 同时承担「让在途批量配色失效」的职责（`colorRunRef` 自增，卸载 cleanup 同样自增）。 |
+
+## 第 6 波（队列 111–130，配额 20 条）
+
+配额 20 条，从队列第 111 条起（111–130）。流程沿用第 4/5 波：**处理完一条立刻写该行终态**，不预写 PENDING 占位。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/`；不新增原生表单控件；新文案增量补 `en.json`。
+`pnpm typecheck` 每批绿，收尾 `pnpm test`。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 111 | src/components/NotesPanel.tsx:296 | FIXED | 「已复制 / 已导出」的成功态计时器收口到唯一入口 `flashExportState(state)`（模块级 `EXPORT_FLASH_MS = 1800`，句柄进 `exportTimerRef`）：先 `clearTimeout` 再排新的，1.8s 内连点「复制全文 / 导出 .md」不会出现「后一次的成功态被前一次的计时器提前打回 idle」的闪烁；`copyDraft` / `exportDraft` 两处重复的 `setTimeout(..., 1800)` 合并成同一处。切章 effect 与它的卸载 cleanup 都会清掉句柄，卸载后不再对已卸载组件 `setExportState`。两处错误文案顺带从裸 `err.message` 换成 `messageOf()`。 | 
+| 112 | src/components/NotesPanel.tsx:585 | FIXED | `className={`text-button${sentenceCheck ? '' : ''}`}` 两个分支都是空串（恒等于 `"text-button"`），「逐句核对」打开后除了文案变化没有任何视觉选中反馈，与已设置的 `aria-pressed` 不一致。改为 `sentenceCheck ? ' is-active' : ''`，并补内联选中样式（`--paper-3` 底 + 600 字重，`src/styles/` 不在本线边界内，故走 inline）。 | 
+| 113 | src/components/OnboardingDialog.tsx:74 | FIXED | 加 `aliveRef`（挂载 body 置 true、卸载置 false，StrictMode 双挂载安全）+ `busyRef` 同步锁：`await onImportSample()` 返回后若引导已关闭，不再 `onOpenSample(bookId)` 覆盖用户刚触发的导航，`setBusy`/`setError` 也不写已卸载组件。`busy` 期间「导入我自己的书」「打开示例书」×2「打开模型设置」均禁用（× 与遮罩仍可用作逃生口，关闭后导入继续由父组件持有）。失败文案改 `messageOf()`。 | 
+| 114 | src/components/OnboardingDialog.tsx:85 | FIXED | 遮罩 `onMouseDown` 改为 `onBackdropMouseDown`：只响应 `event.button === 0` 且 `event.target === event.currentTarget`（确实落在遮罩自身）。右键唤出上下文菜单、中键点击不再顺手关掉引导 —— 而 `onClose` 会写入 onboarding-done 标记，误关之后引导再也不出现。 | 
+| 115 | src/components/OrganizeDialog.tsx:15 | FIXED | `KIND_LABEL` 只存中文原文（`content: '正文'` …），去掉模块级 `t()`：本组件是 lazy 加载的，原来的 `t()` 在**第一次打开对话框**那一刻就把译文固化，之后 `useLocale()` 的重渲染也不会重算常量（en 下加载后切回 zh 仍显示英文）。翻译改到渲染处，只发生一次。 | 
+| 116 | src/components/OrganizeDialog.tsx:67 | FIXED | 选择集不再被识别结果整体覆盖：`wasOpenRef` 区分「打开这一刻」（用建议初始化，并清空 `touched`/`auto`）与「识别结果更新」（只做合并）。合并用 `touchedRef`（用户手动勾过/取消过的章节）与 `autoRef`（上一次自动加进去的章节）做增量：新判为隐藏的自动加上、已不隐藏的自动项撤回，用户手动动过的永不被覆盖。点「✦ 识别无关章节」不再静默丢掉已勾选的章节。 | 
+| 117 | src/components/OrganizeDialog.tsx:108 | FIXED | `applySelected` 补 `catch`：失败 `setActionError(t('应用失败：') + messageOf(err))`（新增的 `inline-error`/`role="alert"` 区域，与 props 传进来的 `error` 并列展示），`void applySelected(...)` 不再产生未处理 rejection。`setSelected(new Set())` 只在成功时执行——写入失败后保留选择即可重试，不用重新勾一遍。`applying` 期间重复调用直接早退，`finally` 里的 `setApplying` 加 `aliveRef` 守卫。 | 
+| 118 | src/components/OrganizeDialog.tsx:126 | FIXED | 同 #117：`deleteSelected` 补 `catch` → `删除失败：…`，失败时**不清空选择**（破坏性操作，用户要能看清哪几节没删掉再重试），成功才清空并把 `touched`/`auto` 一起复位。 | 
+| 119 | src/components/OrganizeDialog.tsx:134 | FIXED | 新增统一关闭入口 `requestClose()`（`busy || applying` 时直接返回）：Esc/遮罩（`useDialogFocus`）、头部 ×、底部「关闭」「章节回收站」四处全部走它，并在这些按钮上 `disabled={busy || applying}`。识别或删除/隐藏进行中不能再把对话框关掉——否则卸载后的 `finally` 落在已卸载组件上，用户也看不到结果。遮罩另加「只认左键 + 落在遮罩自身」的判定。 | 
+| 120 | src/components/OrganizeDialog.tsx:208 | FIXED | 去掉对已翻译值的二次翻译（`t(t('正文'))` 式的隐式契约）：新增 `kindLabel()`，内部 `t()` 只翻译一次。同时做兜底——`chapter.kind` 来自 SQLite，可能落在联合类型之外，查表得 undefined 会把标签渲染成空；现在用 `hasOwnProperty` 判定并回落到「无法识别」，也避免 `constructor`/`toString` 这类键沿原型链取到函数。`suggestion.reason || kindLabel(...)` 与行尾 `kind-tag` 两处都用它。 | 
+| 121 | src/components/PdfOriginalView.tsx:206 | FIXED | `onPointerMove` 先校验 `event.buttons === 1`：按下后把鼠标移到工具栏/窗口外再松开时本层收不到 `mouseup`，原来 `dragRef` 会一直残留，之后单纯移动鼠标就继续画框、下一次 mouseup 还会误存一条标注。按键不足即丢弃 `dragRef` 与草稿框。另加「`annotating` 关掉时清空 `dragRef`/`draft`」的 effect（工具栏按钮原本只 `setDraft(null)`，起点仍留着）。 | 
+| 122 | src/components/PdfOriginalView.tsx:232 | FIXED | 两处竞态一起修：① 保存回调不再用闭包里的 `page`，而是把发起时的页存成 `savingPage`、与 `pageRef`（提交后同步）比对，页已变时**不**把这条标注追加进新页列表（否则渲染在新页的错位位置，再被新页 list 整块覆盖，表现为「闪现后消失」），同时清掉选中态与备注草稿；追加前还按 id 去重。② 列表请求加 `annotationListSeqRef` 序号，晚到的旧响应不再覆盖新结果。 | 
+| 123 | src/components/PdfOriginalView.tsx:341 | FIXED | 页码输入框改为「本地原始字符串 + 提交时校验」：新增 `pageInput` 状态（`value={pageInput ?? String(page)}`），`onChange` 只记录输入，blur / Enter 才 `commitPageInput()` 提交；空串或非数字直接放弃本次输入（不再被 `Math.round(NaN) || 1` 折成第 1 页），合法值才 `clampPage` 后跳页。Esc 放弃输入回到当前页；`page` 真正变化时用 effect 清掉草稿。由于 `saveReadingPage` 的 effect 只在 `page` 变化时触发，打字过程中不再把错误页码写进阅读进度。上一页/下一页/翻页快捷键统一走 `goToPage()`，一并清掉草稿。 | 
+| 124 | src/components/PublishDialog.tsx:57 | FIXED | 重置 effect 改成「open false→true 那一刻」才执行（`prevOpenRef` 记录上一次 open），deps 保留 `[open, title, markdown, book.title]` 以便「关着时换了内容，下次打开按新内容初始化」。对话框**开着**时父级 `markdown`/`title` 的变化（AI 改写回调、草稿自动保存、markdown 重新构建）不再把用户手改的 `displayTitle`/`description` 重置回默认值。顺带补 `setBusy(false)`：上次导出异常中断后重开不会一直卡在「正在打包…」。 | 
+| 125 | src/components/Reader.tsx:653 | FIXED | 兜底恢复的判定从 `positionTarget?.ratio > 0` 改成「已解析出的比例」：effect 内新增 `resolvedRatio`（`apply()` 解析完就写），700ms 后的 lateTimer 按它判断。最常见路径（`positionTarget` 为空、从 `bridge.getReadingPosition` 读历史位置）下条件原本恒为 false，兜底永远不执行——首屏高度没稳定时 `apply` 算出的 `max` 偏小，滚动位置会明显偏移。 | 
+| 126 | src/components/Reader.tsx:736 | FIXED | 渲染函数体里的 `bookmarkRef.current = bookmarkHere` 移进无依赖数组的 `useEffect`（每次提交后同步）。原来的写法在并发渲染下可能对应一次被丢弃/重放的渲染，`keydown` 里读到的就是过期闭包（旧的 `selection`/`chapter`），按 `b` 会把书签建错位置。 | 
+| 127 | src/components/Reader.tsx:759 | FIXED | 删掉连续天数里程碑 effect 里的 cleanup：它在每次换章（effect 重跑）时清掉 `celebrationTimerRef`，而该 ref 与「今日阅读目标达成」的 toast 共用，清掉定时器却不清 `celebration` 会让 `goal-toast` 永久挂在界面上无法关闭。卸载场景由已有的空依赖 effect 统一处理。 | 
+| 128 | src/components/ReaderSelectionToolbar.tsx:83 | FIXED | 关闭语义统一到 `close()`（先 `window.getSelection()?.removeAllRanges()` 再 `onDismiss()`）：原来只有「高亮/划线/删除/清除」清选区，「问 AI / 分享 / 朗读 / 复制」只 `onDismiss()`，页面上的原生选区被保留，下一次正文 `mouseup` 会被 `handleMouseUp()` 重新识别成有效选区（长度≥4 且仍在容器内），工具条又针对同一段旧文字浮出来。 | 
+| 129 | src/components/ReaderSelectionToolbar.tsx:119 | FIXED | 复制改 `async copySelection()`：先判 `navigator.clipboard?.writeText` 是否存在（非安全上下文/权限受限时是 undefined，原来会同步抛 TypeError），`await` 包在 try/catch 里，成功/失败都通过新增的 `onNotify` 走 Reader 的 toast（`celebrate`，`role="status"`）——「复制失败：…」不再被 `void` 吞掉、也不会「点了没反应」；`finally` 里 `close()` 统一收尾。新增 `en.json` 两条（「当前环境不支持写入剪贴板。」「已复制选中文字。」），「复制失败：」复用已有词条。 | 
+| 130 | src/components/ReadingPlanDialog.tsx:106 | FIXED | 去掉「打开即落库」：加载 effect 里不再 `bridge.saveReadingPlan(planInput(draft))`，新书的计划只作为内存 draft 存在，第一次真正操作（改时长 / 勾选章节）时才由 `persist` 写入——点开《阅读计划》再关掉不再给 `reading_plans` 留下 `createdAt: ''` 的记录。同时把两种失败拆开：`error` 只表示「计划根本没加载出来」（整块替换成错误页），`persist`/`clearPlan` 的写入失败走新的 `saveError`，以 `role="alert"` 显示在计划列表上方，已生成好的计划不再因为一次写入失败而整块消失。两处失败文案用 `messageOf()`，`en.json` 补「保存失败：」。 | 
+
+### 第 6 波浪说明（111–130）
+
+配额 20 条 = 队列 111–130 全数终态，无 DEFERRED / SKIPPED / 局部：**20 FIXED**。
+本波没有遗留到下一波的条目，队列剩余从 **#131** 起（131–262，共 132 条）。
+
+主要模式与前几波一致，另有两条本波新发现的形态：
+- **异步回调不校验「此刻还在不在同一上下文」**（#122 页、#113 对话框存活、#116 识别结果覆盖手动选择）。
+- **只在某条分支成立的兜底条件**（#125 的 `positionTarget?.ratio > 0` 在「读历史位置」这条主路径上恒假）、
+  以及**给已翻译串二次查表**的残留（#120，与前几波 #95/#102/#107 同根因）。
+
+改动文件（8 个组件 + 1 个词条表，全部在本线边界内）：
+`NotesPanel.tsx`、`OnboardingDialog.tsx`、`OrganizeDialog.tsx`、`PdfOriginalView.tsx`、
+`PublishDialog.tsx`、`Reader.tsx`、`ReaderSelectionToolbar.tsx`、`ReadingPlanDialog.tsx`、`src/lib/locales/en.json`。
+新增 `en.json` 词条 5 条（应用失败：/ 删除失败：/ 保存失败：/ 当前环境不支持写入剪贴板。/ 已复制选中文字。），
+未删除任何词条，未新增原生表单控件（#123 沿用已有的页码 `<input>`，只改提交时机）。
+
+流程口径补充（避免下一波重复踩）：`ReaderSelectionToolbar` 新增必填 prop `onNotify`，唯一调用点在 `Reader`，
+已接 `celebrate`（`role="status"` 的 toast）；`stories/` 里没有该组件的用例，无需同步。
+
+### 第 6 波门禁（收尾硬门禁，已跑完）
+
+- `pnpm typecheck`：`tsc -p tsconfig.json`（src，含本波全部改动）**绿**；随后在 `tsconfig.node.json` /
+  `tsconfig.test.json` 阶段失败于 **`electron/e2e-real.ts(54,9): error TS6133: 'baseSettings' is declared but its value is never read.`**
+  —— 该文件属于并行推进的 electron 线（`git diff electron/e2e-real.ts` 里 `const baseSettings = assertRealModelReady(undefined)`
+  是那一行新增的），不在本线边界（`src/components/`、`src/stories/`、`src/lib/locales/`）内，未改动。
+- `pnpm test`：**323 pass / 2 fail / 1 skip（共 326）**。两条失败同源、均为并行 electron 线的在途改动：
+  `not ok 57 - undoes a notes snapshot apply`、`not ok 65 - applies an AI note snapshot written in the generated shape`，
+  错误都是 `cannot start a transaction within a transaction`（`replaceAiNotes` 里的 `BEGIN IMMEDIATE`
+  跑在新的 `inContentSavepoint` 里，`electron/db-notes.ts` 正在被改）——渲染层不参与该路径。
+  首次跑 gate 时（当时本波只改过 2 个组件）也已是同样的 2 条失败，属预先存在。
+- `pnpm check:boundaries`：PASSED。

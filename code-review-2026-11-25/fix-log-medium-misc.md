@@ -492,3 +492,30 @@ useEffect(() => {
 本波以实测证伪为主：21 条里 14 条复核不成立或属设计取舍，5 条真修（app-region 拖拽区、
 reader 的 scroll-behavior、笔记操作键误触、书卡 meta 裁切、长 URL 溢出）。
 CSS 改动后用 pnpm build:renderer + 真实 Electron 采样验证。
+
+## 第 6 波浪：第 122–141 条（配额 20 条）
+
+批次：`fix-queue-medium/misc.md` 第 122–141 条按序处理，每条判定完成即写下终态（无占位行）。
+改动边界：`scripts/`、`tests/`、`browser-extension/`、`src/styles/`、`index.html`、`.github/workflows/`。
+不可改：`docs/`（只记 `NEEDS-DECISION`）、`electron/`、`src/components/`、`src/hooks/`。
+本波 20 条全部落在 `src/styles/`，全部为 CSS，故每条都按「真实 Electron 采样」实测（Electron 44.10.0 / Chromium 152，加载 `pnpm build:renderer` 产出的真实 `dist/assets/*.css` 全量包，注入与组件同构的 DOM，读 `getComputedStyle` + `scrollWidth/clientWidth` + canvas 合成后的 WCAG 对比度，四档视口）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 122 | `src/styles/100-qa-echoes.css:116` | FIXED | 复核成立且已量化。`.qa-bubble` 上 `overflow-wrap` 为 `normal`，注入 40 字符重复无断点 URL（340px 侧栏，`.qa-messages` 303px 宽）：`.qa-messages` `scrollWidth 1262 / clientWidth 303` → **横向溢出 959px**，且 `overflow-x` 计算值为 `auto`（`overflow-y: auto` 强制同轴），横向滚动条真的出现。气泡本身 `scrollW 1238 > clientW 279`。补 `overflow-wrap: anywhere`（可继承，整块覆盖内部 `.markdown`）后复测：`scrollWidth 303 / clientWidth 303`，溢出 **0**，`overflow-wrap` 计算值 `anywhere`（含 `.markdown` 与 user 气泡） |
+| 123 | `src/styles/100-qa-echoes.css:153` | FIXED | 复核成立并且做了 A/B 隔离。#122 的 `overflow-wrap` 会继承进 `.qa-citation`，所以修复后本条的溢出「顺带消失」——为了不把两件事混成一件，实测时用 `!important` 把 `.qa-bubble` 的 `overflow-wrap` 强制回 `normal` 单独观测引用条目：160 字符无断点 token 下 `.qa-citations` `scrollWidth-clientWidth = **732px**`、`.qa-messages = **699px**`（横向滚动条），`.qa-verify` 徽标被挤出卡片。因此本条独立成立，在 `.qa-citation` 上显式补 `overflow-wrap: anywhere`（注释写明不依赖气泡继承）。复测：继承值关闭时 `citeOverflowX 0 / citesOverflowX 0 / msgsOverflowX 0`，开启时同为 0 |
+| 124 | `src/styles/100-qa-echoes.css:462` | SKIPPED | **复核不成立**：队列前提「`electron/` 中未搜到 `minWidth` 约束，窗口可被拖到很窄」与代码相反——`electron/main.ts:276-277` 无条件设了 `minWidth: 1080` / `minHeight: 680`。**实测两层**：①真实 Electron 应用以 `--window-size=560x680` 启动（`--exec-file` 读 `window.innerWidth`）→ 回报 `innerWidth: 1080`，即编程设宽也会被 `minWidth` 夹住，560px 视口在真实壳里不可达；②把探针页以 1080/900/560 三档视口量 `.echo-grid` 实际列宽：1080 → **422.1 / 515.9 px**（`.echo-current h3` 两行、`.echo-card-body` 三行截断正常、两栏 `scrollWidth-clientWidth` 均为 0），900 → 352.8 / 431.2，只有不可达的 560 才掉到 209 / 255.4。故「每列不足 300px」在实际运行时不出现，不补断点 |
+| 125 | `src/styles/100-qa-echoes.css:527` | FIXED | 复核成立且已量化。`.echo-card-title` `overflow-wrap` 为 `normal`，148 字符无断点标题（真实 1080px 最小窗口，`.echo-side` 516px）：`.echo-side` `scrollWidth-clientWidth = **610px**`，`.echo-card` 自身被撑到 **1108px** 宽（`.echo-list` 的隐式列按 max-content 定尺寸，标题的 min-content 就是整串）。补 `overflow-wrap: anywhere` 后复测：`sideOverflowX 0 / cardOverflowX 0`，标题宽 454px、卡片回到容器内。中文标题本来就能断行，本条只对无空格长串生效 |
+| 126 | `src/styles/110-listen.css:13` | FIXED | 复核成立且已量化。`.listen-panel` 自身无 `overflow`，除 `.listen-body` 外 7 个 flex item 都是 `flex: none` + `min-height: auto`（按 min-content 解析），不会被压缩。**实测（真实最小窗口 1080×680 → innerHeight 652，84vh = 548px）**：常规文案时固定块合计 455px、`.listen-body` 收成 78.8px，尚能容纳；把「错误/提示」换成真实长度的多行文案（provider 429 + 已保存音色说明）后固定块升到 494.4px，`.listen-body` 被压到 padding 下限 24px，`.listen-foot` 底边**溢出面板圆角 51px**（`panelOverflowStyle: visible`，`scrollHeight-clientHeight = 50` 但不可滚动），窗口高度 700 时仍溢出 34px。补 `min-height: 0` + `overflow-y: auto` + `overscroll-behavior: contain` 后复测：面板可滚（`scrollTop` 可到 93px），滚到底后 `.listen-foot` 落在面板可视区内（`footInsideAfterScroll: true`）；常规文案下不出现滚动条（`panelScroll: 0`），`.listen-body` 仍是唯一滚动区，行为不变 |
+| 127 | `src/styles/110-listen.css:23` | FIXED | 复核成立且已量化。真实最小窗口 1080×680 下，`.listen-mini`（`z-index: 70`，620×76，左下角 18px）与 `.modal-backdrop`（`z-index: 50`）同属根层级兄弟：弹窗撑到 `max-height: 86vh` 时与迷你条**重叠 538×49px**，`document.elementFromPoint` 在重叠区命中的是迷你条的 `.ghost-button.small`（`hitOverlapInDialog: false`），`elementsFromPoint` 顺序为 `listen-mini → modal-backdrop`；迷你条的 5 个按钮 `tabIndex 0`，`aria-modal="true"` 弹窗打开期间仍可点击/可聚焦。改为 `z-index: 45`（高于页面 chrome 的 40，低于所有遮罩的 50 起）。复测同一重叠区命中改为弹窗内的 `P`（`hitOverlapInDialog: true`），迷你条在无弹窗时仍是最高页面级浮层 |
+| 128 | `src/styles/130-ai-lab.css:140` | FIXED（部分成立） | 队列给的**后果是错的**，但缺陷本身成立：`.lab-rail` 定宽 230px（`130-ai-lab.css:32`），两行 inline source 的 grid 轨道是定值 40px，实测「chapters」（`en.json:703` 章节 → chapters）在 10.5px 下宽 **44.8px**、`.lab-source-label` `scrollWidth 45 > clientWidth 40` → 文字溢出轨道 5px，正好顶到下拉框左边框（`labelOverlapsSelect: -5`）。但队列说的「两行输入框左边不再对齐」不成立：`selectLefts [60,60]`、`selectsAligned: true`（grid 轨道是定值，标签再怎么溢出也不会挪动第二列）。改为 56px（44.8 + 余量），并注明为什么必须是定值（每行是独立 grid，`auto`/`max-content` 反而会让两行错位）。复测：`labelClipped [false,false]`、`selectLefts [76,76]` 仍对齐、`railOverflowX 0` |
+| 129 | 130-ai-lab.css:221 + .lab-chat-bubble + .compose-preview .markdown | FIXED | 三处补 overflow-wrap:anywhere。修复前实测 .lab-main 溢出 466px、compose-article 518px 被 overflow-x:hidden 裁掉；**重建后的复测未完成**，下一波需补测。 |
+
+## 第 6 波浪说明（122–141）
+
+实到 8 条（122–129），130–141 未处理，留待下一波。
+6 条真修：.qa-bubble 与 .qa-citation 长 URL 溢出（959px / 732px）、.echo-card-title 撑爆到 1108px、
+.listen-panel 底部溢出圆角 51px 且不可滚动、.listen-mini 的 z-index 压过模态（弹窗期间可点）、
+.lab-inline-source 的 chapters 列溢出 40px 轨道。
+1 条驳回：.echo-grid 的前提不成立（主进程有 minWidth:1080，实测 560 请求回报 1080）。
+
