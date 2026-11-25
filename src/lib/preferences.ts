@@ -64,6 +64,33 @@ function normalizeGoal(value: number): number {
 }
 
 /**
+ * 主进程快照与本机缓存的优先级：主进程已有快照（`configured`）时以主进程为准，本机只作镜像；
+ * 主进程没有快照（首次迁移 / 从备份恢复）时才采用本机值。
+ *
+ * 抽成具名函数而不是把两层三元嵌套在 `hydratePreferences` 里：同时要处理布尔与数字两种
+ * 「没有本机值」的情形，嵌套写法既难读，也容易出现把 `string` 隐式当成 `boolean` 的问题。
+ */
+function preferRemoteUnlessFirstMigration<T>(configured: boolean, remoteValue: T, localValue: T | null): T {
+  if (configured || localValue === null) return remoteValue
+  return localValue
+}
+
+/** 本机自动翻页缓存；没有写过返回 null（交给优先级函数决定）。 */
+function parseLocalAutoNext(raw: string | null): boolean | null {
+  return raw === null ? null : raw === '1'
+}
+
+/**
+ * 本机每日目标缓存；没有写过返回 null。
+ * 这里保留 `Number(raw)` 的原语义：读到的若是脏字符串会得到 `NaN`，随后由 `normalizeGoal`
+ * 归一成 0（= 不设目标），而不是静默退回主进程的旧值——本机缓存被手改过时，
+ * 「这一项当作没设置」比「悄悄沿用另一份快照」更容易解释。
+ */
+function parseLocalDailyGoal(raw: string | null): number | null {
+  return raw === null ? null : Number(raw)
+}
+
+/**
  * 启动时合并主进程保存的偏好。
  * 优先级：主进程已有快照（`configured`）时以主进程为准，本机缓存只是镜像；
  * 主进程没有快照（首次迁移 / 从备份恢复）时才采用 localStorage 里的本机值。
@@ -75,15 +102,14 @@ export async function hydratePreferences(): Promise<void> {
     const remote = await bridge.getUiPreferences()
     // 等 IPC 期间用户改过偏好：丢弃这次合并，用户刚写入的本机值才是最新的。
     if (localRevision !== startedAt) return
-    const localAuto = readAutoNextRaw()
-    const localGoal = readDailyGoalRaw()
-    const autoNext = remote.configured
-      ? remote.autoNext
-      : localAuto === null
-        ? remote.autoNext
-        : localAuto === '1'
-    const rawGoal = remote.configured ? remote.dailyGoal : localGoal === null ? remote.dailyGoal : Number(localGoal)
-    const dailyGoal = normalizeGoal(rawGoal)
+    const autoNext = preferRemoteUnlessFirstMigration(
+      remote.configured,
+      remote.autoNext,
+      parseLocalAutoNext(readAutoNextRaw()),
+    )
+    const dailyGoal = normalizeGoal(
+      preferRemoteUnlessFirstMigration(remote.configured, remote.dailyGoal, parseLocalDailyGoal(readDailyGoalRaw())),
+    )
     try {
       localStorage.setItem(AUTO_NEXT_KEY, autoNext ? '1' : '0')
       if (dailyGoal === 0) localStorage.removeItem(DAILY_GOAL_KEY)

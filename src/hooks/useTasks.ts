@@ -1,6 +1,7 @@
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { TASK_STATUSES as TASK_STATUS_VALUES } from '../../shared/types.js'
 import type { AiJobSnapshot, BackgroundTaskRecord, BookComposeOptions, FormatChapterOptions } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
 import { shouldRestoreTask } from '../lib/task-status.js'
@@ -169,13 +170,12 @@ function bulkRunningTask(spec: {
 
 const TASK_KINDS = new Set<BackgroundTask['kind']>(['notes', 'format', 'compose', 'translate', 'import'])
 const RETRY_KINDS = new Set<TaskRetry['kind']>(['notes', 'format', 'compose', 'translate'])
-const TASK_STATUSES = new Set<BackgroundTask['status']>([
-  'running',
-  'paused',
-  'done',
-  'error',
-  'cancelled',
-])
+/**
+ * 状态白名单读 shared 的 `TASK_STATUSES`（数组即唯一来源），不再手抄一遍五个字面量。
+ * 泛型仍写成 `BackgroundTask['status']`：任务中心那份联合类型一旦和 shared 分叉，
+ * 这一行会直接编译报错，而不是让 localStorage 里的新状态被静默丢掉。
+ */
+const TASK_STATUSES = new Set<BackgroundTask['status']>(TASK_STATUS_VALUES)
 
 function finiteCount(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null

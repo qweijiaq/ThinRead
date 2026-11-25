@@ -46,13 +46,13 @@ export function reportRendererError(
     url: typeof window === 'undefined' ? null : window.location.href,
   }
   try {
-    const api = bridge as
-      | { logRendererError?: (value: RendererErrorReport) => Promise<void> }
-      | undefined
+    // 直接按共享契约调用：`logRendererError` 在 `ReadingApi` 上是必需方法，不需要匿名结构化
+    // 断言（那个 `| undefined` 分支与 `api?.` 在类型上永远不命中，还会绕过共享类型——
+    // 主进程/preload 改签名时本文件不会报编译错误，只会在运行时静默丢日志）。
     // `void` 只丢弃 Promise，并不捕获 rejection：handler 抛错、channel 未注册（旧 preload）、
     // 窗口已销毁时都会 reject，而 rejection 会触发 main.tsx 的 unhandledrejection 监听，
     // 那个监听又调用本函数 → 错误上报回环，瞬间刷爆本地日志。
-    void api?.logRendererError?.(report)?.catch?.(() => undefined)
+    void bridge.logRendererError(report).catch(() => undefined)
   } catch {
     // 忽略：不能在错误上报里再制造一个错误（同步抛错，如 bridge Proxy 取不到 window.api）。
   }

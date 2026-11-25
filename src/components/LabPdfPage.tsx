@@ -1,7 +1,7 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { messageOf } from '../lib/errors.js'
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { BookSummary, LabReport } from '../../shared/types.js'
 import { Markdown } from './Markdown.js'
 import { Select } from './Select.js'
@@ -27,7 +27,14 @@ interface LabPdfPageProps {
 }
 
 export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
-  const pdfs = books.filter((book) => book.format === 'pdf' || book.format === 'pdf-ocr')
+  // `filter` 每次渲染都给新数组：它既是下面 effect 的依赖，也被 effect 闭包捕获。
+  // memo 之后引用只随 `books` 变，下面用 `pdfIdsKey` 做「PDF 集合是否真的变了」的判据。
+  const pdfs = useMemo(
+    () => books.filter((book) => book.format === 'pdf' || book.format === 'pdf-ocr'),
+    [books],
+  )
+  /** PDF 集合的内容键：数量相同但换了一本时也要重跑「恢复上次选择」，只比 length 会漏。 */
+  const pdfIdsKey = useMemo(() => pdfs.map((book) => book.id).join('|'), [pdfs])
   const [bookId, setBookId] = useState(pdfs[0]?.id ?? '')
   const [page, setPage] = useState('1')
   const [result, setResult] = useState<LabReport | null>(null)
@@ -62,7 +69,7 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [pdfs.length])
+  }, [pdfIdsKey])
 
   useEffect(() => {
     if (!pdfs.some((book) => book.id === bookId)) setBookId(pdfs[0]?.id ?? '')

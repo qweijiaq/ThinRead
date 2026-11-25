@@ -10,8 +10,11 @@ export interface SharePalette {
   line: string
   accent: string
   accentSoft: string
+  /**
+   * 正文重点短语的标记色（`drawMarkerLine` 的下划线）。
+   * 与 `accent` 分工不同、当前取值相同；不再保留 `markerSoft`——没有任何绘制路径消费它。
+   */
   marker: string
-  markerSoft: string
   grid: string
   dark: boolean
 }
@@ -27,7 +30,6 @@ export const SHARE_PALETTES: Record<ShareTheme, SharePalette> = {
     accent: '#a64b32',
     accentSoft: 'rgba(166, 75, 50, 0.08)',
     marker: '#a64b32',
-    markerSoft: 'rgba(166, 75, 50, 0.12)',
     grid: 'transparent',
     dark: false,
   },
@@ -41,7 +43,6 @@ export const SHARE_PALETTES: Record<ShareTheme, SharePalette> = {
     accent: '#d8a45c',
     accentSoft: 'rgba(216, 164, 92, 0.12)',
     marker: '#d8a45c',
-    markerSoft: 'rgba(216, 164, 92, 0.18)',
     grid: 'transparent',
     dark: true,
   },
@@ -55,7 +56,6 @@ export const SHARE_PALETTES: Record<ShareTheme, SharePalette> = {
     accent: '#3c5b49',
     accentSoft: 'rgba(60, 91, 73, 0.08)',
     marker: '#3c5b49',
-    markerSoft: 'rgba(60, 91, 73, 0.12)',
     grid: 'transparent',
     dark: false,
   },
@@ -257,7 +257,13 @@ export function drawCircle(
   ctx.fill()
 }
 
-/** 重点短语只用一条细下划线，不再铺荧光色块。 */
+/**
+ * 重点短语只用一条细下划线，不再铺荧光色块。
+ *
+ * 用 `palette.marker` 而不是 `palette.accent`：三套主题里两者当前取同一个值（输出逐像素
+ * 一致），但分工是「强调色给标题/装饰，标记色给正文高亮」——以前这个字段没有任何读取点，
+ * 想给某个主题单独调浅高亮色时改 `marker` 完全不生效。
+ */
 export function drawMarkerLine(
   ctx: CanvasRenderingContext2D,
   palette: SharePalette,
@@ -269,34 +275,9 @@ export function drawMarkerLine(
   if (width <= 0) return
   ctx.save()
   ctx.globalAlpha = 0.75
-  ctx.fillStyle = palette.accent
+  ctx.fillStyle = palette.marker
   ctx.fillRect(x, y + lineHeight - 9, width, 1.5)
   ctx.restore()
-}
-
-/** 细边框小标签，参考 daily-post 的 chip。返回占用宽度。 */
-export function drawChip(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  palette: SharePalette,
-  options: { accent?: boolean; height?: number; padding?: number; fontSize?: number } = {},
-): number {
-  const height = options.height ?? 30
-  const padding = options.padding ?? 10
-  const fontSize = options.fontSize ?? 12
-  ctx.save()
-  ctx.font = `500 ${fontSize}px ${SHARE_SANS}`
-  const width = ctx.measureText(text).width + padding * 2
-  ctx.strokeStyle = options.accent ? palette.accent : palette.line
-  ctx.lineWidth = 1
-  ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1)
-  ctx.fillStyle = options.accent ? palette.accent : palette.muted
-  ctx.textBaseline = 'middle'
-  ctx.fillText(text, x + padding, y + height / 2 + 0.5)
-  ctx.restore()
-  return width
 }
 
 const KEY_PATTERNS: RegExp[] = [

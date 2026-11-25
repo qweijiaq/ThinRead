@@ -3,6 +3,7 @@ import * as cheerio from 'cheerio'
 import type { NewChapter } from '../db.js'
 import { htmlToText } from '../html.js'
 import { chaptersFromHtml, splitTextIntoChapters, type ChapterSplitOptions } from './text-book.js'
+import { decodeWithCharset } from './text-encoding.js'
 
 const MAX_BYTES = 8 * 1024 * 1024
 const TIMEOUT_MS = 25_000
@@ -121,6 +122,50 @@ async function fetchWithoutPrivateRedirect(url: URL, init: RequestInit): Promise
   throw new Error('网页跳转次数过多，已停止抓取。')
 }
 
+/**
+ * 从 `Content-Type` 或 HTML 头部 `<meta charset>` 里取字符集。
+ * 中文小说站/旧站大量用 GBK/GB2312/Big5，一律按 UTF-8 解会得到整本乱码且没有任何提示。
+ */
+function sniffCharset(contentType: string, head: Uint8Array): string {
+  const declared = /charset\s*=\s*["']?([\w-]+)/i.exec(contentType)?.[1]
+  if (declared) return declared
+  // 头部按 latin1 读：这一步只为找出 ASCII 的 meta 标签，不需要正确解码正文。
+  const text = new TextDecoder('latin1').decode(head)
+  return /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i.exec(text)?.[1] ?? ''
+}
+
+/**
+ * 按字节上限流式读取响应体：`response.text()` 会先把整个响应缓冲进内存，
+ * 恶意/异常服务器不报 content-length 时能把主进程内存打满。超限立刻 cancel。
+ */
+async function readBodyWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const tooLarge = (): Error => new Error('网页内容超过 8MB，暂不导入。')
+  if (!response.body) {
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > maxBytes) throw tooLarge()
+    return bytes
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw tooLarge()
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, total)
+}
+
 function metaContent($: cheerio.CheerioAPI, selectors: string[]): string {
   for (const selector of selectors) {
     const value = $(selector).first().attr('content')?.trim()
@@ -210,8 +255,10 @@ export async function parseUrl(
   }
   const contentLength = Number(response.headers.get('content-length') ?? 0)
   if (contentLength > MAX_BYTES) throw new Error('网页内容超过 8MB，暂不导入。')
-  const html = await response.text()
-  if (html.length > MAX_BYTES) throw new Error('网页内容超过 8MB，暂不导入。')
+  const bytes = await readBodyWithLimit(response, MAX_BYTES)
+  // `html.length` 是 UTF-16 码元数，拿它比「8MB 字节」既挡不住单字符 3 字节的中文页面，
+  // 也对多字节内容形同放宽；现在字节数在上一步按真实 byteLength 校验。
+  const html = decodeWithCharset(bytes, sniffCharset(contentType, bytes.subarray(0, 4_096)))
 
   const $ = cheerio.load(html)
   // 除脚本/样式外，把常见「内容替换型」容器也一起删掉：object/embed/frame 会把正文换成外部页面，

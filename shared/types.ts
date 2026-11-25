@@ -334,12 +334,23 @@ export interface BackgroundTaskTarget {
   title: string
 }
 
+/**
+ * 后台任务的**全部**状态（含不可恢复的 `done`/`cancelled`），与 `NOTE_KINDS` 同样是
+ * 数组即唯一来源：主进程任务表（`BackgroundTaskRecord['status']`）、渲染层任务中心、
+ * 重启恢复映射都从这里派生。此前联合类型被手抄三份（本文件、`TaskCenter.tsx`、
+ * `src/lib/task-status.ts`），新增状态时漏改哪一处都只会静默失效——例如恢复映射缺键，
+ * 重启后仍在跑的任务就既不显示也无法取消。
+ */
+export const TASK_STATUSES = ['running', 'paused', 'done', 'error', 'cancelled'] as const
+
+export type TaskStatus = (typeof TASK_STATUSES)[number]
+
 export interface BackgroundTaskRecord {
   id: string
   kind: 'notes' | 'format' | 'compose' | 'translate'
   bookId: string
   targets: BackgroundTaskTarget[]
-  status: 'running' | 'paused' | 'done' | 'error' | 'cancelled'
+  status: TaskStatus
   done: number
   total: number
   failures: Array<{ chapterId: string; title: string; message: string }>

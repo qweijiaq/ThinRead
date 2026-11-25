@@ -1,7 +1,7 @@
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 
-import { t, useLocale } from '../lib/i18n.js'
+import { t, useLocale, useT } from '../lib/i18n.js'
 import {
   Background,
   BackgroundVariant,
@@ -120,6 +120,22 @@ function buildDetailFilter(node: KnowledgeMapNode): LibraryFilter {
 const MINIMAP_WIDTH = 148
 const MINIMAP_HEIGHT = 104
 
+/**
+ * 超过这个节点数才开启「只渲染视口内的节点/边」。
+ *
+ * 小图（默认书架几本书、几十个概念）整图渲染更稳：全在 DOM 里，屏幕外的节点不会在
+ * 拖拽/缩放切换的瞬间闪一下空白。大图（跨书地图几百概念、上千条边）每帧挂载全部节点
+ * 才是真正的瓶颈，此时视口外的节点「看不见但仍在渲染」的代价远超一次空白。
+ */
+const ONLY_VISIBLE_NODES = 120
+
+/** 等两帧：React 提交「关掉虚拟化」这一版 DOM 之后再让导出脚本抓画布。 */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  })
+}
+
 function hashString(value: string): number {
   let hash = 2166136261
   for (let index = 0; index < value.length; index++) {
@@ -137,7 +153,19 @@ function shortLabel(label: string): string {
   return label.length > 12 ? `${label.slice(0, 12)}…` : label
 }
 
-function MapNodeView({ data }: NodeProps): JSX.Element {
+/**
+ * 节点渲染件。
+ *
+ * 两个约束叠在一起，缺一个都会让「hover 时整图重渲染」回来：
+ * 1. `memo`：节点 `data` 引用在置灰/高亮状态没变时被上面的 effect 原样保留，
+ *    React Flow 因此可以跳过重渲染；几百个概念的大图上鼠标每扫过一个节点都要
+ *    重走一遍 SVG 子树，不 memo 就是逐帧卡顿。
+ * 2. 组件内部用 `useT()` 订阅语言：`memo` 之后父组件的 `useLocale()` 已经无法
+ *    通过重渲染把新语言传下来，节点内的「条笔记」「跨书」会停在切换前的译文。
+ *    `useT()` 自带订阅，切语言时这个 memo 组件自己会重渲染。
+ */
+const MapNodeView = memo(function MapNodeView({ data }: NodeProps): JSX.Element {
+  const t = useT()
   const { node, radius, cross, dim, match, neighbour, selected } = data as MapNodeData
   const size = (radius + 8) * 2
   const center = size / 2
@@ -185,7 +213,7 @@ function MapNodeView({ data }: NodeProps): JSX.Element {
       </svg>
     </div>
   )
-}
+})
 
 function MiniMapDot({ x, y, width, height, color, strokeColor, strokeWidth }: MiniMapNodeProps): JSX.Element {
   return (
@@ -687,6 +715,10 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
     setImageBusy(true)
     setError(null)
     try {
+      // 大图开着 `onlyRenderVisibleElements` 时，画布外节点根本不在 DOM 里，
+      // html-to-image 克隆出来就是一张缺节点的图。`imageBusy` 同时是「关掉虚拟化」的开关，
+      // 这里必须先等 React 把那一版提交上去再抓（否则抓到的还是上一帧的 DOM）。
+      if (nodes.length > ONLY_VISIBLE_NODES) await nextPaint()
       const result = await exportFlowImage({
         root: stageRef.current,
         nodes: flowRef.current?.getNodes() ?? [],
@@ -941,6 +973,9 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
             }}
             nodesConnectable={false}
             edgesReconnectable={false}
+            // 只在大图上虚拟化，且导出期间强制关闭：屏幕外节点不在 DOM 里时，
+            // 导出脚本（flow-image 克隆 `.react-flow__viewport`）会拿到一张缺内容的图。
+            onlyRenderVisibleElements={nodes.length > ONLY_VISIBLE_NODES && !imageBusy}
             zoomOnDoubleClick={false}
             multiSelectionKeyCode={null}
             // nodes/edges 是从 data 派生的一次性状态，没有「重新生成」的触发路径；

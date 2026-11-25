@@ -41,13 +41,15 @@ export async function renderPdfPagesWithCanvas(
   imageDir: string,
   pages: number[],
   signal?: AbortSignal,
+  options: { resetDir?: boolean } = {},
 ): Promise<number[]> {
   const imported = (await import('@napi-rs/canvas')) as unknown as {
     createCanvas?: unknown
     default?: { createCanvas?: unknown }
   }
   const createCanvas = resolveCreateCanvas(imported)
-  await fsp.rm(imageDir, { recursive: true, force: true })
+  // 只补齐缺失页时必须保留同批已经渲染好的图片，否则会把 Swift 渲染的成果一起删掉。
+  if (options.resetDir !== false) await fsp.rm(imageDir, { recursive: true, force: true })
   await fsp.mkdir(imageDir, { recursive: true })
   const written: number[] = []
   for (const pageNumber of pages) {
@@ -130,6 +132,24 @@ export interface VisionPdfResult {
 /** 单批页数。渲染与请求仍按批进行，但一次导入会循环处理整本。 */
 export const VISION_BATCH_SIZE = 120
 const CONCURRENCY = 2
+/** 缓存键里带提示词版本：改了提示词之后旧缓存必须失效，否则行为与代码不一致且难以复现。 */
+const VISION_PROMPT_VERSION = 'pdf-vision-v1'
+const VISION_FORMAT_PROMPT_VERSION = 'pdf-vision-format-v1'
+
+/** 缓存写临时文件再 rename：进程被杀 / 磁盘写满不会留下半截文件被当成本次结果永久命中。 */
+function writeCacheFile(cachePath: string, text: string): void {
+  const tempPath = `${cachePath}.${process.pid}.tmp`
+  try {
+    fs.writeFileSync(tempPath, text, 'utf8')
+    fs.renameSync(tempPath, cachePath)
+  } catch (error) {
+    fs.rmSync(tempPath, { force: true })
+    logWarn('pdf-vision:cache', '视觉解析缓存写入失败，本次结果不入缓存', {
+      cachePath,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
 
 export function parsePageSelection(spec: string | undefined, total: number): number[] {
   const raw = (spec ?? '').trim()
@@ -297,9 +317,20 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
 
       const loadBatchImages = async (batch: number[]): Promise<Map<number, string>> => {
         let rendered = await renderPdfPages(options.sourcePath, imageDir, batch)
-        if (rendered.length === 0) {
+        // Swift 渲染可能只成功一部分（超时被 kill、个别页损坏）：只补齐缺失的页，
+        // 而不是像以前那样「没有全部成功就整批放弃」，把还能渲染的页一起退回文字层。
+        const missing = batch.filter((page) => !rendered.includes(page))
+        if (missing.length > 0) {
           // macOS 的 Swift 渲染不可用或失败时（包括 Windows / Linux），改用 pdfjs 栅格化。
-          rendered = await renderPdfPagesWithCanvas(doc as unknown as PdfRenderSource, imageDir, batch, options.signal)
+          const filled = await renderPdfPagesWithCanvas(
+            doc as unknown as PdfRenderSource,
+            imageDir,
+            missing,
+            options.signal,
+            // 整批都没渲染出来时目录可以重建；部分成功时要保住已有的 jpg。
+            { resetDir: rendered.length === 0 },
+          )
+          rendered = [...rendered, ...filled].sort((left, right) => left - right)
         }
         if (rendered.length === 0) {
           renderMissed += batch.length
@@ -314,8 +345,11 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
         options.signal?.throwIfAborted()
         let text = ''
         if (image) {
+          const promptVersion = options.maintainFormat ? VISION_FORMAT_PROMPT_VERSION : VISION_PROMPT_VERSION
           const cacheKey = createHash('sha256')
-            .update(`${options.config.model}\n${options.maintainFormat ? previous.slice(-1_500) : ''}\n${image}`)
+            .update(
+              `${promptVersion}\n${options.config.model}\n${options.maintainFormat ? previous.slice(-1_500) : ''}\n${image}`,
+            )
             .digest('hex')
           const cachePath = cacheDir ? path.join(cacheDir, `${cacheKey}.md`) : ''
           if (cachePath) {
@@ -333,7 +367,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
                   step: 'pdf-vision',
                   provider: options.config.provider,
                   model: options.config.model,
-                  promptVersion: options.maintainFormat ? 'pdf-vision-format-v1' : 'pdf-vision-v1',
+                  promptVersion,
                   timeoutMs: 180_000,
                 },
                 {
@@ -370,7 +404,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
                 },
               )
               text = cleanMarkdown(response.text)
-              if (cachePath && text) fs.writeFileSync(cachePath, text)
+              if (cachePath && text) writeCacheFile(cachePath, text)
             } catch (error) {
               // 用户取消必须向上传播：吞掉的话，取消落在最后一页时会把半成品当成功写库。
               if (options.signal?.aborted) throw error

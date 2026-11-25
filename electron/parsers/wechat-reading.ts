@@ -14,7 +14,13 @@ const BRACKET_HEADING = /^【(.+?)】$/
 const CN_CHAPTER = /^第\s*[一二三四五六七八九十百千零两0-9０-９]+\s*[章节回部卷篇]/
 const CN_SECTION = /^[一二三四五六七八九十]+、/
 const SPECIAL_HEADING = /^(?:序言?|自序|前言|引言|导言|后记|尾声|结语|附录|致谢|译后记)(?:\s*[:：].*)?$/
-const EN_CHAPTER = /^(?:chapter|part|section)\s+[\divxlc]/i
+/**
+ * 英文章节标题必须带「完整的数字 / 大写罗马数字 token」，且后面紧跟分隔或行尾。
+ * 旧的 `[\divxlc]` 只要求关键词后首个字符命中，`Part in the beginning…`、`Section c is about…`
+ * 这类普通划线会被整行当成章节标题，正文就此丢失。
+ */
+const EN_CHAPTER =
+  /^(?:[Cc]hapter|[Pp]art|[Ss]ection)\s+(?:\d{1,4}|[IVXLCDM]{1,7})\b(?:\s|[:：.、·—–-]|$)/
 const UI_LINE = /^(?:微信读书(?:笔记|摘录)?|导出时间|阅读时间|阅读时长|阅读进度|笔记数|书评数)/
 const DATE_ONLY = /^[\d\s年月日:：/\-.,，]+$/
 const HTML_HINT = /<(?:!doctype|html|body|head|p|div|span|h[1-6]|br|section|article|li|blockquote|table|tr|td)\b/i

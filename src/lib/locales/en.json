@@ -2201,5 +2201,6 @@
   "已从 WebDAV 恢复。重新加载应用后才会用上恢复后的数据。": "Restored from WebDAV. Reload the app to use the restored data.",
   "读取 WebDAV 配置失败，请重试。": "Could not read the WebDAV settings. Please try again.",
   "读取中…": "Loading…",
-  "读取远端快照列表失败：": "Could not read the remote snapshot list: "
+  "读取远端快照列表失败：": "Could not read the remote snapshot list: ",
+  "已取消批注生成。": "Annotation generation cancelled."
 }

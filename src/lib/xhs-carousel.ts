@@ -283,9 +283,11 @@ function contentGroups(input: PlanInput): {
   }
   const groups = new Map<string | null, Note[]>()
   for (const note of notes) {
-    const chapterId = note.chapterId && order.has(note.chapterId) ? note.chapterId : note.chapterId ? null : null
+    // 章节被隐藏（不在 `order` 里）的笔记整条跳过；没有章节（null / 空串）的归入「未分章」。
+    // 原来这里是个 `a ? b : c ? null : null` 的嵌套三元：两个分支都返回 null，属于恒等死代码，
+    // 而「章节存在但不可见」这一情况下一行的 `continue` 已经处理掉了，永远读不到。
     if (note.chapterId && !order.has(note.chapterId)) continue
-    const key = chapterId ?? null
+    const key = note.chapterId || null
     const bucket = groups.get(key) ?? []
     bucket.push(note)
     groups.set(key, bucket)

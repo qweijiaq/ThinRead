@@ -340,9 +340,19 @@
   opacity: 0;
   transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
+/*
+ * 重命名按钮默认 opacity: 0，必须给出**键盘**显形路径，否则 Tab 到它时轮廓随元素一起不可见，
+ * 焦点像是凭空消失（WCAG 2.4.7）。
+ * `.chapter-row:focus-within` 由 275-recent-additions.css 补过，`.part-row` 一直没有：
+ * 分篇的重命名按钮（`.chapter-rename.part-rename`，ChapterList 里挂在 `.part-row` 下）
+ * 只有 hover 分支，键盘聚焦时始终停在 opacity: 0。
+ */
 .chapter-row:hover .chapter-rename,
 .chapter-row.active .chapter-rename,
-.part-row:hover .chapter-rename {
+.chapter-row:focus-within .chapter-rename,
+.part-row:hover .chapter-rename,
+.part-row:focus-within .chapter-rename,
+.chapter-rename:focus-visible {
   opacity: 1;
 }
 .chapter-rename:hover {

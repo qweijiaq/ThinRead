@@ -73,6 +73,24 @@ type RelationEdgeData = {
 
 type RelationFlowEdge = Edge<RelationEdgeData>
 
+/**
+ * 力导向布局的预算。
+ *
+ * 原来是固定的 7 次尝试 × 280 tick，**并且**每次都跟着跑一遍 `countCrossings`（O(E²)）与
+ * `countOverlaps`（O(N²)）打分——全部同步跑在 useEffect 里。几十个节点的书就要几十万次
+ * 线段相交判断，主线程直接冻住数秒（期间不能滚动、不能点任何按钮），而 `graph`/`layoutKey`
+ * 每变一次都要再来一遍。
+ *
+ * 按规模给预算：小图保持原来的质量（7×280，布局更舒展），中大图减少尝试次数与 tick 数——
+ * 多试几次的收益本身也就递减（边际改善在拥挤图上基本看不出来），换来的是不用卡住界面。
+ */
+function layoutBudget(nodeCount: number, edgeCount: number): { attempts: number; ticks: number } {
+  const size = nodeCount + edgeCount
+  if (size > 400) return { attempts: 2, ticks: 120 }
+  if (size > 160) return { attempts: 3, ticks: 180 }
+  return { attempts: 7, ticks: 280 }
+}
+
 const NODE_RADIUS: Record<RelationNode['kind'], number> = {
   person: 28,
   organization: 24,
@@ -469,14 +487,15 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
   useEffect(() => {
     if (!graph) return
     const ids = new Set(graph.nodes.map((node) => node.id))
+    // 有效边集合这一轮 effect 内不会变，提到循环外：原来每次尝试都要重新 filter 一遍。
+    const usableEdges = graph.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target))
+    const { attempts, ticks } = layoutBudget(graph.nodes.length, usableEdges.length)
     let simNodes: SimNode[] = []
     let bestScore = Number.POSITIVE_INFINITY
     // 力导向布局有随机性：用固定种子跑多次，选交叉和标签重叠最少的一版。
-    for (let attempt = 0; attempt < 7; attempt++) {
+    for (let attempt = 0; attempt < attempts; attempt++) {
       // 必须每轮重建：forceLink 会就地把 source/target 改写成上一轮的节点对象。
-      const simLinks: SimLink[] = graph.edges
-        .filter((edge) => ids.has(edge.source) && ids.has(edge.target))
-        .map((edge) => ({ source: edge.source, target: edge.target, edge }))
+      const simLinks: SimLink[] = usableEdges.map((edge) => ({ source: edge.source, target: edge.target, edge }))
       let seed = (attempt + 1 + layoutKey * 17) * 2654435761
       const random = (): number => {
         seed = (seed * 1664525 + 1013904223) >>> 0
@@ -506,7 +525,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
         .force('center', forceCenter(600, 380))
         .force('collide', forceCollide<SimNode>().radius((node) => Math.max(node.radius + 22, node.width / 2, node.height / 2)))
         .stop()
-      for (let tick = 0; tick < 280; tick++) simulation.tick()
+      for (let tick = 0; tick < ticks; tick++) simulation.tick()
       simulation.stop()
       const points = new Map(attemptNodes.map((node) => [node.id, { x: node.x ?? 600, y: node.y ?? 380 }]))
       const boxes = attemptNodes.map((node) => ({
@@ -516,7 +535,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
         height: node.height,
       }))
       const score =
-        countCrossings(points, graph.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target))) * 12 +
+        countCrossings(points, usableEdges) * 12 +
         countOverlaps(boxes) * 18
       if (score < bestScore) {
         bestScore = score

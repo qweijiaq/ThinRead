@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
 import os from 'node:os'
 
 import electronPath from 'electron'
@@ -6,6 +7,27 @@ import electronPath from 'electron'
 import { electronEnv, packageDataDir } from './electron-env.mjs'
 
 const dataDir = (process.env.THINREAD_DATA_DIR || '').trim() || packageDataDir()
+
+// 启动前的显式校验。原来直接拿 electronPath / dataDir 去 spawn：
+// 1) electron 装坏时默认导出可能是异常对象而不是路径字符串，`spawn()` 会同步抛
+//    ERR_INVALID_ARG_TYPE，`child.on('error')` 根本来不及挂上，脚本以**未捕获异常**退出；
+// 2) dataDir 不存在时 Electron 会自己初始化一份空数据目录，然后评测只报
+//    「请先在设置里配置真实模型和 API Key」，看不出是目录压根指错了。
+// 注意这个脚本默认就指向真实 userData：real eval 要读真实设置里的 API Key 跑真实模型，
+// 换临时目录会恒定失败，所以这里不改成临时目录，而是把「用的是哪个目录」明确打出来。
+if (typeof electronPath !== 'string' || electronPath.length === 0) {
+  console.error(`[eval-real] 解析不到 Electron 可执行文件（得到 ${typeof electronPath}）。请重新 pnpm install。`)
+  process.exit(1)
+}
+if (!fs.existsSync(dataDir)) {
+  console.error(
+    `[eval-real] 数据目录不存在：${dataDir}\n` +
+      '  real eval 需要读真实设置里的模型配置与 API Key。请先启动应用完成配置，' +
+      '或用 THINREAD_DATA_DIR 指向已有数据目录。',
+  )
+  process.exit(1)
+}
+console.log(`[eval-real] 数据目录：${dataDir}（评测报告会写在该目录下）`)
 
 // electron/eval-real.ts 里每个 fixture 的 AbortSignal 上限是 180s，串行跑完还要加上
 // Electron 启动与写报告的余量。原来固定 600s：慢网络下内部评测明明还能跑完，

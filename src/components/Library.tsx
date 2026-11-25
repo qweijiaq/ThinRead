@@ -115,7 +115,17 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
         .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''))[0] ?? null
     )
   }, [books])
-  const reading = getReadingSummary()
+  /**
+   * 阅读统计。
+   *
+   * `getReadingSummary()` 不是纯读取：它 `load()` 解析 localStorage、遍历 RECENT_DAYS、
+   * `Object.entries` 全量 reduce 出本月时长、再算 streak 并对所有书的明细排序。而这里
+   * **只用到 `todaySeconds` / `weekSeconds` / `currentStreak` 三个字段**。
+   * 直接写在渲染体里意味着搜索框每敲一个字符（`query` 是本组件 state）都重算一遍全量统计。
+   * 依赖只留 `books`：本组件只在书架视图挂载（进阅读器即卸载重挂），书架刷新（`books` 换引用）
+   * 时重算一次，阅读时长本身在书架可见期间不会变化。
+   */
+  const reading = useMemo(() => getReadingSummary(), [books])
   const goalMinutes = useSyncExternalStore(subscribePreferences, getDailyGoal, getDailyGoal)
   const [plans, setPlans] = useState<ReadingPlanRecord[]>([])
   useEffect(() => {
@@ -131,7 +141,10 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
     return () => {
       cancelled = true
     }
-  }, [planVersion, books])
+    // 只跟 `planVersion`：`listReadingPlans()` 的结果与 `books` 无关，把 `books` 放进来会让
+    // 父组件每次刷新书架（新数组引用）都重新发一次 IPC 并整个替换 `plans`。书籍增删由
+    // `todayPlans` 里的 `bookMap` 兜底（查不到就跳过），不需要重拉计划表。
+  }, [planVersion])
 
   const todayPlans = useMemo(() => {
     const today = readingPlanDateKey()
@@ -169,6 +182,25 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
     }
     return items
   }, [books, plans])
+
+  /**
+   * 头部汇总与状态 chip 计数一次算完。
+   *
+   * 原来这些数字散在 JSX 里：`books.reduce(totalChars)`、`books.reduce(noteCount)`（同一行里
+   * 算了两遍）、每个 chip 各 `books.filter(...).length` 一遍——书多时一次渲染十几遍全量遍历，
+   * 而 `query` 每敲一个字符都会触发渲染。放进一个 memo 后「全部」与各状态计数也天然一致。
+   */
+  const shelfTotals = useMemo(() => {
+    let totalChars = 0
+    let noteCount = 0
+    const counts: Record<'all' | BookShelfStatus, number> = { all: books.length, inbox: 0, reading: 0, finished: 0, archived: 0 }
+    for (const book of books) {
+      totalChars += book.totalChars
+      noteCount += book.noteCount
+      counts[book.shelfStatus] += 1
+    }
+    return { totalChars, noteCount, counts }
+  }, [books])
 
   const visibleBooks = useMemo(() => {
     const term = query.trim().toLowerCase()
@@ -279,8 +311,8 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
         <div>
           <h1>{t('书架')}</h1>
           <p>
-            {books.length} {countUnit(books.length, t('本书'), t('本书一'))} · {formatWords(books.reduce((sum, book) => sum + book.totalChars, 0))} ·{' '}
-            {books.reduce((sum, book) => sum + book.noteCount, 0)} {countUnit(books.reduce((sum, book) => sum + book.noteCount, 0), t('条笔记'), t('条笔记一'))}
+            {books.length} {countUnit(books.length, t('本书'), t('本书一'))} · {formatWords(shelfTotals.totalChars)} ·{' '}
+            {shelfTotals.noteCount} {countUnit(shelfTotals.noteCount, t('条笔记'), t('条笔记一'))}
             {reading.todaySeconds >= 60 || goalMinutes > 0
               ? ` · ${t('今日阅读')} ${readingMinutes(reading.todaySeconds)}${goalMinutes > 0 ? ` / ${goalMinutes}` : ''} ${t('分钟')}`
               : ''}
@@ -340,9 +372,7 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
             onClick={() => setShelfFilter(value)}
           >
             {label}
-            <span className="filter-chip-count">
-              {value === 'all' ? books.length : books.filter((book) => book.shelfStatus === value).length}
-            </span>
+            <span className="filter-chip-count">{shelfTotals.counts[value]}</span>
           </button>
         ))}
       </div>

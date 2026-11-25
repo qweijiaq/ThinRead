@@ -91,7 +91,8 @@ export function splitTextIntoChapters(
         body = []
         title = nextTitle
       } else if (nextTitle) {
-        body = []
+        // 不足 20 字的内容不能独立成章，但也不能丢：留在 body 里成为下一章的前导段落。
+        // 诗集、短文、章末短引言在旧实现（body = []）里会被无声吞掉，且只有整本 0 章时才有兜底。
         title = nextTitle
       }
       continue
@@ -141,6 +142,9 @@ export function chaptersFromHtml(
 ): NewChapter[] {
   const $ = cheerio.load(`<div id="__reading-content">${html}</div>`)
   const root = $('#__reading-content')
+  // `root` 是 Cheerio 包装对象（类数组），而 `node.parent` 是 domhandler 的原始节点，
+  // 两者永远不相等 —— 上面循环的终止条件形同虚设。这里存下真实节点用来比较。
+  const rootNode = root.get(0)
   root.find('script, style, noscript, svg, canvas, form, iframe').remove()
 
   const headingNodes = root.find('h1, h2, h3, h4').toArray()
@@ -155,17 +159,22 @@ export function chaptersFromHtml(
 
   const fallback = fallbackTitle.trim() || '未命名'
   const fallbackKey = normalizeTitle(fallback)
+  // 按「次数最多优先、层级更高优先」挑切章层级。
+  // 旧实现是「从 h1 起第一个出现 ≥2 次的层级」，一本书只有 2 个 h1（书名 + 篇名）却有 30 个 h2 时
+  // 会错在 h1 切，把整本切成两章；同时旧实现只看 h1–h3，以 h4 为章标题的页面会退化成 1 章。
   let splitLevel: number | null = null
-  for (const level of [1, 2, 3]) {
+  let splitCount = 0
+  for (const level of [1, 2, 3, 4]) {
     const count = headingInfo.filter(
       (item) =>
         item.level === level &&
         normalizeTitle(item.text) !== fallbackKey &&
         !(options.skipReferences && isReferenceHeading(item.text)),
     ).length
-    if (count >= 2) {
+    // 严格大于：次数相同时保留更外层（层级更高）的标题。
+    if (count >= 2 && count > splitCount) {
+      splitCount = count
       splitLevel = level
-      break
     }
   }
 
@@ -173,7 +182,7 @@ export function chaptersFromHtml(
   const containers = new Set<unknown>()
   for (const item of headingInfo) {
     let parent = (item.node as { parent?: unknown }).parent
-    while (parent && parent !== root) {
+    while (parent && parent !== rootNode) {
       containers.add(parent)
       parent = (parent as { parent?: unknown }).parent
     }

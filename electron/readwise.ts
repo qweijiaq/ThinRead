@@ -1,3 +1,4 @@
+import { logWarn } from './logger.js'
 import type { HighlightEntry } from './parsers/highlights.js'
 
 interface ReadwiseHighlight {
@@ -152,6 +153,8 @@ export function mapReaderDocuments(documents: ReaderDocument[], entries: Highlig
 
 async function fetchReaderDocuments(token: string): Promise<ReaderDocument[]> {
   const documents: ReaderDocument[] = []
+  const seenIds = new Set<string>()
+  const seenCursors = new Set<string>()
   let cursor = ''
   for (let page = 0; page < MAX_PAGES; page++) {
     const query = new URLSearchParams({ limit: '1000' })
@@ -162,9 +165,24 @@ async function fetchReaderDocuments(token: string): Promise<ReaderDocument[]> {
       : Array.isArray(payload?.results)
         ? (payload.results as ReaderDocument[])
         : []
-    documents.push(...(results as ReaderDocument[]))
-    cursor = Array.isArray(payload) ? '' : stringValue((payload as ReaderList).nextPageCursor)
-    if (!cursor) break
+    for (const document of results as ReaderDocument[]) {
+      // 同一页被重复返回时（游标失效）不能让文档进结果两次：20 页 × 1000 条重复既浪费内存，也让计数虚高。
+      const id = stringValue(document.id)
+      if (id) {
+        if (seenIds.has(id)) continue
+        seenIds.add(id)
+      }
+      documents.push(document)
+    }
+    const next = Array.isArray(payload) ? '' : stringValue((payload as ReaderList).nextPageCursor)
+    if (!next) break
+    if (next === cursor || seenCursors.has(next)) {
+      // 游标没有推进：服务端没认这个分页参数（或忽略了我们传的值），继续翻页只会反复拿到第一页。
+      logWarn('readwise', 'Reader 接口的翻页游标没有推进，已停止翻页并保留已取到的条目', { page })
+      break
+    }
+    seenCursors.add(next)
+    cursor = next
   }
   return documents
 }
@@ -183,7 +201,13 @@ async function fetchJson(url: string, token: string): Promise<unknown> {
   if (!response.ok) {
     throw new Error(`Readwise 同步失败：HTTP ${response.status}（请检查 Token）`)
   }
-  return response.json()
+  try {
+    return await response.json()
+  } catch {
+    // 200 但 body 不是 JSON：网关错误页、限流页、登录页都可能这样返回。
+    // 原来会把 `SyntaxError: Unexpected token '<'` 原样透给用户，看起来与 Token/网络毫无关系。
+    throw new Error(`Readwise 同步失败：服务返回的不是合法 JSON（可能是网关错误页或限流页），请稍后重试。`)
+  }
 }
 
 async function fetchClassicEntries(token: string): Promise<HighlightEntry[]> {
@@ -211,6 +235,69 @@ function failureMessage(error: unknown): string {
   return message.replace(/^Readwise 同步失败：/, '')
 }
 
+/** 同一来源内的完全重复：位置/链接也算，两条位置不同的相同文本是两条真实划线。 */
+function exactKey(entry: HighlightEntry): string {
+  return [entry.title, entry.author, entry.text, entry.note, entry.location, entry.url].join('\u0000')
+}
+
+/**
+ * 跨来源比对时只看「书名 + 正文 + 笔记」：v2 导出与 Reader 文档的 location 语义本来就不同，
+ * 作者字段也常常只有一边有（Reader 的 parent 文档可能缺 author），放进 key 会让同一条划线重复导入。
+ */
+function contentKey(entry: HighlightEntry): string {
+  return [entry.title, entry.text, entry.note].join('\u0000')
+}
+
+/** 可选字段（作者 / 位置 / 链接）只要有一边缺失就当作同一条，两边都有且不同才算两条。 */
+function compatible(left: string, right: string): boolean {
+  const a = left.trim()
+  const b = right.trim()
+  return a === b || a === '' || b === ''
+}
+
+function dedupeEntries(entries: HighlightEntry[]): HighlightEntry[] {
+  const seen = new Set<string>()
+  const result: HighlightEntry[] = []
+  for (const entry of entries) {
+    const key = exactKey(entry)
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(entry)
+  }
+  return result
+}
+
+/**
+ * 合并 v2 导出与 Reader 两条来源。
+ *
+ * 旧实现只按「书名 + 作者 + 正文 + 笔记」去重：同一本书里内容相同但位置不同的两条划线
+ * （同一句格言出现在不同章节、或 text 为空而 note 相同的两条批注）会被合并成一条，静默丢数据。
+ * 现在只有「位置相同或有一方没有位置」时才认为是同一条。
+ */
+function mergeHighlightSources(classic: HighlightEntry[], reader: HighlightEntry[]): HighlightEntry[] {
+  const merged = dedupeEntries(classic)
+  const byContent = new Map<string, HighlightEntry[]>()
+  for (const entry of merged) {
+    const key = contentKey(entry)
+    const bucket = byContent.get(key)
+    if (bucket) bucket.push(entry)
+    else byContent.set(key, [entry])
+  }
+  const sameEntry = (candidate: HighlightEntry, entry: HighlightEntry): boolean =>
+    compatible(candidate.author, entry.author) &&
+    compatible(candidate.location, entry.location) &&
+    compatible(candidate.url, entry.url)
+  for (const entry of dedupeEntries(reader)) {
+    const key = contentKey(entry)
+    const bucket = byContent.get(key)
+    if (bucket?.some((candidate) => sameEntry(candidate, entry))) continue
+    merged.push(entry)
+    if (bucket) bucket.push(entry)
+    else byContent.set(key, [entry])
+  }
+  return merged
+}
+
 /** v2 导出和 Reader v3 的权限相互独立：两者都尝试，任一可用就合并。 */
 export async function fetchReadwiseEntries(token: string): Promise<HighlightEntry[]> {
   if (!token.trim()) throw new Error('还没有配置 Readwise API Token。')
@@ -222,16 +309,8 @@ export async function fetchReadwiseEntries(token: string): Promise<HighlightEntr
     )
   }
 
-  const entries: HighlightEntry[] = []
-  if (classic.status === 'fulfilled') entries.push(...classic.value)
-  if (reader.status === 'fulfilled') entries.push(...reader.value)
-
-  const seen = new Set<string>()
-  return entries.filter((entry) => {
-    // 同一条划线可能同时出现在 v2 导出和 Reader 文档里，location 往往不同，只按内容去重。
-    const key = `${entry.title}\u0000${entry.author}\u0000${entry.text}\u0000${entry.note}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
+  return mergeHighlightSources(
+    classic.status === 'fulfilled' ? classic.value : [],
+    reader.status === 'fulfilled' ? reader.value : [],
+  )
 }

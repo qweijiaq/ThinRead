@@ -291,7 +291,17 @@
   gap: 14px;
   padding: 18px 0;
   border-bottom: 1px solid var(--line);
-  opacity: 0.68;
+}
+
+/*
+ * 未激活步骤原来靠整体 `opacity: 0.68` 表达「还没轮到」：12px 的说明文字
+ * （`--muted #6f6a5e` on `--paper-2 #fcfbf7`）实测对比度从 5.20:1 掉到 **2.77:1**，
+ * 低于 WCAG AA 正文 4.5:1（连大字 3:1 都不到），按钮也一起被压暗；
+ * 顺带给每个 li 建了层叠上下文。改成只弱化序号与标题，正文保持 `--muted` 原对比度。
+ */
+.onboarding-steps li:not(.is-active):not(.is-done) .onboarding-no,
+.onboarding-steps li:not(.is-active):not(.is-done) h3 {
+  color: var(--muted);
 }
 
 .onboarding-steps li.is-active,

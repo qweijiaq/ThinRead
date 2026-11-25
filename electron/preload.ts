@@ -157,6 +157,46 @@ function streamId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
+/**
+ * 流式调用的兜底时长：主进程异常时 `invoke` 可能永不落定，
+ * 原来的 `.finally(unsubscribe)` 会一直等下去，`ipcRenderer` 上的监听器永久泄漏。
+ */
+const STREAM_TIMEOUT_MS = 5 * 60_000
+
+/**
+ * 订阅增量通道并调用主进程，返回与原来完全一致的 Promise（渲染层无需改动）；
+ * 区别是无论成功、失败还是超时都会解绑监听器，超时还会给出可读错误而不是永远挂起。
+ */
+function streamInvoke<T>(
+  channel: string,
+  deltaChannel: string,
+  args: unknown[],
+  onDelta: (text: string) => void,
+  timeoutMessage: string,
+): Promise<T> {
+  const id = streamId()
+  const unsubscribe = subscribeStream(deltaChannel, id, onDelta)
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let released = false
+  const release = (): void => {
+    if (released) return
+    released = true
+    unsubscribe()
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+  const invocation = ipcRenderer.invoke(channel, ...args, id) as Promise<T>
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      release()
+      reject(new Error(timeoutMessage))
+    }, STREAM_TIMEOUT_MS)
+  })
+  return Promise.race([invocation, timeout]).finally(release)
+}
+
 const api: ReadingApi = {
   listBooks: () => ipcRenderer.invoke('books:list') as Promise<BookSummary[]>,
   importBook: (options?: ImportBookOptions) =>
@@ -399,34 +439,37 @@ const api: ReadingApi = {
   getLibraryNoteAudit: (filter?: LibraryFilter) =>
     ipcRenderer.invoke('library:notes-audit', filter) as Promise<LibraryNoteAudit>,
   listLibraryTags: (bookId) => ipcRenderer.invoke('library:tags', bookId) as Promise<TagCount[]>,
-  askChapterStream: (chapterId, question, history, mode, onDelta) => {
-    const id = streamId()
-    const unsubscribe = subscribeStream('tutor:ask-delta', id, onDelta)
-    return ipcRenderer
-      .invoke('tutor:ask-stream', chapterId, question, history, mode, id)
-      .finally(unsubscribe) as Promise<ChatAnswer>
-  },
+  askChapterStream: (chapterId, question, history, mode, onDelta) =>
+    streamInvoke<ChatAnswer>(
+      'tutor:ask-stream',
+      'tutor:ask-delta',
+      [chapterId, question, history, mode],
+      onDelta,
+      'AI 回答超时（5 分钟），请重试或换一个模型。',
+    ),
   evaluateExplanation: (chapterId: string, explanation: string) =>
     ipcRenderer.invoke('tutor:evaluate', chapterId, explanation) as Promise<FeynmanResult>,
-  evaluateExplanationStream: (chapterId, explanation, onDelta) => {
-    const id = streamId()
-    const unsubscribe = subscribeStream('tutor:feynman-delta', id, onDelta)
-    return ipcRenderer
-      .invoke('tutor:evaluate-stream', chapterId, explanation, id)
-      .finally(unsubscribe) as Promise<FeynmanResult>
-  },
+  evaluateExplanationStream: (chapterId, explanation, onDelta) =>
+    streamInvoke<FeynmanResult>(
+      'tutor:evaluate-stream',
+      'tutor:feynman-delta',
+      [chapterId, explanation],
+      onDelta,
+      '费曼批改超时（5 分钟），请重试或换一个模型。',
+    ),
   generateSessionSummary: (input: SessionSummaryInput) =>
     ipcRenderer.invoke('reader:summary', input) as Promise<SessionSummary>,
   cancelSessionSummary: () => ipcRenderer.invoke('reader:summary-cancel') as Promise<void>,
   getKnowledgeMap: () => ipcRenderer.invoke('map:get') as Promise<KnowledgeMapData>,
   runLab: (request: LabRequest) => ipcRenderer.invoke('lab:run', request) as Promise<LabReport>,
-  labChatStream: (request, history, onDelta) => {
-    const id = streamId()
-    const unsubscribe = subscribeStream('lab:chat-delta', id, onDelta)
-    return ipcRenderer
-      .invoke('lab:chat-stream', request, history, id)
-      .finally(unsubscribe) as Promise<LabChatAnswer>
-  },
+  labChatStream: (request, history, onDelta) =>
+    streamInvoke<LabChatAnswer>(
+      'lab:chat-stream',
+      'lab:chat-delta',
+      [request, history],
+      onDelta,
+      '实验台对话超时（5 分钟），请重试或换一个模型。',
+    ),
   marginNote: (chapterId: string, quote: string) =>
     ipcRenderer.invoke('lab:margin-note', chapterId, quote) as Promise<LabReport>,
   generateQuiz: (chapterId: string) => ipcRenderer.invoke('lab:quiz', chapterId) as Promise<LabQuiz>,

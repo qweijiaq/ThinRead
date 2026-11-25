@@ -37,6 +37,35 @@ async function loadMarked() {
 const marked = await loadMarked()
 
 const source = fs.readFileSync('docs/user-manual.md', 'utf8')
+
+/**
+ * 内嵌版（`src/assets/user-manual.md`）去掉「目录」小节：应用内的滚动容器不是文档，
+ * 整篇目录只会把读者带进一串锚点死链。
+ *
+ * 原来这里是一条单行正则 `/\n## 目录\n[\s\S]*?(?=\n## )/`，两个问题：
+ * 1) 它已经不命中——`docs/user-manual.md` 全文没有 `## 目录`（第一小节是 `## 1. 先看这里`），
+ *    属于死代码，看着像「已经处理过目录」；
+ * 2) 即使命中也很脆：要求标题前必须有 `\n`、必须字面是二级标题「目录」、其后必须还存在
+ *    另一个 `## `，一旦目录改名（「内容索引」）或挪到文末，就会静默把整段目录带进内嵌版。
+ *
+ * 改成按标题逐行扫描：命中二级标题（目录/目 录/Contents）就删到下一个同级或更高级标题为止，
+ * 未命中保持原文——「没有目录」是正常状态，不需要提示。
+ */
+const TOC_HEADING = /^##[ \t]*(?:目[ \t]*录|contents)[ \t]*$/i
+function stripTocSection(markdown) {
+  const lines = markdown.split('\n')
+  const start = lines.findIndex((line) => TOC_HEADING.test(line.trim()))
+  if (start === -1) return markdown
+  let end = lines.length
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^#{1,2}[ \t]/.test(lines[index])) {
+      end = index
+      break
+    }
+  }
+  return [...lines.slice(0, start), ...lines.slice(end)].join('\n')
+}
+
 let body = marked.parse(source, { gfm: true, breaks: false })
 
 /**
@@ -198,9 +227,7 @@ ${body}
 // 同步一份给渲染层内嵌：图片改成 public/manual 下的相对路径。
 fs.mkdirSync('src/assets', { recursive: true })
 fs.mkdirSync('public/manual', { recursive: true })
-const embedded = source
-  .replace(/\n## 目录\n[\s\S]*?(?=\n## )/, '\n')
-  .replace(/\]\(features\//g, '](manual/')
+const embedded = stripTocSection(source).replace(/\]\(features\//g, '](manual/')
 fs.writeFileSync('src/assets/user-manual.md', embedded)
 
 // 只复制正文真正引用的截图：整目录无差别复制会把没人引用的图片也打进渲染产物（安装包变大），

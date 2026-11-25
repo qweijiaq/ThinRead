@@ -27,6 +27,17 @@ export interface PublishPackage {
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 
 /**
+ * 兜底摘要长度上限。
+ *
+ * `index.html` 的 `<meta name="description">` / OG 描述与 `metadata.json` 的 `description`
+ * 描述的是同一份内容，必须逐字一致，否则下游校验或「导入发布包再发布」会对不上。
+ * 以前两处各算一遍：HTML 走 `blog-export` 内部默认的 150，metadata.json 用 300，
+ * 同一份包里出现两条不同长度的摘要。取 200：Open Graph 描述的推荐安全长度约 200 字符，
+ * 300 会被多数抓取方静默截断。
+ */
+const DESCRIPTION_MAX = 200
+
+/**
  * 把封面的 data URL 解成 PNG 字节。不能直接 `atob`：
  * 1) 非 base64 的 data URL（`data:image/svg+xml,...`、被截断的串）会让 `atob` 抛 DOMException，
  *    用户看到的是不可读的英文技术错误；
@@ -74,12 +85,14 @@ function readme(input: PublishPackageInput): string {
 export async function buildPublishPackage(input: PublishPackageInput): Promise<PublishPackage> {
   const articleTitle = input.title.trim() || input.bookTitle
   const coverSrc = input.includeCover ? 'cover.png' : undefined
+  // 摘要只算一次，HTML 与 metadata.json 共用：两处各算一遍会得到不同长度的两条描述。
+  const description = input.description.trim() || bookDescription(input.markdown, DESCRIPTION_MAX)
   const html = await buildBookBlogHtml({
     bookTitle: articleTitle,
     author: input.author,
     markdown: input.markdown,
     date: input.date,
-    description: input.description.trim() || undefined,
+    description,
     coverSrc,
   })
   const files: Record<string, Uint8Array> = {
@@ -90,7 +103,7 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
         {
           title: articleTitle,
           author: input.author,
-          description: input.description.trim() || bookDescription(input.markdown, 300),
+          description,
           date: input.date,
           source: t('页边 ThinRead'),
           cover: coverSrc ?? null,

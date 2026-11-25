@@ -23,6 +23,15 @@ interface ListenPanelProps {
 const RESUME_PREFIX = 'reading-notes-listen-'
 const RESUME_MAX_AGE = 30 * 24 * 60 * 60 * 1000
 
+/**
+ * 单句音频 Blob URL 的缓存上限（句）。
+ *
+ * 每合成一句就 `createObjectURL` 一个 Blob 并永久留在 `audioCache` 里，只在面板卸载时统一
+ * revoke：播完/预读过的句子越多，整章驻留的音频字节就越多（几百段的章节是几十上百 MB）。
+ * 保留当前句前后约一屏的量足够支撑「上一句/下一句」和预读，超出的按插入顺序淘汰并立即 revoke。
+ */
+const AUDIO_CACHE_LIMIT = 24
+
 function readResumeIndex(scope: string | undefined, total: number): number {
   if (!scope || total <= 0) return 0
   try {
@@ -102,6 +111,23 @@ export function ListenPanel({
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const audioCache = useRef(new Map<string, string>())
   const audioInFlight = useRef(new Map<string, Promise<string>>())
+
+  /**
+   * 把单句缓存裁到 `AUDIO_CACHE_LIMIT` 以内。
+   * `Map` 按插入顺序迭代，所以从最老的开始淘汰；正在播放的那一条跳过——它还没播完时
+   * revoke 会让 `<audio>` 后续的 seek/缓冲拿不到数据。
+   */
+  function trimAudioCache(): void {
+    const cache = audioCache.current
+    if (cache.size <= AUDIO_CACHE_LIMIT) return
+    const playing = audioRef.current?.src ?? null
+    for (const [key, url] of cache) {
+      if (cache.size <= AUDIO_CACHE_LIMIT) break
+      if (url === playing) continue
+      cache.delete(key)
+      URL.revokeObjectURL(url)
+    }
+  }
   const userPausedRef = useRef(false)
   const voiceSaveRef = useRef<Promise<unknown>>(Promise.resolve())
 
@@ -161,6 +187,7 @@ export function ListenPanel({
       // Blob URL 比超长 data: URL 的媒体管线更稳，避免播到一半被浏览器挂起。
       const url = URL.createObjectURL(new Blob([bytes], { type: audio.mime }))
       audioCache.current.set(key, url)
+      trimAudioCache()
       return url
     })()
     audioInFlight.current.set(key, promise)
@@ -477,6 +504,9 @@ export function ListenPanel({
       }
       if (exportCancelRef.current) throw new Error('cancelled')
       const combined = await combineAudioSegments(parts, gapSeconds)
+      // 合并完成就不再需要逐段的 base64：整章 WAV + MP3 已经在 `combined` 里，
+      // 继续留着 `parts` 等于把同一章的音量再存一份（几百段时是几十 MB）。
+      parts.length = 0
       const url = URL.createObjectURL(new Blob([combined.wav], { type: 'audio/wav' }))
       setFullAudioUrl((current) => {
         if (current) URL.revokeObjectURL(current)
@@ -497,11 +527,22 @@ export function ListenPanel({
     }
   }
 
+  /**
+   * 保存成功后立刻把对应的 base64 从 state 里放掉。
+   *
+   * 整章 WAV 的 base64 是原始字节的 1.33 倍（十分钟的单声道 44.1kHz 就有几十 MB），
+   * 而它只在这一个按钮里被用到——文件已经落到磁盘上，继续驻留到关闭面板没有意义。
+   * 两个保存按钮因此都以「base64 还在」为显示条件：清掉后按钮消失，不会留下一个点了没反应的空壳；
+   * WAV 试听仍由 `fullAudioUrl`（Blob URL）提供。
+   */
   async function saveFullAudio(): Promise<void> {
     if (!fullAudioBase64) return
     try {
       const result = await bridge.saveAudio(fullAudioBase64, `${t('页边')}-${title}-${t('整章')}.wav`)
-      if (result.saved) setError(null)
+      if (result.saved) {
+        setError(null)
+        setFullAudioBase64(null)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -511,7 +552,10 @@ export function ListenPanel({
     if (!fullAudioMp3Base64) return
     try {
       const result = await bridge.saveAudio(fullAudioMp3Base64, `${t('页边')}-${title}-${t('整章')}.mp3`)
-      if (result.saved) setError(null)
+      if (result.saved) {
+        setError(null)
+        setFullAudioMp3Base64(null)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
@@ -748,7 +792,7 @@ export function ListenPanel({
                   {t('生成整章音频')}
                 </button>
               )}
-              {fullAudioUrl ? (
+              {fullAudioUrl && fullAudioBase64 ? (
                 <button type="button" className="ghost-button small" onClick={() => void saveFullAudio()}>
                   {t('保存 WAV')}
                 </button>

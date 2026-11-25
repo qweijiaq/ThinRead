@@ -309,11 +309,46 @@ function sourceDraft(sources: ComposeSource[]): string {
     .join('\n\n')
 }
 
+/**
+ * 单个章节超过一批的体积时按段落切开。
+ * 旧实现只切「章节之间」，一个超长章节（PDF/微信读书导入的长章、读薄稿没生效的原始正文）
+ * 会独占一个批次，把全文一次性塞进一次请求：token、费用与 `maxOutputTokens` 一起失控。
+ */
+function splitOversizedSource(source: ComposeSource): ComposeSource[] {
+  if (source.content.length <= BATCH_CHARS) return [source]
+  const parts: string[] = []
+  let current = ''
+  const flush = (): void => {
+    if (current.trim()) parts.push(current)
+    current = ''
+  }
+  for (const paragraph of source.content.split(/\n{2,}/)) {
+    if (paragraph.length > BATCH_CHARS) {
+      // 单段本身超长（没有分段结构的正文）：按硬长度切开，至少让每批有界。
+      flush()
+      for (let start = 0; start < paragraph.length; start += BATCH_CHARS) {
+        parts.push(paragraph.slice(start, start + BATCH_CHARS))
+      }
+      continue
+    }
+    if (current.length > 0 && current.length + paragraph.length + 2 > BATCH_CHARS) flush()
+    current = current.length > 0 ? `${current}\n\n${paragraph}` : paragraph
+  }
+  flush()
+  if (parts.length <= 1) return [source]
+  return parts.map((content, index) => ({
+    title: index === 0 ? source.title : `${source.title}（续 ${index + 1}）`,
+    content,
+    // 核心卡片只跟第一段走：每段都带上会让后面的分段为同一份卡片重复付费。
+    cards: index === 0 ? source.cards : [],
+  }))
+}
+
 function splitBatches(sources: ComposeSource[]): ComposeSource[][] {
   const batches: ComposeSource[][] = []
   let current: ComposeSource[] = []
   let size = 0
-  for (const source of sources) {
+  for (const source of sources.flatMap(splitOversizedSource)) {
     if (current.length > 0 && size + source.content.length > BATCH_CHARS) {
       batches.push(current)
       current = []

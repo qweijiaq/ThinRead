@@ -59,6 +59,11 @@ const MIN_FIGURE_PATHS = 30
 export interface PdfParseOptions {
   /** 为含图表的页面生成 JPEG 预览；不传则不生成。 */
   imageDir?: string
+  /**
+   * 真实的 PDF 文件路径（渲染图表页要用）。`sourceName` 同时用于生成书名，
+   * 调用方可能只传展示名，所以路径单独给，避免 `fs.existsSync` 静默失败导致图表功能无声关闭。
+   */
+  pdfPath?: string
 }
 
 /** 只读取页数，用于视觉解析前的费用预估。 */
@@ -128,6 +133,16 @@ export async function parsePdf(
 
     if (chapters.length === 0) throw new Error('这本 PDF 没有可提取的文字层，可能是扫描版。请回到导入窗口，改用「扫描版 PDF（OCR）」。')
 
+    if (doc.numPages > MAX_PDF_PAGES) {
+      // 超限页面被丢掉时用户完全看不到提示，「导入后书变薄了」很难排查；这里补一条可见说明。
+      console.warn(`[pdf] 共 ${doc.numPages} 页，只解析了前 ${MAX_PDF_PAGES} 页。`)
+      chapters.push({
+        title: '未解析的页面',
+        text: `这本 PDF 共 ${doc.numPages} 页，本次只解析了前 ${MAX_PDF_PAGES} 页。需要其余页面时，请按页码区间分段导入同一份 PDF，再在书架里用「合并书籍」合成一本。`,
+        html: null,
+      })
+    }
+
     if (options.imageDir && figurePages.length > 0) {
       const wanted = figurePages.slice(0, MAX_FIGURE_PAGES)
       if (figurePages.length > wanted.length) {
@@ -135,10 +150,16 @@ export async function parsePdf(
           `[pdf] 图表页共 ${figurePages.length} 页，只内联前 ${wanted.length} 页，其余跳过以控制体积。`,
         )
       }
-      const rendered = await renderPdfPages(sourceName, options.imageDir, wanted)
-      const images = await readRenderedImages(options.imageDir, rendered)
-      if (images.size > 0) {
-        chapters = chapters.map((chapter) => ({ ...chapter, html: chapterHtmlWithImages(chapter.text, images) }))
+      const renderSource = options.pdfPath ?? sourceName
+      if (!fs.existsSync(renderSource)) {
+        // 以前这里直接 return []，图表功能只是悄悄不生效，日志里一点线索都没有。
+        console.warn(`[pdf] 找不到 PDF 源文件，跳过图表页内联：${renderSource}`)
+      } else {
+        const rendered = await renderPdfPages(renderSource, options.imageDir, wanted)
+        const images = await readRenderedImages(options.imageDir, rendered)
+        if (images.size > 0) {
+          chapters = chapters.map((chapter) => ({ ...chapter, html: chapterHtmlWithImages(chapter.text, images) }))
+        }
       }
     }
 

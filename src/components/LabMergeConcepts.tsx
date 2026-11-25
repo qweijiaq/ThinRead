@@ -32,6 +32,12 @@ function text(value: unknown): string {
 }
 
 /**
+ * 编辑态落盘前的等待时间。短到「用户感觉不到要等」，长到把连续击键合并成一次写库
+ * （原来的写法每个字符一次 `saveLabArtifact` IPC）。
+ */
+const SAVE_DEBOUNCE_MS = 400
+
+/**
  * 校验 `suggestConceptMerges()` 的结果。
  *
  * `groups` 是 AI provider 的输出经 IPC 透传过来的，`LabMergeGroup[]` 只是编译期断言，
@@ -75,10 +81,23 @@ export function LabMergeConcepts(): JSX.Element {
   const [hydrated, setHydrated] = useState(false)
   const startedRef = useRef(false)
   const aliveRef = useRef(true)
+  /** 已落盘的内容；`null` 表示还没落过（首次只是回灌存档，不写回）。 */
+  const savedContentRef = useRef<string | null>(null)
+  /** 防抖窗口中的待写内容，卸载时兜底 flush。 */
+  const pendingContentRef = useRef<string | null>(null)
 
   useEffect(() => {
     return () => {
       aliveRef.current = false
+      // 卸载时把还在防抖窗口里的编辑补写一次：否则「敲完标准名立刻切走」的改动永远不落盘。
+      // 此时组件已卸载，失败只能吞掉——保留旧实现里「写盘失败要可见」的语义是不可能的，
+      // 提示已经没人渲染；用户下次进来看到的是没改过的内容，与被吞掉的错误一致。
+      const pending = pendingContentRef.current
+      pendingContentRef.current = null
+      if (pending === null) return
+      void bridge.saveLabArtifact({ tool: 'lab-merge', scope: 'latest', title: t('概念合并'), content: pending }).catch(
+        () => undefined,
+      )
     }
   }, [])
 
@@ -114,22 +133,38 @@ export function LabMergeConcepts(): JSX.Element {
     }
   }, [])
 
+  /**
+   * 保存。
+   *
+   * 依赖里带着 `names` 意味着「每敲一个字符」都会走一次 `JSON.stringify` + IPC 写库；
+   * 几十个近义标签组时这会和读档/其他写入抢 SQLite，输入明显掉字。改成防抖：
+   * 输入停下 SAVE_DEBOUNCE_MS 才落盘一次，内容没变（比如只是重渲染）直接跳过；
+   * 卸载时由上面的 cleanup 把窗口内的最后一次编辑补写掉，不会丢。
+   */
   useEffect(() => {
     if (!hydrated) return
-    void bridge
-      .saveLabArtifact({
-        tool: 'lab-merge',
-        scope: 'latest',
-        title: t('概念合并'),
-        content: JSON.stringify({ groups, names, done }),
-      })
-      .catch((err: unknown) => {
-        // local-first 应用里写盘失败必须可见：否则界面看起来正常，重启后编辑过的标准名全丢。
-        if (!aliveRef.current) return
-        setError(
-          `${t('保存失败，标准名改动可能不会被保留')}：${err instanceof Error ? err.message : String(err)}`,
-        )
-      })
+    const content = JSON.stringify({ groups, names, done })
+    if (savedContentRef.current === null) {
+      // 首次只是把存档回灌进 state，不写回：否则 normalizeGroups 过滤掉的内容会被立刻覆盖成「已删」。
+      savedContentRef.current = content
+      return
+    }
+    if (savedContentRef.current === content) return
+    pendingContentRef.current = content
+    const timer = window.setTimeout(() => {
+      savedContentRef.current = content
+      pendingContentRef.current = null
+      void bridge
+        .saveLabArtifact({ tool: 'lab-merge', scope: 'latest', title: t('概念合并'), content })
+        .catch((err: unknown) => {
+          // local-first 应用里写盘失败必须可见：否则界面看起来正常，重启后编辑过的标准名全丢。
+          if (!aliveRef.current) return
+          setError(
+            `${t('保存失败，标准名改动可能不会被保留')}：${err instanceof Error ? err.message : String(err)}`,
+          )
+        })
+    }, SAVE_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
   }, [hydrated, groups, names, done])
 
   async function load(): Promise<void> {

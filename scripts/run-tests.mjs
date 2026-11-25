@@ -30,21 +30,74 @@ if (entries.length === 0) {
   process.exit(1)
 }
 
-const outputs = []
-for (const entry of entries) {
-  const outfile = path.join(outDir, entry.replace(/\.ts$/, '.cjs'))
-  await build({
-    entryPoints: [path.join(sourceDir, entry)],
-    outfile,
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    target: 'node22',
-    external: ['electron', '@napi-rs/canvas', 'pdfjs-dist', 'pdfjs-dist/*', 'mermaid'],
-    sourcemap: 'inline',
-    logLevel: 'warning',
-  })
-  outputs.push(outfile)
+/**
+ * 打包并发上限。每个入口都是独立、无依赖的 bundle，但 esbuild 的 JS API 共用同一个服务进程，
+ * 一次全铺开反而互相抢：实测 120 个入口（本机 M 系列）串行 4546ms、不限并发 3960ms、
+ * 限 4 路 3338ms、限 8 路 2998ms、限 16 路 2876ms。不限并发几乎追平串行，所以取 8 路——
+ * 约 1.5x 提速，同时把同时打开的句柄/内存压在可控范围（限 16 只再快 4%，不值得）。
+ */
+const BUILD_CONCURRENCY = 8
+
+/**
+ * 失败信息必须带上是哪个入口：esbuild 抛的 `Error` 里只有 `errors[]`（含 file/line/text），
+ * `message` 常常只是一句 "Build failed with 1 error"，并发时更会丢失归属，
+ * 定位时得自己猜是哪个测试文件编译不过。
+ */
+function describeBuildError(error, entry) {
+  const details = Array.isArray(error?.errors)
+    ? error.errors
+        .map((item) => {
+          const where = item.location
+            ? `${item.location.file}:${item.location.line}:${item.location.column}`
+            : entry
+          return `${where} ${item.text}`
+        })
+        .join('\n  ')
+    : ''
+  const message = error instanceof Error ? error.message : String(error)
+  return `[test] 打包测试入口失败：tests/${entry}${details ? `\n  ${details}` : `\n  ${message}`}`
+}
+
+/** 固定数量的 worker 从同一个游标取活，`outputs` 保持与 `entries` 同序。 */
+async function buildAll() {
+  const outputs = new Array(entries.length)
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < entries.length) {
+      const index = cursor
+      cursor += 1
+      const entry = entries[index]
+      const outfile = path.join(outDir, entry.replace(/\.ts$/, '.cjs'))
+      try {
+        await build({
+          entryPoints: [path.join(sourceDir, entry)],
+          outfile,
+          bundle: true,
+          platform: 'node',
+          format: 'cjs',
+          target: 'node22',
+          external: ['electron', '@napi-rs/canvas', 'pdfjs-dist', 'pdfjs-dist/*', 'mermaid'],
+          sourcemap: 'inline',
+          logLevel: 'warning',
+        })
+      } catch (error) {
+        throw new Error(describeBuildError(error, entry), { cause: error })
+      }
+      outputs[index] = outfile
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(BUILD_CONCURRENCY, entries.length) }, worker))
+  return outputs
+}
+
+let outputs
+try {
+  outputs = await buildAll()
+} catch (error) {
+  // 未处理拒绝时 Node 只打堆栈、退出码不可控；这里显式收口成 1，
+  // 并保证提示里已经带了失败的入口名。
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(1)
 }
 
 // cwd 固定为仓库根：用例里大量 `path.join(process.cwd(), ...)`，

@@ -17,6 +17,12 @@ const AD_PATTERN = /(扫码|二维码|公众号|关注公众号|微信号|QQ\s*�
 const MAX_AI_CHAPTERS = 120
 const BATCH_SIZE = 12
 const EXCERPT_CHARS = 180
+/** 乱码判定只扫开头这么多字符：够看出编码坏没坏，又不至于把主进程按住。 */
+const GARBLED_SCAN_CHARS = 4_000
+/** 批次之间彼此独立，小并发即可明显缩短总耗时；串行 10 批最坏要十几分钟。 */
+const BATCH_CONCURRENCY = 3
+/** 整次识别的总预算：单独一个批次的超时管不住「10 批 × 每次 60 秒 + 重试」的叠加。 */
+const CLASSIFY_TOTAL_BUDGET_MS = 8 * 60_000
 
 const CHAPTER_KINDS = [
   'content',
@@ -196,14 +202,20 @@ function classifyOne(chapter: ClassifiableChapter, options: { skipToc?: boolean 
 }
 
 function garbledRatio(text: string): number {
-  if (text.length === 0) return 0
+  // 只看开头一段：乱码/目录判断不需要扫完整章（一章可达数十万字，120 章会阻塞主进程）。
+  const sample = text.length > GARBLED_SCAN_CHARS ? text.slice(0, GARBLED_SCAN_CHARS) : text
+  if (sample.length === 0) return 0
   let bad = 0
-  for (const char of text) {
+  // 分子按 code point 计（`for...of` 的 char 就是一个码点），分母也必须按码点数，
+  // 用 `text.length`（UTF-16 码元）会让含 emoji / CJK 扩展 B 的乱码页被系统性低估。
+  let total = 0
+  for (const char of sample) {
+    total += 1
     const code = char.codePointAt(0) ?? 0
-    if (char === '�' || (code < 32 && char !== '\n' && char !== '\t' && char !== '\r')) bad++
+    if (char === '�' || (code < 32 && char !== '\n' && char !== '\t' && code !== 13)) bad++
     if (code >= 0xe000 && code <= 0xf8ff) bad++
   }
-  return bad / text.length
+  return total === 0 ? 0 : bad / total
 }
 
 function looksLikeTableOfContents(text: string): boolean {
@@ -279,14 +291,19 @@ async function classifyWithAI(
   const result = new Map<string, Judgment>()
   const errors: string[] = []
   const batchCount = Math.ceil(chapters.length / BATCH_SIZE)
+  const deadline = Date.now() + CLASSIFY_TOTAL_BUDGET_MS
 
-  for (let offset = 0; offset < chapters.length; offset += BATCH_SIZE) {
-    const batch = chapters.slice(offset, offset + BATCH_SIZE)
+  /** 单批超时不能盖过总预算：剩余时间更短时按剩余时间算。 */
+  const requestSignal = (): AbortSignal =>
+    AbortSignal.timeout(Math.max(1_000, Math.min(60_000, deadline - Date.now())))
+
+  const runBatch = async (batch: ClassifiableChapter[]): Promise<void> => {
     const payload = batch.map((chapter) => ({
       index: chapter.idx,
       title: chapter.title,
       chars: chapter.text.length,
-      excerpt: chapter.text.replace(/\s+/g, ' ').slice(0, EXCERPT_CHARS),
+      // 先裁一小段再归一空白：对整章（可达数十万字）跑 replace(/\s+/g) 只是白扫一遍。
+      excerpt: chapter.text.slice(0, EXCERPT_CHARS * 4).replace(/\s+/g, ' ').slice(0, EXCERPT_CHARS),
     }))
 
     const prompt = [
@@ -312,7 +329,7 @@ async function classifyWithAI(
         // 有些模型会把思考 token 也算进输出；给足空间，避免 JSON 还没开始就被截断。
         maxOutputTokens: 6_000,
         ...(providerOptions ? { providerOptions } : {}),
-        abortSignal: AbortSignal.timeout(60_000),
+        abortSignal: requestSignal(),
       })
       let parsed = parseClassifyJson(response.text)
       if (!parsed) {
@@ -324,7 +341,7 @@ async function classifyWithAI(
             prompt: `${prompt}\n\n重要：上一次没有返回可解析的 JSON。请只输出一个合法 JSON 对象，不要任何解释、思考过程或 Markdown 代码块。`,
             maxOutputTokens: 8_000,
             ...(providerOptions ? { providerOptions } : {}),
-            abortSignal: AbortSignal.timeout(60_000),
+            abortSignal: requestSignal(),
           },
         )
         parsed = parseClassifyJson(retry.text)
@@ -344,6 +361,21 @@ async function classifyWithAI(
       errors.push(error instanceof Error ? error.message : String(error))
     }
   }
+
+  let nextBatch = 0
+  const workers = Array.from({ length: Math.max(1, Math.min(BATCH_CONCURRENCY, batchCount)) }, async () => {
+    for (;;) {
+      const index = nextBatch++
+      if (index >= batchCount) return
+      if (Date.now() >= deadline) {
+        // 超出总预算就收手，剩余章节由上层用本地规则补齐：继续跑只会挂住 IPC 并重复计费。
+        errors.push(`识别总时长超过 ${Math.round(CLASSIFY_TOTAL_BUDGET_MS / 60_000)} 分钟，剩余章节已用本地规则补齐。`)
+        return
+      }
+      await runBatch(chapters.slice(index * BATCH_SIZE, index * BATCH_SIZE + BATCH_SIZE))
+    }
+  })
+  await Promise.all(workers)
 
   if (errors.length > 0 && errors.length >= batchCount) {
     throw new Error(errors[0] ?? '模型没有返回可解析的目录 JSON，请换一个模型或稍后重试。')

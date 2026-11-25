@@ -1,4 +1,5 @@
 import type { Note } from '../../shared/types.js'
+import { normalizeWikiTitle, parseWikiLinks } from '../../shared/wiki-link.js'
 
 /** 一次扫描建立的反向链接索引，替代每张卡片现算 allNotes.filter/includes。 */
 export interface NoteIndex {
@@ -11,33 +12,19 @@ export interface NoteIndex {
   backlinks: Map<string, Note[]>
 }
 
-const WIKI_LINK = /\[\[([^\]\n]+)\]\]/g
-
-/** 索引键与查询键共用同一套归一化，避免「有反链但查不到 / 带空格标题对不上」。 */
-function titleKey(value: string): string {
-  return value.replace(/\s+/g, ' ').trim()
-}
-
-/**
- * `[[标题|别名]]`、`[[标题#锚点]]` 里的别名与锚点只用于跳转，
- * 索引键只保留标题部分：以前整串当 key 存，永远匹配不上 `note.title`，反向链接静默缺失。
- */
-function linkTitle(raw: string): string {
-  return titleKey(raw.split('|')[0]!.split('#')[0]!)
-}
-
 export function buildNoteIndex(notes: Note[]): NoteIndex {
   const byId = new Map<string, Note>()
   const collected = new Map<string, Note[]>()
   for (const note of notes) byId.set(note.id, note)
 
   for (const note of notes) {
-    for (const match of note.content.matchAll(WIKI_LINK)) {
-      const title = linkTitle(match[1] ?? '')
-      if (!title) continue
-      const list = collected.get(title)
+    // 解析口径来自 shared/wiki-link.ts：与渲染侧的 `[[标题|别名]]` 规则共用一份实现，
+    // 别名/锚点只用于跳转，索引键只保留标题部分（以前整串当 key，永远匹配不上 `note.title`）。
+    for (const link of parseWikiLinks(note.content)) {
+      if (!link.title) continue
+      const list = collected.get(link.title)
       if (!list) {
-        collected.set(title, [note])
+        collected.set(link.title, [note])
         continue
       }
       if (!list.some((item) => item.id === note.id)) list.push(note)
@@ -54,5 +41,5 @@ export function buildNoteIndex(notes: Note[]): NoteIndex {
 const EMPTY = Object.freeze([] as Note[]) as Note[]
 
 export function backlinksFor(index: NoteIndex, note: Note): Note[] {
-  return index.backlinks.get(titleKey(note.title)) ?? EMPTY
+  return index.backlinks.get(normalizeWikiTitle(note.title)) ?? EMPTY
 }

@@ -67,8 +67,10 @@ export function buildReadingPlan(
     chars = 0
   }
 
+  // 循环开头不需要再判 `chars >= target`：每轮收尾的 `flush()` 已保证 `chapterIds` 为空、
+  // `chars === 0`，而 `target = minutes * 400 >= 400 > 0`，所以那个判断永远不成立
+  // （原先写过一次，只让人误以为这里存在「跨天累积」的处理）。
   for (const chapter of readable) {
-    if (chapterIds.length > 0 && chars >= target) flush()
     chapterIds.push(chapter.id)
     chars += chapter.chars
     if (chars >= target) flush()
