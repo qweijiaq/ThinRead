@@ -307,3 +307,109 @@
 16 条 FIXED。其中 #200/#201 是 agent 改到一半的转换，我收口为「定义表键即 id + 统一补 id」，
 typecheck 恢复绿。#202–211/#213 未处理，留待下一波。
 
+
+### 第十批（202–211、213，收尾波：剩余 11 条全部处理）
+
+纪律：不预写 PENDING 占位，处理完一条立即落终态再开下一条；本波是 hooks-lib 线的最后一批，
+11 条全部落地（10 FIXED + 1 NEEDS-DECISION），无 PENDING/DEFERRED。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 202 | src/lib/note-index.ts:10 | FIXED | 新建 `shared/wiki-link.ts` 作为 wiki 链接的唯一解析口径，导出 `parseWikiLinks(content)`（返回 `raw`/`title`/`alias`/`anchor`/`index`）与 `normalizeWikiTitle(raw)`；`buildNoteIndex` 与 `backlinksFor` 都改走它，本地 `WIKI_LINK` 正则、`titleKey()`、`linkTitle()` 三个私有实现整体删除。正则改成**函数内新建**（`createWikiLinkPattern()`），不再有模块级 `g` 实例，`test()`/`exec()` 残留 `lastIndex` 的坑从源头消失；`parseWikiLinks` 对空正文直接返回 `[]`。**逐例对拍**（10 组，含 `[[注意力\|专注力]]`、`[[注意力#第三节]]`、`[[甲\|乙#丙]]`、`[[#锚点]]`、`[[a\|b\|c]]`、`[[多行\n不应匹配]]`、`[[]]`）：新旧标题结果**逐条相同**；连调两次结果一致（无 `lastIndex` 泄漏）。**遗留（components 线）**：`src/components/Markdown.tsx:41` 的 `replaceWikiLinks` 仍是自己那份 `\[\[([^\]\n]+)\]\]` + `split('\|')`。它可以照搬同一份解析——`parseWikiLinks` 已给出 `raw`/`title`/`alias`/`index`，按下标拼回即可；若想保留 `String.replace` 写法，需要在 shared 里再加一个 `parseWikiLinkBody(inner)`（当前只把整段解析导出，`splitLinkBody` 是内部函数）。 |
+| 203 | src/lib/preferences.ts:42 | FIXED | 两层嵌套三元拆成三个具名函数：`preferRemoteUnlessFirstMigration(configured, remoteValue, localValue)` 表达「主进程有快照以主进程为准，否则首次迁移采用本机值」一条规则，`parseLocalAutoNext()` / `parseLocalDailyGoal()` 各自负责「本机缓存 → 值 / null」。`autoNext` 与 `dailyGoal` 两条合并路径现在读起来是同一条优先级规则、类型各自独立，不会再出现把字符串隐式当布尔用的读法。**口径保留**：`parseLocalDailyGoal` 仍返回 `Number(raw)`（脏字符串得 `NaN`，随后被 `normalizeGoal` 归一成 0 = 不设目标），没有借重构之机改成「脏值退回主进程旧值」——那是行为变更不是可读性改进。`tests/preferences.test.ts` 三条（含 `configured: true` 以主进程为准 / 首次迁移采用本机 25 分钟）逐条不变。 |
+| 204 | src/lib/publish-package.ts:72 | FIXED | 摘要只算一次：新增 `DESCRIPTION_MAX = 200` + `const description = input.description.trim() \|\| bookDescription(input.markdown, DESCRIPTION_MAX)`，`buildBookBlogHtml` 与 `metadata.json` 共用同一个变量，不再出现「HTML 走 blog-export 内部默认 150、metadata.json 用 300」的两条长度。**取值取舍**：300 改 200——OG 描述推荐安全长度约 200 字符，300 会被多数抓取方截断，而两处一致比保留哪个长度更重要。**实测**（长正文 + 空白 description 打一个真包解压）：`metadata.json` / `<meta name="description">` / `og:description` 三处**逐字节相同**，长度均为 200。**遗留（components 线）**：`src/components/BookCompose.tsx:723` 还有一处 `bookDescription(article, 140)` 走的是自己的 HTML 导出，不在发布包内，未动。 |
+| 205 | src/lib/reading-plan.ts:46 | FIXED | 删掉循环开头那行 `if (chapterIds.length > 0 && chars >= target) flush()`，原地留三行注释说明「这里为什么不该再判一次」：每轮收尾的 `flush()` 已保证 `chapterIds` 为空且 `chars === 0`，而 `target = minutes * 400 && minutes >= 1` 即 `target >= 400 > 0`，所以该分支恒不成立；`readable` 又已用 `chapter.chars > 0` 过滤，`chars` 单调递增。循环后的 `if (chars >= target) flush()` 与末尾 `flush()` 原样保留。`tests/reading-plan.test.ts` 全部通过。 |
+| 206 | src/lib/report-error.ts:22 | FIXED | 删掉 `bridge as { logRendererError?: … } \| undefined` 这个与共享契约脱钩的结构化断言（`\| undefined` 分支与 `api?.`/`?.catch?.` 在类型上永不命中），改为直接 `void bridge.logRendererError(report).catch(() => undefined)`：签名由 `shared/types.ts:1965` 的 `ReadingApi.logRendererError(report): Promise<void>` 决定，主进程/preload 改语义时本文件会立刻编译报错。`try/catch` 与 `.catch` 都保留——前者挡 `bridge` Proxy 取不到 `window.api` 的同步抛错（旧 preload 缺方法时表现为 TypeError），后者挡 rejection 触发 `unhandledrejection` → 再次调用本函数的**上报回环**；两条注释逐字保留。 |
+| 207 | src/lib/share-visual.ts:13 | FIXED | `marker`/`markerSoft` 全仓零读取点（grep 确认）而三套主题都赋值。选择**让 `marker` 变活、删掉 `markerSoft`**：`drawMarkerLine` 改用 `palette.marker` 画正文高亮下划线，`markerSoft` 直接从 `SharePalette` 与三套主题里删除（没有任何绘制路径会消费它，凭空保留等于继续付维护成本）。**像素不变已核实**：`paper/ink/sage` 三套的 `marker` 与 `accent` 当前取值完全相同（`#a64b32`/`#d8a45c`/`#3c5b49`，脚本逐主题比对 `marker === accent` 全为 true），所以输出逐像素一致，但「强调色给标题装饰、标记色给正文高亮」的分工从此是显式约定——想让某个主题用更浅的高亮色，改 `marker` 会真的生效。字段上补了说明注释。 |
+| 208 | src/lib/share-visual.ts:278 | FIXED | 删除死导出 `drawChip`（全仓 `src/`、`shared/`、`tests/`、`storybook/`、`electron/`、`scripts/` 仅此一处定义，零调用点；注释里的「参考 daily-post 的 chip」是迁移遗留）。复核删除后的连带影响：`SHARE_SANS` 仍被 `share-card.ts` / `xhs-carousel.ts` / 本文件 `drawTracked*` 使用，无新增未使用符号（`pnpm typecheck` 开着 `noUnusedLocals` 通过）。 |
+| 209 | src/lib/task-status.ts:1 | FIXED | 三处手抄的状态联合收口到单一来源：`shared/types.ts` 新增 `TASK_STATUSES = ['running','paused','done','error','cancelled'] as const` + `TaskStatus = (typeof TASK_STATUSES)[number]`（与 `NOTE_KINDS`/`READER_THEMES` 同一套「数组即唯一来源」写法），`BackgroundTaskRecord['status']` 改用 `TaskStatus`。`task-status.ts` 删掉 `RestorableTaskStatus`（命名也确实误导：里面含不可恢复的 `done`/`cancelled`），`RESTORE_ON_START` 改为 `Record<TaskStatus, boolean>`、`shouldRestoreTask(status: TaskStatus)`，穷尽性由 Record 保证；`useTasks.ts` 的 `TASK_STATUSES` Set 也不再手抄五个字面量，改为 `new Set<BackgroundTask['status']>(TASK_STATUS_VALUES)`——泛型仍指组件那份联合，两份一旦分叉就编译报错。`?? true` 保守出口保留（SQLite TEXT 列可能是历史值/脏值）。`tests/tasks.test.ts` 五条断言不变。**遗留（components 线）**：`src/components/TaskCenter.tsx:32` 的 `BackgroundTask.status` 仍是手写联合，改成 `TaskStatus` 即可（不需要其他改动）。 |
+| 210 | src/lib/week.ts:2 | NEEDS-DECISION | 按派工只做**渲染层可做的那一半**：新建 `shared/iso-week.ts`（实现 + 契约注释原样迁入：本地日期语义、非法日期抛错、两侧必须同一算法），`src/lib/week.ts` 收敛成 3 行 re-export，`App.tsx`/`useNoteActions.ts`/`tests/week.test.ts` 的导入路径不变。**调用点迁移（`electron/db-reading.ts` 的 `isoWeekKey()`）属越界，未动**——见下方迁移方案。实测 `isoWeekLabel` 三条跨年断言（2026-W01 / 2026-W01 / 2025-W01）与新入口一致，非法日期仍抛 `isoWeekLabel: 无法识别的日期 Invalid Date`。 |
+| 211 | src/lib/xhs-carousel.ts:256 | FIXED | `contentGroups` 里的 `note.chapterId && order.has(note.chapterId) ? note.chapterId : note.chapterId ? null : null` 改成「先 `continue` 过滤隐藏章节，再 `const key = note.chapterId \|\| null`」：嵌套三元的两个分支都返回 `null`（恒等死代码），而「章节存在但不可见」这一情况在下一行的 `continue` 已经处理掉，那一层永远读不到。`\|\| null` 而不是 `?? null`：`chapterId` 为空串时也必须落进「未分章」桶，与原实现（`'' ? null : null` → null）逐例一致。`tests/xhs-carousel.test.ts`、`tests/xhs-coverage.test.ts` 全绿。 |
+| 213 | src/lib/tts-cost.ts:1 | FIXED | JSDoc 补全 `null` 的全部语义：三类互不相同的「无法估算」——①单价未配置（0/负数/非数字）、②本章没有可计费文本（取整后 ≤ 0）、③入参本身非法（`NaN`/`±Infinity`）或**两项相乘溢出**；并写明三者不区分是有意为之、需要针对性提示就得改返回 `{ value, reason }` 结构（调用方 `ListenPanel.tsx` 属 components 线，未动）。**顺带补上 ①③ 之间的一个真实漏洞**：两项各自 `Number.isFinite` 通过、乘积仍可能溢出（`1e6` 字符 × `1e308` 单价 → `Infinity`），原来会把 `Infinity` 交给调用方 `toFixed(2)`，正是注释里要避免的 `¥Infinity`；现在乘积也校验，契约变成「要么有限非负数、要么 `null`」。实测 `estimateSpeechCost(1_000_000, 1e308) === null`，既有 6 条断言（含 `-10`、`NaN`）不变。 |
+
+#### #210 迁移方案（交给 electron 线，本轮不执行）
+
+`electron/db-reading.ts:397-404` 的 `isoWeekKey(date: Date): string` 与 `shared/iso-week.ts` 的
+`isoWeekLabel` **逐行等价**（仅括号位置不同），改法只有两步：
+
+1. `electron/db-reading.ts` 顶部加 `import { isoWeekLabel } from '../shared/iso-week.js'`；
+2. 删除本地的 `function isoWeekKey(...)`，把唯一调用点 `:421` 的 `isoWeekKey(Number.isNaN(date.getTime()) ? new Date() : date)` 换成 `isoWeekLabel(Number.isNaN(date.getTime()) ? new Date() : date)`。
+
+注意事项：
+- `shared/iso-week.ts` 的入参是**本地日期**（与 `isoWeekKey` 相同），但它在函数内部又做了一次
+  `instanceof Date` + `Number.isFinite` 校验，所以 `:421` 那个「NaN 日期回退到今天」的判断可以保留
+  （保持现有迁移行为不变，不需要改动数据）。
+- `weekly_reviews.week` 是 UNIQUE 键，本波只换了渲染层实现、算法一位没变，所以**不会**产生新旧
+  两种周键；迁移只是消灭第二份副本，不涉及数据迁移。
+- 若有其它主进程文件自行实现了周计算，`grep -rn "W\${String(week)" electron/` 一处即可排查干净。
+- 迁移完成后 `src/lib/week.ts` 这个 re-export 壳可以删掉，把 `App.tsx`、`useNoteActions.ts`、
+  `tests/week.test.ts` 三处导入直接指向 `shared/iso-week.js`。
+
+#### 第十批小结（202–211、213）
+
+- 判定：**FIXED 10 / NEEDS-DECISION 1（#210）/ SKIPPED 0 / PENDING 0 / DEFERRED 0**。
+- 新增文件：`shared/wiki-link.ts`、`shared/iso-week.ts`（均为可共用模块，非半成品壳）。
+- 涉及文件：`shared/types.ts`、`shared/wiki-link.ts`、`shared/iso-week.ts`、`src/lib/note-index.ts`、
+  `src/lib/preferences.ts`、`src/lib/publish-package.ts`、`src/lib/reading-plan.ts`、
+  `src/lib/report-error.ts`、`src/lib/share-visual.ts`、`src/lib/task-status.ts`、`src/lib/week.ts`、
+  `src/lib/xhs-carousel.ts`、`src/lib/tts-cost.ts`、`src/hooks/useTasks.ts`。未新增 i18n 键。
+- 门禁（收尾真跑，输出见本节末尾）：`pnpm typecheck` **绿**；`pnpm check:boundaries` **PASSED**；
+  `pnpm test` **324 通过 / 1 失败 / 1 跳过 / 共 326**。唯一失败项**不在本线**：
+  `not ok 103 - every literal passed to t() has an English translation` →
+  `缺少英文翻译：已取消批注生成。 (src/components/MarginNoteDialog.tsx)`。本批 11 条改动前基线为
+  325 通过 / 1 跳过 / 0 失败，所以这 1 项是**并发 components 线正在改的 `MarginNoteDialog.tsx`
+  新增 `t('已取消批注生成。')` 但还没往 `src/lib/locales/en.json` 补英文**造成的，与本波无关
+  （本波未新增任何 i18n key）。补一行 `"已取消批注生成。": "Note generation cancelled."` 即绿；
+  `src/lib/locales/en.json` 虽然在本线边界内，但该 key 属于 components 线的功能，**没有代改**——
+  代改会掩盖「`cancelRequestedRef.current` 全文没有任何一处被置为 `true`，新增的取消分支仍是死代码」
+  这个真问题（见下）。
+- 模式归类：`single-source`（一处定义、多处派生：#202 #209）、`no-shared-regex-state`（正则按调用新建：#202）、
+  `named-boolean`（用函数表达优先级而不是嵌套三元：#203 #211）、`compute-once`（同一份数据只算一次：#204）、
+  `dead-branch`（删掉恒不成立的分支并写明原因：#205 #211）、`type-contract`（按共享类型调用，不做结构化断言：#206）、
+  `make-it-live-or-delete`（未使用字段要么接上要么删掉：#207 #208）、`doc-matches-code`（注释即契约：#213）。
+
+#### 跨线遗留（本波未做，已按线归属登记）
+
+1. **#202 渲染侧**：`src/components/Markdown.tsx:41` 的 `replaceWikiLinks` 换用 `shared/wiki-link.ts`
+   （需要的话在 shared 补一个 `parseWikiLinkBody`）。
+2. **#204**：`src/components/BookCompose.tsx:723` 的 `bookDescription(article, 140)` 是另一条导出路径，长度口径是否统一由 components 线决定。
+3. **#209**：`src/components/TaskCenter.tsx:32` 的 `BackgroundTask.status` 改成 `TaskStatus`。
+4. **#210**：`electron/db-reading.ts` 的调用点迁移（方案见上）。
+5. **#213**：若要给用户区分三种「无估算」，需要 `ListenPanel.tsx` 消费 `{ value, reason }` 结构。
+
+#### 收尾门禁真实输出（2026-11-25 03:59 本机实跑）
+
+```
+$ pnpm typecheck
+$ tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.test.json
+typecheck_exit=0
+
+$ pnpm test
+1..326
+# tests 326
+# suites 0
+# pass 324
+# fail 1
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 8902.629917
+[ELIFECYCLE] Test failed. See above for more details.
+
+  not ok 103 - every literal passed to t() has an English translation
+    error: |-
+      缺少英文翻译：
+      已取消批注生成。 (src/components/MarginNoteDialog.tsx)
+
+$ pnpm check:boundaries
+$ node scripts/check-boundaries.mjs
+[check:boundaries] PASSED
+```
+
+**失败项归属**：`src/components/MarginNoteDialog.tsx:64`（components 线并发改动，不在本线边界）。
+
+本波另外顺带发现（同属 components 线，未代改、仅登记）：
+`MarginNoteDialog.tsx` 新增的 `cancelRequestedRef` 只有 `:46` 的置 `false` 与 `:64` 的读取，
+**全文没有任何一处置 `true`**，所以「用户点取消 → 展示中性提示」这条分支目前是死代码，用户点取消
+后仍然会看到红色原文错误。补 `true` 的位置应是该弹窗的取消按钮处理函数（同时把英文 key 补进
+`src/lib/locales/en.json`），两处补完 i18n 用例即恢复绿。

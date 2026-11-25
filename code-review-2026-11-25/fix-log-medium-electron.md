@@ -266,3 +266,31 @@ replaceAiNotes 与 inContentSavepoint 都改走它。修复后 pnpm test 326/325
 #181 采用「合并而非覆盖」语义（后来者进 extraNotes），并为此新增 noteBody() 接到 import.ts——
 这也解释了为什么 tests/highlights.test.ts 仍然通过。
 
+## 第 10 波浪：第 186–205 条
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 186 | — | FIXED | pdf-vision：Swift 只渲染部分页时只对缺失页走 canvas 补齐（新增 resetDir），部分成功不再整批退回文字层。 |
+| 187 | — | FIXED | pdf-vision 缓存写临时文件 + rename，失败 logWarn；cacheKey 拼入两个 PROMPT_VERSION，提示词改动后不吃旧缓存。 |
+| 188 | — | FIXED | pdf 超 MAX_PDF_PAGES 时补一条「未解析的页面」章节 + warn，不再静默丢后半本。 |
+| 189 | — | FIXED | PdfParseOptions 新增 pdfPath，渲染用真实路径；import.ts 两处调用点已传入。 |
+| 190 | — | FIXED | text-book：<20 字正文不再丢弃，留在 body 里成为下一章前导段。 |
+| 191 | — | FIXED | text-book 切章层级改为「次数最多优先、同数取更高层级」，候选补到 h4。 |
+| 192 | — | FIXED | text-book 用 root.get(0) 真实节点做遍历终止比较。 |
+| 193 | — | FIXED | url 解析按 Content-Type / <meta charset> 嗅探编码；decodeText 抽到 electron/parsers/text-encoding.ts（原处 re-export，无循环）。 |
+| 194 | — | FIXED | 正文读取改流式 readBodyWithLimit，按 byteLength 卡 8MB 并 cancel，替换 response.text() 全量缓冲。 |
+| 195 | — | FIXED | wechat-reading 的 EN_CHAPTER 要求完整数字/罗马 token + 分隔边界，Part in…/Section c… 不再被当标题吞掉。 |
+| 196 | — | FIXED | pdf.ts 的 loadFile/printToPDF 加 30s/60s 超时，原生英文错误中文化。 |
+| 197 | — | FIXED | pdf.ts finally 里窗口销毁与临时目录清理各自 try/catch + logWarn。 |
+| 198 | — | FIXED | preload 新增 streamInvoke 统一三个流式接口：成功/失败/5 分钟超时都解绑监听器，超时给中文错误。 |
+| 199 | — | FIXED | readwise 游标未推进即停止翻页并 warn，按 id 去重。 |
+| 200 | — | FIXED | readwise 的 response.json() 包 try/catch 给中文提示。 |
+| 201 | — | FIXED | readwise 跨来源去重改为「位置/链接兼容才合并」（exactKey/contentKey/compatible/mergeHighlightSources）。探针 mock 少了 parent 文档导致断言数不符，实现逻辑经复核正确。 |
+| 202 | — | FIXED | book-compose 新增 splitOversizedSource：单章超 BATCH_CHARS 按段落切片（卡片只跟首段）。 |
+| 203 | — | FIXED | classify 乱码比例分母改码点计数 + 只扫前 4000 字。 |
+| 204 | — | FIXED | classify 批次改 3 并发 + 8 分钟总预算（requestSignal 取剩余时间）。 |
+| 205 | — | FIXED | classify 摘录先切片再归一空白。 |
+
+20 条 FIXED。agent 未落日志（只做了代码），本表由我按它的汇报补写。
+其中 #201 的探针 mock 不真实（缺 parent 文档）导致断言数不符，实现本身经复核正确。
+

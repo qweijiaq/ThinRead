@@ -422,3 +422,40 @@
 20 条全 FIXED，新增 2 条 en.json 词条。#185–189 未做（KnowledgeMap 大图重渲染，改法已调研：四个回调 useCallback + 节点 memo + onlyRenderVisibleElements）。
 本波遗留的半成品（WebDavPanel 的 pendingReload 未接线导致红灯）由我补上按钮与 5 条词条后修复。
 
+
+## 第 10 波（队列从 #185 起，配额 20 条）
+
+配额 20 条：按队列顺序做 #185–#204（185 起，性能 9 条 + 测试 2 条 + 性能收尾）。
+流程沿用前几波：**每条改完立刻写该行终态**，不预写 PENDING 占位。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/`；不新增原生表单控件；新文案同批增量补 `en.json`（不动既有词条）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 185 | src/components/KnowledgeMap.tsx:140 | FIXED | 三处一起改：① `MapNodeView` 用 `memo` 包起来——节点 `data` 引用在置灰/高亮状态没变时已被上面的 effect 原样保留，memo 之后 React Flow 才能真正跳过 SVG 子树重渲染；memo 会切断父组件 `useLocale()` 的重渲染传递，所以组件内部改用 `useT()` 自己订阅语言，切语言后节点内的「条笔记」「跨书」仍会更新（否则 memo 换来的就是译文停在旧语言）。② 大图（`ONLY_VISIBLE_NODES = 120` 以上）开启 `onlyRenderVisibleElements`：几百概念/上千条边时视口外还在挂载 DOM 才是真瓶颈。③ 导出图片时临时关掉虚拟化并 `await nextPaint()`（两帧）等 React 提交——`flow-image` 是克隆 `.react-flow__viewport` 当前 DOM，视口外节点不在 DOM 里就会导出一张缺内容的图。 |
+| 186 | src/components/LabDuplicateCards.tsx:69 | FIXED（复核） | 复核结论：这条已在第 9 波随「上条」一起落地，本轮无需改动。现在的形态是——挂载 effect 只做「回灌存档」（`getLabArtifact` → `normalizePairs` → `restoredCountRef`），自动扫描拆到第二个 effect 且以 `hydrated` + `restoredCountRef.current > 0` 为闸门：恢复出队列就完全跳过 `findDuplicateNotes()`（主进程 O(n²) 两两比对，最多 500 张卡），只把初始为 true 的 `loading` 关掉，不会停在「扫描中…」。两个 effect 不再互相覆盖 `pairs`。 |
+| 187 | src/components/LabMergeConcepts.tsx:117 | FIXED | 保存 effect 加防抖（`SAVE_DEBOUNCE_MS = 400`）。原来依赖数组里的 `names` 让「每敲一个字符」都 `JSON.stringify({ groups, names, done })` 走一次 `saveLabArtifact` IPC，几十个近义词组时与读档抢 SQLite、输入掉字。现在：内容串没变直接返回（重渲染/无关 state 变化不再写库）；变了先记进 `pendingContentRef` 再排 400ms 定时器，下一次改动会 `clearTimeout` 掉前一个（连续击键只落盘一次）；卸载 cleanup 里把窗口内的待写内容补写一次，避免「敲完标准名立刻切走」丢改动。首次 hydrated 那次仍按「只回灌不写回」处理（`savedContentRef === null` 短路），`normalizeGroups` 过滤掉的东西不会被立刻覆盖成「已删」。 |
+| 188 | src/components/LabPdfPage.tsx:30 | FIXED | `pdfs` 收进 `useMemo([books])`，并新增 `pdfIdsKey = pdfs.map(id).join('|')` 做「PDF 集合内容是否变化」的判据。原来 `filter` 每次渲染都产新数组且被直接当依赖（`[pdfs, bookId]` 的 effect 因此每次渲染都重跑），另一个恢复 effect 只依赖 `[pdfs.length]` 却闭包引用 `pdfs`——删掉一本再导入一本（数量不变、id 变了）时 `pdfs.some(...)` 用的是过期列表，恢复逻辑既读错列表又不会重跑。现在依赖 `[pdfIdsKey]`：数量相同但换了书也会重跑，PDF 名单没变（只是父组件重渲染/书名变化）时不再重跑。 |
+| 189 | src/components/LabRelationGraph.tsx:489 | FIXED | 力导向布局按规模给预算：新增模块级 `layoutBudget(nodeCount, edgeCount)`——小图仍 7 次 × 280 tick（布局质量不变），`n+e > 160` 降为 3×180，`> 400` 降为 2×120。原来固定 7×280 且每轮都跟着跑 `countCrossings`（O(E²)）+ `countOverlaps`（O(N²)）打分，全部同步在 useEffect 里，几十上百节点的书会冻住主线程数秒。顺带把 `graph.edges.filter(ids.has…)` 提到循环外（`usableEdges`）复用，打分不再每轮重新过滤一遍。 |
+| 190 | src/components/Library.tsx:118 | FIXED | `getReadingSummary()` 收进 `useMemo(…, [books])`。它内部 `load()` 解析 localStorage、遍历 RECENT_DAYS、全量 reduce 本月时长、算 streak 并对所有书明细排序，而组件只用 `todaySeconds`/`weekSeconds`/`currentStreak` 三个字段——`query` 是本组件 state，原来搜索框每敲一个字符都重算一遍全量统计。依赖取 `books`：本组件只在书架视图挂载（进阅读器即卸载重挂），书架刷新时重算一次，阅读时长在书架可见期间不会变化。 |
+| 191 | src/components/Library.tsx:140 | FIXED | `listReadingPlans` 的 effect 依赖从 `[planVersion, books]` 收成 `[planVersion]`。计划表与 `books` 无关，父组件每次刷新书架（新数组引用，搜索/排序/后台排版完都会）都会重发一次 IPC 并整表替换 `plans`；书籍增删由 `todayPlans` 里的 `bookMap.get()` 兜底（查不到就跳过），不需要重拉。 |
+| 192 | src/components/Library.tsx:186 | FIXED | 新增 `shelfTotals = useMemo(…, [books])`：一次遍历算出 `totalChars`、`noteCount` 与各书架状态计数；头部那两处 `books.reduce(...)`（`noteCount` 在同一行里算了两遍）与 status chip 里的 `books.filter(...).length` 改用它的字段。原来书多时一次渲染就是十几遍全量遍历，而 `query` 每敲一个字符都会触发渲染；现在「全部」与各状态计数也来自同一次遍历，不会再出现口径不一致。 |
+| 193 | src/components/ListenPanel.tsx:112 | FIXED | 三处内存驻留：① 单句 `audioCache` 原来只在面板卸载时统一 revoke，播过/预读过的句子 Blob 全部常驻——新增 `AUDIO_CACHE_LIMIT = 24` + `trimAudioCache()`，超出后按 `Map` 插入顺序淘汰最老的并立即 `revokeObjectURL`，正在播放的那条（`audioRef.current.src`）跳过，避免播到一半被抽走数据。② `combineAudioSegments(parts, …)` 返回后立刻 `parts.length = 0`，不再让逐段 base64 与整章 WAV+MP3 同时驻留。③ 保存成功后清掉对应 base64（`setFullAudioBase64(null)` / `setFullAudioMp3Base64(null)`）——整章 WAV base64 是真身字节的 1.33 倍，文件已落盘就没必要留到关面板；两个保存按钮的显示条件同步改成「base64 还在」（WAV 按钮从 `fullAudioUrl` 改为 `fullAudioUrl && fullAudioBase64`），不会留下点了没反应的空壳按钮，试听仍走 `fullAudioUrl`。 |
+
+## 第 10 波浪：第 185–194 条
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 185 | — | FIXED | KnowledgeMap：MapNodeView 用 memo 包裹并改用 useT() 自订阅语言；大图（>120 节点）开 onlyRenderVisibleElements；导出前临时关虚拟化 + 等两帧。 |
+| 186 | — | FIXED | LabDuplicateCards 复核：恢复出队列即跳过 findDuplicateNotes、loading 正确收尾（第 9 波已落地）。 |
+| 187 | — | FIXED | LabMergeConcepts 保存加 400ms 防抖 + 内容串比对，pendingContentRef 在卸载 cleanup 补写，避免敲完标准名立刻切走丢改动。 |
+| 188 | — | FIXED | LabPdfPage 的 pdfs 进 useMemo([books])，恢复 effect 依赖改 pdfIdsKey（数量相同但换书也会重跑）。 |
+| 189 | — | FIXED | LabRelationGraph 新增 layoutBudget(n,e)：>160 用 3×180、>400 用 2×120；usableEdges 提到循环外复用。 |
+| 190 | — | FIXED | Library 的 getReadingSummary 收进 useMemo([books])，搜索框每敲一字符不再重算全量统计。 |
+| 191 | — | FIXED | Library 的 listReadingPlans 依赖从 [planVersion, books] 收到 [planVersion]。 |
+| 192 | — | FIXED | Library 新增 shelfTotals 一次遍历，替掉头部两处 reduce 与 chip 逐个 filter。 |
+| 193 | — | FIXED | ListenPanel 单句 audioCache 加 24 条上限 + 淘汰即 revoke（跳过播放中的），合并后清 parts 与已存 base64。 |
+| 194 | — | FIXED | MarginNoteDialog 补取消生成：按钮置 cancelRequestedRef 后调 bridge.cancelLab，catch 按标记区分「取消」与「失败」（本行由我收尾：补按钮 + 置 true + en.json 词条）。 |
+
+10 条 FIXED。#194 是半成品（cancelRequestedRef 从未置 true、无取消按钮、缺英文词条），由我补完后
+typecheck 与 326 条测试恢复全绿。#195–262 未处理，留待下一波。
+
