@@ -175,3 +175,31 @@
 76–85 为第 3 波 DEFERRED，本波全部补成终态；86–88 新增（ManualView 搜索归一化 / jump slug / 目录序号）；
 89–90 因步数上限未动（DEFERRED）；91–92 代码已改，复跑 typecheck 与 test 通过。
 
+
+## 第 5 波（补 89–90 + 队列 93–110，配额 20 条）
+
+配额分配：先补第 4 波遗留的 2 条 DEFERRED（89、90），再从队列第 93 条起补 18 条（93–110）。
+流程沿用第 4 波：**处理完一条立刻写该行终态**，不预写 PENDING 占位。`pnpm typecheck` 每批绿，收尾 `pnpm test`。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 89 | src/components/MarginNoteDialog.tsx:25 | FIXED | effect 起始统一复位 `result`/`saved`/`copied`（连同已有的 `loading`/`error`），并顺手清掉「已复制」计时器（换引用时它的回调会写在新批注上）。切换 `quote` / `chapter.id` 后不再渲染上一段引用的批注，「存为笔记」不会把旧引用的批注存到新引用名下，已保存/已复制的按钮态也不会残留到新批注上。加载/保存的失败文案顺带从裸 `err.message` 换成 `messageOf()`，与本线其它入口一致。 |
+| 90 | src/components/MarginNoteDialog.tsx:93 | FIXED | `copy()` 改为 `async` + `try/catch`：失败 `setError(t('复制失败：') + messageOf(err))` 并把 `copied` 复位，不再产生 unhandled rejection、也不会「点了没反应」；`window.setTimeout` 句柄进 `copyTimerRef`（`COPIED_MS` 常量 + 连续点击先 clear 再排），并补卸载 cleanup —— 弹窗在 1.6s 内关闭不再对已卸载组件 `setCopied(false)`。 |
+| 93 | src/components/MergeBooksDialog.tsx:32 | FIXED | 勾选集合从 `Set` 改成**有序数组** `selectedIds`（`selected` 由 `useMemo` 派生，用于 `has()`）：`chosen` 按勾选顺序排列，`chosen[0]` 才是真正的「第一本选中的书」，与文案一致。合并目标不再由书架列表顺序决定 —— 之前用户想保留的书若排在后面，反而会被移走章节、从书架删除并 rm 目录。列表里给目标行加「并入目标」标签（内联样式，`src/styles/` 不在边界内），默认书名/作者占位符也来自同一目标。取消勾选再从新勾选会排到末尾，语义仍是「先勾的是目标」。 |
+| 94 | src/components/MergeBooksDialog.tsx:34 | FIXED（局部） | 组件侧给了退路：`busy` 持续时每秒刷新已等待秒数（用起始时间戳算），超过 `MERGE_SLOW_SECONDS`(30s) 后 ① 顶部显示 `role="status"` 的「合并仍在进行…已等待 N 秒」，② 出现「先关闭，合并会在后台继续」按钮，③ Esc / 遮罩 / 关闭按钮在该状态下恢复可用（`canClose = !busy \|\| longRunning`）——结果仍由 `onMerged` 异步回传，父组件照常刷新书架。另补 `mergeLockRef` 同步锁（`setBusy` 要等下一帧才生效，同帧连点会发两次合并）；`onMerged`/`setError`/`setBusy` 全部加 `aliveRef` 守卫；失败文案改 `合并失败：…` + `messageOf()`。**边界外**：真正的超时/AbortController 要改 `electron/ipc.ts:1590` 的 `books:merge`（合并 + autoBackup 跑在主进程，无法从渲染层中断），`busy` 期间关闭后重建对话框仍是禁用态（这是事实状态，不会重复合并）。 |
+| 95 | src/components/NoteCard.tsx:14 | FIXED | `KIND_LABEL` / `DIVERGENCE_LABEL` 只存中文原文（`condensed: '读薄稿'` …），去掉模块级 `t()`；渲染处本来就是 `t(KIND_LABEL[...])` / `t(DIVERGENCE_LABEL[...])`，现在是真的翻译一次而不是对已翻译串二次查表。英文启动后切回中文不再「卡死」在英文。注释写明「模块级常量不要调 t()」。 |
+| 96 | src/components/NoteCard.tsx:127 | FIXED | 拆成两个 effect：① `scrollIntoView` + `flash` 只依赖 `[focusKey]`——自动保存回写引起 `note.content` 变化不会再让卡片平滑滚动、重新高亮、打断正在输入的人；② 「空正文的用户笔记被定位时进入编辑态」单独一支，用 `autoEditFocusRef` 保证同一个 `focusKey` 只 `beginEdit()` 一次，不会因为 `note.content` 变化反复重置 `initialRef` 与 draft 基线、丢掉用户此刻的标题/标签输入。 |
+| 97 | src/components/NoteCard.tsx:200 | FIXED | 新增唯一写入口 `enqueueWrite(noteId, patch)`：所有写入（`persist`、取消回滚、非编辑态取色、卸载兜底）排进同一条 FIFO `Promise` 链，链条自身吞掉失败以免一次 reject 让后续写入全跳过。卸载兜底不再直接 `onUpdateRef.current(...)` 绕开 `busyRef` —— 若防抖保存仍在飞，它会排在后面，不会两次 `onUpdate` 并发、旧 patch 后到覆盖新内容。记录草稿的 effect 补上依赖 `[editing, draftTitle, draftContent, draftTags, draftColor, note]`，不再每次渲染都重算 `isDirty()`/`currentPatch()`。 |
+| 98 | src/components/NoteCard.tsx:218 | FIXED | 防抖依赖收窄为纯草稿 `[editing, draftTitle, draftContent, draftTags, draftColor]`：`note.title`/`note.content`/`note.tags` 不再参与计时，上游刷新快于 1200ms 也不会让自动保存永远排不到触发。是否脏在**触发时**用 `noteRef.current` 现算（`isDirty()` 读 ref，`computedTitle()` 也改读 ref），所以不会把「已经和库里一致」的内容再写一遍。 |
+| 99 | src/components/NoteCard.tsx:280 | FIXED | `applySectionRewrite()` 先校验区间仍是快照：`draftContent.slice(start, end) !== sectionRewrite.before` 时 `setSaveError(t('正文已变动，请重新选择要重写的段落。'))` 并丢弃这次改写，不再按旧偏移切片把正文拼成损坏文本（本地数据损坏类风险）。校验通过才拼接。 |
+| 100 | src/components/NoteCard.tsx:451 | FIXED | 颜色并入草稿：新增 `draftColor`（`beginEdit` 同步、`currentPatch()`/`isDirty()`/取消回滚都带上 `color`），编辑期间的取色按钮只 `setDraftColor`，由 `persist` 一次提交——「取消」现在真正回滚颜色，不再出现「标题/正文回滚了、颜色却已落库」。非编辑态的取色/清除同样走 `enqueueWrite` 并 `.catch` 到 `saveError`（失败不再静默、界面也不会假装改成功）；删除确认后的 `onDelete` 补 `.catch`。`saveError` 的展示从编辑区里提到 `note-head` 之后，非编辑态（取色/删除失败）也看得见。取色点与左边框在编辑期间显示草稿色。 |
+| 101 | src/components/NoteTrashDialog.tsx:151 | FIXED | 三处一起改：① 拉取前 `setNotes([])`（组件在 `open=false` 只是 `return null`，state 不会销毁，第二次打开时旧列表会和骨架屏同时渲染）；② 列表再套一层 `!loading &&`，loading 期间**只**留骨架屏，行上的恢复/彻底删除与底部「清空回收站」都不可点；③ 底部计数与「清空」按钮同样按 `loading` 禁用。顺带：`useDialogFocus` 的 onClose 加 `if (!busy)` 守卫（Esc/遮罩不再能在恢复/删除进行中关窗，与 BookTrashDialog 一致），`KIND_LABEL` 去掉模块级 `t()`（同 #95 的 i18n 根因，本文件顺手清掉）。 |
+| 102 | src/components/NotesLibrary.tsx:21 | FIXED | `KIND_LABEL` 只存中文原文（`condensed: '读薄稿'` …），去掉模块级 `t()`：常量不再把译文冻结在 import 时刻，渲染处的 `t(KIND_LABEL[note.kind])` 现在是唯一一次翻译，en 启动后切回 zh 不会卡在英文。注释写明「模块级常量不要调 t()」。 |
+| 103 | src/components/NotesLibrary.tsx:71 | FIXED | 标签列表 effect 的依赖补 `refreshTick`（与同页的 audit effect、列表 effect 对齐）：回收站恢复/彻底删除笔记后标签集合与 `item.count` 一起刷新，不再留下已失效的筛选项、计数也与「全部标签」下的结果一致。 |
+| 104 | src/components/NotesLibrary.tsx:93 | FIXED | 清空多选的 effect 依赖补 `refreshTick`（页面重置仍只由筛选条件触发，不改翻页预期）：回收站操作后 `selected` 不会残留已删除/已不在当前列表的 note id，「已选 N/12」与 `shareSelected()` 实际条数一致，`exportNotesMarkdown({ ids })` 也不会再把看不见的 id 传给主进程。 |
+| 105 | src/components/NotesLibrary.tsx:159 | FIXED | 上限判断从 `setSelected` 的 updater 里移到事件处理函数：updater 恢复为纯函数（不再在渲染阶段 `window.setTimeout(() => setNotice(...))`，StrictMode/并发渲染重放 updater 不会重复弹提示），也不会留下一个组件卸载后仍会写 state 的裸 `setTimeout`。`toggleSelected` 只在点击回调里调用，闭包里的 `selected` 就是最新值。 |
+| 106 | src/components/NotesLibrary.tsx:318 | FIXED | 与 #102 同根因、一次性解决：`KIND_OPTIONS` 的 `label` 只存中文原文（含 `value: ''` 的「全部类型」），渲染处原有的 `t(option.label)` 从此只翻译一次，不再出现 `t(t('全部类型'))` 这种对英文串二次查表的写法。 |
+| 107 | src/components/NotesPanel.tsx:53 | FIXED | `STAGE_LABEL` 只存中文原文，去掉模块级 `t()`；`degradedSummary()` 里的 `t(STAGE_LABEL[step.stage] ?? step.stage)` 从此是唯一一次翻译（之前是对已翻译串二次查表的隐式契约）。 |
+| 108 | src/components/NotesPanel.tsx:177 | FIXED | `NotesPanelImpl` 首行补 `useLocale()`。组件由 `memo` 导出、props 不变时父级重渲染会被拦下，之前文件里只有 `StreamingCard` 订阅了 locale，设置里切 zh/en 后本面板所有 `t(...)` 文案会一直停在旧语言。与项目其余面板的写法对齐。 |
+| 109 | src/components/NotesPanel.tsx:228 | FIXED | 批量配色加 `colorRunRef` run 令牌：每轮循环开头 `stale()` 检查，切章（#110 的 effect）与卸载都会自增令牌，旧循环不再继续写上一章的笔记、也不会把「配色中 x/y」显示到新章节上；`finally` 里只在 run 仍有效时 `setColorBusy(false)`，不会对已卸载组件写 state。失败处理从 `Promise.all`（一条失败整批中断）改为 `Promise.allSettled` 逐条累计 `done`/`failed`，结束提示「已为 N 张卡片配色，M 张失败，可以再试一次。」——用户能知道实际改了多少、只重试剩下的。 |
+| 110 | src/components/NotesPanel.tsx:272 | FIXED | 切章重置补齐：`colorFilter`、`verifyOnly`、`includeCards`、`panelTab`、`colorBusy`/`colorProgress`、`compareOpen`/`compareDiff`/`compareError` 一并复位（原来只清 4 项）。A 章开着「只看待核对」或颜色筛选后切到 B 章，不会再把四个分组整块过滤成空、且界面上没有任何生效中筛选提示；旧的模型对比弹窗也不会挂在新章节上。effect 同时承担「让在途批量配色失效」的职责（`colorRunRef` 自增，卸载 cleanup 同样自增）。 |

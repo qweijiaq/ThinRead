@@ -1,4 +1,4 @@
-# medium 待修清单处理记录：hooks-lib（1–50 + A1 / 共 213）
+# medium 待修清单处理记录：hooks-lib（1–125 / 共 213）
 
 清单：`code-review-2026-11-25/fix-queue-medium/hooks-lib.md`
 范围：`src/hooks/`、`src/lib/`、`shared/`（`electron/`、`src/components/`、`scripts/` 不动）。
@@ -6,7 +6,7 @@
 
 校验：`pnpm typecheck` 绿；`pnpm test` 310 项 / 309 通过 / 1 跳过 / 0 失败（与改动前基线完全一致）；`pnpm check:boundaries` PASSED。
 
-当前累计判定：FIXED 48、SKIPPED 1（#19）、NEEDS-DECISION 1（#13）、PENDING 0。
+当前累计判定（1–125）：FIXED 120、NEEDS-DECISION 4（#13 #58 #101 #111）、SKIPPED 1（#19）、PENDING 0。
 模式归类：`snapshot-reconcile`（用主进程任务快照对账，而非相信本地状态：#14 #20 #23–#26）、`seq-guard`（请求序号/作用域守卫：#30 #43 #15 #17 #50）、`ref-latest`（ref 保存最新上下文，避免过期闭包/事件丢失：#21 #32 #33 #36 #37）、`error-funnel`（统一收口：`runSafely` / `fail` / `failRename` / `reportRendererError`：#26–#29 #33–#36 #38–#40 #43 #49）、`const-extract`（魔法数与业务口径提常量 + `NaN` 兜底：#25 #47）、`focusability`（生成端补可聚焦节点 + 事件委托：#A1）。
 
 | # | 文件:行 | 判定 | 说明 |
@@ -155,3 +155,42 @@
 - 本批**未做**的两处跨线事项：
   1. #101 的 `chapter:` 空键哨兵需要 `src/components/LabReport.tsx` 的 `attribution()` 同步把哨兵归一为空串，否则会把 `none` 写成真实章节 id。
   2. `LabArtifactSaveError` 已可由组件侧 `instanceof` 区分（#98），但 `LabReport` / `LabChat` 的 fire-and-forget 调用点尚未据此提示用户。
+
+## 第五批（106–125，目标 20 条）
+
+纪律：不预写 PENDING 占位，处理完一条立即落终态再开下一条。
+
+| # | 文件:行 | 判定 | 说明 |
+|---|---------|------|------|
+| 106 | src/lib/listen-script.ts:22 | FIXED | 舞台说明清理拆成两个**成对且整段匹配**的正则：`STAGE_DIRECTION`（`（笑）/（笑声）/（停顿）/（掌声）/（音乐）/（镜头）/（旁白）/（主持人）`，圆括号与方括号各自成对）与 `SPEAKER_ASIDE`（`（A）`/`[B]`）。原来的 `[^）)]{0,20}` 兜底会整段吞掉真实内容，实测保留：`（Apple）`、`（AI 时代）`、`（笑容满面）`、`（音乐厅门口）`、`[Beta]`；仍会去掉 `（笑）`、`[音乐]`。既有用例「谢谢。（笑）今天我们聊专注。」依旧切出两句。 | 
+| 107 | src/lib/listen-script.ts:40 | FIXED | `ROLE_LINE` 不再在循环里无条件 `continue`，改为 `roleDescriptionLines()` 预先只标记**连续 ≥2 行**的短职能说明（≤12 字且无句末标点）；单行的 `主持人A：欢迎来到本期节目` 落回 `SPEAKER_LINE` 正常解析（`(?:主持人\s*)?` 分支从此是活代码），成块的 `**主持人 A：提问、推进**` 仍按角色表跳过。刻意没用「短文本即角色说明」的单一判据：那会把单行真实对白一并判死。实测：`主持人A：欢迎来到本期节目\n主持人A：今天聊专注。` → 两条 A 对白；角色表块 → 0 条。 | 
+| 108 | src/lib/listen-script.ts:46 | FIXED | 命名说话人识别加三道关卡：①正文以 `//` 或 `www.` 开头的行直接排除（`https://example.com/a` 的 name 是 `https`）；②ASCII 名字要求 `^[A-Z][a-z]` 且不在 `ASCII_METADATA_NAMES`（`ps`/`note`/`url`/`http`/`tip`… ）；③正文不足 2 字仍丢弃。**未采纳**「每个名字出现 ≥2 次才启用」：`tests/listen-script.test.ts` 的命名主持用例里第二个主持人只说一句，这条规则会让整篇退回单播、把真实对白读成旁白。 | 
+| 109 | src/lib/listen-script.ts:127 | FIXED | 新增 `joinContinuation(prev, next)`：仅当上一段以 ASCII 字母/数字结尾、下一段以 ASCII 字母/数字开头时补一个空格，中文折行仍直接拼接。`This is a long line that wraps` + `across two physical lines.` 不再拼成 `wrapsacross`；`第一句还没说完` + `继续说完。` 行为不变（既有用例通过）。 | 
+| 110 | src/lib/mermaid-graph.ts:37 | FIXED | 把两个函数里散落的 `classDef` 色值收进 `CLASS_FILL` / `CLASS_STROKE` + `classDefLines()`，并补齐漏掉的 `note`（知识地图三类节点之一，此前 `:::note` 无定义、按默认主题渲染，与 book/concept 不一致）；同时 `knowledgeClass()` 对未知 `node.type` 回落到 `concept`，不再产出 `:::undefined`。既有 `mermaid-graph` / `knowledge-map` 用例通过。 | 
+| 111 | src/lib/mermaid-graph.ts:56 | NEEDS-DECISION | **前半已修**：`RELATION_CLASS[node.kind]` 加 `relationClass()` 运行时判定，`kind` 为 `'group'`/空串等联合类型外的值时回落到 `concept`，不再生成 `:::undefined` 让节点失去样式。**后半未修**：标签里 `<br/>${node.kind}` 是英文原词，需要决定是否本地化（`role` 是 AI 输出的英文原词，紧挨着 kind，单独汉化 kind 会变成更怪的中英混排），且 `tests/mermaid-graph.test.ts` 已把字面量 `甲 乙<br/>person · detective` 固化在断言里——`tests/` 不在本线改动范围，改标签必然要先改测试期望。 | 
+| 112 | src/lib/mermaid.ts:106 | FIXED | `loadMermaid()` 的 import 链补 `.catch`：失败时把 `loader` 置回 `null` 再抛给本次调用方。此前偶发加载失败会把 rejected promise 永久缓存，本页内所有 mermaid 渲染持续失败（`Markdown.tsx` 吞错 → 一直只显示代码块），只能重启恢复；现在下一次渲染即可重试。 | 
+| 113 | src/lib/mermaid.ts:125 | FIXED | 新增模块级 promise 队列 `queue` / `enqueue()`，把「`initialize()` + `parse()` + `render()`」整体串行化：同一 commit 里多个 `MermaidDiagram` 同时进入时，B 的 `initialize()` 不会再改掉 A 后半段用的全局配置，临时 DOM 容器也不会互相踩。队列自身用 `run.catch(() => undefined)` 消化错误，单个图表失败不会让后续排队的图表全部直接 reject；`renderMermaidSvg` 签名与抛错语义（失败由调用方回退代码块）不变。 | 
+| 114 | src/lib/note-display.ts:17 | FIXED | 比较前统一走 `normalizeForCompare()`：折叠空白、剥掉所有省略号形态（`…`/`……`/`⋯`/ASCII `...`/`。。。`，首尾都算）、去掉首尾标点、忽略大小写。此前只 `replace(/…$/, '')` 去一个 U+2026，`注意力机制……`（`electron/ai/lab.ts` 用两个）、片段开头的 `…`、AI/导入数据的 `...` 全都对不上正文前缀，卡片与导出会标题/正文重复展示。 | 
+| 115 | src/lib/note-display.ts:18 | FIXED | 删掉反向分支 `trimmed.startsWith(content)`：正文比标题短时它会让 `titleRepeatsContent` 为真，`noteDisplayTitle` 随即回退到更短的一侧（标题「因果链：从相关到可干预」退化成「因果链」），`export.ts` 还会因此跳过正文。同时加 `MIN_PREFIX_MATCH = 4`：`标题「AI」`、一两个字的正文不再因 `startsWith` 恒真被误判。 | 
+| 116 | src/lib/note-display.ts:22 | FIXED | 三点一起收口：①两个分支都 `flatten()`（未命中时不再返回带换行的原始 `note.title`，图谱节点/`<strong>`/`### ` 不再破版）；②新增 `maxLen`（默认 `DISPLAY_TITLE_MAX = 120`）按码点截断并补省略号，调用方不必各自再实现（`useShare.ts` 里的 `slice(0, 60)` 变成第二道收紧而不是唯一一道）；③标题与正文都为空时回落到 `t('未命名')`（复用 `export.ts` 已有的 en 键），不再产出空标题行/空节点标签。 | 
+| 117 | src/lib/note-index.ts:19 | FIXED | 新增 `linkTitle()`：先按 `\|` 剥别名、再按 `#` 剥锚点，两端共用 `titleKey()`（折叠空白 + `trim`）；`backlinksFor()` 查表也走同一个 `titleKey(note.title)`。`[[注意力\|专注力]]`、`[[注意力#第三节]]` 不再把整串当 key 存进 `backlinks`，与 `note.title` 带空格时的「能渲染但查不到」一起修掉。**遗留（跨线）**：`NotesPanel.openWikiLink` 仍是 `candidate.title === title` 精确比较，带别名/锚点的链接能显示反链但点击可能落空，属 `src/components/` 范围。 | 
+| 118 | src/lib/note-index.ts:32 | FIXED | 索引建完后逐个 `Object.freeze` 每个反链数组，共享的 `EMPTY` 也冻结，接口注释写明「排序/追加请自己拷贝」：调用方 `.sort()`/`.push()` 会立刻抛错而不是悄悄改坏索引（`buildNoteIndex` 只在 `allNotes` 变化时重算，排序结果会「粘住」影响其它卡片）。返回类型仍是 `Note[]`（`NoteCard.backlinks` 已固定为可变数组，收紧成 `readonly` 会跨线改组件），`EMPTY` 的共享实例语义保持不变——既有断言 `first === second` 仍成立。 | 
+| 119 | src/lib/preferences.ts:32 | FIXED | 新增 `apiAvailable()` 直接探测 `window.api`：`bridge` 是 Proxy，永远不为 null/undefined，`bridge?.getUiPreferences` 不会短路，纯浏览器打开 / Storybook 未注入 stub 时这一行必抛 TypeError。`hydratePreferences`、`setAutoNext`、`setDailyGoal` 全部改走 `apiAvailable()`，远程调用再包一层 try + `reportRendererError`，异常不再从点击处理器里冒出去。 | 
+| 120 | src/lib/preferences.ts:37 | FIXED | 走条目给的第二选项：把误导性注释改成实际口径（主进程已有 `configured` 快照时以主进程为准，本机只作镜像；只有 `configured === false` 才采用本机值做首次迁移），并把 `void bridge.saveUiPreferences(...).catch(() => undefined)` 换成 `saveRemote()`——失败经 `reportRendererError('preferences.save')` / `reportRendererError('preferences.hydrate')` 留痕，不再「改了被回滚且无从排查」。**未**改成「本机更新则优先本机」：`tests/preferences.test.ts` 已固化 `configured: true` 时远程覆盖本机（要时间戳优先级方案就得先改测试，属决策而非修 bug）。 | 
+| 121 | src/lib/preferences.ts:48 | FIXED | 新增模块级 `localRevision`，`setAutoNext`/`setDailyGoal` 每次写入都自增；`hydratePreferences()` 在 `await bridge.getUiPreferences()` 之前记下代次，回来发现变了就直接 return——启动时等 IPC 期间用户在设置面板改的偏好不会再被旧快照（以及随后的远程保存）覆盖回滚。 | 
+| 122 | src/lib/preferences.ts:55 | FIXED | `notify()` 移到 `await bridge.saveUiPreferences(...)` **之前**：远程保存失败时 `Library.tsx` / `Reader.tsx` 的 `useSyncExternalStore` 也已经拿到新值，不会再出现「localStorage 更新了但界面一直显示旧的每日目标/自动翻页」。两个 setter 同样是先 `notify()` 再同步远程；远程失败经 `reportRendererError` 记录。 | 
+| 123 | src/lib/publish-cover.ts:58 | FIXED | `wrap()` 改为「先按空格分词、整词放得下就整体追加」，只有单词本身超宽（超长英文、无空格的中文串）才退化成 `wrapChars()` 逐字符折行。`Understanding` 不会再被劈成 `Understandi`/`ng`；CJK 断行行为与原来一致（没有空格时仍是逐字符）。 | 
+| 124 | src/lib/publish-cover.ts:85 | FIXED | 字号/行距口径提为 `TITLE_SIZE_MAX/MIN/STEP`、`TITLE_LINE_RATIO`、`TITLE_MAX_LINES` + `titleLineHeight()`，兜底不再硬编码 `lineHeight: 61`。兜底路径现在**真的按最小字号量一次**并允许返回未截断的 46 号排版（此前循环 88→48 步长 4，46 永远测不到就直接进兜底）；仍然放不下时截断到 3 行并补 `…`，封面（同时也是 OG 图）不再静默丢字。 | 
+| 125 | src/lib/publish-cover.ts:98 | FIXED | 新增 `paletteFor(style)`：`Object.hasOwn(PALETTES, style)` 判定后取值，未知/缺失一律回落 `DEFAULT_COVER_STYLE = 'paper'`。`style` 来自持久化数据（`metadata.json.coverStyle`）或导入 JSON，以前传未知字符串会让 `palette` 为 undefined、下一行 `palette.background[0]` 抛与业务无关的 TypeError 让整个发布流程失败。 | 
+
+### 第五批小结（106–125）
+
+- 判定：**FIXED 19、NEEDS-DECISION 1（#111）、SKIPPED 0、PENDING 0**。
+- 涉及文件（均在 `src/lib/`）：`listen-script.ts`、`mermaid-graph.ts`、`mermaid.ts`、`note-display.ts`、`note-index.ts`、`preferences.ts`、`publish-cover.ts`。未新增 i18n 键（`t('未命名')` 复用 `src/lib/locales/en.json` 已有条目）。
+- 门禁：`pnpm typecheck` 绿；`pnpm test` 326 项 / 325 通过 / 1 跳过 / 0 失败（与改动前基线一致）；`pnpm check:boundaries` PASSED。
+- 模式归类：`paired-markup`（成对/整段匹配，不用宽泛兜底：#106）、`run-context`（用上下文判据代替单行判据：#107）、`false-positive-guard`（假阳性代价高的识别加白名单+形态约束：#108）、`no-cache-poison`（失败不写死缓存：#112）、`serialize-singleton`（全局单例串行化：#113）、`normalize-once`（索引键与查询键共用一套归一化：#114 #117）、`one-way-match`（只承认单向前缀，反向分支会丢信息：#115）、`untrusted-input`（持久化/导入数据兜底：#116 #118 #125）、`revision-guard`（异步结果回来前先看代次：#121）、`notify-first`（先通知订阅方再同步远程：#122）、`spoken-word-join`（按语种决定折行分隔符：#109）。
+- 本批**未做**的跨线事项：
+  1. #111 的标签本地化（`<br/>person` → 中文词）会改动 `tests/mermaid-graph.test.ts` 已固化的字面量，且 `role` 是 AI 输出的英文原词，需先定「kind 是否汉化」的表达口径。
+  2. #117 的点击链路：`src/components/NotesPanel.tsx` 的 `openWikiLink` 仍是标题精确比较，别名/锚点链接能显示反链但点击可能落空。
+  3. #118 的返回类型收紧为 `readonly Note[]` 需要同步改 `src/components/NoteCard.tsx` 的 `backlinks` 类型；本批只做冻结，不改接口类型。
+- 累计（1–125）：FIXED 120、NEEDS-DECISION 4（#13 #58 #101 #111）、SKIPPED 1（#19）、PENDING 0。

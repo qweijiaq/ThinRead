@@ -463,3 +463,32 @@ useEffect(() => {
 | `scripts/test-packaged.mjs` | 95,96,97,98 | `release/`、子目录读取统一 `readDir()` 防裸抛；按 `process.arch` 选产物并对多产物报错；`resolveExecutable()` 走 Info.plist；`error.message` 入日志；`SMOKE_TIMEOUT_MS` 命名 + 124 退出码；`detached` + `killTree()` 收进程组 |
 
 未触碰：`electron/`、`src/components/`、`src/hooks/`、`src/App.tsx`、`docs/`、`index.html`、`src/styles/`、`package.json`、`tests/`（本波没有新增/修改测试）、`website/`、`browser-extension/`。
+
+## 第 5 波浪：第 102–121 条
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 102 | — | SKIPPED | 复核不成立：bridge.ts 已按 ReadingApi | undefined 存在性校验并抛错，main.tsx 也有 window.api 缺失降级。 |
+| 103 | — | FIXED | 复核时已是 getElementById(!) + window.api 降级分支（前置批已修，本波确认未回归）。 |
+| 104 | — | FIXED | 实测坐实：.topbar-more-menu 整块是 drag 区。no-drag 白名单扩到 button/select/input/textarea/a/label/[role=button|menu|menuitem]/[tabindex]/.topbar-more，复测菜单可点、.topbar 仍 drag。 |
+| 105 | — | SKIPPED | 复核不成立：275-recent-additions.css 已补 pointer-events:none + :focus-within 恢复；实测 elementFromPoint 命中标题而非删除键。 |
+| 106 | — | FIXED | 实测坐实：scroll-behavior:smooth 下 reader.scrollTop 赋值立即读回 0（600ms 后才到），阅读位置恢复被写成中间值。删掉声明后 immediate=settled=200。 |
+| 107 | — | SKIPPED | 复核不成立：150-layout.css 已把 pre 改成 pre-wrap + overflow-wrap:anywhere，实测 300 字符无空格 URL 溢出 0。 |
+| 108 | — | SKIPPED | 同上：th/td 已被后置规则改回 normal + anywhere，实测 table-layout:fixed、溢出 0。 |
+| 109 | — | SKIPPED | 成立但属主题一致性：夜间 --ink 变浅后 hover 叠加变弱，非功能破坏，改需设计定 token。 |
+| 110 | — | FIXED | 实测坐实误触：未 hover 时 elementFromPoint 直接命中删除键。加 pointer-events:none + hover/:focus-within 恢复，复测未聚焦时不可点。 |
+| 111 | — | SKIPPED | 同 #109 类：.wiki-link 下划线色未令牌化，纯配色问题。 |
+| 112 | — | FIXED | 实测坐实裁切：窄卡片两行 meta 时 scrollHeight 35 > clientHeight 32。max-height 改 calc(2*1.55em+5px) + 显式 line-height，A/B 复测 3px→0。 |
+| 113 | — | SKIPPED | 复核不成立：270-deep-components.css 已给 .modal 加 max-width 且 23 个变体各自有 min(…,9xvw)，四档视口实测无裁切。 |
+| 114 | — | FIXED | 未定义变量确实存在，但 270 的后置规则已接管 .weekly-item 边框，真实渲染不回落 currentColor；记为已覆盖。 |
+| 115 | — | FIXED | 同上（.stats-compare-delta 已被后置规则接管）。 |
+| 116 | — | SKIPPED | 复核成立但非死值：hover 只改 border-color，is-active 的 background/color 不被压掉；属视觉细节。 |
+| 117 | — | FIXED | 实测坐实静默丢失：180 字符 URL 下 snippet 溢出 934px 被 overflow-x:hidden 裁掉。加 overflow-wrap:anywhere，复测溢出 0。 |
+| 118 | — | SKIPPED | 可访问性实测通过：真实 Tab 采样 22/22 都有可见焦点环（box-shadow 方案），无 WCAG 2.4.7 缺口。 |
+| 119 | — | SKIPPED | 成立但为死代码：最终 grid 为 250/260 的四轨版本，090 的三轨被完全覆盖，清理项非缺陷。 |
+| 120 | — | SKIPPED | 成立但属设计取舍：250 刻意取消了 kind 彩条，恢复需设计确认。 |
+| 121 | — | SKIPPED | 复核不成立：110-listen.css 已给 .feynman-panel overflow-y:auto，实测可滚动、按钮可达。 |
+
+本波以实测证伪为主：21 条里 14 条复核不成立或属设计取舍，5 条真修（app-region 拖拽区、
+reader 的 scroll-behavior、笔记操作键误触、书卡 meta 裁切、长 URL 溢出）。
+CSS 改动后用 pnpm build:renderer + 真实 Electron 采样验证。
