@@ -364,3 +364,61 @@
 | 162 | src/components/TopBar.tsx:76 | FIXED | 模型胶囊文案拆成三态：`settings === null`（App 初始值，等 IPC）→「正在读取设置…」，`demo` →「演示模式」，否则「服务商 · 模型」。原来 `settings?.demo` 为 falsy 就走模板分支，首帧渲染 `undefined · undefined`，看起来像配置坏了。`provider` 也改成只在 `settings` 存在时查 `PROVIDER_PRESETS`。新增词条 1 条。 |
 | 163 | src/components/TopBar.tsx:97 | FIXED | 「显示书名」与「能否重命名」拆开：`book` 且不在笔记/地图/工作台/成书/内容库视图时一定渲染书名；传了 `onRenameBook` 是按钮（行为不变），没传则是纯文本 `<span className="topbar-book">`（`020-shell.css` 里已有省略号样式）。可选 prop 缺席时不再整条消失、顶栏只剩「书架」。 |
 | 164 | src/components/VersionDiffDialog.tsx:25 | FIXED | `otherId` 改成 `string \| null`（`null` = 用户没显式选过），不再把 `others[0]?.id` 拷进 state：挂载后 `versions` 变化（父组件 refreshTick）不会静默把选择顶回第一条，`Select value={other.id}` 展示值与内部 state 不再各说一套；只有被选中版本真的消失时才回落到第一条。`other` 仍随 `others` 派生，diff/统计的 `useMemo` 依赖不变。 |
+| 165 | src/components/WebDavPanel.tsx:41 | FIXED | 挂载阶段不再无条件 `listWebDavSnapshots()`：`getWebDavConfig()` 回来后只有 `next.url && next.checkOnStartup` 才拉远端列表并算 `remoteNew`，与主进程 `runWebDavStartupTasks()` 的 `if (view.checkOnStartup)` 判据对齐；关掉开关的面板不再发 PROPFIND、也不再弹「远端有新的同步快照」。列表改由新增的「刷新快照列表」按钮按需拉（按钮带 `snapshotBusy` 态，`!config?.url` 时 disabled），该开关不再是空转的设置项。 | 
+| 166 | src/components/WebDavPanel.tsx:49 | FIXED | 两处静默失败都接上 `notice`：① `getWebDavConfig().catch()` 原来是 `() => undefined`，现在 `setNotice(`${t('读取 WebDAV 配置失败，请重试。')}${messageOf(error)}`)`（`cancelled` 已置位时不写），用户能区分「没配置」和「读取失败」；② 抽出的 `refreshSnapshots(source)` 里 `listWebDavSnapshots().catch()` 也不再吞掉，改为「读取远端快照列表失败：…」——空列表不再伪装成「远端没有快照」让人重推一份。同一个函数还带 `snapshotBusy` 开关，挂载自动拉与手动刷新共用一条路径。 | 
+| 167 | src/components/WebDavPanel.tsx:80 | FIXED | 推送成功后不再只刷新快照列表：`Promise.all([listWebDavSnapshots(), getWebDavConfig()])` 一起拉回，`setConfig(nextConfig)` 让「上次推送」立刻变成主进程刚写的 `lastPushAt`（原来要等下次「保存并测试」或重启）。`remoteNew` 也改成按新 config 交给新的模块级 `remoteHasNewSnapshot(items, config)` 重算，不再硬置 `false`——挂载、保存并测试、推送、删除四处共用同一判据。 | 
+| 168 | src/components/WebDavPanel.tsx:131 | FIXED | 删掉 `window.setTimeout(() => window.location.reload(), 800)`（既没存句柄、也会在用户已切走或正在别处写草稿时把未保存内容冲掉），改为 `pendingReload` state + 提示条上的「立即重新加载」按钮，刷新主动权交给用户。`pull()` 同时把「恢复已完成」与「busy 该不该释放」拆开：`reloading` 为真时 `finally` 不释放 busy，等待重载期间「推送到 WebDAV」「合并笔记」不会被用恢复前的内存状态再执行一遍。 | 
+| 169 | src/components/WebDavPanel.tsx:147 | FIXED | 删除分支补齐另外两条 async 路径已有的收尾：① 成功路径 `setNotice(null)`，上一次失败留下的红字不会再挂在成功的删除上面；② 删掉的正是「比较」结果对应的快照时 `setInspection(null)` + `setInspectionName(null)`（新增的 `inspectionName` 记住比较结果属于哪份快照），不再展示一份已不存在的远端统计；③ `setRemoteNew(remoteHasNewSnapshot(items, config))`，删掉最新快照后「远端有更新」跟着回退。 | 
+
+## 第 9 波（队列从 #170 起，配额 20 条）
+
+配额 20 条：先补上波遗留的 #165–#169 五条终态行（代码已在上一个提交里落地，见上表末尾），随后按队列顺序做 #170 起 20 条（170–189）。
+流程沿用前几波：**每条改完立刻写该行终态**，不预写 PENDING 占位。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/`；不新增原生表单控件；新文案同批增量补 `en.json`（不动既有词条）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 170 | src/components/WeeklyReviewsView.tsx:39 | FIXED | 抽出模块级 `reviewYear(item)`（`week` 前 4 位，`week` 为空才回退 `updatedAt`），`years` 与 `filtered` 都改用它：筛选判据从 `week.startsWith(y) \|\| updatedAt.startsWith(y)` 的 OR 语义收成 `reviewYear(item) === yearFilter`。ISO 周跨年的记录（2023-12-31 保存 → `week === '2024-W01'`）不再同时出现在「2023」「2024」两个年份下，头部计数、列表与下拉选项三处一致。 | 
+| 171 | src/components/WeeklyReviewsView.tsx:49 | FIXED | `copyReview` 补 try/catch：`bridge.copyText` 失败时 `setCopyError(`${t('复制失败：')}${messageOf(err)}`)` 并在列表上方渲染 `role="alert"` 提示（不复用列表加载用的 `error`，否则整页会被切成「加载失败 + 重新加载」），不再产生未处理 rejection、也不是「点了没反应」。`window.setTimeout` 的句柄收进 `copiedTimerRef` + `COPIED_MS` 命名常量，连续复制先 `clearTimeout`，卸载 cleanup 清掉——后一条的「已复制」不会被前一条的计时器提前清掉，卸载后也不再 setState。 | 
+| 172 | src/components/XhsCarouselDialog.tsx:89 | FIXED | 加载 effect 里加守卫：`scope === 'chapter'` 而 `selectedChapter` 解析不出来（`chapterOptions` 被 hidden/0 字过滤空，或外部传入的 `chapterId` 不在可选项里）时，不再退回 `listNotes(bookId)` 全书笔记。原来静默降级后 `planXhsCarousel` 仍收到 `scope: 'chapter'` + `chapterTitle: null`，排出来的是整本书的卡片却挂着「这一章的小红书图文」。现在 `setLoading(false)` + `setError()` 给出可操作提示（章节全被过滤 → 「这本书还没有可排版的章节，请改用整本书。」；只是没选 → 「请选择要排版的章节。」），预览区显示提示而不是一份内容错配的排版。新增 `en.json` 词条 2 条。 | 
+| 173 | src/components/XhsCarouselDialog.tsx:107 | FIXED | 依赖数组从 `[bookId, selectedChapter?.title, selectedChapterId, bookTitle, scope]` 收成 `[bookId, chapterOptions, scope, selectedChapterId]`：`bookTitle` 与 `selectedChapter?.title` 在 effect 体内从未使用，却会在章节改名（AI 排版回填章节名）或书名状态变化时重跑 effect，把 `title`/`titleTouched`/`notice`/`audit`/`supplements`/`plan`/`previews` 全部重置，用户手写的封面标题和刚加入的补漏卡被静默丢弃。换成 `chapterOptions`（`chapters` 的 memo，仅 chapters 变化才换引用）是因为 #172 的守卫需要用「这一章是否可排版」来判断，注释已写明。 | 
+| 174 | src/stories/KnowledgeMap.stories.tsx:16 | FIXED | `fixtures.ts` 新增 `libraryNotes: LibraryNote[]`（基于 `xhsNotes` 补齐 `bookTitle`，`chapterId` 非空时用 `section` 当 `chapterTitle`），story 改用它。原来把 `Note[]` 的 `xhsNotes` 塞进 `listLibraryNotes`，靠 `as ReadingApi` 断言才编过，节点详情面板读到的 `bookTitle`/`chapterTitle` 都是 `undefined`，书名列渲染空白。顺带把 mock 提成 `const overrides: Partial<ReadingApi>`：`Object.assign` 的 source 不带上下文类型，这类结构漂移本来编不出来，现在会当场报错。 | 
+| 175 | src/stories/ListenPanel.stories.tsx:18 | FIXED | TTS mock 从 `Object.assign(createApiStub(), {…}) as ReadingApi` 里提出来，写成显式类型常量 `ttsStatus: TtsStatus` / `ttsAudio: TtsAudio` / `saveAudioResult: SaveFileResult`，再收进 `const overrides: Partial<ReadingApi>`，只对 Proxy 那一层做一次断言。原来 `Object.assign` 的泛型 source 不做形状校验、断言又天然通过，`system` 缺失（上一波已补值但类型仍不设防）以及将来 `TtsStatus`/`TtsAudio`/`SaveFileResult` 结构变更一律静默通过，只在运行时炸 Story。 | 
+| 176 | src/stories/NoteCard.stories.tsx:8 | FIXED | 单个 `fn()` 同时当 `onUpdate`/`onDelete`：`fn()` 默认返回 `undefined`，而两者契约是 `Promise<void>`（`Mock` 类型是 any，TS 不报错）。`NoteCard` 卸载清理里直接 `onUpdateRef.current(...).catch(...)`，返回 undefined 就抛 `TypeError: Cannot read properties of undefined (reading 'catch')`，「最后一笔保存」的错误兜底也一并失效。改为 `onUpdate: asyncNoop`（`fn(async () => {})`）、`onDelete: fn(async () => {})`——各自独立 spy，Actions 面板能区分是谁被调用；其余同步 handler 继续用 `noop`。 | 
+| 177 | src/stories/ShareCardPreview.stories.tsx:81 | FIXED | 两个「全部模板」story 的 `render` 现在接收 args、宽度走 `args.width ?? 260`，meta 里 180–480 的 range 控件不再是死控件。重复的 grid 样式提成模块级 `gridStyle` 常量，五张卡的渲染收进 `AllTemplatesGrid`（`inputs` + `width`），key 用 `template-theme` 而不是下标。 | 
+| 178 | src/stories/ShareCardPreview.tsx:33 | FIXED | `document.fonts.ready.then(draw)` 补 `typeof document !== 'undefined' && document.fonts` 守卫：jsdom / SSR 预渲染下 `document.fonts` 是 undefined，原来这行在 try 之外，会抛 `TypeError` 让整个 story 崩掉且走不到 `setError`。`.then(draw, () => undefined)` 同时接住 rejection，不再产生未捕获的 Promise rejection。 | 
+| 179 | src/stories/XhsCarouselDialog.stories.tsx:14 | FIXED | mock 从 `Object.assign(…, {…}) as ReadingApi` 里提出来：`coverageAudit: XhsCoverageAudit`（字段名拼错/少字段现在编不过）+ `const overrides: Partial<ReadingApi>`（`listNotes`、`auditXhsCoverage` 的真实签名都由类型校验，只对 Proxy 那一层断言一次）。原来 source 对象字面量是独立上下文、`Object.assign` 的泛型 `U` 不做形状校验，`auditXhsCoverage` 忽略 `XhsCoverageRequest` 入参、返回值漂移都不报错。 | 
+| 180 | src/stories/XhsCarouselDialog.stories.tsx:31 | FIXED | 清理改成条件还原：`installedRef` 记住本次挂载写进去的 stub，卸载时只有 `window.api === installedRef.current` 才还原成 `previous`。`autodocs` 会同时挂载多个 story 预览，原来无条件 `window.api = previous` 会把后挂载的邻居 stub 换成本组件挂载前捕获的旧值（甚至更早的 mock），别的 story 静默拿到错误数据且没有报错。两个 async 桩的「不 reject」也加了注释说明是有意 mock，不是漏了错误处理。 | 
+| 181 | src/stories/XhsPagePreview.tsx:20 | FIXED | `if (!canvas) return` 的早退分支先 `setError(null)`：上一次渲染置的错误（如 `pageIndex` 越界）会一直挂在 `<figcaption>` 上，让后续视觉检查误判成这一次画错了。同时把「`renderXhsPage` 目前是同步的，若改成 Promise 这里的 catch 就接不住」写进注释，避免下一波误当成已处理。 | 
+| 182 | src/stories/api-stub.ts:13 | FIXED | Proxy 的 `get` 从「只挡 `then`」改成 `typeof property === 'symbol' \|\| property === 'then'` 一律返回 `undefined`：`Symbol.toPrimitive` 返回函数会让 `String(api)` / `${api}` 抛 "Cannot convert object to a primitive value"，`Symbol.iterator` 返回非迭代器会让 `for…of` / 展开语法抛错；`then` 仍需单独挡（否则 Proxy 是 thenable，`await api` 挂住）。兜底函数提到 Proxy 外复用（`asyncNoop` / `unsubscribeNoop`），方法引用稳定后组件把 `api.xxx` 放进依赖数组不会再每渲染都变。 | 
+| 183 | src/components/ChapterList.tsx:74 | FIXED | `visible` / `hiddenCount` / `blocks`（`buildBlocks` 全量分组）收进一个 `useMemo(…, [chapters])`。父组件传的 `progress={book.progress}` 随阅读滚动持续变化、回调又都是内联箭头函数，侧栏每滚一下都重渲染，原来每次都要 `filter` + 重新分组（千章级别的 EPUB/PDF 是明显开销）。`chapters` 引用不变时这三个结果也一定不变，无需额外依赖。 | 
+| 184 | src/components/CompareModelDialog.tsx:39 | FIXED | effect 依赖从 `suggestions`（数组引用）改成内容键 `suggestionsKey = suggestions.join('\u0000')`。调用方 App.tsx 每次渲染现算 `compareModels`（`settings.provider !== 'demo' ? … : []`，子组件默认值也是内联 `[]`），引用每次都新：原来父组件每重渲染一次就跑一次 `listAiModels()` IPC 并 `setAvailableModels` 新数组，反过来再触发一轮重渲染。内容不变时不再重拉。 | 
+
+## 第 9 波浪：第 165–184 条
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 165 | — | FIXED | WebDAV 挂载时只在 checkOnStartup 为真才拉快照，新增「刷新快照列表」手动入口。 |
+| 166 | — | FIXED | getWebDavConfig 失败改 notice + messageOf，快照列表失败也有可见提示。 |
+| 167 | — | FIXED | 推送后并发重拉 snapshots 与 config，按新配置重算 remoteNew。 |
+| 168 | — | FIXED | 去掉 800ms 自动 reload，改为 pendingReload 状态 + 用户点「立即重新加载」按钮（按钮与本行一起补上）。 |
+| 169 | — | FIXED | 删除分支补 setNotice(null)、按 inspectionName 清 inspection、重算 remoteNew。 |
+| 170 | — | FIXED | WeeklyReviewsView 抽模块级 reviewYear，筛选从 OR 语义收成等值比较。 |
+| 171 | — | FIXED | copyReview 补 try/catch + copiedTimerRef + 卸载 cleanup。 |
+| 172 | — | FIXED | XhsCarouselDialog 在 scope=chapter 但无章节时不再静默降级成全书笔记，改出可操作错误。 |
+| 173 | — | FIXED | 依赖数组去掉 bookTitle/selectedChapter?.title，改用 chapterOptions。 |
+| 174 | — | FIXED | KnowledgeMap.stories 补 libraryNotes 与 Partial<ReadingApi> mock。 |
+| 175 | — | FIXED | ListenPanel.stories 的 TTS mock 提成显式类型常量。 |
+| 176 | — | FIXED | NoteCard.stories 的 onUpdate/onDelete 各自返回真 Promise 的 spy。 |
+| 177 | — | FIXED | ShareCardPreview.stories 两个全模板 story 接 args，宽度走 args.width。 |
+| 178 | — | FIXED | ShareCardPreview 的 document.fonts 补空值守卫与 then(draw, () => undefined)。 |
+| 179 | — | FIXED | XhsCarouselDialog.stories 补 coverageAudit 类型与 overrides。 |
+| 180 | — | FIXED | XhsCarouselDialog.stories 卸载条件还原为 installedRef，不再踩掉邻居 stub。 |
+| 181 | — | FIXED | XhsPagePreview 早退分支 setError(null)，补同步/异步约定注释。 |
+| 182 | — | FIXED | api-stub 的 symbol 一律 undefined，兜底函数提到 Proxy 外复用。 |
+| 183 | — | FIXED | ChapterList 的 visible/hiddenCount/blocks 收进 useMemo([chapters])。 |
+| 184 | — | FIXED | CompareModelDialog 依赖从数组引用改成 suggestionsKey 内容键。 |
+
+20 条全 FIXED，新增 2 条 en.json 词条。#185–189 未做（KnowledgeMap 大图重渲染，改法已调研：四个回调 useCallback + 节点 memo + onlyRenderVisibleElements）。
+本波遗留的半成品（WebDavPanel 的 pendingReload 未接线导致红灯）由我补上按钮与 5 条词条后修复。
+

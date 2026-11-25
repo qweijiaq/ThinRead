@@ -236,3 +236,33 @@ replaceAiNotes 与 inContentSavepoint 都改走它。修复后 pnpm test 326/325
 | 163 | electron/logger.ts:132 | FIXED | 模式「字节预算要按字节算，切片要对齐边界」：新增 `readTail(file, maxBytes)`（`openSync` + `fstatSync` + `readSync` 只读尾部，`start > 0` 时丢掉第一段残缺内容对齐到行首），`readRecentLogs` 的预算改成 `remaining -= Buffer.byteLength(text, 'utf8')`。原实现三个问题一起修掉：①按 `text.length`（UTF-16 字符）计费，日志正文大量中文 → 同样 512KB 预算实际产出 1.5MB+，挤占 `diagnostics.ts` 的 12MB 配额；②`text.slice(text.length - N)` 从文件中间切，首行必然是半截 JSON；③`readFileSync` 每次把整份 4MB 文件读进内存只为取尾部。实测（同一份 400 行中文日志、预算 4096 字节）：新实现返回 4060 字节 ≤ 预算、首行是完整 JSON、保留最新 29 行（第 371–399 条）；旧口径复现返回 5642 字节（超发 1.4 倍）且首行 `JSON.parse` 失败。 |
 | 164 | electron/main.ts:49 | FIXED | 模式「兜底时机不能只有一个」：`deliverDeepLink` 的推迟分支计数（`MAX_DEEP_LINK_DEFERRALS = 3` + `deepLinkDeferrals`），超过阈值 `logWarn` 一次（只记 `bookId`/`chapterId`/`hasQuote`/`loading`，引文是书籍正文不能进日志），成功投递后计数归零；窗口上新增 `webContents.on('did-stop-loading')` 作为第二个投递时机。原实现只有 `did-finish-load` 会重投，而 `did-finish-load` 之后 `isLoading()` 仍可能为 true（子框架/懒加载资源未结束），单页应用不再触发该事件 → `pendingDeepLink` 永久滞留，用户点 `thinread://` 表现为「应用激活了但什么都没打开」且无任何日志。验证：类型与事件接线由 `tsc -p tsconfig.node.json` 覆盖（主进程事件时序没有 headless harness，`tests/deep-link.test.ts` 只测 `shared/deep-link.ts` 的解析，故本条按代码路径复核）。 |
 | 165 | electron/main.ts:145 | FIXED | 模式「崩溃要有恢复路径，且不能变成重启循环」：`render-process-gone` 从「只落日志」改为「先记日志 → 5 分钟窗口内最多 `contents.reload()` 两次（`RENDERER_RELOAD_LIMIT=2` / `RENDERER_RELOAD_WINDOW_MS=5min`，`reload()` 包 try/catch）→ 仍失败才 `dialog.showErrorBox('页边渲染进程异常', …)`」。加时间窗是为了让长会话里偶发崩溃仍有重载机会，同时崩溃循环被限制在 2 次内。新增 `isHeadlessRun()`（`THINREAD_HEADLESS`/`--screenshot`/`--dump-dom`/smoke/e2e/eval 各模式），无人值守运行不弹阻塞对话框，否则脚本会挂住。验证：`tsc -p tsconfig.node.json` 通过；主进程崩溃事件时序无 headless harness，按代码路径复核。 |
+
+## 第 9 波浪：第 166–185 条
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 166 | — | FIXED | 新增 cliRun 汇总所有一次性运行模式，isolatedRun 不再漏 e2e/eval/seed/import/diagnostics；拿不到单实例锁时打日志并 app.exit(2)，不再静默 return 后报成功。 |
+| 167 | — | FIXED | ready-to-show 里 350ms 的 ensureWindowVisible 定时器提到作用域并在 closed 清理，函数开头加 isDestroyed 兜底。 |
+| 168 | — | FIXED | note-export 的 used 集合初始含 index.md，撞名笔记落成 index (2).md，不再被目录页覆盖。 |
+| 169 | — | FIXED | 导出链接目标改尖括号 [标题](<file.md>)，标题先把空白压成单空格，括号不再提前闭合链接。 |
+| 170 | — | FIXED | opds 新增 safeResolve：解析失败或非 http(s) 跳过该条目。 |
+| 171 | — | FIXED | next 与 searchTemplate 也走 safeResolve，失败视为没有下一页/没有搜索。 |
+| 172 | — | FIXED | opds 新增 extensionFor：MIME 白名单 + text/image/json 明确拒绝并给中文提示，octet-stream 时把 query 一起参与判断，删掉死分支。 |
+| 173 | — | FIXED | docling 的取消与超时共用 terminate（SIGTERM → 1.5s SIGKILL，定时器 unref），finish 与 exit 都清定时器。 |
+| 174 | — | FIXED | statusCache 改 {promise, expiresAt}：成功缓存到进程结束、失败只缓存 60s，并发共用一次探测。 |
+| 175 | — | FIXED | docx 标题只认 Heading 1..6 / 标题 1..6 并按层级映射，Subtitle/TOCTitle/Title Page 不再成章，TOC 域跳过。 |
+| 176 | — | FIXED | docx 段落改单次 token 扫描：w:tab→\t、w:br/w:cr→\n、noBreakHyphen→-、softHyphen 不产字符，NBSP 归一。 |
+| 177 | — | FIXED | epub manifest 存 {href, mediaType}，spine 记 linear 并跳过 linear=no，只留 isHtmlDocument 的条目。 |
+| 178 | — | FIXED | epub 回退分支剔除 META-INF/封面/nav/toc，按 numeric 排序（b2 在 b10 前），并用 MAX_CHAPTERS 截断。 |
+| 179 | — | FIXED | highlights 的 parseCsv 把 \r 与 \r\n 都当行尾，引号内 CRLF 统一成 \n。 |
+| 180 | — | FIXED | 主解析器为空时改试另一个，表头别名补 highlighted text (original)/start location/note (original)/highlight url。 |
+| 181 | — | FIXED | 去重改为合并：extraNotes 字段 + mergeNote，tags 取并集；缺 location 时把 note 也纳入 key；新增 noteBody 并接到 import.ts（导出被真实使用）。 |
+| 182 | — | FIXED | pdf-ocr 广告词阈值随页长提高，强广告组合也要求页不长；空页直接算噪声；剔除页码 logWarn 留痕。 |
+| 183 | — | FIXED | pdf-ocr 的章节结束页改 Math.max(entry.page, 下一页-1)，只保留页码越界一种跳过条件。 |
+| 184 | — | FIXED | pdf-ocr 在主进程侧加 MAX_OCR_PAGES 硬上限，超限 killScriptTree 并 reject。 |
+| 185 | — | FIXED | pdf-vision 新增 resolveCreateCanvas（具名导出 → default.createCanvas → 中文错误），删掉未使用的 default? 死类型，空 catch 补 logWarn。 |
+
+20 条全 FIXED。本波我补跑了 pnpm test：326 用例 / 325 通过 / 0 失败。
+#181 采用「合并而非覆盖」语义（后来者进 extraNotes），并为此新增 noteBody() 接到 import.ts——
+这也解释了为什么 tests/highlights.test.ts 仍然通过。
+

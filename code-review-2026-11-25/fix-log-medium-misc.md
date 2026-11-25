@@ -590,3 +590,31 @@ CSS 改动后用 pnpm build:renderer + 真实 Electron 采样验证。
 Emulation.setTouchEmulationEnabled 造 hover:none、真实 Tab 序列验 focus-visible、自算 sRGB 对比度）。
 #174–179 的 smoke 脚本改动仍是半成品，由我在收口时补跑 node --check 与 pnpm test:ui 验证。
 
+### 第 9 波（174–192）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 174 | — | FIXED | pdf 宽度断言改为「zoom 标签变化 + canvas.style.width 变化」双校验，规避 floor 截断造成的误过/误超时。 |
+| 175 | — | FIXED | 基线只在 painted 谓词证明首帧真实渲染之后才捕获，beforeWidth 不再可能是空串；谓词重新查节点而非复用旧引用。 |
+| 176 | — | FIXED | 等待谓词并入 zoom 标签，canvas 为空时给出可读错误而不是 TypeError。 |
+| 177 | — | FIXED | ui-smoke 整体包 try/catch/finally，失败时快照当前步骤/视图/打开的弹窗/页面错误。 |
+| 178 | — | FIXED | 脚本开头断言 window.api 注入，替换恒真的 assert(Boolean(...)) 为真实属性检查。 |
+| 179 | — | FIXED | 五处手写 for + delay 轮询抽成 waitForAsync，读计划/高亮/音色/笔记/章节进度共用。 |
+| 180 | — | FIXED | a11y 扫描收窄到可见元素，alt 用 hasAttribute，接受 aria-labelledby/value 作为可访问名，并记录 serious 计数。 |
+| 181 | — | FIXED | Markdown 预览按钮改为真点击并验证切换，而不是只断言存在。 |
+| 182 | — | FIXED | settings/organize/xhs/import/podcast 五处缓存节点改用 live(selector) 每次重查，节点脱离文档时给可读错误。 |
+| 183 | — | FIXED | fixed delay 改为状态等待（搜索/地图/笔记编辑/导入/顶栏/书签）。 |
+| 184 | — | SKIPPED | item 与 package.json/tsconfig 相关，属交付配置而非本次可改范围。 |
+| 185 | — | SKIPPED | Swift 的 rasterSize 越界钳制在上一波已修，复核确认。 |
+| 186 | — | DEFERRED | run-tests.mjs 的 Promise.all 构建与逐条错误上下文未改，留待下一波。 |
+| 187 | — | SKIPPED | 已在前波修复，复核确认。 |
+| 188 | — | SKIPPED | shots/lab.js 的轮询已在前波改 waitFor，复核确认。 |
+| 189 | — | FIXED | 同 #177（整体兜错与现场快照）。 |
+| 190 | — | FIXED | 同 #178（注入断言与真实属性检查）。 |
+| 191 | — | FIXED | 新增 staysAt 断言「不该发生」的场景（书签不移动），并把固定 delay 换成状态等待。 |
+| 192 | — | FIXED | 章节切换从软 if 改为断言 + 等待 active 高亮真的移动。 |
+
+19 条：FIXED 14 / SKIPPED 4 / DEFERRED 1。
+本波主要收口上一波留下的两个半成品 smoke 脚本：pdf-viewer-smoke 的三条断言全部补齐并 node --check 通过；
+ui-smoke 的缓存节点引用全部改 live() 重查，整体加 try/catch/finally。改动后我跑了 pnpm test:ui 验证。
+

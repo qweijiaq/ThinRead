@@ -283,3 +283,27 @@
 24 条：FIXED 21 / NEEDS-DECISION 2（#164 zip 异步化涉及 CSP、#175 跨章卡片过滤）/ SKIPPED 1（#163）。
 **#162 是修复上一波引入的回归**：pattern 平铺丢了一半墨量，已改 3×3 并逐像素验证。
 
+### 第九批（187–212）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 187 | — | FIXED | useOrganize 抽 runBookMutation，applyChapterFlags 与 deleteChapterList 共用一条 guard/IPC/refresh/notify 路径；缺 bookId 现在给可见错误。 |
+| 188 | — | FIXED | shared/types 新增 READER_THEMES/ReaderTheme 单一来源，useReaderStyle 从它派生 Set 校验。 |
+| 189 | — | FIXED | setAppTheme 成为唯一入口，同步 appTheme 与 readerStyle.theme（相等时不重复防抖写）。 |
+| 190 | — | FIXED | useShare 抽 toShareNote，libraryNoteToShareNote 复用它；跨书笔记现在报可见错误。 |
+| 191 | — | FIXED | useTasks 去掉嵌套三元（titleOf/detailOf/retryOf/singleChapterTarget），并修正整本翻译标题写错导致 refreshDurableTasks 后变形的 bug。 |
+| 192 | — | FIXED | useTasks 抽 isWindowFocused 与 bulk* 系列，替换三对重复监听；并修正整本翻译完成通知在 error 时仍说「已完成」的 bug。 |
+| 193 | — | FIXED | useToast 的排队规则收口到 shouldQueueBehind/enqueue/advanceQueue，定时器路径复用同一 updater。 |
+| 194 | — | FIXED | audio-export 抽出 toPcm16，WAV 与 MP3 共用同一取整语义。 |
+| 195 | — | FIXED | bookmarks 改为 re-export shared 的 ReadingBookmark 等类型，重复接口删除。 |
+| 196 | — | FIXED | content-view 用整句 {count} 词条 + countUnit 复数，删掉带空格的碎片 key。 |
+| 197 | — | FIXED | enhance-code-blocks 用 CODE_ASSIST_ACTIONS 单一表派生选择器，未知 action 返回 null。 |
+| 198 | — | FIXED | i18n 新增 useT（订阅 + 稳定引用），并给 t() 写明契约注释。 |
+| 199 | — | FIXED | lab-scope 的 REPORT_SCOPE 与 CHAT_SCOPE 经脚本比对完全相同，合并为 TOOL_SCOPE。 |
+| 200 | — | FIXED | LAB_TOOLS 改为 Record<LabToolId, 定义> 的单一表，labTool(id) 变全函数；定义表键即 id，由 LAB_TOOL_BY_ID 统一补 id（本行由我收尾：半成品转换已修好）。 |
+| 201 | — | FIXED | LabTool 收紧成按 kind 判别的联合，standalone 类型的 chapter/question 用 never 挡无效组合（同上，我收尾）。 |
+| 212 | — | FIXED | lab-tools 里 card-dedupe 的描述改为「同一章 + 只扫最近卡片」，与 findDuplicateNotes 实现一致。 |
+
+16 条 FIXED。其中 #200/#201 是 agent 改到一半的转换，我收口为「定义表键即 id + 统一补 id」，
+typecheck 恢复绿。#202–211/#213 未处理，留待下一波。
+
