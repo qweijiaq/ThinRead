@@ -104,17 +104,26 @@ function parseKindle(text: string, fallbackTitle: string): HighlightEntry[] {
     const lines = block.split('\n').map((line) => line.trim())
     if (lines.length < 2) continue
     const titleLine = lines[0] ?? ''
-    const meta =
-      lines.find((line) => /highlight|note|bookmark|划线|标注|笔记|书签/i.test(line)) ??
-      lines.find((line) => /位置|location|page|第\s*#?\d/i.test(line)) ??
-      lines[1] ??
-      ''
+    // 元信息行永远在标题行之后：标题是「书名(作者)」，很容易命中 note/笔记/位置 这类关键词，
+    // 一旦把标题当成元信息行，划线会被误判成「想法」、正文起点也会算错。所以从 lines[1] 开始找。
+    const metaFrom = (pattern: RegExp): number => {
+      const index = lines.findIndex((line, lineIndex) => lineIndex > 0 && pattern.test(line))
+      return index
+    }
+    const metaIndex =
+      (() => {
+        const kind = metaFrom(/highlight|note|bookmark|划线|标注|笔记|书签/i)
+        if (kind > 0) return kind
+        const location = metaFrom(/位置|location|page|第\s*#?\d/i)
+        return location > 0 ? location : 1
+      })()
+    const meta = lines[metaIndex] ?? ''
     const titleMatch = titleLine.match(/^(.*?)\s*\((.*?)\)\s*$/)
     const title = (titleMatch?.[1] ?? titleLine).trim() || fallbackTitle
     const author = titleMatch?.[2]?.trim() ?? ''
     const location = meta.match(/(?:位置|location|page|第)\s*#?\s*([0-9]+(?:[-–][0-9]+)?)/i)?.[1] ?? ''
     const bodyStart = Math.max(
-      lines.indexOf(meta) + 1,
+      metaIndex + 1,
       lines.findIndex((line) => line === '') + 1,
       1,
     )

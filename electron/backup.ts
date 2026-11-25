@@ -153,12 +153,26 @@ export function collectBackupGarbage(dataDir: string): number {
       fs.rmSync(metaFile, { force: true })
       continue
     }
+    let meta: Partial<BackupMetadata>
     try {
-      const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')) as Partial<BackupMetadata>
-      for (const hash of meta.bookHashes ?? []) referenced.add(hash)
+      meta = JSON.parse(fs.readFileSync(metaFile, 'utf8')) as Partial<BackupMetadata>
     } catch {
-      // 坏元数据不影响其他备份的清理。
+      // 元数据坏了（写盘没 fsync、被外部改坏）就无从得知它引用了哪些 blob。
+      // 继续清理会把这份备份独占的书文件删掉、让它永久无法恢复，所以整轮跳过。
+      console.warn('[backup] 备份元数据无法解析，跳过本次书文件清理', metaFile)
+      return 0
     }
+    if (!Array.isArray(meta.bookHashes)) continue
+    for (const hash of meta.bookHashes) {
+      if (typeof hash === 'string') referenced.add(hash)
+    }
+  }
+  // 侧车被外部删掉的备份同样无从得知引用关系：zip 还在就先别动 blob。
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith('.zip')) continue
+    if (fs.existsSync(`${path.join(dir, name)}.json`)) continue
+    console.warn('[backup] 备份缺少元数据文件，跳过本次书文件清理', name)
+    return 0
   }
   let removed = 0
   for (const name of names) {

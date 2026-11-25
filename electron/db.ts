@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { closeDatabase, getDatabase, setDatabase } from './database.js'
 import { artifactSource, contentAsMarkdown, contentKindForTool, getContent } from './db-content.js'
 import { getBookStyle, getChapter, listBooks, saveBookStyle, saveChapterFormat } from './db-books.js'
-import { createNote, getNote, listNotes, parseNoteReport, replaceAiNotes, saveNoteReport } from './db-notes.js'
+import { createNote, getNote, listChapterNotes, listNotes, parseNoteReport, replaceAiNotes, saveNoteReport } from './db-notes.js'
 import { migrateWeeklyReviewNotes } from './db-reading.js'
 import { markInterruptedBackgroundTasksPaused, pruneBackgroundTasks } from './tasks.js'
 export { closeDatabase }
@@ -603,13 +603,32 @@ export function getDb(): DatabaseSync {
   return database()
 }
 
-/** 用 SQLite 自己的 VACUUM INTO 做一致性快照，避免直接复制 WAL 中的半写状态。 */
+/**
+ * 用 SQLite 自己的 VACUUM INTO 做一致性快照，避免直接复制 WAL 中的半写状态。
+ *
+ * 先 VACUUM 到临时文件再原子替换：VACUUM 失败（磁盘满、锁冲突）时，上一份可用备份还在。
+ * 目标目录由调用方决定（备份目录 / os.tmpdir()），这里只拒绝明显非法的路径。
+ */
 export function backupDatabaseTo(filePath: string): void {
   const target = path.resolve(filePath)
+  if (path.dirname(target) === target) throw new Error('备份路径无效。')
+  if (fs.existsSync(target) && fs.statSync(target).isDirectory()) throw new Error('备份路径指向一个目录。')
   fs.mkdirSync(path.dirname(target), { recursive: true })
-  if (fs.existsSync(target)) fs.rmSync(target, { force: true })
-  const escaped = target.replace(/'/g, "''")
-  database().exec(`VACUUM INTO '${escaped}'`)
+  const staging = `${target}.staging-${process.pid}-${crypto.randomUUID()}`
+  const escaped = staging.replace(/'/g, "''")
+  try {
+    database().exec(`VACUUM INTO '${escaped}'`)
+    try {
+      fs.renameSync(staging, target)
+    } catch {
+      // Windows 上 rename 不能覆盖已存在的文件。
+      fs.rmSync(target, { force: true })
+      fs.renameSync(staging, target)
+    }
+  } catch (error) {
+    fs.rmSync(staging, { force: true })
+    throw error
+  }
 }
 
 const contentUndoStack = new Map<string, { kind: 'format' | 'notes'; chapterId: string; bookId: string | null; content: string }>()
@@ -696,7 +715,8 @@ export function applyContent(id: string, action: ContentApplyAction): ContentApp
     if (item.kind === 'notes') {
       const parsed = notesArtifactSchema.safeParse(JSON.parse(item.content))
       if (!parsed.success) throw new Error('这份记录的格式异常，无法恢复笔记。')
-      const existing = item.bookId ? listNotes(item.bookId, item.chapterId).filter((note) => note.author === 'ai' && !note.edited) : []
+      // 快照必须按章节取：replaceAiNotes 是按 chapter 删的，按 bookId 取会漏掉能撤销的旧笔记。
+      const existing = listChapterNotes(item.chapterId).filter((note) => note.author === 'ai' && !note.edited)
       const chapter = getChapter(item.chapterId)
       const undoToken = existing.length > 0
         ? rememberContentUndo({

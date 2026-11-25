@@ -1,6 +1,9 @@
 import { DEFAULT_READER_STYLE } from '../shared/types.js'
 import type { ReaderStyle } from '../shared/types.js'
 
+/** 与 `ReaderStyle.theme` 联合类型保持同步；写入前据此做白名单校验。 */
+const READER_THEMES: readonly ReaderStyle['theme'][] = ['paper', 'plain', 'warm', 'folio', 'night']
+
 function clamp(value: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback
   return Math.min(max, Math.max(min, value))
@@ -22,10 +25,9 @@ export function normalizeReaderStyle(input: unknown): ReaderStyle {
     fontWeight: clamp(Number(raw.fontWeight), 300, 600, DEFAULT_READER_STYLE.fontWeight),
     indent: raw.indent !== false,
     maxWidth: clamp(Number(raw.maxWidth), 520, 980, DEFAULT_READER_STYLE.maxWidth),
-    theme:
-      raw.theme === 'plain' || raw.theme === 'warm' || raw.theme === 'folio'
-        ? raw.theme
-        : 'paper',
+    theme: READER_THEMES.includes(raw.theme as ReaderStyle['theme'])
+      ? (raw.theme as ReaderStyle['theme'])
+      : DEFAULT_READER_STYLE.theme,
   }
 }
 

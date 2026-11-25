@@ -92,7 +92,6 @@ export function parseWechatReadingNotes(input: string, fallbackTitle = DEFAULT_T
   let textLines: string[] = []
   let noteLines: string[] = []
   let noteStarted = false
-  let noteWantsContinuation = false
   let pendingBlank = false
 
   const flush = (): void => {
@@ -101,7 +100,6 @@ export function parseWechatReadingNotes(input: string, fallbackTitle = DEFAULT_T
     textLines = []
     noteLines = []
     noteStarted = false
-    noteWantsContinuation = false
     if (!text && !note) return
     entries.push({
       title: title || fallbackTitle,
@@ -154,7 +152,6 @@ export function parseWechatReadingNotes(input: string, fallbackTitle = DEFAULT_T
       noteStarted = true
       const content = (note[1] ?? '').trim()
       if (content) noteLines.push(content)
-      else noteWantsContinuation = true
       continue
     }
 
@@ -166,11 +163,11 @@ export function parseWechatReadingNotes(input: string, fallbackTitle = DEFAULT_T
       continue
     }
 
-    // 「想法：」后面单独换行的内容继续算进上一条笔记。
-    if (noteWantsContinuation) {
+    // 「想法：」之后的续行（`<br>` 折行、纯文本多行）都算上一条笔记，
+    // 直到遇到空行、章节标题或新的划线前缀「原文：」为止。
+    // 只接管第一行的写法会把第二行当成新划线的原文，把一条多行笔记拆成两条。
+    if (noteStarted && !pendingBlank && !HIGHLIGHT_PREFIX.test(line)) {
       noteLines.push(line)
-      noteWantsContinuation = false
-      pendingBlank = false
       continue
     }
     if (pendingBlank) {

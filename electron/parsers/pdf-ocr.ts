@@ -163,6 +163,8 @@ export async function parseScannedPdf(
                 .filter((entry): entry is OutlineEntry => Boolean(entry))
             }
             if (rangePages > MAX_OCR_PAGES) {
+              // 先停掉 swift：否则它会把整本（最长 30 分钟）OCR 完，白烧 CPU/电量。
+              child.kill('SIGKILL')
               reject(new Error(`这次 OCR 有 ${rangePages} 页，超过 ${MAX_OCR_PAGES} 页上限，请缩小页码范围或先拆分后再导入。`))
             }
             return
@@ -188,6 +190,8 @@ export async function parseScannedPdf(
     clearTimeout(timer)
     signal?.removeEventListener('abort', onAbort)
     stdout.close()
+    // 失败/超时/页数超限时兜底终止子进程：reject 之后 swift 本来还会继续跑完整本。
+    if (child.exitCode === null && !child.killed) child.kill('SIGKILL')
   }
 
   if (pages.length === 0) throw new Error('没有从扫描版 PDF 中识别出页面。')

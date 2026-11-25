@@ -102,7 +102,11 @@ export async function runRealEval(dataDir: string): Promise<void> {
 
 
 /** 用真实书稿跑 N 章标准档，输出质量/成本基线；只读数据库，不写笔记。 */
-export async function runRealBookEval(limit = 5, chapterFilter?: string): Promise<void> {
+export async function runRealBookEval(
+  limit = 5,
+  chapterFilter?: string,
+  debugDir = path.join(process.cwd(), 'docs'),
+): Promise<void> {
   const settings = getActiveSettings('notes')
   if (settings.provider === 'demo' || (!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'lmstudio')) {
     throw new Error('SETUP REQUIRED：请先在设置里配置真实模型和 API Key。')
@@ -126,7 +130,7 @@ export async function runRealBookEval(limit = 5, chapterFilter?: string): Promis
   }
   const results: Array<Record<string, unknown>> = []
   let failures = 0
-  for (const meta of chapters) {
+  for (const [chapterIndex, meta] of chapters.entries()) {
     const chapter = getChapter(meta.id)
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
     const startedAt = Date.now()
@@ -143,7 +147,14 @@ export async function runRealBookEval(limit = 5, chapterFilter?: string): Promis
         mode: 'standard',
         usage,
         debugRaw: (step, text) => {
-          fs.writeFileSync(path.join(process.cwd(), 'docs', `raw-${step}.txt`), text, 'utf8')
+          // 目录不保证存在；文件名带上章节序号避免多章互相覆盖；调试落盘失败不能中断整轮评测。
+          try {
+            fs.mkdirSync(debugDir, { recursive: true })
+            const safeStep = String(step).replace(/[^\w-]+/g, '_')
+            fs.writeFileSync(path.join(debugDir, `raw-${chapterIndex + 1}-${safeStep}-${startedAt}.txt`), text, 'utf8')
+          } catch (error) {
+            console.warn('[eval-real] 写原始响应失败', error instanceof Error ? error.message : error)
+          }
         },
       },
       () => undefined,

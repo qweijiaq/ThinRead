@@ -65,9 +65,20 @@ function collectTraces(dataDir: string): Record<string, Uint8Array> {
   return files
 }
 
+/** 诊断包在数据出问题时才被用到，任何一段读取失败都不能让整份报告产不出来。 */
+function attempt<T>(label: string, fn: () => T): { ok: true; value: T } | { ok: false; error: string } {
+  try {
+    return { ok: true, value: fn() }
+  } catch (error) {
+    return { ok: false, error: `${label}: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
 export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
-  const books = listBooks()
-  const settings = getSettingsView()
+  const booksResult = attempt('书架读取失败', () => listBooks())
+  const settingsResult = attempt('设置读取失败', () => getSettingsView())
+  const healthResult = attempt('数据健康检查失败', () => getDataHealth())
+  const schemaResult = attempt('schema 版本读取失败', () => getSchemaVersion())
   const dbFile = path.join(dataDir, 'reading-notes.db')
   const info = {
     generatedAt: new Date().toISOString(),
@@ -87,28 +98,33 @@ export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
     data: {
       dir: dataDir,
       dbBytes: fileSize(dbFile),
-      schemaVersion: getSchemaVersion(),
+      schemaVersion: schemaResult.ok ? schemaResult.value : null,
+      ...(schemaResult.ok ? {} : { schemaError: schemaResult.error }),
       logDir: logDir(),
-      ...getDataHealth(),
+      ...(healthResult.ok ? healthResult.value : { healthError: healthResult.error }),
     },
-    library: {
-      books: books.length,
-      chapters: books.reduce((sum, book) => sum + book.chapterCount + book.hiddenChapterCount, 0),
-      notes: books.reduce((sum, book) => sum + book.noteCount, 0),
-    },
-    settings: {
-      provider: settings.provider,
-      baseUrl: redactUrl(settings.baseUrl),
-      model: settings.model,
-      demo: settings.demo,
-      apiKeyConfigured: settings.apiKeyConfigured,
-      generationMode: settings.generationMode,
-      notesModel: settings.notesModel,
-      composeModel: settings.composeModel,
-      labModel: settings.labModel,
-      readwiseConfigured: settings.readwiseConfigured,
-      qwenTtsConfigured: settings.qwenTtsConfigured,
-    },
+    library: booksResult.ok
+      ? {
+          books: booksResult.value.length,
+          chapters: booksResult.value.reduce((sum, book) => sum + book.chapterCount + book.hiddenChapterCount, 0),
+          notes: booksResult.value.reduce((sum, book) => sum + book.noteCount, 0),
+        }
+      : { error: booksResult.error },
+    settings: settingsResult.ok
+      ? {
+          provider: settingsResult.value.provider,
+          baseUrl: redactUrl(settingsResult.value.baseUrl),
+          model: settingsResult.value.model,
+          demo: settingsResult.value.demo,
+          apiKeyConfigured: settingsResult.value.apiKeyConfigured,
+          generationMode: settingsResult.value.generationMode,
+          notesModel: settingsResult.value.notesModel,
+          composeModel: settingsResult.value.composeModel,
+          labModel: settingsResult.value.labModel,
+          readwiseConfigured: settingsResult.value.readwiseConfigured,
+          qwenTtsConfigured: settingsResult.value.qwenTtsConfigured,
+        }
+      : { error: settingsResult.error },
   }
 
   const files: Record<string, Uint8Array> = {

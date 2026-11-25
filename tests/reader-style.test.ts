@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { normalizeReaderStyle } from '../electron/reader-style.js'
+import { normalizeReaderStyle, parseStyleJson } from '../electron/reader-style.js'
 import { DEFAULT_READER_STYLE } from '../shared/types.js'
 import { withMigratedTypography } from '../src/hooks/useReaderStyle.js'
+
+test('keeps every supported theme including night', () => {
+  for (const theme of ['paper', 'plain', 'warm', 'folio', 'night'] as const) {
+    assert.equal(normalizeReaderStyle({ theme }).theme, theme)
+  }
+})
+
+test('falls back to the default theme so both style paths agree', () => {
+  assert.equal(normalizeReaderStyle({ theme: 'midnight' }).theme, DEFAULT_READER_STYLE.theme)
+  assert.equal(parseStyleJson(null).theme, DEFAULT_READER_STYLE.theme)
+  assert.equal(parseStyleJson('{"fontSize":18}').theme, DEFAULT_READER_STYLE.theme)
+})
 
 test('normalizes reading width into a safe range', () => {
   assert.equal(normalizeReaderStyle({}).maxWidth, DEFAULT_READER_STYLE.maxWidth)

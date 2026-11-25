@@ -10,6 +10,19 @@ import { tracedGenerateText, traceStreamUsage } from './trace.js'
 
 const TUTOR_PROMPT_VERSION = 'tutor-v2'
 const MAX_ANSWER_TOKENS = 1_200
+const ANSWER_DEADLINE_MS = 90_000
+
+/**
+ * 只有「服务商不支持结构化输出」才值得再发一次普通请求。
+ * 限流、断网、Key 失效、超时都不算，重发只会让费用和等待时间翻倍。
+ */
+function isStructuredStreamUnsupported(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    /(?:does not|doesn't|not) support[^.]{0,40}(?:structured|json[ _]?schema|response[ _]?format|output)/i.test(message) ||
+    /(?:structured output|json[ _]?schema|response[ _]?format)[^.]{0,40}(?:not supported|unsupported|invalid)/i.test(message)
+  )
+}
 
 export interface TutorContext {
   bookTitle: string
@@ -81,6 +94,9 @@ export async function askChapter(
     promptVersion: TUTOR_PROMPT_VERSION,
   }
 
+  // 流式与回退共用同一个超时预算。
+  let remainingMs = ANSWER_DEADLINE_MS
+
   if (onDelta) {
     let emitted = false
     const startedAt = Date.now()
@@ -92,7 +108,7 @@ export async function askChapter(
         temperature: args.mode === 'socratic' ? 0.7 : 0.3,
         maxOutputTokens: MAX_ANSWER_TOKENS,
         maxRetries: 1,
-        abortSignal: AbortSignal.timeout(90_000),
+        abortSignal: AbortSignal.timeout(remainingMs),
         output: Output.object({ schema: chatOutputSchema }),
       })
       let last = ''
@@ -109,8 +125,9 @@ export async function askChapter(
       return { answer: final.answer.trim(), citations: normalizeCitations(final.citations, args.context.chapterText) }
     } catch (error) {
       traceStreamUsage(traceMeta, startedAt, undefined, error)
-      // 某些 OpenAI-compatible 服务不支持结构化流式输出；尚未产生增量时回退到普通请求。
-      if (emitted) throw error
+      // 某些 OpenAI-compatible 服务不支持结构化流式输出；尚未产生增量时才回退到普通请求。
+      if (emitted || !isStructuredStreamUnsupported(error)) throw error
+      remainingMs = Math.max(15_000, ANSWER_DEADLINE_MS - (Date.now() - startedAt))
     }
   }
 
@@ -121,7 +138,7 @@ export async function askChapter(
     temperature: args.mode === 'socratic' ? 0.7 : 0.3,
     maxOutputTokens: MAX_ANSWER_TOKENS,
     maxRetries: 1,
-    abortSignal: AbortSignal.timeout(90_000),
+    abortSignal: AbortSignal.timeout(remainingMs),
   })
   const parsed = parseJsonObject(response.text)
   const answer =
@@ -162,6 +179,9 @@ export async function evaluateExplanation(
     promptVersion: TUTOR_PROMPT_VERSION,
   }
 
+  // 流式与回退共用同一个超时预算。
+  let remainingMs = ANSWER_DEADLINE_MS
+
   if (onDelta) {
     let emitted = false
     const startedAt = Date.now()
@@ -173,7 +193,7 @@ export async function evaluateExplanation(
         temperature: 0.2,
         maxOutputTokens: MAX_ANSWER_TOKENS,
         maxRetries: 1,
-        abortSignal: AbortSignal.timeout(90_000),
+        abortSignal: AbortSignal.timeout(remainingMs),
         output: Output.object({ schema: feynmanResultSchema }),
       })
       let last = ''
@@ -190,7 +210,8 @@ export async function evaluateExplanation(
       return output
     } catch (error) {
       traceStreamUsage(traceMeta, startedAt, undefined, error)
-      if (emitted) throw error
+      if (emitted || !isStructuredStreamUnsupported(error)) throw error
+      remainingMs = Math.max(15_000, ANSWER_DEADLINE_MS - (Date.now() - startedAt))
     }
   }
 
@@ -201,7 +222,7 @@ export async function evaluateExplanation(
     temperature: 0.2,
     maxOutputTokens: MAX_ANSWER_TOKENS,
     maxRetries: 1,
-    abortSignal: AbortSignal.timeout(90_000),
+    abortSignal: AbortSignal.timeout(remainingMs),
   })
   const parsed = parseJsonObject(response.text)
   if (!parsed) throw new Error('模型返回的理解检查无法解析，请重试。')

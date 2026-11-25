@@ -28,6 +28,38 @@ function clip(value: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit)}…（已截断）` : value
 }
 
+/** 这些键一旦被写进日志就等于泄露凭证：诊断包会被用户分享出去。 */
+const SENSITIVE_KEY = /(api[-_]?key|access[-_]?key|token|secret|password|passphrase|authorization|cookie|credential)/i
+const MAX_EXTRA_CHARS = MAX_STACK_CHARS
+const MAX_EXTRA_DEPTH = 3
+
+function redactValue(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value
+  if (typeof value === 'string') return clip(value, MAX_EXTRA_CHARS)
+  if (typeof value === 'number' || typeof value === 'boolean') return value
+  if (depth >= MAX_EXTRA_DEPTH) return '[too-deep]'
+  if (Array.isArray(value)) return value.slice(0, 20).map((item) => redactValue(item, depth + 1))
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = SENSITIVE_KEY.test(key) ? '[redacted]' : redactValue(inner, depth + 1)
+    }
+    return out
+  }
+  return clip(String(value), MAX_EXTRA_CHARS)
+}
+
+/** extra 里的敏感键脱敏、值截断，并且不允许覆盖日志的核心字段。 */
+function sanitizeExtra(extra?: Record<string, unknown>): Record<string, unknown> {
+  if (!extra) return {}
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(extra)) {
+    if (key === 'at' || key === 'level' || key === 'scope' || key === 'message') continue
+    out[key] = SENSITIVE_KEY.test(key) ? '[redacted]' : redactValue(value)
+  }
+  return out
+}
+
 function write(level: Level, scope: string, message: string, extra?: Record<string, unknown>): void {
   const file = currentFile()
   if (!dir || !file) return
@@ -38,11 +70,11 @@ function write(level: Level, scope: string, message: string, extra?: Record<stri
       fs.renameSync(file, `${file}.1`)
     }
     const entry = {
+      ...sanitizeExtra(extra),
       at: new Date().toISOString(),
       level,
       scope,
       message: clip(String(message), MAX_MESSAGE_CHARS),
-      ...(extra ?? {}),
     }
     fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, 'utf8')
   } catch {

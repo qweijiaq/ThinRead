@@ -58,8 +58,18 @@ function dirnameOf(file: string): string {
   return dir === '.' ? '' : dir
 }
 
+function safeDecodeComponent(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    // EPUB 是外部输入：`images/100%.png`、`%zz` 这类畸形编码会让 decodeURIComponent 抛 URIError，
+    // 退回原串交给路径归一化，别让整本导入因为一个坏 href 崩掉。
+    return value
+  }
+}
+
 function resolveHref(baseFile: string, href: string): string {
-  const clean = decodeURIComponent(href.split('#')[0] ?? '')
+  const clean = safeDecodeComponent(href.split('#')[0] ?? '')
   const joined = path.posix.normalize(path.posix.join(dirnameOf(baseFile), clean))
   return joined.replace(/^\.\//, '')
 }

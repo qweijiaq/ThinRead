@@ -5,6 +5,21 @@ export interface DeepLinkTarget {
 }
 
 /**
+ * 外部链接里的路径段可能带非法百分号编码（如 `%zz`、`%E4%2`）。
+ * `new URL` 不会拒绝这类地址，`decodeURIComponent` 却会抛 URIError，
+ * 而调用方在 `open-url` / 启动参数里同步调用本模块，异常会让主进程直接退出。
+ * 因此解码失败时返回 null，由调用方把整条链接当作无效链接丢弃。
+ */
+function decodeSegment(segment: string | undefined): string | null {
+  if (!segment) return null
+  try {
+    return decodeURIComponent(segment) || null
+  } catch {
+    return null
+  }
+}
+
+/**
  * 支持：
  * thinread://book/<bookId>/chapter/<chapterId>?quote=...
  * thinread://book/<bookId>?chapter=<chapterId>&quote=...
@@ -18,9 +33,9 @@ export function parseDeepLink(raw: string): DeepLinkTarget | null {
   }
   if (url.protocol !== 'thinread:' || url.hostname !== 'book') return null
   const segments = url.pathname.split('/').filter(Boolean)
-  const bookId = decodeURIComponent(segments[0] ?? '')
+  const bookId = decodeSegment(segments[0])
   if (!bookId) return null
-  let chapterId = segments[1] === 'chapter' && segments[2] ? decodeURIComponent(segments[2]) : null
+  let chapterId = segments[1] === 'chapter' ? decodeSegment(segments[2]) : null
   if (!chapterId) chapterId = url.searchParams.get('chapter')
   const quote = url.searchParams.get('quote')
   return {

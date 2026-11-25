@@ -59,6 +59,34 @@ test('parses HTML exports by stripping tags and keeping block boundaries', () =>
   assert.equal(entries[1]!.note, '刻意练习慢思考。')
 })
 
+test('keeps every continuation line of a multi-line note in that note', () => {
+  const entries = parseWechatReadingNotes(`《书》
+作者：某人
+
+第一章
+
+划线原文在这里。
+想法：
+笔记第一行
+笔记第二行
+
+第二条划线。
+`)
+  assert.equal(entries.length, 2)
+  assert.equal(entries[0]!.text, '划线原文在这里。')
+  assert.equal(entries[0]!.note, '笔记第一行 笔记第二行')
+  assert.equal(entries[1]!.text, '第二条划线。')
+})
+
+test('keeps <br> wrapped note lines inside the same note', () => {
+  const entries = parseWechatReadingNotes(
+    '<p>《书》</p><h2>第一章</h2><p>划线原文。</p><p>想法：直觉回答常常出错。<br>慢思考需要注意力。</p>',
+  )
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0]!.text, '划线原文。')
+  assert.equal(entries[0]!.note, '直觉回答常常出错。 慢思考需要注意力。')
+})
+
 test('keeps consecutive HTML highlight blocks separate', () => {
   const entries = parseWechatReadingNotes(
     '<p>《书》</p><p>作者：某人</p><h2>第一章</h2><p>第一条划线</p><p>第二条划线</p>',

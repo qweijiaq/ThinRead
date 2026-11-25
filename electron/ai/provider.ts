@@ -24,8 +24,8 @@ export function nonThinkingProviderOptions(
   if (config.provider !== 'deepseek' && config.provider !== 'opencode' && config.provider !== 'opencode-go') {
     return undefined
   }
-  const optionKey = config.provider === 'opencode-go' ? 'opencodeGo' : config.provider
-  return { [optionKey]: { thinking: { type: 'disabled' } } }
+  // key 必须与 createOpenAICompatible 的 name 一致（都是 provider id），否则 AI SDK 会直接丢掉这段配置。
+  return { [config.provider]: { thinking: { type: 'disabled' } } }
 }
 
 export function createLanguageModel(config: ModelConfig): LanguageModel {

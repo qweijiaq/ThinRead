@@ -84,12 +84,16 @@ export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
 
   const successful = outputs.filter((item): item is FormatOutput => Boolean(item))
   if (successful.length === 0) throw new Error('AI 排版没有返回可用结果，请稍后重试。')
-  const html = outputs.map((item, index) => item?.html ?? segments[index]).join('\n')
+  // 失败分段回退到原文时也要把 data-img-id 占位还原成图片，否则坏图会写进库里。
+  const html = outputs
+    .map((item, index) => item?.html ?? restoreDataImages(segments[index] ?? '', prepared.images))
+    .join('\n')
   const referenceRemoved: RemovedPart[] = referenceStrip.removed
     .slice(0, 20)
     .map((item) => ({ reason: item.reason, text: item.text, verified: true }))
   const removed = [...referenceRemoved, ...successful.flatMap((item) => item.removed)]
-  verifyIntegrity(cleanedText, html, removed)
+  // cleanedText 里已经没有参考文献，再把这些长度减一次会让 expected 趋零，校验形同虚设。
+  verifyIntegrity(cleanedText, html, successful.flatMap((item) => item.removed))
   const style = successful.find((item) => item.style)?.style ?? args.style
   const failed = outputs.filter((item) => item === null).length
   const baseNote = successful.map((item) => item.note).filter(Boolean).join(' ').slice(0, 600) || '已整理这一章。'

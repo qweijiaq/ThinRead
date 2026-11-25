@@ -3,14 +3,34 @@ import * as cheerio from 'cheerio'
 import type { NewChapter } from '../db.js'
 import { htmlToText, sanitizeChapterHtml } from '../html.js'
 
-const REFERENCE_HEADING = String.raw`(?:参考文献|参考书目|引用文献|文献目录|书目|注释|尾注|脚注|索引|延伸阅读|推荐阅读|进一步阅读|References?|Bibliography|Notes?|Endnotes?|Footnotes?|Index|Further\s+Reading)`
+/**
+ * 语义明确的参考文献类标题：可以带后缀（“参考文献（第 3 版）”“Further Reading 与书目”）。
+ */
+const STRONG_REFERENCE_HEADING = String.raw`(?:参考文献|参考书目|引用文献|文献目录|延伸阅读|推荐阅读|进一步阅读|Bibliography|References|Further\s+Reading)`
+
+/**
+ * 高频歧义词：`Note:`、`Index of Subjects`、`注释：本节数据来源于…` 都是正文句子，
+ * 所以只有「整行就是这个标题（可带括号说明/尾冒号）」时才算参考文献区。
+ */
+const WEAK_REFERENCE_HEADING = String.raw`(?:书目|注释|索引|尾注|脚注|Reference|Notes?|Endnotes?|Footnotes?|Index)`
+
+const WEAK_REFERENCE_SUFFIX = String.raw`(?:\s*[（(][^）)]{0,12}[）)])?\s*[：:]?`
+
+/** 允许“注释与参考文献”“Notes and References”这类合并标题。 */
+const COMBINED_REFERENCE = String.raw`(?:${WEAK_REFERENCE_HEADING}|${STRONG_REFERENCE_HEADING})\s*(?:[与和及、]|and)\s*(?:${WEAK_REFERENCE_HEADING}|${STRONG_REFERENCE_HEADING})`
+
+/** 强标题可以带说明后缀：“参考文献（第 3 版）”“References and Notes”。 */
+const STRONG_REFERENCE_SUFFIX = String.raw`(?:$|[与和及、\s：:（(].*)`
 
 const HEADING_PATTERN = new RegExp(
-  String.raw`^(?:#{1,4}\s+.+|第\s*[0-9一二三四五六七八九十百千零两]+\s*[章回卷部篇节](?:\s+.*)?|[上下中]篇(?:\s+.*)?|序言|序|前言|引言|后记|尾声|结语|附录(?:\s+.*)?|${REFERENCE_HEADING}(?:$|[与和及、\s：:].*)|Chapter\s+[0-9ivxlcdm]+(?:\s+.*)?|Part\s+[0-9ivxlcdm]+(?:\s+.*)?)$`,
+  String.raw`^(?:#{1,4}\s+.+|第\s*[0-9一二三四五六七八九十百千零两]+\s*[章回卷部篇节](?:\s+.*)?|[上下中]篇(?:\s+.*)?|序言|序|前言|引言|后记|尾声|结语|附录(?:\s+.*)?|${STRONG_REFERENCE_HEADING}${STRONG_REFERENCE_SUFFIX}|${WEAK_REFERENCE_HEADING}${WEAK_REFERENCE_SUFFIX}|${COMBINED_REFERENCE}${WEAK_REFERENCE_SUFFIX}|Chapter\s+[0-9ivxlcdm]+(?:\s+.*)?|Part\s+[0-9ivxlcdm]+(?:\s+.*)?)$`,
   'i',
 )
 
-const REFERENCE_HEADING_PATTERN = new RegExp(String.raw`^(?:${REFERENCE_HEADING})(?:$|[与和及、\s：:].*)`, 'i')
+const REFERENCE_HEADING_PATTERN = new RegExp(
+  String.raw`^(?:${STRONG_REFERENCE_HEADING}${STRONG_REFERENCE_SUFFIX}|${WEAK_REFERENCE_HEADING}${WEAK_REFERENCE_SUFFIX}|${COMBINED_REFERENCE}${WEAK_REFERENCE_SUFFIX})$`,
+  'i',
+)
 
 export interface ChapterSplitOptions {
   /** 跳过参考文献、注释、索引和延伸阅读；用于导入和重新解析。 */
@@ -41,6 +61,7 @@ export function splitTextIntoChapters(
   let title = fallbackTitle.trim() || '未命名'
   let body: string[] = []
   let skippingReferences = false
+  let skippedChars = 0
 
   const flush = (): void => {
     const content = body.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
@@ -59,7 +80,10 @@ export function splitTextIntoChapters(
       skippingReferences = true
       continue
     }
-    if (skippingReferences) continue
+    if (skippingReferences) {
+      skippedChars += line.trim().length
+      continue
+    }
     if (heading) {
       const nextTitle = cleanHeading(line)
       if (body.join('\n').trim().length >= 20) {
@@ -75,6 +99,11 @@ export function splitTextIntoChapters(
     body.push(line)
   }
   flush()
+
+  if (skippedChars > 0) {
+    // 跳过参考文献区会静默删内容；留一条可回溯的日志，误判时能从日志里找到线索。
+    console.warn(`[text-book] 按「跳过参考文献」丢掉了约 ${skippedChars} 字正文（${String(fallbackTitle)}）。`)
+  }
 
   if (chapters.length === 0) {
     const content = text.trim()
@@ -154,6 +183,7 @@ export function chaptersFromHtml(
   let title = fallback
   let nodes: unknown[] = []
   let skippingUntil: number | null = null
+  let skippedChars = 0
 
   const flush = (): void => {
     if (nodes.length === 0) return
@@ -194,6 +224,8 @@ export function chaptersFromHtml(
       // 跳过期间仍要下钻容器，才能找到结束参考文献区的下一个同级标题。
       if (containers.has(node)) {
         for (const child of (node as { children?: unknown[] }).children ?? []) walk(child)
+      } else {
+        skippedChars += $(node as never).text().trim().length
       }
       return
     }
@@ -206,6 +238,11 @@ export function chaptersFromHtml(
 
   for (const node of root.contents().toArray()) walk(node)
   flush()
+
+  if (skippedChars > 0) {
+    // 误判参考文献标题会静默删正文；留一条可回溯的日志便于排查。
+    console.warn(`[text-book] 按「跳过参考文献」丢掉了约 ${skippedChars} 字正文（${fallback}）。`)
+  }
 
   if (chapters.length === 0) {
     const text = htmlToText(root.html() ?? '')

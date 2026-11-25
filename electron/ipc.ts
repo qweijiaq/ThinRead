@@ -389,6 +389,12 @@ function cancelAllAiJobs(): void {
   activeCompare = null
   activeComposeCompare?.abort()
   activeComposeCompare = null
+  // 恢复备份会换掉 SQLite 文件和 books/ 目录：还在跑的 OCR / 导入必须停，
+  // 否则它们的 updateOcrJob / 写书都会落到恢复后的新库或已换走的目录上。
+  activeOcr?.controller.abort()
+  activeOcr = null
+  activeImport?.abort()
+  activeImport = null
 }
 
 interface NotesRun {
@@ -1165,110 +1171,128 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
     void (async () => {
       const taskId = `format:${bookId}`
-      upsertBackgroundTask({
-        id: taskId,
-        kind: 'format',
-        bookId,
-        targets: targets.map((chapter) => ({ id: chapter.id, title: chapter.title })),
-        status: 'running',
-      })
       let formatted = 0
       const failed: BookFormatDoneEvent['failed'] = []
       const startedAt = Date.now()
       let currentIndex = 0
       let currentId = ''
       let currentTitle = ''
-      const heartbeat = setInterval(() => {
-        if (controller.signal.aborted || !currentTitle) return
-        const seconds = Math.round((Date.now() - startedAt) / 1000)
-        send('book:format:progress', {
+      let heartbeat: ReturnType<typeof setInterval> | null = null
+      try {
+        upsertBackgroundTask({
+          id: taskId,
+          kind: 'format',
           bookId,
-          chapterId: currentId,
-          title: currentTitle,
-          index: currentIndex,
-          total: targets.length,
-          status: 'start',
-          done: Math.max(0, currentIndex - 1),
-          message: `正在排版 · 已用 ${seconds} 秒`,
-        } satisfies BookFormatProgress)
-      }, 15_000)
-      for (let index = 0; index < targets.length; index++) {
-        if (controller.signal.aborted) break
-        const meta = targets[index]!
-        currentIndex = index + 1
-        currentId = meta.id
-        currentTitle = meta.title
-        send('book:format:progress', {
-          bookId,
-          chapterId: meta.id,
-          title: meta.title,
-          index: index + 1,
-          total: targets.length,
-          status: 'start',
-          done: index,
-          message: '正在排版',
-        } satisfies BookFormatProgress)
-        try {
-          const chapter = getChapter(meta.id)
-          if (chapter.text.trim().length < 80) {
-            skipped++
+          targets: targets.map((chapter) => ({ id: chapter.id, title: chapter.title })),
+          status: 'running',
+        })
+        heartbeat = setInterval(() => {
+          if (controller.signal.aborted || !currentTitle) return
+          const seconds = Math.round((Date.now() - startedAt) / 1000)
+          send('book:format:progress', {
+            bookId,
+            chapterId: currentId,
+            title: currentTitle,
+            index: currentIndex,
+            total: targets.length,
+            status: 'start',
+            done: Math.max(0, currentIndex - 1),
+            message: `正在排版 · 已用 ${seconds} 秒`,
+          } satisfies BookFormatProgress)
+        }, 15_000)
+        for (let index = 0; index < targets.length; index++) {
+          if (controller.signal.aborted) break
+          const meta = targets[index]!
+          currentIndex = index + 1
+          currentId = meta.id
+          currentTitle = meta.title
+          send('book:format:progress', {
+            bookId,
+            chapterId: meta.id,
+            title: meta.title,
+            index: index + 1,
+            total: targets.length,
+            status: 'start',
+            done: index,
+            message: '正在排版',
+          } satisfies BookFormatProgress)
+          try {
+            const chapter = getChapter(meta.id)
+            if (chapter.text.trim().length < 80) {
+              skipped++
+              currentTitle = ''
+              send('book:format:progress', {
+                bookId,
+                chapterId: meta.id,
+                title: meta.title,
+                index: index + 1,
+                total: targets.length,
+                status: 'skipped',
+                done: index + 1,
+                message: '正文太短，已跳过',
+              } satisfies BookFormatProgress)
+              updateBackgroundTask(taskId, { done: index + 1, failures: failed })
+              continue
+            }
+            const result = await formatChapterToDb(meta.id, undefined, controller.signal, {
+              skipReferences: options?.skipReferences === true,
+            })
+            formatted++
             currentTitle = ''
+            send('chapter:formatted', result)
             send('book:format:progress', {
               bookId,
               chapterId: meta.id,
               title: meta.title,
               index: index + 1,
               total: targets.length,
-              status: 'skipped',
+              status: 'done',
               done: index + 1,
-              message: '正文太短，已跳过',
             } satisfies BookFormatProgress)
             updateBackgroundTask(taskId, { done: index + 1, failures: failed })
-            continue
+          } catch (error) {
+            currentTitle = ''
+            if (controller.signal.aborted) break
+            const message = error instanceof Error ? error.message : String(error)
+            failed.push({ chapterId: meta.id, title: meta.title, message })
+            send('book:format:progress', {
+              bookId,
+              chapterId: meta.id,
+              title: meta.title,
+              index: index + 1,
+              total: targets.length,
+              status: 'error',
+              done: index + 1,
+              message,
+            } satisfies BookFormatProgress)
+            updateBackgroundTask(taskId, { done: index + 1, failures: failed })
           }
-          const result = await formatChapterToDb(meta.id, undefined, controller.signal, {
-            skipReferences: options?.skipReferences === true,
-          })
-          formatted++
-          currentTitle = ''
-          send('chapter:formatted', result)
-          send('book:format:progress', {
-            bookId,
-            chapterId: meta.id,
-            title: meta.title,
-            index: index + 1,
-            total: targets.length,
-            status: 'done',
-            done: index + 1,
-          } satisfies BookFormatProgress)
-          updateBackgroundTask(taskId, { done: index + 1, failures: failed })
-        } catch (error) {
-          currentTitle = ''
-          if (controller.signal.aborted) break
-          const message = error instanceof Error ? error.message : String(error)
-          failed.push({ chapterId: meta.id, title: meta.title, message })
-          send('book:format:progress', {
-            bookId,
-            chapterId: meta.id,
-            title: meta.title,
-            index: index + 1,
-            total: targets.length,
-            status: 'error',
-            done: index + 1,
-            message,
-          } satisfies BookFormatProgress)
-          updateBackgroundTask(taskId, { done: index + 1, failures: failed })
         }
-      }
-      clearInterval(heartbeat)
-      // 被新的整本排版接管时，旧任务不要再覆盖新任务的进度。
-      const superseded = activeFormat !== null && activeFormat !== controller
-      if (!superseded) {
-        updateBackgroundTask(taskId, {
-          status: controller.signal.aborted ? 'paused' : failed.length > 0 ? 'error' : 'done',
-          done: formatted + skipped + failed.length,
-          failures: failed,
-        })
+        // 被新的整本排版接管时，旧任务不要再覆盖新任务的进度。
+        const superseded = activeFormat !== null && activeFormat !== controller
+        if (!superseded) {
+          updateBackgroundTask(taskId, {
+            status: controller.signal.aborted ? 'paused' : failed.length > 0 ? 'error' : 'done',
+            done: formatted + skipped + failed.length,
+            failures: failed,
+          })
+          send('book:format:done', {
+            bookId,
+            formatted,
+            skipped,
+            failed,
+            cancelled: controller.signal.aborted,
+          } satisfies BookFormatDoneEvent)
+        }
+      } catch (error) {
+        // 兜底：任何位置抛错都要发最终事件并复位占用，否则界面会一直转圈、槽位一直被占。
+        logErrorEvent('chapters:format-book', error instanceof Error ? error.message : String(error))
+        const message = error instanceof Error ? error.message : String(error)
+        try {
+          updateBackgroundTask(taskId, { status: 'error', failures: [...failed, { chapterId: currentId, title: currentTitle || '整本排版', message }] })
+        } catch {
+          // 任务表写入失败不影响下面的收尾事件。
+        }
         send('book:format:done', {
           bookId,
           formatted,
@@ -1276,10 +1300,12 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
           failed,
           cancelled: controller.signal.aborted,
         } satisfies BookFormatDoneEvent)
-      }
-      if (activeFormat === controller) {
-        activeFormat = null
-        activeFormatBookId = null
+      } finally {
+        if (heartbeat) clearInterval(heartbeat)
+        if (activeFormat === controller) {
+          activeFormat = null
+          activeFormatBookId = null
+        }
       }
     })()
   })

@@ -43,8 +43,9 @@ export async function listProviderModels(input: AiModelListInput): Promise<AiMod
   const preset = PROVIDER_PRESETS.find((item) => item.id === provider)
   if (!preset || provider === 'demo') return { models: [], error: '演示模式没有模型列表。' }
 
-  const baseUrl = trimBase(input.baseUrl ?? '') || preset.baseUrl
-  if (!baseUrl) return { models: [], error: '还没有填写 Base URL。' }
+  const baseUrl = trimBase(input.baseUrl ?? '') || trimBase(preset.baseUrl ?? '')
+  // Anthropic 允许留空（endpointFor 会兜底到官方端点），其它服务商必须填。
+  if (!baseUrl && provider !== 'anthropic') return { models: [], error: '还没有填写 Base URL。' }
 
   const apiKey = input.apiKey?.trim() || ''
   const headers: Record<string, string> = {

@@ -195,7 +195,7 @@ export function saveReadingPosition(input: {
          book_id = excluded.book_id,
          scroll_ratio = excluded.scroll_ratio,
          scroll_top = excluded.scroll_top,
-         page = excluded.page,
+         page = COALESCE(excluded.page, reading_positions.page),
          updated_at = excluded.updated_at`,
     )
     .run(
@@ -232,14 +232,20 @@ const READING_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const MAX_DAY_SECONDS = 86_400 * 2
 const MAX_TOTAL_SECONDS = 1_000_000_000_000
 
-function normalizeReadingMap(value: unknown, keyPattern?: RegExp): Record<string, number> {
+const BOOK_ID_PATTERN = /^[\w:.-]{1,128}$/
+
+function normalizeReadingMap(
+  value: unknown,
+  keyPattern?: RegExp,
+  maxSeconds = MAX_DAY_SECONDS,
+): Record<string, number> {
   const result: Record<string, number> = {}
   if (!value || typeof value !== 'object') return result
   for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
     if (keyPattern && !keyPattern.test(key)) continue
     const seconds = Math.floor(Number(raw))
     if (!Number.isFinite(seconds) || seconds <= 0) continue
-    result[key] = Math.min(MAX_DAY_SECONDS, seconds)
+    result[key] = Math.min(maxSeconds, seconds)
   }
   return result
 }
@@ -280,7 +286,8 @@ export function getReadingStatsRecord(): ReadingStatsRecord {
 export function mergeReadingStatsRecord(raw: unknown): ReadingStatsRecord {
   const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const days = normalizeReadingMap(input.days, READING_DAY_PATTERN)
-  const books = normalizeReadingMap(input.books)
+  // books 是「这本书的累计时长」，可以用掉几百小时；不能用单日 48h 的额度截断。
+  const books = normalizeReadingMap(input.books, BOOK_ID_PATTERN, MAX_TOTAL_SECONDS)
   const inputTotal = Math.min(MAX_TOTAL_SECONDS, Math.max(0, Math.floor(Number(input.total) || 0)))
   const total = Math.max(inputTotal, Object.values(days).reduce((sum, value) => sum + value, 0))
   const conn = database()
@@ -361,19 +368,41 @@ export function migrateWeeklyReviewNotes(): void {
     // 旧笔记迁移只需要跑一次；否则每次启动都要全表 LIKE 扫一遍 notes。
     const done = database().prepare("SELECT value FROM meta WHERE key = 'weekly_review_migrated'").get()
     if (done) return
+    // 旧的「每周复盘」笔记可能同一周有多条；week 是 UNIQUE，直接 INSERT OR IGNORE 会静默丢内容，
+    // 所以先按 week 分组，把同周多条正文合并进一条复盘里。
     const rows = database()
       .prepare(
-        "SELECT title, content, updated_at FROM notes WHERE title LIKE '%每周复盘%' OR title LIKE '%Weekly review%'",
+        "SELECT title, content, updated_at FROM notes WHERE title LIKE '%每周复盘%' OR title LIKE '%Weekly review%' ORDER BY updated_at, rowid",
       )
       .all() as unknown as Array<{ title: string; content: string; updated_at: string }>
-    const insert = database().prepare(
-      `INSERT OR IGNORE INTO weekly_reviews (id, week, title, content, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
+    const grouped = new Map<string, Array<{ title: string; content: string; updated_at: string }>>()
     for (const row of rows) {
       const date = new Date(row.updated_at)
       const week = isoWeekKey(Number.isNaN(date.getTime()) ? new Date() : date)
-      insert.run(crypto.randomUUID(), week, row.title, row.content, row.updated_at, row.updated_at)
+      const bucket = grouped.get(week)
+      if (bucket) bucket.push(row)
+      else grouped.set(week, [row])
+    }
+    const find = database().prepare('SELECT content FROM weekly_reviews WHERE week = ?')
+    const insert = database().prepare(
+      `INSERT INTO weekly_reviews (id, week, title, content, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    const update = database().prepare('UPDATE weekly_reviews SET content = ?, updated_at = ? WHERE week = ?')
+    for (const [week, group] of grouped) {
+      const mergedContent = group
+        .map((row) => row.content.trim())
+        .filter(Boolean)
+        .join('\n\n---\n\n')
+      const title = group[group.length - 1]!.title
+      const updatedAt = group[group.length - 1]!.updated_at
+      const createdAt = group[0]!.updated_at
+      const existing = find.get(week) as unknown as { content: string } | undefined
+      if (!existing) {
+        insert.run(crypto.randomUUID(), week, title, mergedContent, createdAt, updatedAt)
+      } else if (mergedContent && !String(existing.content).includes(mergedContent)) {
+        update.run(`${existing.content}\n\n---\n\n${mergedContent}`, updatedAt, week)
+      }
     }
     database()
       .prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('weekly_review_migrated', ?)")

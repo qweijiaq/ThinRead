@@ -38,9 +38,12 @@ export function buildOutlineChapters(
     const title = cleanTitle(entry.title)
     if (!title || IGNORED_OUTLINE.test(title)) continue
     if (!Number.isFinite(entry.page) || entry.page < 1 || entry.page > pageCount) continue
-    if (seenPages.has(entry.page)) continue
-    seenPages.add(entry.page)
-    entries.push({ page: Math.floor(entry.page), title, ...(entry.depth !== undefined ? { depth: entry.depth } : {}) })
+    // 先 floor 再去重：3.4 和 3.7 会被写回成同一页，用原始浮点去重会放进两条，
+    // 后面第二章节算出 end = page - 1 < start.page 被静默丢弃。
+    const page = Math.floor(entry.page)
+    if (seenPages.has(page)) continue
+    seenPages.add(page)
+    entries.push({ page, title, ...(entry.depth !== undefined ? { depth: entry.depth } : {}) })
   }
   entries.sort((a, b) => a.page - b.page || (a.depth ?? 0) - (b.depth ?? 0))
   if (entries.length === 0) return []

@@ -490,101 +490,125 @@ function scheduleStartupMaintenance(dataDir: string): void {
   setTimeout(() => void runWebDavStartupTasks(dataDir), 8_000).unref()
 }
 
+/**
+ * 无头模式统一收尾。
+ *
+ * `app.exit()` 等价于 `process.exit()`，会跳过 finally，所以必须先跑清理、再退出：
+ * 否则每次 --smoke-test / --e2e-real 都会在 os.tmpdir() 里漏一个临时数据目录，
+ * 真实数据目录的那几个模式还会留下没 checkpoint 的 -wal/-shm。
+ */
+async function runIsolated(
+  name: string,
+  run: () => Promise<void> | void,
+  cleanup?: () => void,
+): Promise<void> {
+  let exitCode = 0
+  try {
+    await run()
+    console.log(`[${name}] PASSED`)
+  } catch (error) {
+    console.error(`[${name}] FAILED`, error)
+    exitCode = 1
+  } finally {
+    try {
+      cleanup?.()
+    } catch (error) {
+      console.error(`[${name}] CLEANUP FAILED`, error)
+    }
+  }
+  app.exit(exitCode)
+}
+
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return
   if (writeSampleArg) {
-    const target = writeSampleArg.slice('--write-sample='.length)
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.writeFileSync(target, sampleEpubBuffer())
-    console.log(`[sample] ${target}`)
-    app.exit(0)
+    let exitCode = 0
+    try {
+      const target = writeSampleArg.slice('--write-sample='.length)
+      fs.mkdirSync(path.dirname(target), { recursive: true })
+      fs.writeFileSync(target, sampleEpubBuffer())
+      console.log(`[sample] ${target}`)
+    } catch (error) {
+      console.error('[sample] FAILED', error)
+      exitCode = 1
+    }
+    app.exit(exitCode)
     return
   }
 
   if (isSmoke) {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-notes-smoke-'))
-    try {
-      initDatabase(tempDir)
-      initSettings(tempDir)
-      await runSmokeTest()
-      console.log('[smoke] PASSED')
-      app.exit(0)
-    } catch (error) {
-      console.error('[smoke] FAILED', error)
-      app.exit(1)
-    } finally {
-      closeDatabase()
-      fs.rmSync(tempDir, { recursive: true, force: true })
-    }
+    await runIsolated(
+      'smoke',
+      async () => {
+        initDatabase(tempDir)
+        initSettings(tempDir)
+        await runSmokeTest()
+      },
+      () => {
+        closeDatabase()
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      },
+    )
     return
   }
 
   const dataDir = app.getPath('userData')
   if (isRealNotesE2e) {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-notes-e2e-notes-'))
-    try {
-      initDatabase(tempDir)
-      initSettings(dataDir)
-      await runRealNotesE2e()
-      console.log('[e2e-real-notes] PASSED')
-      app.exit(0)
-    } catch (error) {
-      console.error('[e2e-real-notes] FAILED', error)
-      app.exit(1)
-    } finally {
-      closeDatabase()
-      fs.rmSync(tempDir, { recursive: true, force: true })
-    }
+    await runIsolated(
+      'e2e-real-notes',
+      async () => {
+        initDatabase(tempDir)
+        initSettings(dataDir)
+        await runRealNotesE2e()
+      },
+      () => {
+        closeDatabase()
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      },
+    )
     return
   }
 
   if (isRealBookEval) {
     const limit = Number(bookEvalArg?.split('=')[1] ?? 5) || 5
-    try {
-      initDatabase(dataDir)
-      initSettings(dataDir)
-      initAiTrace(dataDir)
-      initTtsCache(dataDir)
-      await runRealBookEval(limit, process.env.THINREAD_EVAL_CHAPTER)
-      console.log('[eval-real-book] PASSED')
-      app.exit(0)
-    } catch (error) {
-      console.error('[eval-real-book] FAILED', error)
-      app.exit(1)
-    } finally {
-      closeDatabase()
-    }
+    await runIsolated(
+      'eval-real-book',
+      async () => {
+        initDatabase(dataDir)
+        initSettings(dataDir)
+        initAiTrace(dataDir)
+        initTtsCache(dataDir)
+        await runRealBookEval(limit, process.env.THINREAD_EVAL_CHAPTER)
+      },
+      () => closeDatabase(),
+    )
     return
   }
 
   if (isRealE2e) {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-notes-e2e-real-'))
-    try {
-      initDatabase(tempDir)
-      initSettings(dataDir)
-      await runRealE2e()
-      console.log('[e2e-real] PASSED')
-      app.exit(0)
-    } catch (error) {
-      console.error('[e2e-real] FAILED', error)
-      app.exit(1)
-    } finally {
-      closeDatabase()
-      fs.rmSync(tempDir, { recursive: true, force: true })
-    }
+    await runIsolated(
+      'e2e-real',
+      async () => {
+        initDatabase(tempDir)
+        initSettings(dataDir)
+        await runRealE2e()
+      },
+      () => {
+        closeDatabase()
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      },
+    )
     return
   }
 
   if (isRealEval) {
-    try {
+    await runIsolated('eval-real', async () => {
       initSettings(dataDir)
       await runRealEval(dataDir)
-      console.log('[eval-real] PASSED')
-      app.exit(0)
-    } catch (error) {
-      console.error('[eval-real] FAILED', error)
-      app.exit(1)
-    }
+    })
     return
   }
 
@@ -616,23 +640,27 @@ app.whenReady().then(async () => {
 
   // 无头导出诊断包：用于自动化验证，也方便在打不开窗口时让用户取日志。
   if (writeDiagnosticsArg) {
-    const target = writeDiagnosticsArg.slice('--write-diagnostics='.length)
+    let exitCode = 0
     try {
+      const target = writeDiagnosticsArg.slice('--write-diagnostics='.length)
       fs.mkdirSync(path.dirname(target), { recursive: true })
       fs.writeFileSync(target, buildDiagnosticsArchive(dataDir))
       console.log(`[diagnostics] ${target}`)
-      app.exit(0)
     } catch (error) {
       logError('diagnostics', error)
       console.error('[diagnostics] failed', error)
-      app.exit(1)
+      exitCode = 1
+    } finally {
+      closeDatabase()
     }
+    app.exit(exitCode)
     return
   }
 
 
 
   if (importArg) {
+    let exitCode = 0
     try {
       const sourcePath = importArg.slice('--import='.length)
       if (process.argv.includes('--store')) {
@@ -667,11 +695,13 @@ app.whenReady().then(async () => {
           })}`,
         )
       }
-      app.exit(0)
     } catch (error) {
       console.error('[import] failed', error)
-      app.exit(1)
+      exitCode = 1
+    } finally {
+      closeDatabase()
     }
+    app.exit(exitCode)
     return
   }
 

@@ -1,6 +1,6 @@
 import type { Note, SessionSummary } from '../../shared/types.js'
 
-import { createLanguageModel, type ModelConfig } from './provider.js'
+import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 interface SessionSummaryArgs {
@@ -63,6 +63,7 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
     `章节正文：\n${text}`,
   ].join('\n')
 
+  const providerOptions = nonThinkingProviderOptions(args.config)
   const run = (maxOutputTokens: number) =>
     tracedGenerateText(
       {
@@ -79,6 +80,7 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
         prompt,
         temperature: 0.3,
         maxOutputTokens,
+        ...(providerOptions ? { providerOptions } : {}),
         abortSignal: args.signal,
       },
     )

@@ -52,7 +52,14 @@ export function publishAiJob(sender: JobSender | null, job: AiJobSnapshot): void
   const previous = aiJobs.get(job.id)
   aiJobs.set(job.id, job)
   // 只在开始或状态变化时写库；流式进度不频繁落盘。
-  if (!previous || previous.status !== job.status) persistAiJobState(job)
+  // 落盘失败不能传导给任务主流程（否则会被上层当成 AI 失败，或在后台 IIFE 里变成 unhandled rejection）。
+  if (!previous || previous.status !== job.status) {
+    try {
+      persistAiJobState(job)
+    } catch (error) {
+      console.warn('[ai-job] 任务状态写入失败', error instanceof Error ? error.message : error)
+    }
+  }
   pruneAiJobs()
   try {
     if (sender && !sender.isDestroyed()) sender.send('ai:job:update', job)

@@ -1095,47 +1095,53 @@ async function extractCardsWithAudit(
     let splitFailed = false
     for (const half of halves) {
       if (signal.aborted) throw new Error('生成已取消')
-      try {
-        const request = chapterRequest(
-          args,
-          buildPrompt(half, true),
-          cacheContext,
-          cacheContext ? 24_000 : EVIDENCE_SOURCE_CHARS,
-        )
-        const response = await tracedGenerateText(
-          {
-            step: 'extract-cards-split',
-            provider: args.config.provider,
-            model: args.config.model,
-            promptVersion: NOTES_PROMPT_VERSION,
-            timeoutMs: 120_000,
-          },
-          {
-            model,
-            ...request,
-            temperature: 0.2,
-            maxOutputTokens: 10_000,
-            ...(providerOptions ? { providerOptions } : {}),
-            maxRetries: 1,
-            abortSignal: requestTimeout(signal, 150_000),
-          },
-        )
-        recordUsage(args.usage, response.usage)
-        const parsed = parseJsonFromText(response.text)
-        const object =
-          parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-            ? (parsed as { cards?: unknown; missing?: unknown })
-            : null
-        splitCards.push(...normalizeCards(object?.cards ?? parsed, args.chapterText))
-        if (includeAudit) splitMissing.push(...normalizeAudit(object?.missing))
-      } catch (error) {
-        if (signal.aborted) throw error
-        if (!args.visionDisabled && args.chapterImages?.some((image) => image.data) && isVisionError(error)) {
-          args.visionDisabled = true
-          continue
+      // 关掉视觉后要对这一半重试一次；直接跳过会让整半章的卡片静默丢失，还会被当成完整结果写进缓存。
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const hadImages = !args.visionDisabled && Boolean(args.chapterImages?.some((image) => image.data))
+        try {
+          const request = chapterRequest(
+            args,
+            buildPrompt(half, true),
+            cacheContext,
+            cacheContext ? 24_000 : EVIDENCE_SOURCE_CHARS,
+          )
+          const response = await tracedGenerateText(
+            {
+              step: 'extract-cards-split',
+              provider: args.config.provider,
+              model: args.config.model,
+              promptVersion: NOTES_PROMPT_VERSION,
+              timeoutMs: 120_000,
+            },
+            {
+              model,
+              ...request,
+              temperature: 0.2,
+              maxOutputTokens: 10_000,
+              ...(providerOptions ? { providerOptions } : {}),
+              maxRetries: 1,
+              abortSignal: requestTimeout(signal, 150_000),
+            },
+          )
+          recordUsage(args.usage, response.usage)
+          const parsed = parseJsonFromText(response.text)
+          const object =
+            parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+              ? (parsed as { cards?: unknown; missing?: unknown })
+              : null
+          splitCards.push(...normalizeCards(object?.cards ?? parsed, args.chapterText))
+          if (includeAudit) splitMissing.push(...normalizeAudit(object?.missing))
+          break
+        } catch (error) {
+          if (signal.aborted) throw error
+          if (attempt === 0 && hadImages && isVisionError(error)) {
+            args.visionDisabled = true
+            continue
+          }
+          lastError = error
+          splitFailed = true
+          break
         }
-        lastError = error
-        splitFailed = true
       }
     }
     const cards = dedupeCards(splitCards).slice(0, range.max)

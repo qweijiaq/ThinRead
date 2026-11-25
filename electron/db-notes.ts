@@ -230,6 +230,18 @@ export function listNotes(bookId: string, chapterId?: string | null): Note[] {
   return rows.map(mapNote)
 }
 
+/**
+ * 按章节取笔记，不依赖 bookId。
+ * 撤销快照必须按章节维度取：`replaceAiNotes` 就是按 chapter 删的，若快照按 bookId 取，
+ * 拿不到 bookId 的历史内容会得到空快照，用户就失去撤销能力。
+ */
+export function listChapterNotes(chapterId: string): Note[] {
+  const rows = database()
+    .prepare('SELECT * FROM notes WHERE chapter_id = ? ORDER BY created_at, rowid')
+    .all(chapterId) as unknown as NoteRow[]
+  return rows.map(mapNote)
+}
+
 export function listRelatedNotes(bookId: string, tags: string[], limit = 6, options: { excludeKinds?: NoteKind[] } = {}): RelatedNote[] {
   const wanted = tags.map((tag) => tag.trim().toLowerCase()).filter((tag) => tag.length >= 2)
   if (wanted.length === 0) return []
@@ -949,15 +961,23 @@ export function updateNote(noteId: string, patch: NotePatch): Note {
   const now = new Date().toISOString()
   const contentTouched = patch.title !== undefined || patch.content !== undefined || patch.quote !== undefined
   const edited = current.author === 'ai' ? (current.edited || contentTouched ? 1 : 0) : 0
+  // 引文文本变了就必须重新核对：否则未核对的引文会带着「已验证」状态进入导出/发布。
+  const normalizeQuote = (quote: string | null): string => (quote ?? '').replace(/\s+/g, ' ').trim()
+  const quoteChanged =
+    patch.quote !== undefined && normalizeQuote(patch.quote) !== normalizeQuote(current.quote)
+  const quoteVerified = quoteChanged ? 0 : (current.quoteVerified ? 1 : 0)
   const conn = database()
   conn.exec('BEGIN IMMEDIATE')
   try {
     conn
-      .prepare('UPDATE notes SET title = ?, content = ?, quote = ?, tags = ?, color = ?, kind = ?, edited = ?, updated_at = ? WHERE id = ?')
+      .prepare(
+        'UPDATE notes SET title = ?, content = ?, quote = ?, quote_verified = ?, tags = ?, color = ?, kind = ?, edited = ?, updated_at = ? WHERE id = ?',
+      )
       .run(
         patch.title ?? current.title,
         patch.content ?? current.content,
         patch.quote === undefined ? current.quote : patch.quote,
+        quoteVerified,
         JSON.stringify(patch.tags ?? current.tags),
         (patch.color === undefined ? current.color : patch.color) ?? null,
         patch.kind ?? current.kind,

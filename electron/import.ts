@@ -15,6 +15,7 @@ import type {
 import { judgeChapter, shouldAutoHideChapter } from './ai/classify.js'
 import { appendChapter, createNote, deleteBook as deleteBookRow, getBookSummary, getChapters, insertBook, listBooks } from './db.js'
 import type { NewChapter } from './db.js'
+import { sanitizeChapterHtml } from './html.js'
 import { parseDocx, parseHtmlDocument, parseMarkdownDocument } from './parsers/document.js'
 import { parseEpub } from './parsers/epub.js'
 import { parseMobi } from './parsers/mobi.js'
@@ -171,9 +172,22 @@ export async function importBookFile(
     }
     return book
   } catch (error) {
-    await fs.rm(bookDir, { recursive: true, force: true })
+    await rollbackImport(bookId, bookDir)
     throw error
   }
+}
+
+/**
+ * 导入失败时的回滚：先删数据库记录（章节/笔记随外键级联清理），再删书本目录。
+ * 只删文件会留下一条 file_path/cover_path 指向已删除目录的悬空书，用户看到的是永远打不开的坏书。
+ */
+async function rollbackImport(bookId: string, bookDir: string): Promise<void> {
+  try {
+    if (getBookSummary(bookId)) deleteBookRow(bookId)
+  } catch (error) {
+    console.warn('[import] 回滚书籍记录失败', error instanceof Error ? error.message : error)
+  }
+  await fs.rm(bookDir, { recursive: true, force: true }).catch(() => undefined)
 }
 
 /** 写入书籍记录；文件导入、文本导入和网页导入共用同一套存储布局。 */
@@ -384,8 +398,7 @@ export async function importHighlightEntries(
       const summary = getBookSummary(book.id)
       if (summary) books.push(summary)
     } catch (error) {
-      deleteBookRow(bookId)
-      await fs.rm(bookDir, { recursive: true, force: true })
+      await rollbackImport(bookId, bookDir)
       throw error
     }
   }
@@ -424,7 +437,7 @@ export async function importScannedPdf(
   try {
     return await persistParsedBook(parsed, 'pdf-ocr', storedPdf, bookId, dataDir, { skipToc: true })
   } catch (error) {
-    await fs.rm(bookDir, { recursive: true, force: true })
+    await rollbackImport(bookId, bookDir)
     throw error
   }
 }
@@ -448,9 +461,25 @@ export async function importTextBook(input: TextImportInput, dataDir: string): P
   try {
     return await persistParsedBook(parsed, 'text', storedPath, bookId, dataDir)
   } catch (error) {
-    await fs.rm(bookDir, { recursive: true, force: true })
+    await rollbackImport(bookId, bookDir)
     throw error
   }
+}
+
+/**
+ * 网页来源的正文一律在入库前过一遍白名单净化。
+ *
+ * 抓来的 HTML 会在 `Reader.tsx` 里用 `dangerouslySetInnerHTML` 渲染，而 `parseUrl` 只删标签、
+ * 不动属性：`<div onclick=…>`、`<img onerror=…>`、`javascript:` 链接都可能原样进库。
+ * 这里复用 epub/mobi/text-book 用的 `sanitizeChapterHtml`，保持 `title`/`text` 与
+ * `data:` 图片（含 `data-img-id` 占位）不变。
+ */
+function sanitizeImportedChapters(chapters: NewChapter[]): NewChapter[] {
+  return chapters.map((chapter) =>
+    typeof chapter.html === 'string' && chapter.html.trim()
+      ? { ...chapter, html: sanitizeChapterHtml(chapter.html) }
+      : chapter,
+  )
 }
 
 export async function importUrlBook(
@@ -469,9 +498,11 @@ export async function importUrlBook(
       {
         title: parsed.title,
         author: parsed.author,
-        chapters: withoutReferenceChapters(
-          options.skipReferences ? stripReferencesFromChapters(parsed.chapters) : parsed.chapters,
-          options,
+        chapters: sanitizeImportedChapters(
+          withoutReferenceChapters(
+            options.skipReferences ? stripReferencesFromChapters(parsed.chapters) : parsed.chapters,
+            options,
+          ),
         ),
       },
       'url',
@@ -480,7 +511,7 @@ export async function importUrlBook(
       dataDir,
     )
   } catch (error) {
-    await fs.rm(bookDir, { recursive: true, force: true })
+    await rollbackImport(bookId, bookDir)
     throw error
   }
 }

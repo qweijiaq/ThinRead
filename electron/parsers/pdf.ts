@@ -51,6 +51,9 @@ type PdfJs = {
 
 const PAGES_PER_CHAPTER = 10
 const MAX_PDF_PAGES = 800
+/** 内联进 html 的版式图上限：base64 会膨胀约 33%，整本几百张会把主进程内存和 DB 撑爆。 */
+const MAX_FIGURE_PAGES = 60
+const MAX_FIGURE_BYTES = 600 * 1024
 const MIN_FIGURE_PATHS = 30
 
 export interface PdfParseOptions {
@@ -126,7 +129,13 @@ export async function parsePdf(
     if (chapters.length === 0) throw new Error('这本 PDF 没有可提取的文字层，可能是扫描版。请回到导入窗口，改用「扫描版 PDF（OCR）」。')
 
     if (options.imageDir && figurePages.length > 0) {
-      const rendered = await renderPdfPages(sourceName, options.imageDir, figurePages)
+      const wanted = figurePages.slice(0, MAX_FIGURE_PAGES)
+      if (figurePages.length > wanted.length) {
+        console.warn(
+          `[pdf] 图表页共 ${figurePages.length} 页，只内联前 ${wanted.length} 页，其余跳过以控制体积。`,
+        )
+      }
+      const rendered = await renderPdfPages(sourceName, options.imageDir, wanted)
       const images = await readRenderedImages(options.imageDir, rendered)
       if (images.size > 0) {
         chapters = chapters.map((chapter) => ({ ...chapter, html: chapterHtmlWithImages(chapter.text, images) }))
@@ -237,19 +246,28 @@ export async function renderPdfPages(sourcePath: string, imageDir: string, pages
   if (process.platform !== 'darwin' || pages.length === 0 || !fs.existsSync(sourcePath)) return []
   const script = findRenderScript()
   if (!script) return []
-  await fsp.rm(imageDir, { recursive: true, force: true })
+  // 只清掉本函数自己产生的 page-*.jpg：递归删除调用方目录一旦被误传（书本资源目录/笔记目录）
+  // 就会静默清空用户数据；分批次调用时也只影响要重渲染的页面。
   await fsp.mkdir(imageDir, { recursive: true })
+  for (const entry of await fsp.readdir(imageDir)) {
+    if (/^page-\d+\.jpg$/.test(entry)) await fsp.rm(path.join(imageDir, entry), { force: true }).catch(() => undefined)
+  }
+  // stdout 必须 ignore：脚本每渲染一页都会 print 路径，pipe 却没人读，几百页时管道写满 64KB
+  // 子进程就卡在写 stdout 上，直到超时被 kill——表现为「图表渲染随机失败」。
   const child = spawn('swift', [script, sourcePath, imageDir, pages.join(','), '1.25', '0.72'], {
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe'],
   })
   let stderr = ''
   child.stderr.on('data', (chunk: Buffer) => {
-    stderr += chunk.toString()
+    // 只留尾巴，避免异常输出把主进程内存顶起来。
+    stderr = `${stderr}${chunk.toString()}`.slice(-4_000)
   })
   const code = await new Promise<number>((resolve) => {
     // 批量渲染需要按页数放宽超时；固定 120 秒在整本解析时容易把一整批误判为失败。
     const timer = setTimeout(() => {
       child.kill()
+      // SIGTERM 可能被忽略：补一次 SIGKILL，避免孤儿子进程继续往目录里写文件。
+      setTimeout(() => child.kill('SIGKILL'), 2_000).unref()
       resolve(-1)
     }, Math.max(120_000, pages.length * 2_000))
     child.on('error', () => {
@@ -273,7 +291,12 @@ export async function readRenderedImages(imageDir: string, pages: number[]): Pro
   for (const page of pages) {
     try {
       const bytes = await fsp.readFile(path.join(imageDir, `page-${page}.jpg`))
-      if (bytes.length > 0) result.set(page, `data:image/jpeg;base64,${bytes.toString('base64')}`)
+      if (bytes.length === 0) continue
+      if (bytes.length > MAX_FIGURE_BYTES) {
+        console.warn(`[pdf] 第 ${page} 页版式图 ${Math.round(bytes.length / 1024)}KB 超过上限，已跳过。`)
+        continue
+      }
+      result.set(page, `data:image/jpeg;base64,${bytes.toString('base64')}`)
     } catch {
       // 单页图片失败不影响文字导入。
     }

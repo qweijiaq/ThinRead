@@ -147,6 +147,24 @@ export const chatTurnsSchema = z.object({
   turns: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })),
 })
 
+/**
+ * 主题清单必须与 `ReaderStyle['theme']` 完全一致：新增主题却忘了补这里，
+ * 或这里多写了一个类型里没有的主题，都会在编译期报错（satisfies 双向校验）。
+ * 之前这里漏了 `night`，导致夜间主题的排版结果在应用/撤销时被 schema 拒绝。
+ */
+const READER_THEME_FLAGS = {
+  paper: true,
+  plain: true,
+  warm: true,
+  folio: true,
+  night: true,
+} satisfies Record<ReaderStyle['theme'], true>
+
+export const READER_THEMES = Object.keys(READER_THEME_FLAGS) as [
+  ReaderStyle['theme'],
+  ...ReaderStyle['theme'][],
+]
+
 export const readerStyleSchema = z.object({
   fontFamily: z.enum(['serif', 'sans']),
   fontSize: z.number(),
@@ -155,7 +173,7 @@ export const readerStyleSchema = z.object({
   letterSpacing: z.number().min(0).max(2),
   fontWeight: z.number().min(300).max(600),
   indent: z.boolean(),
-  theme: z.enum(['paper', 'plain', 'warm', 'folio']),
+  theme: z.enum(READER_THEMES),
   maxWidth: z.number().min(520).max(980),
 }) satisfies z.ZodType<ReaderStyle>
 
@@ -211,8 +229,14 @@ export const formatArtifactSchema = z.object({
   note: z.string().optional(),
 })
 
+/**
+ * 内容库里「这组笔记」的快照。
+ *
+ * 写入方有两种：历史回填写的是完整 Note，AI 生成后应用写的是还没落库的 GeneratedNote。
+ * 校验按生成结果的形状来做（完整 Note 是它的超集），否则 AI 生成的内容永远过不了校验。
+ */
 export const notesArtifactSchema = z.object({
-  notes: z.array(noteSchema).min(1),
+  notes: z.array(generatedNoteSchema).min(1),
   report: noteReportSchema.nullable().optional(),
 })
 

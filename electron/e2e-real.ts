@@ -6,7 +6,7 @@ import { composeBook } from './ai/book-compose.js'
 import { formatChapter } from './ai/format.js'
 import { runLab } from './ai/lab.js'
 import { generateChapterNotes } from './ai/notes.js'
-import { getChapters, insertBook } from './db.js'
+import { deleteBook, getChapters, insertBook } from './db.js'
 import { getActiveSettings } from './settings.js'
 import { DEFAULT_READER_STYLE } from '../shared/types.js'
 
@@ -73,63 +73,72 @@ export async function runRealE2e(): Promise<void> {
   if (!article.markdown.trim()) throw new Error('真实模型成稿为空。')
 
   const labSettings = getActiveSettings('lab')
+  // 这本书只用于跑真实模型链路，用完必须删掉：否则每次 --e2e-real 都会在用户书库里留一本幽灵书。
   const book = insertBook(
-    { title: '真实模型 E2E', author: '', format: 'text', filePath: '/tmp/e2e-real.txt' },
+    { title: '真实模型 E2E', author: '', format: 'text', filePath: path.join(os.tmpdir(), 'thinread-e2e-real.txt') },
     [{ title: '专注与环境', text: CHAPTER_TEXT, html: null }],
   )
-  const chapter = getChapters(book.id)[0]!
-  const podcast = await runLab({
-    config: {
-      provider: labSettings.provider,
-      baseUrl: labSettings.baseUrl,
-      model: labSettings.model,
-      apiKey: labSettings.apiKey,
-    },
-    demo: false,
-    request: { tool: 'podcast', bookIds: [book.id], chapterId: chapter.id },
-  })
-  const aTurns = (podcast.markdown.match(/^A\s*[：:]/gm) ?? []).length
-  const bTurns = (podcast.markdown.match(/^B\s*[：:]/gm) ?? []).length
-  if (aTurns < 2 || bTurns < 2) throw new Error('真实模型播客脚本没有形成 A/B 对话。')
-
-  const baseSettings = getActiveSettings()
-  const formatted = await formatChapter({
-    chapterTitle: '专注与环境',
-    html: `<p>${CHAPTER_TEXT}</p>`,
-    originalText: CHAPTER_TEXT,
-    currentHtml: null,
-    currentRemoved: [],
-    style: DEFAULT_READER_STYLE,
-    config: {
-      provider: baseSettings.provider,
-      baseUrl: baseSettings.baseUrl,
-      model: baseSettings.model,
-      apiKey: baseSettings.apiKey,
-    },
-    signal: AbortSignal.timeout(180_000),
-  })
-  if (!formatted.html.trim()) throw new Error('真实模型排版结果为空。')
-
-  console.log(
-    JSON.stringify(
-      {
-        provider: notesSettings.provider,
-        notesModel: notesSettings.model,
-        notes: notes.notes.length,
-        noteTokens: noteUsage.totalTokens,
-        composeModel: composeSettings.model,
-        articleChars: article.markdown.length,
-        composeTokens: composeUsage.totalTokens,
-        podcastChars: podcast.markdown.length,
-        podcastTurnsA: aTurns,
-        podcastTurnsB: bTurns,
-        formatChars: formatted.html.length,
-        formatNote: formatted.note.slice(0, 80),
+  try {
+    const chapter = getChapters(book.id)[0]!
+    const podcast = await runLab({
+      config: {
+        provider: labSettings.provider,
+        baseUrl: labSettings.baseUrl,
+        model: labSettings.model,
+        apiKey: labSettings.apiKey,
       },
-      null,
-      2,
-    ),
-  )
+      demo: false,
+      request: { tool: 'podcast', bookIds: [book.id], chapterId: chapter.id },
+    })
+    const aTurns = (podcast.markdown.match(/^A\s*[：:]/gm) ?? []).length
+    const bTurns = (podcast.markdown.match(/^B\s*[：:]/gm) ?? []).length
+    if (aTurns < 2 || bTurns < 2) throw new Error('真实模型播客脚本没有形成 A/B 对话。')
+
+    const baseSettings = getActiveSettings()
+    const formatted = await formatChapter({
+      chapterTitle: '专注与环境',
+      html: `<p>${CHAPTER_TEXT}</p>`,
+      originalText: CHAPTER_TEXT,
+      currentHtml: null,
+      currentRemoved: [],
+      style: DEFAULT_READER_STYLE,
+      config: {
+        provider: baseSettings.provider,
+        baseUrl: baseSettings.baseUrl,
+        model: baseSettings.model,
+        apiKey: baseSettings.apiKey,
+      },
+      signal: AbortSignal.timeout(180_000),
+    })
+    if (!formatted.html.trim()) throw new Error('真实模型排版结果为空。')
+
+    console.log(
+      JSON.stringify(
+        {
+          provider: notesSettings.provider,
+          notesModel: notesSettings.model,
+          notes: notes.notes.length,
+          noteTokens: noteUsage.totalTokens,
+          composeModel: composeSettings.model,
+          articleChars: article.markdown.length,
+          composeTokens: composeUsage.totalTokens,
+          podcastChars: podcast.markdown.length,
+          podcastTurnsA: aTurns,
+          podcastTurnsB: bTurns,
+          formatChars: formatted.html.length,
+          formatNote: formatted.note.slice(0, 80),
+        },
+        null,
+        2,
+      ),
+    )
+  } finally {
+    try {
+      deleteBook(book.id)
+    } catch {
+      // 清理失败不影响测试结论，但会在书架上留一本幽灵书。
+    }
+  }
 }
 
 

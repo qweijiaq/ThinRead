@@ -1,6 +1,6 @@
 import type { ShareCopyResult } from '../../shared/types.js'
 
-import { createLanguageModel, type ModelConfig } from './provider.js'
+import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 interface OptimizeArgs {
@@ -67,6 +67,7 @@ export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyRe
   if (!source) throw new Error('没有可以优化的正文。')
 
   const xhs = args.kind === 'xhs'
+  const providerOptions = nonThinkingProviderOptions(args.config)
   const { text } = await tracedGenerateText(
     {
       step: 'share-copy',
@@ -99,6 +100,7 @@ export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyRe
           ].join('\n'),
       temperature: xhs ? 0.7 : 0.4,
       maxOutputTokens: 800,
+      ...(providerOptions ? { providerOptions } : {}),
     },
   )
 

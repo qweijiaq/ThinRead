@@ -132,7 +132,11 @@ export function mapReaderDocuments(documents: ReaderDocument[], entries: Highlig
     const highlight = plainText(document.title)
     const note = plainText(document.notes) || plainText(document.note)
     const body = plainText(document.html_content) || plainText(document.summary)
-    const text = highlight && highlight !== title ? highlight : body
+    // Reader 的 highlight 文档正文就在 title 里，且通常没有 html_content/summary：
+    // 高亮文本恰好等于书名（或 parent 未命中、title 回退成高亮文本）时，不能把它当成
+    // “title 与高亮重复”丢掉，否则这条真实划线会整条消失。
+    // 兜底顺序：正文没有内容时仍用高亮本身，宁可和书名重复，也不静默丢掉一条划线。
+    const text = highlight && highlight !== title ? highlight : body || highlight
     if (!text && !note) continue
     entries.push({
       title,

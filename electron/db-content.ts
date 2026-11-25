@@ -44,7 +44,10 @@ export function pruneArtifactVersions(keepPerScope = ARTIFACT_VERSIONS_PER_SCOPE
                       ORDER BY COALESCE(updated_at, created_at) DESC
                     ) AS rn
              FROM lab_artifact_versions
-             WHERE status != 'deleted' AND favorite = 0 AND current_at IS NULL
+             WHERE status NOT IN ('deleted', 'adopted')
+               AND applied_note_id IS NULL
+               AND favorite = 0
+               AND current_at IS NULL
            )
            WHERE rn > ?
          )`,

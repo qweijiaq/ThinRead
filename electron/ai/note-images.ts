@@ -55,9 +55,23 @@ export function shouldUseVision(config: ModelConfig, mode: VisionMode | undefine
   return supportsVision(config)
 }
 
+/**
+ * 只认「明确说图片/多模态能力不支持」的说法。
+ * 放宽到 image / media / unsupported 会把限流、413、网关错误也判成能力问题，
+ * 于是静默切到别的模型重新生成，真实错误反被掩盖。
+ */
+const VISION_UNSUPPORTED_HINTS: RegExp[] = [
+  /(?:does not|doesn't|not) (?:support|accept|allow)[^.]{0,30}(?:image|vision|multimodal)/i,
+  /(?:image|vision|multimodal)[^.]{0,30}(?:is |are )?not (?:supported|allowed|enabled)/i,
+  /unsupported (?:image|vision|multimodal)/i,
+  /image_url is only supported by certain models/i,
+  /invalid[ _-]?image/i,
+  /unknown variant `?image_url`?/i,
+]
+
 export function isVisionError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
-  return /image|vision|multimodal|unsupported|not support|media|content.*type|invalid.*content/i.test(message)
+  return VISION_UNSUPPORTED_HINTS.some((pattern) => pattern.test(message))
 }
 
 export function imageSignature(dataUrl: string): string {

@@ -23,13 +23,39 @@ function requestKey(url: string, method: string, body: string): string {
   return crypto.createHash('sha256').update(`${method}\n${url}\n${body}`).digest('hex')
 }
 
-function readBody(init: Parameters<typeof fetch>[1], input: Parameters<typeof fetch>[0]): string {
-  if (typeof init?.body === 'string') return init.body
-  if (init?.body == null && typeof input === 'object' && 'text' in input) {
-    // Request 对象的 body 已被 SDK 消费过，无法同步读取；调用方通常传字符串 body。
-    return ''
+function readBody(init: Parameters<typeof fetch>[1]): string {
+  const body = init?.body
+  if (body === undefined || body === null) return ''
+  if (typeof body === 'string') return body
+  if (body instanceof URLSearchParams) return body.toString()
+  if (body instanceof ArrayBuffer) return Buffer.from(body).toString('base64')
+  if (ArrayBuffer.isView(body)) return Buffer.from(body.buffer, body.byteOffset, body.byteLength).toString('base64')
+  // Request / Blob / ReadableStream 的 body 无法同步读取（可能已被 SDK 消费）。
+  // 静默退化成空串会让不同请求折叠成同一个 key：录制的 fixture 互相覆盖，回放时拿到别的请求的输出。
+  const kind = body && typeof body === 'object' ? (body.constructor?.name ?? typeof body) : typeof body
+  throw new Error(`AI 录制/回放无法读取这种请求体（${kind}），请改用字符串或 Buffer 形式的 body。`)
+}
+
+function parseRecorded(raw: string, file: string): RecordedResponse {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    throw new Error(`AI 回放记录已损坏：${file}（${error instanceof Error ? error.message : String(error)}）`)
   }
-  return ''
+  const row = (parsed ?? {}) as Partial<RecordedResponse>
+  if (typeof row.body !== 'string' || typeof row.status !== 'number' || !Array.isArray(row.headers)) {
+    throw new Error(`AI 回放记录格式不正确：${file}`)
+  }
+  const headers = row.headers.filter(
+    (item): item is [string, string] =>
+      Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string',
+  )
+  return { url: typeof row.url === 'string' ? row.url : '', status: row.status, headers, body: row.body }
+}
+
+function missingRecordError(key: string, method: string, url: string): Error {
+  return new Error(`没有找到 AI 回放记录：${key}（${method} ${url}）`)
 }
 
 export function installFetchReplay(options: { recordDir?: string; replayDir?: string }): void {
@@ -41,15 +67,22 @@ export function installFetchReplay(options: { recordDir?: string; replayDir?: st
   const patched = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     const method = init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')
-    const body = readBody(init, input)
+    // 只有开了录制/回放才需要请求体；否则读不出来也不该影响真实请求。
+    const body = replayDir || recordDir ? readBody(init) : ''
     const key = requestKey(url, method, body)
 
     if (replayDir) {
       const file = path.join(replayDir, `${key}.json`)
-      if (!fs.existsSync(file)) {
-        throw new Error(`没有找到 AI 回放记录：${key}（${method} ${url}）`)
+      let raw: string
+      try {
+        // fixture 里是整本书的提示词/响应，用异步读避免阻塞主进程事件循环。
+        raw = await fs.promises.readFile(file, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') throw missingRecordError(key, method, url)
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(`读取 AI 回放记录失败：${file}（${detail}）`)
       }
-      const recorded = JSON.parse(fs.readFileSync(file, 'utf8')) as RecordedResponse
+      const recorded = parseRecorded(raw, file)
       return new Response(recorded.body, {
         status: recorded.status,
         headers: recorded.headers,

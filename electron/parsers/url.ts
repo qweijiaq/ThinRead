@@ -10,6 +10,70 @@ const MAX_IMAGES = 20
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024
 const MAX_IMAGE_TOTAL = 12 * 1024 * 1024
 
+function parseIpv4(host: string): number[] | null {
+  const parts = host.split('.')
+  if (parts.length !== 4) return null
+  const bytes: number[] = []
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null
+    const value = Number(part)
+    if (value > 255) return null
+    bytes.push(value)
+  }
+  return bytes
+}
+
+/** 把 IPv6 字面量展开成 8 个 16 位分组；含点分 IPv4 尾巴的映射地址也支持。 */
+function parseIpv6(raw: string): number[] | null {
+  let text = raw.trim().toLowerCase()
+  const ipv4Tail = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(text)
+  if (ipv4Tail) {
+    const v4 = parseIpv4(ipv4Tail[1]!)
+    if (!v4) return null
+    const high = ((v4[0]! << 8) | v4[1]!).toString(16)
+    const low = ((v4[2]! << 8) | v4[3]!).toString(16)
+    text = `${text.slice(0, ipv4Tail.index)}${high}:${low}`
+  }
+  const halves = text.split('::')
+  if (halves.length > 2) return null
+  const head = halves[0] ? halves[0].split(':') : []
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : []
+  const missing = 8 - head.length - tail.length
+  if (halves.length === 1 ? head.length !== 8 : missing < 0) return null
+  const groups = [...head, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...tail]
+  if (groups.length !== 8) return null
+  const words: number[] = []
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null
+    words.push(parseInt(group, 16))
+  }
+  return words
+}
+
+function isPrivateIpv4(bytes: number[]): boolean {
+  const [a, b] = bytes
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b! >= 16 && b! <= 31) return true
+  if (a === 192 && b === 168) return true
+  if (a === 100 && b! >= 64 && b! <= 127) return true
+  return false
+}
+
+function isPrivateIpv6(words: number[]): boolean {
+  const leadingZero = words.slice(0, 7).every((word) => word === 0)
+  // ::1 回环、:: 未指定
+  if (leadingZero && (words[7] === 0 || words[7] === 1)) return true
+  // IPv4 映射 / 兼容地址：::ffff:a.b.c.d、::a.b.c.d
+  if (words.slice(0, 5).every((word) => word === 0) && (words[5] === 0 || words[5] === 0xffff)) {
+    return isPrivateIpv4([words[6]! >> 8, words[6]! & 0xff, words[7]! >> 8, words[7]! & 0xff])
+  }
+  if ((words[0]! & 0xfe00) === 0xfc00) return true // fc00::/7 唯一本地地址
+  if ((words[0]! & 0xffc0) === 0xfe80) return true // fe80::/10 链路本地
+  if ((words[0]! & 0xff00) === 0xff00) return true // ff00::/8 组播
+  return false
+}
+
 function assertFetchableUrl(raw: string): URL {
   let url: URL
   try {
@@ -20,19 +84,41 @@ function assertFetchableUrl(raw: string): URL {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error('只支持 http:// 或 https:// 网页。')
   }
-  const host = url.hostname.toLowerCase()
+  // URL.hostname 对 IPv6 字面量带方括号（[::1]），必须去掉才能逐段比对。
+  const host = url.hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '')
+  const ipv6 = host.includes(':') ? parseIpv6(host) : null
+  const ipv4 = ipv6 ? null : parseIpv4(host)
   const privateHost =
     host === 'localhost' ||
-    host === '0.0.0.0' ||
-    host === '::1' ||
+    host.endsWith('.localhost') ||
     host.endsWith('.local') ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    host.endsWith('.internal') ||
+    (ipv6 ? isPrivateIpv6(ipv6) : false) ||
+    (ipv4 ? isPrivateIpv4(ipv4) : false)
   if (privateHost) throw new Error('出于安全考虑，不能导入本机或局域网地址。')
   return url
+}
+
+const MAX_REDIRECTS = 5
+
+/**
+ * 手动跟随重定向，每一跳都重新校验目标地址。
+ * `redirect: 'follow'` 由网络层直接跟走，公网页面 302 到 127.0.0.1 / 169.254.169.254 会绕过上面的校验。
+ */
+async function fetchWithoutPrivateRedirect(url: URL, init: RequestInit): Promise<Response> {
+  let target = url
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const response = await fetch(target, { ...init, redirect: 'manual' })
+    const location = response.headers.get('location')
+    if (response.status >= 300 && response.status < 400 && location) {
+      await response.body?.cancel().catch(() => undefined)
+      target = assertFetchableUrl(new URL(location, target).toString())
+      continue
+    }
+    assertFetchableUrl(response.url || target.toString())
+    return response
+  }
+  throw new Error('网页跳转次数过多，已停止抓取。')
 }
 
 function metaContent($: cheerio.CheerioAPI, selectors: string[]): string {
@@ -75,13 +161,11 @@ export async function inlineRemoteImages(html: string, baseUrl: string): Promise
       }
       try {
         const target = assertFetchableUrl(new URL(source, baseUrl).toString())
-        const response = await fetch(target, {
-          redirect: 'follow',
+        const response = await fetchWithoutPrivateRedirect(target, {
           signal: AbortSignal.timeout(15_000),
           headers: { Accept: 'image/png,image/jpeg,image/gif,image/webp,image/avif,image/*;q=0.8' },
         })
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        assertFetchableUrl(response.url || target.toString())
         const type = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
         if (!ALLOWED_IMAGE_TYPES.has(type)) throw new Error('unsupported image')
         const declared = Number(response.headers.get('content-length') ?? 0)
@@ -109,8 +193,7 @@ export async function parseUrl(
   options: ChapterSplitOptions = {},
 ): Promise<{ title: string; author: string; chapters: NewChapter[]; html: string }> {
   const url = assertFetchableUrl(rawUrl)
-  const response = await fetch(url, {
-    redirect: 'follow',
+  const response = await fetchWithoutPrivateRedirect(url, {
     signal: AbortSignal.timeout(TIMEOUT_MS),
     headers: {
       'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36',
@@ -131,7 +214,11 @@ export async function parseUrl(
   if (html.length > MAX_BYTES) throw new Error('网页内容超过 8MB，暂不导入。')
 
   const $ = cheerio.load(html)
-  $('script, style, noscript, svg, canvas, iframe, form, nav, header, footer, aside').remove()
+  // 除脚本/样式外，把常见「内容替换型」容器也一起删掉：object/embed/frame 会把正文换成外部页面，
+  // template 里的内容会被二次渲染。属性级净化由入库前的 sanitizeChapterHtml 负责（import.ts）。
+  $(
+    'script, style, noscript, svg, canvas, iframe, object, embed, template, frame, frameset, applet, base, form, nav, header, footer, aside',
+  ).remove()
   const title =
     metaContent($, ['meta[property="og:title"]', 'meta[name="twitter:title"]']) ||
     $('title').first().text().replace(/\s+/g, ' ').trim() ||

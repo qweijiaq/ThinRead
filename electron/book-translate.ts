@@ -103,58 +103,64 @@ export async function runBookTranslation(args: {
       const index = cursor++
       const meta = selected[index]
       if (!meta) return
-      let chapter: ReturnType<typeof getChapter>
+      // worker 绝不能 reject：Promise.all 会立刻整体失败（统计丢失、另一个 worker 也停不下来）。
       try {
-        chapter = getChapter(meta.id)
-      } catch (error) {
-        completed++
-        failed.push({
-          chapterId: meta.id,
-          title: meta.title,
-          message: error instanceof Error ? error.message : String(error),
-        })
-        emit(meta.id, meta.title)
-        continue
-      }
+        let chapter: ReturnType<typeof getChapter>
+        try {
+          chapter = getChapter(meta.id)
+        } catch (error) {
+          completed++
+          failed.push({
+            chapterId: meta.id,
+            title: meta.title,
+            message: error instanceof Error ? error.message : String(error),
+          })
+          emit(meta.id, meta.title)
+          continue
+        }
 
-      if (!options.force && hasTranslation(chapter)) {
-        skipped++
+        if (!options.force && hasTranslation(chapter)) {
+          skipped++
+          completed++
+          emit(meta.id, meta.title)
+          continue
+        }
+
+        // 开始一章前先更新任务中心，长章节不会看起来卡住。
+        emit(meta.id, meta.title, `正在翻译「${meta.title}」`)
+        try {
+          const result = await translateChapter({
+            bookTitle: book.title,
+            chapterTitle: chapter.title,
+            html: chapter.formattedHtml ?? chapter.html ?? '',
+            text: chapter.text,
+            config,
+            signal: args.signal,
+          })
+          if (args.signal.aborted) return
+          const { translatedAt } = saveChapterTranslation(chapter.id, result.html, result.text)
+          translated++
+          args.onChapterTranslated?.({
+            chapterId: chapter.id,
+            title: chapter.title,
+            text: result.text,
+            html: result.html,
+            translatedAt,
+          })
+        } catch (error) {
+          if (args.signal.aborted) return
+          failed.push({
+            chapterId: chapter.id,
+            title: chapter.title,
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
         completed++
         emit(meta.id, meta.title)
-        continue
-      }
-
-      // 开始一章前先更新任务中心，长章节不会看起来卡住。
-      emit(meta.id, meta.title, `正在翻译「${meta.title}」`)
-      try {
-        const result = await translateChapter({
-          bookTitle: book.title,
-          chapterTitle: chapter.title,
-          html: chapter.formattedHtml ?? chapter.html ?? '',
-          text: chapter.text,
-          config,
-          signal: args.signal,
-        })
-        if (args.signal.aborted) return
-        const { translatedAt } = saveChapterTranslation(chapter.id, result.html, result.text)
-        translated++
-        args.onChapterTranslated?.({
-          chapterId: chapter.id,
-          title: chapter.title,
-          text: result.text,
-          html: result.html,
-          translatedAt,
-        })
       } catch (error) {
-        if (args.signal.aborted) return
-        failed.push({
-          chapterId: chapter.id,
-          title: chapter.title,
-          message: error instanceof Error ? error.message : String(error),
-        })
+        // 走到这里说明异常出在章节处理之外（多半是进度回调），只记录，避免重复计数。
+        console.warn('[translate] 章节处理异常', error instanceof Error ? error.message : error)
       }
-      completed++
-      emit(meta.id, meta.title)
     }
   }
 

@@ -58,12 +58,21 @@ function codeFromJson(text: string): string {
   return ''
 }
 
-export function parseFixedCode(value: string): string {
+/** 兜底的自由文本（既不是 JSON 也没有围栏）是否还像代码，用来挡掉模型的解释性散文。 */
+function looksLikeCode(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return false
+  const cjk = (trimmed.match(/[\u3400-\u9fff\uf900-\ufaff]/g) ?? []).length
+  if (cjk / trimmed.length > 0.4) return false
+  return /[;{}()=<>]|->|=>/m.test(trimmed)
+}
+
+function extractFixedCode(value: string): { code: string; matched: 'json' | 'fence' | 'raw' } {
   const raw = value.replace(/\r\n?/g, '\n').trim()
-  if (!raw) return ''
+  if (!raw) return { code: '', matched: 'raw' }
 
   const direct = codeFromJson(raw)
-  if (direct.trim()) return direct
+  if (direct.trim()) return { code: direct, matched: 'json' }
 
   const blocks = [...raw.matchAll(/```[^\n]*\n?([\s\S]*?)```/g)]
     .map((match) => match[1])
@@ -71,14 +80,21 @@ export function parseFixedCode(value: string): string {
   for (const block of blocks) {
     const fromJson = codeFromJson(block)
     const code = fromJson.trim() ? fromJson : block
-    if (code.trim()) return code.replace(/\s+$/, '')
+    if (code.trim()) return { code: code.replace(/\s+$/, ''), matched: fromJson.trim() ? 'json' : 'fence' }
   }
 
-  return raw
-    .replace(/^(?:修复后的代码|修复后|修复结果|代码如下)\s*[：:]\s*/i, '')
-    .replace(/^```(?:[a-z0-9+#.-]+)?\s*/i, '')
-    .replace(/```\s*$/i, '')
-    .trim()
+  return {
+    code: raw
+      .replace(/^(?:修复后的代码|修复后|修复结果|代码如下)\s*[：:]\s*/i, '')
+      .replace(/^```(?:[a-z0-9+#.-]+)?\s*/i, '')
+      .replace(/```\s*$/i, '')
+      .trim(),
+    matched: 'raw',
+  }
+}
+
+export function parseFixedCode(value: string): string {
+  return extractFixedCode(value).code
 }
 
 const MARK_TRUNCATED = '（输出达到长度上限，结论可能不完整；建议缩短代码或分段检查。）'
@@ -145,23 +161,27 @@ async function askCode(args: {
       )
 
     let response = await run(budget)
-    let fixed = parseFixedCode(response.text)
-    if (!fixed.trim()) {
+    // 只有真的拿到 JSON / 围栏代码、或兜底文本仍像代码时才接受；纯散文不能覆盖用户正文。
+    const usable = (result: ReturnType<typeof extractFixedCode>): boolean =>
+      Boolean(result.code.trim()) && (result.matched !== 'raw' || looksLikeCode(result.code))
+    let parsed = extractFixedCode(response.text)
+    if (!usable(parsed)) {
       // 有的模型会把预算花在思考上，finishReason 仍可能是 stop；空结果时强制再要一次。
       const retryBudget =
         response.finishReason === 'length'
           ? Math.min(16_000, budget * 2)
           : Math.min(12_000, budget + 2_000)
       response = await run(retryBudget, true)
-      fixed = parseFixedCode(response.text)
+      parsed = extractFixedCode(response.text)
     }
-    if (!fixed.trim()) {
+    if (!usable(parsed)) {
       throw new Error(
         response.finishReason === 'length'
           ? '修复结果被截断，没能拿到完整代码。请缩短这段代码或换一个模型重试。'
           : '模型没有返回修复后的代码，请重试或换一个模型。',
       )
     }
+    const fixed = parsed.code
     if (fixed.length < args.code.length * 0.4 || fixed.length > args.code.length * 2.5 + 300) {
       throw new Error('修复结果长度异常，已保留原代码。')
     }

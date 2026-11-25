@@ -25,7 +25,7 @@ export async function rewriteComposeSection(args: RewriteSectionArgs): Promise<C
   const before = args.fullText.slice(Math.max(0, args.start - 1_200), args.start)
   const after = args.fullText.slice(args.end, args.end + 1_200)
   const providerOptions = nonThinkingProviderOptions(args.config)
-  const { text } = await tracedGenerateText(
+  const result = await tracedGenerateText(
     {
       step: 'compose-section-rewrite',
       provider: args.config.provider,
@@ -55,7 +55,11 @@ export async function rewriteComposeSection(args: RewriteSectionArgs): Promise<C
       abortSignal: args.signal,
     },
   )
-  const rewritten = text.trim()
+  // 截断的输出会被直接替换正文，用户点「应用」后就再也回不来，所以必须显式拦下。
+  if (result.finishReason === 'length') {
+    throw new Error('重写结果被截断，没有应用。请缩小选区或换一个模型重试。')
+  }
+  const rewritten = result.text.trim()
   if (!rewritten) throw new Error('模型没有返回重写片段。')
   return { text: rewritten }
 }

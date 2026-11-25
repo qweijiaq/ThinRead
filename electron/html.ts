@@ -7,6 +7,18 @@ const ALLOWED_TAGS = [
   'figure', 'figcaption', 'img', 'aside', 'sup', 'sub', 'code', 'pre', 'dl', 'dt', 'dd',
 ]
 
+/**
+ * `<a>` 被改写成 `<span title=href>` 后，`allowedSchemes` 就不再作用于它（span 没有 href），
+ * 所以这里自己挡掉 `javascript:` / `data:` 之类的伪协议；相对路径和锚点照常保留。
+ */
+function safeLinkTitle(href: string | undefined): string {
+  const value = (href ?? '').trim()
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(value)
+  if (!scheme) return value
+  const name = scheme[1]!.toLowerCase()
+  return name === 'http' || name === 'https' || name === 'mailto' ? value : ''
+}
+
 export function sanitizeChapterHtml(html: string): string {
   return normalizePreCode(sanitizeHtml(convertAlignAttributes(html), {
     allowedTags: ALLOWED_TAGS,
@@ -18,6 +30,9 @@ export function sanitizeChapterHtml(html: string): string {
       th: ['colspan', 'rowspan'],
       ol: ['start', 'type'],
       li: ['value'],
+      // transformTags 会把 <a> 改写成 <span class="epub-inline-link" title=href>；
+      // 这里保留该 span 的 class/title，让「已净化过的 html 再净化一次」幂等。
+      span: ['class', 'title'],
     },
     allowedClasses: {
       '*': [
@@ -31,13 +46,19 @@ export function sanitizeChapterHtml(html: string): string {
         'image-understanding-label',
         'code-understanding',
         'code-understanding-label',
+        'epub-inline-link',
         /^language-/,
         /^lang-/,
       ],
     },
     allowedSchemes: ['data', 'http', 'https', 'mailto'],
     transformTags: {
-      a: (_tagName, attribs) => ({ tagName: 'span', attribs: { class: 'epub-inline-link', title: attribs.href ?? '' } }),
+      a: (_tagName, attribs) => {
+        const title = safeLinkTitle(attribs.href)
+        const out: Record<string, string> = { class: 'epub-inline-link' }
+        if (title) out.title = title
+        return { tagName: 'span', attribs: out }
+      },
     },
   }))
 }
@@ -216,9 +237,13 @@ export function cleanFormatHtml(html: string): string {
 
   root.find('li').each((_, element) => {
     const node = $(element)
-    const text = node.text().replace(/\s+/g, ' ').trim()
-    const cleaned = text.replace(FORMAT_SYMBOL_PREFIX, '').trim()
-    if (cleaned !== text) node.text(cleaned)
+    // 只改第一个文本子节点：`node.text(...)` 会重写整个 li，把 <em>/<strong>/<img> 和嵌套列表一起抹掉。
+    const first = node.contents().first()
+    const child = first[0]
+    if (!child || child.type !== 'text') return
+    const text = first.text()
+    const cleaned = text.replace(FORMAT_SYMBOL_PREFIX, '')
+    if (cleaned !== text) first.replaceWith(cleaned)
   })
 
   root.find('p, div, li, figcaption, h1, h2, h3, h4, h5, h6').each((_, element) => {

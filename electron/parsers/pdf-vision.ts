@@ -143,14 +143,27 @@ function joinPages(pages: PdfPageText[]): PdfPageText[] {
 async function runPool<T>(count: number, concurrency: number, worker: (index: number) => Promise<T>): Promise<T[]> {
   const results = new Array<T>(count)
   let cursor = 0
+  // 用对象持有失败态：闭包内的赋值不会被 TS 的控制流分析当成"仍是 null"，
+  // 否则下面的 `if (failure)` 会把类型收窄成 never。
+  const state: { failure: { error: unknown } | null } = { failure: null }
   const runners = Array.from({ length: Math.min(concurrency, count) }, async () => {
     while (true) {
+      // 一旦有 worker 失败就不再领新任务：否则另一条 worker 会继续调用视觉模型白烧 token。
+      if (state.failure) return
       const index = cursor++
       if (index >= count) return
-      results[index] = await worker(index)
+      try {
+        results[index] = await worker(index)
+      } catch (error) {
+        if (!state.failure) state.failure = { error }
+        return
+      }
     }
   })
-  await Promise.all(runners)
+  // allSettled 而不是 all：先失败的那条 reject 后，其余 runner 的同一个 AbortError 会变成
+  // unhandledRejection，在 Electron 主进程里可能直接崩掉应用。
+  await Promise.allSettled(runners)
+  if (state.failure) throw state.failure.error
   return results
 }
 
@@ -329,7 +342,12 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
               )
               text = cleanMarkdown(response.text)
               if (cachePath && text) fs.writeFileSync(cachePath, text)
-            } catch {
+            } catch (error) {
+              // 用户取消必须向上传播：吞掉的话，取消落在最后一页时会把半成品当成功写库。
+              if (options.signal?.aborted) throw error
+              console.warn(
+                `[pdf-vision] 第 ${page} 页视觉解析失败，回退到文字层：${error instanceof Error ? error.message : String(error)}`,
+              )
               text = ''
             }
           }

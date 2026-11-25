@@ -210,8 +210,17 @@ async function translateTexts(
       },
     )
     const parsed = parseJsonArray(response.text)
-    if (parsed && parsed.length === texts.length) return parsed
-    lastError = new Error('翻译返回的 JSON 数组长度不一致')
+    if (parsed && parsed.length === texts.length) {
+      // 空元素会把原文块清空并落库，用户拿不回原文；不合格就当本次尝试失败，走重试或逐段兜底。
+      if (parsed.every((item) => item.trim().length > 0)) return parsed
+      lastError = new Error('翻译返回的数组里有空元素')
+      continue
+    }
+    lastError = new Error(
+      parsed
+        ? `翻译返回的 JSON 数组长度不一致（期望 ${texts.length}，实际 ${parsed.length}）`
+        : '翻译没有返回合法的 JSON 数组',
+    )
   }
   throw lastError instanceof Error ? lastError : new Error('翻译没有返回可用结果')
 }

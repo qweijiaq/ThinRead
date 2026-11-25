@@ -13,6 +13,7 @@ export interface ClassifiableChapter {
 }
 
 const AUTO_HIDE: ChapterKind[] = ['cover', 'copyright', 'nav', 'ad', 'index', 'unknown']
+const AD_PATTERN = /(扫码|二维码|公众号|关注公众号|微信号|QQ\s*群|加微信|培训班|网校|招生|课程报名|优惠|促销)/i
 const MAX_AI_CHAPTERS = 120
 const BATCH_SIZE = 12
 const EXCERPT_CHARS = 180
@@ -117,7 +118,7 @@ function classifyOne(chapter: ClassifiableChapter, options: { skipToc?: boolean 
   if (/^(封面|cover|书名页|title\s*page)$/i.test(title) || (/封面|书名页/.test(title) && chars < 1500)) {
     return { kind: 'cover', reason: '封面或书名页', confidence: 0.94 }
   }
-  if (/(版权|copyright|出版信息|图书在版编目|CIP\s*数据|ISBN)/i.test(title) || /版权所有|图书在版编目|ISBN\s*97[89]/i.test(head)) {
+  if (/^(版权|copyright|出版信息|图书在版编目|CIP\s*数据|ISBN)/i.test(title) || /版权所有|图书在版编目|ISBN\s*97[89]/i.test(head)) {
     return { kind: 'copyright', reason: '版权/出版信息页', confidence: 0.92 }
   }
   if (/^(目\s*录(页)?|contents|table of contents)$/i.test(title)) {
@@ -126,7 +127,11 @@ function classifyOne(chapter: ClassifiableChapter, options: { skipToc?: boolean 
   if (/(索引|index)$/i.test(title) && chars < 8000) {
     return { kind: 'index', reason: '索引页', confidence: 0.9 }
   }
-  if (/(扫码|二维码|公众号|关注公众号|微信号|QQ\s*群|加微信|培训班|网校|招生|课程报名|优惠|促销)/i.test(head)) {
+  // 广告类只在标题命中或页面很短时成立：正文顺带提到「优惠/招生」不该被自动隐藏。
+  if (
+    AD_PATTERN.test(title) ||
+    (AD_PATTERN.test(head) && chars < 1500)
+  ) {
     return { kind: 'ad', reason: '广告或推广内容', confidence: 0.88 }
   }
   if (/(序言|前言|自序|译序|推荐序|扉页|献词|题记|preface|foreword)/i.test(title)) {
@@ -195,7 +200,7 @@ export async function classifyChapters(
   try {
     const ai = await classifyWithAI(chapters.slice(0, MAX_AI_CHAPTERS), config)
     const byId = new Map<string, Judgment>()
-    for (const [chapterId, judgment] of ai) byId.set(chapterId, judgment)
+    for (const [chapterId, judgment] of ai.judgments) byId.set(chapterId, judgment)
     const suggestions = chapters.map((chapter) => {
       const judgment = byId.get(chapter.id)
       if (!judgment) {
@@ -210,6 +215,9 @@ export async function classifyChapters(
         hidden: shouldAutoHide(judgment.kind, judgment.confidence),
       }
     })
+    if (ai.errors.length > 0) {
+      return { suggestions, mode: 'ai', error: `部分章节识别失败，已用本地规则补齐：${ai.errors[0]}` }
+    }
     return { suggestions, mode: 'ai' }
   } catch (error) {
     return {
@@ -223,9 +231,11 @@ export async function classifyChapters(
 async function classifyWithAI(
   chapters: ClassifiableChapter[],
   config: ModelConfig,
-): Promise<Map<string, Judgment>> {
+): Promise<{ judgments: Map<string, Judgment>; errors: string[] }> {
   const model = createLanguageModel(config)
   const result = new Map<string, Judgment>()
+  const errors: string[] = []
+  const batchCount = Math.ceil(chapters.length / BATCH_SIZE)
 
   for (let offset = 0; offset < chapters.length; offset += BATCH_SIZE) {
     const batch = chapters.slice(offset, offset + BATCH_SIZE)
@@ -250,44 +260,52 @@ async function classifyWithAI(
       model: config.model,
       promptVersion: 'classify-v3',
     }
-    const providerOptions = nonThinkingProviderOptions(config)
-    const response = await tracedGenerateText(traceMeta, {
-      model,
-      prompt,
-      // 有些模型会把思考 token 也算进输出；给足空间，避免 JSON 还没开始就被截断。
-      maxOutputTokens: 6_000,
-      ...(providerOptions ? { providerOptions } : {}),
-      abortSignal: AbortSignal.timeout(60_000),
-    })
-    let parsed = parseClassifyJson(response.text)
-    if (!parsed) {
-      // 兼容不支持结构化输出或第一次被截断的模型：再给一次更严格的 JSON 指令。
-      const retry = await tracedGenerateText(
-        { ...traceMeta, step: 'classify-chapters-retry' },
-        {
-          model,
-          prompt: `${prompt}\n\n重要：上一次没有返回可解析的 JSON。请只输出一个合法 JSON 对象，不要任何解释、思考过程或 Markdown 代码块。`,
-          maxOutputTokens: 8_000,
-          ...(providerOptions ? { providerOptions } : {}),
-          abortSignal: AbortSignal.timeout(60_000),
-        },
-      )
-      parsed = parseClassifyJson(retry.text)
-    }
-    if (!parsed) throw new Error('模型没有返回可解析的目录 JSON，请换一个模型或稍后重试。')
-
-    for (const item of parsed.chapters) {
-      const chapter = batch.find((candidate) => candidate.idx === item.index)
-      if (!chapter) continue
-      result.set(chapter.id, {
-        kind: item.kind as ChapterKind,
-        reason: item.reason.trim() || kindLabel(item.kind),
-        confidence: item.confidence,
+    // 单批失败只让这一批回退到本地规则，不丢弃其它批次已经拿到的结果。
+    try {
+      const providerOptions = nonThinkingProviderOptions(config)
+      const response = await tracedGenerateText(traceMeta, {
+        model,
+        prompt,
+        // 有些模型会把思考 token 也算进输出；给足空间，避免 JSON 还没开始就被截断。
+        maxOutputTokens: 6_000,
+        ...(providerOptions ? { providerOptions } : {}),
+        abortSignal: AbortSignal.timeout(60_000),
       })
+      let parsed = parseClassifyJson(response.text)
+      if (!parsed) {
+        // 兼容不支持结构化输出或第一次被截断的模型：再给一次更严格的 JSON 指令。
+        const retry = await tracedGenerateText(
+          { ...traceMeta, step: 'classify-chapters-retry' },
+          {
+            model,
+            prompt: `${prompt}\n\n重要：上一次没有返回可解析的 JSON。请只输出一个合法 JSON 对象，不要任何解释、思考过程或 Markdown 代码块。`,
+            maxOutputTokens: 8_000,
+            ...(providerOptions ? { providerOptions } : {}),
+            abortSignal: AbortSignal.timeout(60_000),
+          },
+        )
+        parsed = parseClassifyJson(retry.text)
+      }
+      if (!parsed) throw new Error('模型没有返回可解析的目录 JSON，请换一个模型或稍后重试。')
+
+      for (const item of parsed.chapters) {
+        const chapter = batch.find((candidate) => candidate.idx === item.index)
+        if (!chapter) continue
+        result.set(chapter.id, {
+          kind: item.kind as ChapterKind,
+          reason: item.reason.trim() || kindLabel(item.kind),
+          confidence: item.confidence,
+        })
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error))
     }
   }
 
-  return result
+  if (errors.length > 0 && errors.length >= batchCount) {
+    throw new Error(errors[0] ?? '模型没有返回可解析的目录 JSON，请换一个模型或稍后重试。')
+  }
+  return { judgments: result, errors }
 }
 
 function kindLabel(kind: string): string {

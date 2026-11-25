@@ -64,7 +64,12 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
   ipcMain.handle('sync:webdav-list', () => listWebDavSnapshots())
   ipcMain.handle('sync:webdav-pull', async (_event, name: unknown, passphrase?: unknown) => {
     if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
+    // 与本地 sync:pull 对齐：整库替换前先停掉 AI/OCR/导入任务，恢复后重载渲染进程，
+    // 否则在跑的任务会把结果写回刚恢复的库，界面也还在显示旧数据。
+    cancelAllAiJobs()
     await pullWebDavSnapshot(dataDir, name, typeof passphrase === 'string' ? passphrase.slice(0, 200) : '')
+    const window = getWindow()
+    setTimeout(() => window?.webContents.reload(), 250)
     return { ok: true }
   })
   ipcMain.handle('sync:webdav-inspect', async (_event, name: unknown, passphrase?: unknown) => {

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { generateObject, generateText } from 'ai'
+import { generateText } from 'ai'
 
 import { getAiBudget, getAiPricing } from '../settings.js'
 import { aiLimiter } from './limiter.js'
@@ -212,12 +212,10 @@ export async function traceAsync<T>(meta: TraceMeta, run: () => Promise<T>): Pro
 
 type GenerateTextOptions = Parameters<typeof generateText>[0]
 type GenerateTextResult = Awaited<ReturnType<typeof generateText>>
-type GenerateObjectOptions = Parameters<typeof generateObject>[0]
-type GenerateObjectResult = Awaited<ReturnType<typeof generateObject>>
 
 /** 包一层 generateText，记录每一步的耗时、token 和失败原因。 */
 export async function tracedGenerateText(meta: TraceMeta, options: GenerateTextOptions): Promise<GenerateTextResult> {
-  const release = await aiLimiter.acquire()
+  const release = await aiLimiter.acquire(options.abortSignal)
   const startedAt = Date.now()
   const timeoutMs = Number(meta.timeoutMs) || DEFAULT_HARD_TIMEOUT_MS
   let controller: AbortController | null = null
@@ -259,37 +257,6 @@ export async function tracedGenerateText(meta: TraceMeta, options: GenerateTextO
     if (onParentAbort && options.abortSignal) {
       options.abortSignal.removeEventListener('abort', onParentAbort)
     }
-    release()
-  }
-}
-
-/** 包一层 generateObject，记录结构化输出的 token 和失败原因。 */
-export async function tracedGenerateObject(
-  meta: TraceMeta,
-  options: GenerateObjectOptions,
-): Promise<GenerateObjectResult> {
-  const release = await aiLimiter.acquire()
-  const startedAt = Date.now()
-  try {
-    if (options.abortSignal?.aborted) throw new Error('请求已取消')
-    assertBudget()
-    const result = await generateObject(options)
-    traceAiStep({
-      ...meta,
-      ...usageFields(result.usage),
-      durationMs: Date.now() - startedAt,
-      ok: true,
-    })
-    return result
-  } catch (error) {
-    traceAiStep({
-      ...meta,
-      durationMs: Date.now() - startedAt,
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    })
-    throw error
-  } finally {
     release()
   }
 }

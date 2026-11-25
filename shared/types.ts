@@ -1076,6 +1076,8 @@ export interface OpdsEntry {
   author: string
   format: 'EPUB' | 'PDF'
   url: string
+  /** 条目所在目录的 origin：下载时用来判断是否可以附带 Basic 凭证。 */
+  origin?: string
 }
 
 export interface OpdsAuth {

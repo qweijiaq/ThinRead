@@ -274,10 +274,11 @@ export function candidateSnippets(
 ): string {
   const result: string[] = []
   let used = 0
+  // 候选名可能有上百个，归一化在外面做一次即可，别对同一份正文重复 replace。
+  const normalizedTexts = chapterTexts.map((text) => text.replace(/\s+/g, ' '))
   for (const name of names) {
     const windows: string[] = []
-    for (const text of chapterTexts) {
-      const normalized = text.replace(/\s+/g, ' ')
+    for (const normalized of normalizedTexts) {
       const first = normalized.indexOf(name)
       if (first < 0) continue
       const start = Math.max(0, first - 90)
@@ -286,6 +287,7 @@ export function candidateSnippets(
     }
     if (windows.length === 0) continue
     const block = `${name}：${windows.join(' … ')}`
+    // 预算耗尽即截断：names 已按分数排序，后面的候选只能拿到更少语境。
     if (used + block.length > maxChars) break
     result.push(block)
     used += block.length

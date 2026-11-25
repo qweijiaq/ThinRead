@@ -161,5 +161,23 @@ export async function understandImageInChapter(args: {
     bookTitle: args.bookTitle,
     signal: args.signal,
   })
-  return insertImageUnderstanding(source, args.imageSrc, text)
+  if (args.signal?.aborted) throw new Error('已取消。')
+  // describeImage 最长阻塞 120s，期间正文可能被编辑/重排：必须基于最新正文插入，
+  // 否则回写的是调用模型之前的旧快照，会把这期间的编辑整段覆盖掉。
+  const latest = getChapter(args.chapterId)
+  const latestSource = latest.formattedHtml ?? latest.html ?? ''
+  if (!latestSource.trim()) return { html: latestSource, understood: 0, skipped: 1 }
+  const latestRoot = cheerio.load(`<div id="__image_understanding_latest">${latestSource}</div>`)
+  const latestImage = latestRoot('#__image_understanding_latest')
+    .find('img')
+    .filter((_, element) => (latestRoot(element).attr('src') ?? '') === args.imageSrc)
+    .first()
+  if (latestImage.length === 0) {
+    // 图片在等待期间被排版/删除掉了，说明无处可插。
+    return { html: latestSource, understood: 0, skipped: 1 }
+  }
+  if (latestImage.attr('data-image-understood') === '1') {
+    return { html: latestSource, understood: 0, skipped: 1 }
+  }
+  return insertImageUnderstanding(latestSource, args.imageSrc, text)
 }

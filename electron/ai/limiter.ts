@@ -1,5 +1,6 @@
 export interface AiLimiter {
-  acquire(): Promise<() => void>
+  /** 传 signal 时，排队中被取消的请求会立即退出队列，不会白占一个并发位。 */
+  acquire(signal?: AbortSignal): Promise<() => void>
   active(): number
 }
 
@@ -25,16 +26,25 @@ export function createLimiter(limit: number): AiLimiter {
 
   return {
     active: () => activeCount,
-    acquire() {
+    acquire(signal?: AbortSignal) {
+      if (signal?.aborted) return Promise.reject(new Error('请求已取消'))
       if (activeCount < max) {
         activeCount += 1
         return Promise.resolve(makeRelease())
       }
-      return new Promise<() => void>((resolve) => {
-        waiters.push(() => {
+      return new Promise<() => void>((resolve, reject) => {
+        const onAbort = (): void => {
+          const index = waiters.indexOf(waiter)
+          if (index >= 0) waiters.splice(index, 1)
+          reject(new Error('请求已取消'))
+        }
+        const waiter = (): void => {
+          signal?.removeEventListener('abort', onAbort)
           activeCount += 1
           resolve(makeRelease())
-        })
+        }
+        waiters.push(waiter)
+        signal?.addEventListener('abort', onAbort, { once: true })
       })
     },
   }

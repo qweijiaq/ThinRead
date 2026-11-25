@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { XhsCoverageAudit } from '../../shared/types.js'
 
 import { createLanguageModel, type ModelConfig } from './provider.js'
@@ -48,14 +50,32 @@ export async function auditXhsCoverage(args: {
   }
   if (args.cards.length === 0) return { missing: [], checkedChapters: 0, note: '还没有核心卡片。' }
 
+  // 显式循环，才说得清哪些章没被检查：纯空白章节不该先扣额度，尾部章节也不该被截成几十字还计为「已检查」。
   let budget = MAX_TOTAL_CHARS
-  const chapters = args.chapters
-    .map((chapter) => {
-      const text = chapter.text.slice(0, Math.min(MAX_CHAPTER_CHARS, budget))
-      budget -= text.length
-      return { ...chapter, text }
-    })
-    .filter((chapter) => chapter.text.trim().length > 0 && budget >= 0)
+  const chapters: XhsCoverageChapter[] = []
+  let skippedChapters = 0
+  let truncatedChapters = 0
+  for (const chapter of args.chapters) {
+    if (!chapter.text.trim()) continue
+    if (budget <= 0) {
+      skippedChapters += 1
+      continue
+    }
+    const text = chapter.text.slice(0, Math.min(MAX_CHAPTER_CHARS, budget))
+    if (!text.trim()) {
+      skippedChapters += 1
+      continue
+    }
+    if (text.length < chapter.text.length) truncatedChapters += 1
+    budget -= text.length
+    chapters.push({ ...chapter, text })
+  }
+  const budgetNote = [
+    skippedChapters > 0 ? `为控制成本，后 ${skippedChapters} 章没有纳入本次检查。` : '',
+    truncatedChapters > 0 ? `其中 ${truncatedChapters} 章只检查了开头部分。` : '',
+  ]
+    .filter(Boolean)
+    .join('')
 
   const cardLines = args.cards
     .map((card, index) => `${index + 1}. [${card.chapterTitle ?? '未分章'}] ${card.title}：${card.content}`)
@@ -95,21 +115,30 @@ export async function auditXhsCoverage(args: {
     },
   )
   const parsed = cleanJson(result.text)
-  const rawMissing =
-    parsed && typeof parsed === 'object' && Array.isArray((parsed as { missing?: unknown }).missing)
-      ? ((parsed as { missing: unknown[] }).missing)
-      : []
+  const parsedMissing = parsed && typeof parsed === 'object' ? (parsed as { missing?: unknown }).missing : undefined
+  if (!Array.isArray(parsedMissing)) {
+    // 解析失败不等于「没有漏点」：不能把模型的散文/截断 JSON 当成假阴性结论。
+    return {
+      missing: [],
+      checkedChapters: chapters.length,
+      note: `模型返回的内容无法解析，请重试。${budgetNote}${result.text.trim().slice(0, 80)}`,
+    }
+  }
+  const rawMissing = parsedMissing as unknown[]
   const missing = rawMissing
-    .map((item, index) => {
+    .map((item) => {
       if (!item || typeof item !== 'object') return null
       const value = item as Record<string, unknown>
       const point = typeof value.point === 'string' ? value.point.replace(/\s+/g, ' ').trim() : ''
       if (!point) return null
       const chapterTitle = typeof value.chapterTitle === 'string' ? value.chapterTitle.trim() : null
       const chapter = chapters.find((entry) => entry.title === chapterTitle)
+      // id 只由内容派生：重复检查同一条漏点时要能被渲染端识别成同一条，而不是多出一张重复卡片。
+      const id = `coverage:${createHash('sha256').update(`${chapterTitle ?? ''}|${point}`).digest('hex').slice(0, 12)}`
       return {
-        id: `coverage:${index}:${point.slice(0, 24)}`,
-        chapterId: chapter?.id ?? chapters[0]?.id ?? null,
+        id,
+        // 标题匹配不上时返回 null，不要硬挂到第一章上（错章关联会串到按章展示和导出）。
+        chapterId: chapter?.id ?? null,
         chapterTitle: chapter?.title ?? chapterTitle,
         point: point.slice(0, 120),
         evidence: typeof value.evidence === 'string' ? value.evidence.replace(/\s+/g, ' ').trim().slice(0, 160) : '',
@@ -121,8 +150,8 @@ export async function auditXhsCoverage(args: {
     missing,
     checkedChapters: chapters.length,
     note:
-      missing.length > 0
+      (missing.length > 0
         ? `模型发现 ${missing.length} 个可能的漏点；已按章节列在下方，建议人工核对。`
-        : '模型没有发现明显漏点；这仍是辅助检查，不等于形式化证明。',
+        : '模型没有发现明显漏点；这仍是辅助检查，不等于形式化证明。') + budgetNote,
   }
 }
