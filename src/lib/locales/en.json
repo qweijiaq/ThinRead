@@ -2174,5 +2174,16 @@
   "删除失败：": "Delete failed: ",
   "当前环境不支持写入剪贴板。": "This environment does not allow clipboard writes.",
   "已复制选中文字。": "Selected text copied.",
-  "保存失败：": "Save failed: "
+  "保存失败：": "Save failed: ",
+  "加载失败：": "Load failed: ",
+  "重试": "Retry",
+  "关闭阅读小结？": "Close the reading summary?",
+  "这份小结还没存成笔记，关闭后需要重新生成。": "This summary has not been saved as a note yet; closing it means generating it again.",
+  "继续编辑": "Keep editing",
+  "放弃修改？": "Discard changes?",
+  "还有没保存的修改，关闭后会丢失。": "There are unsaved changes; closing now loses them.",
+  "放弃修改": "Discard",
+  "可能相关": "Possibly related",
+  "搜索选项…": "Search options…",
+  "已撤销 AI 优化。": "AI rewrite undone."
 }

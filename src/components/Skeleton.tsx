@@ -19,8 +19,18 @@ export function SkeletonRows({ rows = 3, className = '' }: { rows?: number; clas
   )
 }
 
+/**
+ * 整页骨架的实时区域只保留这一处文案（#152）。`role="status"` 挂在 `<main>` 上会覆盖它的
+ * 隐式 landmark 角色，屏幕阅读器用户在加载期间无法用「主内容区」快捷跳转；而且把整页骨架塞进
+ * 实时区域，任何子节点重渲染都可能被当成状态文本播报（原来靠逐个 `aria-hidden` 子块兜住，很脆）。
+ * 静态骨架本身不必进无障碍树，所以实时区域只放这句 sr-only 文案。
+ */
 function LoadingLabel(): JSX.Element {
-  return <span className="sr-only">{t('正在加载…')}</span>
+  return (
+    <span className="sr-only" role="status">
+      {t('正在加载…')}
+    </span>
+  )
 }
 
 function ChartBars({ count = 14 }: { count?: number }): JSX.Element {
@@ -50,7 +60,7 @@ function RankRows({ rows = 4 }: { rows?: number }): JSX.Element {
 /** 统计页：标题 + 四张指标卡 + 柱状图 + 排行。 */
 export function StatsSkeleton(): JSX.Element {
   return (
-    <main className="stats-view" role="status" aria-busy="true">
+    <main className="stats-view" aria-busy="true">
       <LoadingLabel />
       <div className="stats-view-head" aria-hidden="true">
         <SkeletonBlock className="sk-back" />
@@ -87,7 +97,7 @@ export function StatsSkeleton(): JSX.Element {
 /** 周复盘列表：标题 + 年份筛选 + 折叠条目。 */
 export function WeeklySkeleton(): JSX.Element {
   return (
-    <main className="weekly-view" role="status" aria-busy="true">
+    <main className="weekly-view" aria-busy="true">
       <LoadingLabel />
       <div className="stats-view-head" aria-hidden="true">
         <SkeletonBlock className="sk-back" />
@@ -116,7 +126,7 @@ export function WeeklySkeleton(): JSX.Element {
 /** 笔记库：标题与操作 + 筛选工具条 + 单列笔记卡。 */
 export function NotesSkeleton(): JSX.Element {
   return (
-    <main className="notes-library" role="status" aria-busy="true">
+    <main className="notes-library" aria-busy="true">
       <LoadingLabel />
       <div className="notes-library-head" aria-hidden="true">
         <div>
@@ -157,7 +167,7 @@ export function NotesSkeleton(): JSX.Element {
 /** 知识地图：标题与模式切换 + 工具条 + 画布。 */
 export function MapSkeleton(): JSX.Element {
   return (
-    <main className="map-view" role="status" aria-busy="true">
+    <main className="map-view" aria-busy="true">
       <LoadingLabel />
       <div className="map-header" aria-hidden="true">
         <div>
@@ -192,7 +202,7 @@ export function MapSkeleton(): JSX.Element {
 /** 生成内容库：标题 + 筛选条 + 左列表右预览。 */
 export function ContentSkeleton(): JSX.Element {
   return (
-    <main className="content-view" role="status" aria-busy="true">
+    <main className="content-view" aria-busy="true">
       <LoadingLabel />
       <div className="content-head" aria-hidden="true">
         <div>
@@ -237,7 +247,7 @@ export function ContentSkeleton(): JSX.Element {
 /** AI 工作台：标题栏 + 左侧工具轨道 + 中间任务面板。 */
 export function LabSkeleton(): JSX.Element {
   return (
-    <main className="lab-view" role="status" aria-busy="true">
+    <main className="lab-view" aria-busy="true">
       <LoadingLabel />
       <header className="lab-header" aria-hidden="true">
         <div>
@@ -293,7 +303,7 @@ export function LabSkeleton(): JSX.Element {
 /** 整本生成：标题栏 + 左章节列表 + 右成稿。 */
 export function ComposeSkeleton(): JSX.Element {
   return (
-    <main className="compose-view" role="status" aria-busy="true">
+    <main className="compose-view" aria-busy="true">
       <LoadingLabel />
       <div className="compose-head" aria-hidden="true">
         <div>
@@ -353,7 +363,7 @@ export function ComposeSkeleton(): JSX.Element {
 /** 通用兜底：未知视图或嵌入面板的加载占位。 */
 export function ViewSkeleton(): JSX.Element {
   return (
-    <div className="view-loading-shell" role="status" aria-busy="true">
+    <div className="view-loading-shell" aria-busy="true">
       <LoadingLabel />
       <div className="view-skeleton" aria-hidden="true">
         <SkeletonBlock className="sk-title" />

@@ -310,6 +310,14 @@ const KEY_PATTERNS: RegExp[] = [
 
 const KEY_WORDS = /(不是|而是|真正|关键|核心|本质|意味着|所以|只有|其实|方法|判断|标准)/
 
+/**
+ * 可高亮短语的最小长度（按码元）。
+ * `findKeyPhrase` 明确允许返回 2 个字的短语（「自由」「方法」），`drawEmphasizedLines`
+ * 的匹配下界必须与之共用同一个常量——原来是各自写死的 `>= 2` / `>= 3`，2 字短语
+ * 会被静默跳过，表现为「高亮时有时无」。
+ */
+const MIN_EMPHASIS_LENGTH = 2
+
 function trimPhrase(text: string, maxLength: number): string {
   const clean = text.replace(/^[\s，。；：、,.;:!?！？]+|[\s，。；：、,.;:!?！？]+$/g, '')
   if (clean.length <= maxLength) return clean
@@ -330,7 +338,7 @@ export function findKeyPhrase(text: string, maxLength = 14): string {
     const match = normalized.match(pattern)
     if (match?.[1]) {
       const phrase = trimPhrase(match[1], maxLength)
-      if (phrase.length >= 2) return phrase
+      if (phrase.length >= MIN_EMPHASIS_LENGTH) return phrase
     }
   }
   const clauses = normalized
@@ -359,12 +367,18 @@ export function drawEmphasizedLines(
   palette: SharePalette,
   color: string,
 ): void {
+  // 本文件其余绘制函数都成对 `save()/restore()`，这里原先直接改写 `ctx.font` 与
+  // `ctx.fillStyle` 且不恢复：调用方在同一 ctx 上继续绘制时会继承错误的字体/填充色。
+  // 同时把对齐方式写死成本函数的绘制约定（左对齐、top 基线），不再隐式依赖调用方遗留值。
+  ctx.save()
   ctx.font = font
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
   const key = phrase.trim()
   if (key) {
     for (const [index, line] of lines.entries()) {
       let matched = ''
-      for (let length = Math.min(key.length, line.length); length >= 3; length--) {
+      for (let length = Math.min(key.length, line.length); length >= MIN_EMPHASIS_LENGTH; length--) {
         if (line.includes(key.slice(0, length))) {
           matched = key.slice(0, length)
           break
@@ -381,6 +395,7 @@ export function drawEmphasizedLines(
   }
   ctx.fillStyle = color
   lines.forEach((line, index) => ctx.fillText(line, x, y + index * lineHeight))
+  ctx.restore()
 }
 
 

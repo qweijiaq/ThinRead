@@ -144,6 +144,32 @@ export function contentToMarkdown(item: ContentItem): string {
   return item.content
 }
 
+interface SnippetCacheEntry {
+  kind: ContentKind
+  content: string
+  /** 归一化空白后的正文，按码位拆好，取前 N 个字符不必再整体扫描一遍。 */
+  chars: string[]
+}
+
+/**
+ * `contentSnippet` 在列表里逐行调用，而它要先把整段 JSON 解析成 Markdown
+ * （`contentToMarkdown` 会对 PDF 页/整本成稿这类数百 KB 的内容做 `JSON.parse` 与全文拼接）。
+ * 按 item 对象做 `WeakMap` 缓存：引用不变就复用，引用变了（重新拉取/编辑后替换）自动失效；
+ * 同时比对 `kind` 与 `content`，防止同一个对象被就地改写后拿到旧结果。
+ */
+const snippetCache = new WeakMap<ContentItem, SnippetCacheEntry>()
+
+function snippetChars(item: ContentItem): string[] {
+  const cached = snippetCache.get(item)
+  if (cached && cached.kind === item.kind && cached.content === item.content) return cached.chars
+  const chars = Array.from(contentToMarkdown(item).replace(/\s+/g, ' ').trim())
+  snippetCache.set(item, { kind: item.kind, content: item.content, chars })
+  return chars
+}
+
 export function contentSnippet(item: ContentItem, length = 140): string {
-  return contentToMarkdown(item).replace(/\s+/g, ' ').trim().slice(0, length)
+  const limit = Number.isFinite(length) ? Math.max(0, Math.floor(length)) : 140
+  // 必须按码位截断：`slice` 按 UTF-16 码元切，第 140 位落在 emoji 等代理对中间时
+  // 会产出半个字符（显示成 `?`）。
+  return snippetChars(item).slice(0, limit).join('')
 }

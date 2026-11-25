@@ -202,69 +202,73 @@ export async function runRealNotesE2e(): Promise<void> {
     apiKey: settings.apiKey,
   }
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'thinread-notes-cache-'))
-  const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
-  const startedAt = Date.now()
-  const first = await generateChapterNotes(
-    {
-      bookTitle: '真实模型标准档基线',
-      chapterTitle: '专注与环境',
-      chapterText: longer,
-      chapterHtml: '',
-      config,
-      demo: false,
-      mode: 'standard',
-      usage,
-      cacheDir,
-    },
-    () => undefined,
-    AbortSignal.timeout(300_000),
-  )
-  const firstMs = Date.now() - startedAt
-  const cachedStartedAt = Date.now()
-  const second = await generateChapterNotes(
-    {
-      bookTitle: '真实模型标准档基线',
-      chapterTitle: '专注与环境',
-      chapterText: longer,
-      chapterHtml: '',
-      config,
-      demo: false,
-      mode: 'standard',
-      cacheDir,
-    },
-    () => undefined,
-    AbortSignal.timeout(30_000),
-  )
-  const cachedMs = Date.now() - cachedStartedAt
-  fs.rmSync(cacheDir, { recursive: true, force: true })
-
-  if (first.notes.length === 0) throw new Error('真实模型没有返回任何笔记。')
-  if (first.report.degraded?.length) throw new Error(`真实模型生成出现降级：${JSON.stringify(first.report.degraded)}`)
-  if (!second.report.cached) throw new Error('第二次生成没有命中内容哈希缓存。')
-  if (second.report.usage?.totalTokens !== 0) throw new Error('缓存命中仍然消耗了 token。')
-  if (second.notes.length !== first.notes.length) throw new Error('缓存结果与首次生成不一致。')
-
-  console.log(
-    JSON.stringify(
+  // 缓存目录里有模型原始输出，必须无条件删除：两次生成之间或之后的任一断言抛错都不能跳过清理。
+  try {
+    const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+    const startedAt = Date.now()
+    const first = await generateChapterNotes(
       {
-        provider: settings.provider,
-        model: settings.model,
-        mode: first.report.mode,
-        firstMs,
-        tokens: usage,
-        inputChars: longer.length,
-        condensedChars: first.report.condensedChars,
-        ratio: first.report.ratio,
-        cards: first.report.cards,
-        divergences: first.report.divergences,
-        fidelityMissing: first.report.fidelityMissing,
-        notes: first.notes.length,
-        cached: second.report.cached,
-        cachedTokens: second.report.cachedTokens,
-        cachedMs,
+        bookTitle: '真实模型标准档基线',
+        chapterTitle: '专注与环境',
+        chapterText: longer,
+        chapterHtml: '',
+        config,
+        demo: false,
+        mode: 'standard',
+        usage,
+        cacheDir,
       },
-      null,
-      2,
-    ),
-  )
+      () => undefined,
+      AbortSignal.timeout(300_000),
+    )
+    const firstMs = Date.now() - startedAt
+    const cachedStartedAt = Date.now()
+    const second = await generateChapterNotes(
+      {
+        bookTitle: '真实模型标准档基线',
+        chapterTitle: '专注与环境',
+        chapterText: longer,
+        chapterHtml: '',
+        config,
+        demo: false,
+        mode: 'standard',
+        cacheDir,
+      },
+      () => undefined,
+      AbortSignal.timeout(30_000),
+    )
+    const cachedMs = Date.now() - cachedStartedAt
+
+    if (first.notes.length === 0) throw new Error('真实模型没有返回任何笔记。')
+    if (first.report.degraded?.length) throw new Error(`真实模型生成出现降级：${JSON.stringify(first.report.degraded)}`)
+    if (!second.report.cached) throw new Error('第二次生成没有命中内容哈希缓存。')
+    if (second.report.usage?.totalTokens !== 0) throw new Error('缓存命中仍然消耗了 token。')
+    if (second.notes.length !== first.notes.length) throw new Error('缓存结果与首次生成不一致。')
+
+    console.log(
+      JSON.stringify(
+        {
+          provider: settings.provider,
+          model: settings.model,
+          mode: first.report.mode,
+          firstMs,
+          tokens: usage,
+          inputChars: longer.length,
+          condensedChars: first.report.condensedChars,
+          ratio: first.report.ratio,
+          cards: first.report.cards,
+          divergences: first.report.divergences,
+          fidelityMissing: first.report.fidelityMissing,
+          notes: first.notes.length,
+          cached: second.report.cached,
+          cachedTokens: second.report.cachedTokens,
+          cachedMs,
+        },
+        null,
+        2,
+      ),
+    )
+  } finally {
+    fs.rmSync(cacheDir, { recursive: true, force: true })
+  }
 }

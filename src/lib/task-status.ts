@@ -19,9 +19,29 @@ export function isFreshJobError(updatedAt: string, ttlMs = AI_JOB_ERROR_TTL_MS):
 }
 
 /**
+ * 「启动时是否恢复到任务中心」的显式映射。
+ *
+ * 用穷尽 `Record` 而不是 `status === 'running' || status === 'paused' || …`：
+ * `RestorableTaskStatus`（即 `BackgroundTask['status']`）新增状态时，这里缺少对应键会
+ * **直接编译报错**；而原来的 `||` 白名单会让新状态静默返回 `false`——主进程还在跑、
+ * 数据库记录也还在，渲染层任务中心却不显示，用户既看不到进度也没法取消。
+ */
+const RESTORE_ON_START: Record<RestorableTaskStatus, boolean> = {
+  running: true,
+  paused: true,
+  error: true,
+  done: false,
+  cancelled: false,
+}
+
+/**
  * 应用启动时只恢复仍需关注的任务。
  * 完成/取消的任务在本次会话里可以保留，但重启后不应继续占着任务中心。
+ *
+ * 未知状态保守返回 `true`：类型上参数是 `BackgroundTask['status']`，但真实数据分别来自
+ * localStorage（`useTasks.normalizeTask` 已按 `TASK_STATUSES` 校验）与 SQLite TEXT 列，
+ * 运行期仍可能拿到历史值/脏值。宁可多显示一条可取消的任务，也不要让任务凭空消失。
  */
 export function shouldRestoreTask(status: RestorableTaskStatus): boolean {
-  return status === 'running' || status === 'paused' || status === 'error'
+  return RESTORE_ON_START[status] ?? true
 }

@@ -18,6 +18,8 @@ interface SelectProps {
   ariaLabel?: string
   /** 选项很多时（例如模型列表）在弹层顶部显示搜索框。 */
   searchable?: boolean
+  /** 搜索框占位文案。原来写死「搜索模型…」，语言/主题这类通用场景会显示错文案（#144）。 */
+  searchPlaceholder?: string
 }
 
 interface PopoverPosition {
@@ -37,6 +39,7 @@ export function Select({
   disabled = false,
   ariaLabel,
   searchable = false,
+  searchPlaceholder = t('搜索选项…'),
 }: SelectProps): JSX.Element {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -61,13 +64,17 @@ export function Select({
         )
       : options
   const selected = options.find((option) => option.value === value)
-  const selectedIndex = Math.max(0, filteredOptions.findIndex((option) => option.value === value))
 
   function openMenu(): void {
     if (disabled) return
     openedAtRef.current = Date.now()
-    initialFocusIndexRef.current = selectedIndex
-    setActiveIndex(selectedIndex)
+    // 初始高亮必须按**未过滤**的选项表算下标：`filteredOptions` 用的是本次渲染的旧 query，
+    // 而 `setQuery('')` 要到下一帧才生效，上一次搜索过（`choose()` 没有重置 query）再打开时
+    // 会拿过滤后列表的下标去索引完整列表，高亮/焦点落到错误的选项上（#142）。
+    const selectedIndex = options.findIndex((option) => option.value === value)
+    const initialIndex = selectedIndex >= 0 ? selectedIndex : 0
+    initialFocusIndexRef.current = initialIndex
+    setActiveIndex(initialIndex)
     setQuery('')
     setOpen(true)
   }
@@ -76,6 +83,8 @@ export function Select({
     if (option.disabled) return
     onChange(option.value)
     setOpen(false)
+    // 关闭时一并丢掉搜索词：否则下次打开会先按上一次的搜索词渲染一帧过滤列表（#142）。
+    setQuery('')
     window.requestAnimationFrame(() => triggerRef.current?.focus())
   }
 
@@ -150,10 +159,14 @@ export function Select({
     let next = activeIndex
     for (let step = 0; step < filteredOptions.length; step++) {
       next = (next + delta + filteredOptions.length) % filteredOptions.length
-      if (!filteredOptions[next]?.disabled) break
+      if (filteredOptions[next]?.disabled) continue
+      // 找到第一个可用项才落状态：原来循环走完会把下标留在一个 disabled 项上，而
+      // `<button disabled>` 无法聚焦，`focus()` 变成 no-op —— 焦点没动、`is-active` 样式却
+      // 跳走了，上下键看起来「卡死」（#143）。
+      setActiveIndex(next)
+      optionRefs.current[next]?.focus()
+      return
     }
-    setActiveIndex(next)
-    optionRefs.current[next]?.focus()
   }
 
   return (
@@ -211,21 +224,37 @@ export function Select({
                       setActiveIndex(0)
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === 'ArrowDown') {
+                      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                         event.preventDefault()
                         // 焦点与 activeIndex 一起移动，否则高亮项和实际焦点会对不上。
-                        setActiveIndex(0)
-                        optionRefs.current[0]?.focus()
-                      } else if (event.key === 'Enter' && filteredOptions[activeIndex]) {
+                        // ArrowUp 原来完全没处理：从搜索框往上走应当落到最后一项（#144）。
+                        // 没有匹配项时不动 activeIndex（ArrowUp 会算出 -1，`aria-activedescendant`
+                        // 就会指向一个不存在的 id）。
+                        if (filteredOptions.length === 0) return
+                        const nextIndex = event.key === 'ArrowUp' ? filteredOptions.length - 1 : 0
+                        setActiveIndex(nextIndex)
+                        optionRefs.current[nextIndex]?.focus()
+                      } else if (event.key === 'Enter') {
+                        // 去掉非空断言：局部变量判空后交给 `choose()`，索引越界不会变成运行时类型谎报。
+                        const active = filteredOptions[activeIndex]
+                        if (!active) return
                         event.preventDefault()
-                        choose(filteredOptions[activeIndex]!)
+                        choose(active)
+                      } else if ((event.key === 'Home' || event.key === 'End') && (event.metaKey || event.ctrlKey)) {
+                        // 只接「⌘/Ctrl + Home/End」：裸 Home/End 在输入框里属于光标移动，
+                        // 抢过来会破坏正常的文字编辑（#144）。
+                        event.preventDefault()
+                        if (filteredOptions.length === 0) return
+                        const index = event.key === 'Home' ? 0 : filteredOptions.length - 1
+                        setActiveIndex(index)
+                        optionRefs.current[index]?.focus()
                       } else if (event.key === 'Escape') {
                         event.preventDefault()
                         setOpen(false)
                         triggerRef.current?.focus()
                       }
                     }}
-                    placeholder={t('搜索模型…')}
+                    placeholder={searchPlaceholder}
                     spellCheck={false}
                     autoComplete="off"
                   />

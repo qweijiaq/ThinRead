@@ -84,13 +84,27 @@ const LEFT = 88
 const RIGHT = 88
 const CONTENT_WIDTH = PAGE_WIDTH - LEFT - RIGHT
 const CARD_TEXT_WIDTH = CONTENT_WIDTH - 134
-const CONTENT_HEIGHT = 940
-const CARD_GAP = 44
+/**
+ * 内容页卡片堆叠区。必须与 `drawStack` 的 `top`/`bottom` 完全一致：
+ * 装箱（`packCards`）与绘制用的是同一块画布空间，原来是 940 与 924 两个数，
+ * 装箱能塞进去的内容绘制时已经压到分页点上了。
+ */
+const STACK_TOP = 300
+const STACK_BOTTOM = PAGE_HEIGHT - 216
+const STACK_HEIGHT = STACK_BOTTOM - STACK_TOP
 const HEADING_SIZE = 42
 const HEADING_LINE_HEIGHT = 58
+const HEADING_GAP = 20
 const BODY_SIZE = 28
 const BODY_LINE_HEIGHT = 50
-const META_HEIGHT = 44
+const TAG_BLOCK_HEIGHT = 40
+const ANNOTATION_HEIGHT = 34
+/** 一页里最多几张卡片时才会画「原文 / 作用」批注（`drawStack` 里同一个门槛）。 */
+const MAX_ANNOTATION_PARTS = 2
+/** 卡片圆角内边距：上下各一份，装箱必须算进高度。 */
+const CARD_PADDING = 26
+/** 同一页里两张卡片之间的间距（原装箱误用了 44）。 */
+const CARD_STACK_GAP = 24
 
 const SANS = SHARE_SANS
 
@@ -272,6 +286,29 @@ function contentGroups(input: PlanInput): Array<{ chapterTitle: string | null; n
     }))
 }
 
+/**
+ * 一张卡片在内容页上的真实占用高度（含圆角内边距）。装箱（`packCards`）与绘制
+ * （`drawStack`）**必须**共用这一份实现。
+ *
+ * 原来是两套模型，装箱一路少算：标题后间距按 8（绘制 20）、标签按 44（绘制 40）、
+ * 卡片间隙按 44（绘制 24），而且完全没算上下各 26 的内边距——每张卡片少算 60px 以上。
+ * 一页排 3~4 张时绘制总高会明显超过 `STACK_HEIGHT`，而
+ * `y = top + Math.max(0, (bottom - top - totalHeight) / 2)` 只保证不为负、不会反向
+ * 压缩内容，圆角卡片于是压到分页点（y=1332）甚至画布外（1440）。
+ */
+function stackCardHeight(part: XhsCarouselPart, allowAnnotation: boolean): number {
+  const heading = part.headingLines.length > 0 ? part.headingLines.length * HEADING_LINE_HEIGHT + HEADING_GAP : 0
+  const annotation =
+    allowAnnotation && (part.quote || part.role) && part.bodyLines.length <= 3 ? ANNOTATION_HEIGHT : 0
+  return (
+    heading +
+    part.bodyLines.length * BODY_LINE_HEIGHT +
+    (part.tags.length > 0 ? TAG_BLOCK_HEIGHT : 0) +
+    annotation +
+    CARD_PADDING * 2
+  )
+}
+
 function packCards(
   cards: XhsCarouselCard[],
   chapterTitle: string | null,
@@ -304,34 +341,41 @@ function packCards(
     let cursor = 0
     let first = true
     while (first || cursor < bodyLines.length) {
-      const gap = current.length > 0 ? CARD_GAP : 0
-      const available = CONTENT_HEIGHT - used - gap
-      const headingHeight = first ? headingLines.length * HEADING_LINE_HEIGHT + 8 : 26
-      const metaHeight = first && card.tags.length > 0 ? META_HEIGHT : 0
-      let maxBody = Math.floor((available - headingHeight - metaHeight) / BODY_LINE_HEIGHT)
-      if (maxBody <= 0) {
+      const gap = current.length > 0 ? CARD_STACK_GAP : 0
+      const available = STACK_HEIGHT - used - gap
+      // 批注只在「本页最终不超过 2 张」时才画。装箱时按「这一张加进去后不超过 2 张」
+      // 预留：宁可多留一点空隙（本页最终有 3 张时不画批注），也不要少留导致溢出。
+      const allowAnnotation = current.length + 1 <= MAX_ANNOTATION_PARTS
+      const part = (bodyChunk: string[]): XhsCarouselPart => ({
+        cardId: card.id,
+        number: card.number,
+        headingLines: first ? headingLines : [],
+        bodyLines: bodyChunk,
+        tags: first ? card.tags : [],
+        quote: first ? card.quote ?? '' : '',
+        role: first ? card.role ?? '' : '',
+        continuation: !first,
+      })
+      // 先按行高粗算上限，再用**绘制用的同一个高度函数**逐行收紧。
+      let maxBody = Math.min(bodyLines.length - cursor, Math.floor(available / BODY_LINE_HEIGHT))
+      while (maxBody > 0 && stackCardHeight(part(bodyLines.slice(cursor, cursor + maxBody)), allowAnnotation) > available) {
+        maxBody -= 1
+      }
+      if (bodyLines.length - cursor > 0 && maxBody <= 0) {
         if (current.length > 0) {
           flush()
           continue
         }
         maxBody = 1
       }
-      if (current.length > 0 && maxBody < 2) {
+      if (current.length > 0 && maxBody < 2 && bodyLines.length - cursor >= 2) {
         flush()
         continue
       }
       const chunk = bodyLines.slice(cursor, cursor + maxBody)
-      current.push({
-        cardId: card.id,
-        number: card.number,
-        headingLines: first ? headingLines : [],
-        bodyLines: chunk,
-        tags: first ? card.tags : [],
-        quote: first ? card.quote ?? '' : '',
-        role: first ? card.role ?? '' : '',
-        continuation: !first,
-      })
-      used += gap + headingHeight + chunk.length * BODY_LINE_HEIGHT + metaHeight
+      const full = part(chunk)
+      current.push(full)
+      used += gap + stackCardHeight(full, allowAnnotation)
       cursor += chunk.length
       first = false
       if (cursor < bodyLines.length || current.length >= perPage) flush()
@@ -498,6 +542,18 @@ export function defaultMeasureContext(): CanvasRenderingContext2D {
   return ctx
 }
 
+interface FittedText {
+  lines: string[]
+  size: number
+  lineHeight: number
+  font: string
+  /**
+   * 是否有内容因放不下被丢掉。调用方要么像 `drawContent` 那样改用 `fitOneLine` 自行加省略号，
+   * 要么直接用 `lines`——最后一行已经补过 `…`，不会再出现「句子说到一半就没了」。
+   */
+  truncated: boolean
+}
+
 function fitText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -508,24 +564,34 @@ function fitText(
   lineHeightRatio: number,
   family: string,
   weight: string,
-): { lines: string[]; size: number; lineHeight: number; font: string } {
+): FittedText {
   for (let size = maxSize; size >= minSize; size -= 2) {
     const lines = wrapLines(ctx, text, width, size, family, weight)
     const lineHeight = Math.round(size * lineHeightRatio)
     if (lines.length * lineHeight <= maxHeight) {
       const last = lines[lines.length - 1]?.trim() ?? ''
       if (lines.length > 1 && last.length <= 2 && size > minSize) continue
-      return { lines, size, lineHeight, font: `${weight} ${size}px ${family}` }
+      return { lines, size, lineHeight, font: `${weight} ${size}px ${family}`, truncated: false }
     }
   }
   const size = minSize
   const lineHeight = Math.round(size * lineHeightRatio)
   const lines = wrapLines(ctx, text, width, size, family, weight)
+  const maxLines = Math.max(1, Math.floor(maxHeight / lineHeight))
+  const kept = lines.slice(0, maxLines)
+  const truncated = lines.length > maxLines
+  if (truncated && kept.length > 0) {
+    // 兜底分支原来直接把超出的行 `slice` 掉，既不补省略号也不告诉调用方——导出的图片里
+    // 句子就停在半句。这里至少在最后一行末尾标出截断。
+    const last = kept[kept.length - 1]!.replace(/[，。；：、,.;:\s]+$/, '')
+    kept[kept.length - 1] = `${last}…`
+  }
   return {
-    lines: lines.slice(0, Math.max(1, Math.floor(maxHeight / lineHeight))),
+    lines: kept,
     size,
     lineHeight,
     font: `${weight} ${size}px ${family}`,
+    truncated,
   }
 }
 
@@ -968,18 +1034,13 @@ function drawStack(
   palette: XhsPalette,
 ): void {
   const parts = page.parts
-  const top = 300
-  const bottom = PAGE_HEIGHT - 216
-  const gap = 24
-  const padding = 26
-  const blockHeight = (part: XhsCarouselPart): number => {
-    const heading = part.headingLines.length * HEADING_LINE_HEIGHT
-    const body = part.bodyLines.length * BODY_LINE_HEIGHT
-    const tags = part.tags.length > 0 ? 40 : 0
-    const annotation = page.parts.length <= 2 && (part.quote || part.role) && part.bodyLines.length <= 3 ? 34 : 0
-    return heading + (heading > 0 ? 20 : 0) + body + tags + annotation
-  }
-  const cardHeight = (part: XhsCarouselPart): number => blockHeight(part) + padding * 2
+  const top = STACK_TOP
+  const bottom = STACK_BOTTOM
+  const gap = CARD_STACK_GAP
+  const padding = CARD_PADDING
+  // 高度模型与 packCards 共用 `stackCardHeight`，不再各算一套。
+  const allowAnnotation = parts.length <= MAX_ANNOTATION_PARTS
+  const cardHeight = (part: XhsCarouselPart): number => stackCardHeight(part, allowAnnotation)
   const totalHeight =
     parts.reduce((sum, part) => sum + cardHeight(part), 0) + Math.max(0, parts.length - 1) * gap
   let y = top + Math.max(0, (bottom - top - totalHeight) / 2)
@@ -1025,7 +1086,7 @@ function drawStack(
       )
       cursor += part.bodyLines.length * BODY_LINE_HEIGHT
     }
-    if (page.parts.length <= 2 && part.bodyLines.length <= 3) {
+    if (allowAnnotation && part.bodyLines.length <= 3) {
       const label = part.role ? t('作用') : part.quote ? t('原文') : ''
       const annotation = part.role
         ? part.role
@@ -1073,8 +1134,9 @@ function drawContent(
   ctx.fillStyle = palette.accent
   ctx.fillRect(LEFT, 158, 8, 38)
   ctx.fillStyle = palette.ink
-  ctx.font = header.font
-  ctx.fillText(header.lines[0] ?? '', LEFT + 26, 156)
+  // 页头只画一行（下面紧接《书名》），`fitText` 在最小字号下仍放不下时会丢掉后面的行；
+  // 用同一字号再过一遍 `fitOneLine`：放不下就补 `…`，长章节名不再「说到一半就没了」。
+  ctx.fillText(fitOneLine(ctx, chapter, CONTENT_WIDTH - 60, header.font), LEFT + 26, 156)
   ctx.fillStyle = palette.muted
   ctx.font = `600 18px ${SANS}`
   ctx.fillText(`《${plan.bookTitle}》`, LEFT + 26, 206)

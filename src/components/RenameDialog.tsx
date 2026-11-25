@@ -1,6 +1,8 @@
 import { t } from '../lib/i18n.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { confirmDialog } from './ConfirmDialog.js'
 
 interface RenameDialogProps {
   open: boolean
@@ -19,6 +21,11 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  // `open` 变 false 后组件返回 null，但 `onSave` 的 Promise 仍在途：落定后不能再写状态、
+  // 也不能二次 `onClose()`（父组件此刻可能已经换了新的 renameTarget）（#137）。
+  const openRef = useRef(open)
+  openRef.current = open
+  const closingRef = useRef(false)
 
   useEffect(() => {
     if (!open) return
@@ -33,33 +40,67 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
     return () => window.clearTimeout(timer)
   }, [open, value, secondaryValue])
 
-  const dialogRef = useDialogFocus<HTMLFormElement>(open, onClose, 'input')
+  const dialogRef = useDialogFocus<HTMLFormElement>(open, () => void requestClose(), 'input')
 
   if (!open) return null
+
+  /**
+   * 关闭统一入口（Esc / 遮罩 / × / 取消四处共用）：有未保存的修改时先确认，
+   * 并让 `saving` 期间的关闭操作失效——否则「我点了取消、书名还是被改了」（#138）。
+   */
+  async function requestClose(): Promise<void> {
+    if (saving || closingRef.current) return
+    const dirty = draft !== value || (secondaryLabel ? secondaryDraft !== (secondaryValue ?? '') : false)
+    if (!dirty) {
+      onClose()
+      return
+    }
+    closingRef.current = true
+    try {
+      const confirmed = await confirmDialog({
+        title: t('放弃修改？'),
+        message: t('还有没保存的修改，关闭后会丢失。'),
+        confirmLabel: t('放弃修改'),
+        cancelLabel: t('继续编辑'),
+        danger: true,
+      })
+      if (confirmed) onClose()
+    } finally {
+      closingRef.current = false
+    }
+  }
 
   async function submit(): Promise<void> {
     if (saving) return
     setSaving(true)
     setError(null)
     try {
-      await onSave(draft, secondaryLabel ? secondaryDraft : undefined)
+      // 组件自身做归一化：非空校验用的是 `trim()`，提交就该是同一个值；原来「校验按 trim、
+      // 提交按原文」全靠调用方 `saveRename` 恰好也做了归一化，换个调用方就把首尾空格写库（#137）。
+      const next = draft.replace(/\s+/g, ' ').trim()
+      const nextSecondary = secondaryLabel ? secondaryDraft.replace(/\s+/g, ' ').trim() : undefined
+      await onSave(next, nextSecondary)
+      if (!openRef.current) return
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (!openRef.current) return
+      setError(messageOf(err))
     } finally {
-      setSaving(false)
+      // 关闭后写状态无意义（下次打开时 effect 会复位）；打开中才更新。
+      if (openRef.current) setSaving(false)
     }
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    // `onClick` 而非 `onMouseDown`：在输入框里拖选、鼠标从遮罩起手都不再直接关窗（#138）。
+    <div className="modal-backdrop" onClick={() => void requestClose()}>
       <form
         ref={dialogRef}
         className="modal rename-modal"
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
@@ -67,7 +108,13 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
       >
         <div className="modal-head">
           <h2>{title}</h2>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => void requestClose()}
+            disabled={saving}
+            aria-label={t('关闭')}
+          >
             ×
           </button>
         </div>
@@ -78,7 +125,10 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') onClose()
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                void requestClose()
+              }
             }}
             maxLength={200}
             aria-label={label}
@@ -91,7 +141,10 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
               value={secondaryDraft}
               onChange={(event) => setSecondaryDraft(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') onClose()
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  void requestClose()
+                }
               }}
               maxLength={200}
               aria-label={secondaryLabel}
@@ -103,7 +156,7 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
         <div className="modal-footer">
           <span className="modal-meta">{t('最多 200 个字')}</span>
           <div className="modal-footer-actions">
-            <button type="button" className="ghost-button" onClick={onClose}>
+            <button type="button" className="ghost-button" onClick={() => void requestClose()} disabled={saving}>
               {t('取消')}
             </button>
             <button type="submit" className="primary-button" disabled={saving || !draft.trim()}>

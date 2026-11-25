@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
@@ -29,14 +29,38 @@ export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: Spli
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  /**
+   * 只在「打开那一刻 / 换了书」初始化一次。`options` 是 `useMemo` 结果，`chapters` 引用一变就是
+   * 新对象；原来把它放进依赖，对话框开着时只要章节列表被刷新（保存笔记、隐藏/恢复章节、
+   * `refreshBook` 等），就会把用户已选的拆分章节和**手改过的新书书名**一起重置回默认值（#153）。
+   */
+  const initKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!open) return
+    if (!open || !book) {
+      if (!open) initKeyRef.current = null
+      return
+    }
+    if (initKeyRef.current === book.id) return
+    initKeyRef.current = book.id
     setFromChapterId(options[0]?.value ?? '')
-    setTitle(book ? `${book.title} · ${t('下篇')}` : '')
+    setTitle(`${book.title} · ${t('下篇')}`)
     setError(null)
-  }, [open, book?.id, options])
+    // `options` 故意不进依赖：它只需要在打开那一刻的当前值（见上面的说明）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, book?.id])
 
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, 'select')
+  // 列表刷新后只做「修正失效值」：已选章节被删/被并走时回落到第一个可选项，不动书名与其它输入。
+  useEffect(() => {
+    if (!open || options.length === 0) return
+    setFromChapterId((current) =>
+      options.some((option) => option.value === current) ? current : options[0]?.value ?? '',
+    )
+  }, [open, options])
+
+  // 初始聚焦选择器必须是自绘 Select 的触发按钮：本组件没有原生 `<select>`，
+  // 原来的 `'select'` 永远命中不到，会退回到 `[data-autofocus]` → 头部的「关闭 ×」，
+  // 键盘用户直接回车等于关掉对话框（#154）。
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, '.ui-select-trigger')
   if (!open || !book) return null
 
   async function split(): Promise<void> {

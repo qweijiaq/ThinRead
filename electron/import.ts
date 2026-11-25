@@ -31,6 +31,64 @@ import { chaptersFromHtml, isReferenceHeading, splitTextIntoChapters } from './p
 import { stripReferencesFromChapters } from './references.js'
 import { parseUrl } from './parsers/url.js'
 
+/** GB18030 / UTF-8 都解不出来时，替换字符占比超过这个值就认为编码不可识别。 */
+const MAX_REPLACEMENT_RATIO = 0.02
+
+function hasPrefixBytes(buffer: Uint8Array, bytes: number[]): boolean {
+  return buffer.length >= bytes.length && bytes.every((byte, index) => buffer[index] === byte)
+}
+
+/**
+ * 无 BOM 的 UTF-16 判断：纯英文/数字的 UTF-16 文本一半字节是 0x00，
+ * 且（LE 时）集中在奇数位。NUL 密度低于 20% 一律不当 UTF-16。
+ */
+function guessUtf16Endianness(buffer: Uint8Array): 'utf-16le' | 'utf-16be' | null {
+  const sample = buffer.subarray(0, Math.min(buffer.length, 4_096))
+  if (sample.length < 4) return null
+  let evenZeros = 0
+  let oddZeros = 0
+  for (let index = 0; index < sample.length; index += 1) {
+    if (sample[index] !== 0) continue
+    if (index % 2 === 0) evenZeros += 1
+    else oddZeros += 1
+  }
+  if (evenZeros + oddZeros < sample.length * 0.2) return null
+  return oddZeros > evenZeros ? 'utf-16le' : 'utf-16be'
+}
+
+function replacementRatio(text: string): number {
+  if (!text) return 0
+  let count = 0
+  for (const char of text) if (char === '\ufffd') count += 1
+  return count / text.length
+}
+
+/**
+ * 文本类文件（`.txt`/`.md`/`.html`、Kindle 的 My Clippings.txt 等）不能一律按 UTF-8 解码：
+ * 中文 TXT 常见 GBK/GB18030，Windows Kindle 导出常见 UTF-16LE，两者按 UTF-8 解会得到乱码或
+ * 一堆 `\u0000` 并静默入库（用户看到一本读不了的书，原编码信息也已丢失）。
+ * 顺序：BOM → UTF-16 零字节启发 → 严格 UTF-8 → GB18030；仍不像文本则抛出可读错误，
+ * 而不是把乱码写进 `source.txt` 与 SQLite。
+ */
+export function decodeText(buffer: Uint8Array): string {
+  if (buffer.length === 0) return ''
+  if (hasPrefixBytes(buffer, [0xff, 0xfe])) return new TextDecoder('utf-16le').decode(buffer.subarray(2))
+  if (hasPrefixBytes(buffer, [0xfe, 0xff])) return new TextDecoder('utf-16be').decode(buffer.subarray(2))
+  if (hasPrefixBytes(buffer, [0xef, 0xbb, 0xbf])) return new TextDecoder('utf-8').decode(buffer.subarray(3))
+  const utf16 = guessUtf16Endianness(buffer)
+  if (utf16) return new TextDecoder(utf16).decode(buffer)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+  } catch {
+    // 严格 UTF-8 解不出来：中文文本里最常见的是 GBK/GB18030。
+  }
+  const gb = new TextDecoder('gb18030').decode(buffer)
+  if (replacementRatio(gb) > MAX_REPLACEMENT_RATIO) {
+    throw new Error('这个文件的文字编码无法识别（已尝试 UTF-8 与 GB18030），请另存为 UTF-8 后再导入。')
+  }
+  return gb
+}
+
 /** 导入和重新解析共用：给章节打上来源标记，并自动隐藏高置信度的非正文页。 */
 export function classifyImportedChapters(
   chapters: NewChapter[],
@@ -134,10 +192,10 @@ export async function importBookFile(
     parsed = parseDocx(buffer, path.basename(sourcePath), options)
     storedBytes = parsedDocumentText(parsed)
   } else if (extension === '.html' || extension === '.htm') {
-    parsed = parseHtmlDocument(buffer.toString('utf8'), path.basename(sourcePath), options)
+    parsed = parseHtmlDocument(decodeText(buffer), path.basename(sourcePath), options)
     storedBytes = parsedDocumentText(parsed)
   } else {
-    parsed = parseMarkdownDocument(buffer.toString('utf8'), path.basename(sourcePath), options)
+    parsed = parseMarkdownDocument(decodeText(buffer), path.basename(sourcePath), options)
     storedBytes = parsedDocumentText(parsed)
   }
   if (options.skipReferences) parsed.chapters = stripReferencesFromChapters(parsed.chapters)
@@ -250,7 +308,15 @@ export async function reparseBookFile(
 
   if (record.format === 'pdf-ocr') {
     const textPath = path.join(path.dirname(record.filePath), 'source-ocr.txt')
-    const text = await fs.readFile(textPath, 'utf8')
+    let raw: Buffer
+    try {
+      raw = await fs.readFile(textPath)
+    } catch {
+      // 老版本导入的书、或被清理过的目录：不再把 ENOENT 原始英文堆栈透到界面上。
+      throw new Error('找不到这本书的 OCR 文本（source-ocr.txt 已不存在），请重新导入这个扫描版 PDF。')
+    }
+    const text = decodeText(raw)
+    if (!text.trim()) throw new Error('这本书的 OCR 文本是空的，请重新导入这个扫描版 PDF。')
     return finish({
       title: record.title,
       author: record.author,
@@ -297,7 +363,7 @@ export async function reparseBookFile(
     }
   }
   if (record.format === 'mobi') return finish(await parseMobi(buffer, record.filePath))
-  const text = buffer.toString('utf8')
+  const text = decodeText(buffer)
   return finish({
     title: record.title,
     author: record.author,
@@ -324,7 +390,12 @@ export async function importHighlightEntries(
     const wanted = titleKey(title)
     const candidates = existingBooks.filter((book) => titleKey(book.title) === wanted)
     if (candidates.length === 0) return null
-    if (!author.trim()) return candidates[0] ?? null
+    if (!author.trim()) {
+      // 画线文件里没有作者信息时只在「同名候选唯一」时合并。
+      // 多个同名候选（不同版本、同名他书）一律走新建：`candidates[0]` 取决于 listBooks() 的
+      // 返回顺序，猜错会把用户的划线静默塞进另一本书。
+      return candidates.length === 1 ? (candidates[0] ?? null) : null
+    }
     const wantedAuthor = titleKey(author)
     return candidates.find((book) => titleKey(book.author) === wantedAuthor) ?? null
   }
@@ -397,6 +468,9 @@ export async function importHighlightEntries(
       highlights += addNotes(book.id, chapterId, group.entries)
       const summary = getBookSummary(book.id)
       if (summary) books.push(summary)
+      // existingBooks 是导入开始前的一次性快照：把刚建好的书补进去，
+      // 同一批里标题/作者相同的后续 group 才会合并到这本书而不是再建一本同名的。
+      if (summary && options.mergeExisting) existingBooks.push(summary)
     } catch (error) {
       await rollbackImport(bookId, bookDir)
       throw error
@@ -410,7 +484,8 @@ export async function importHighlightsFile(
   dataDir: string,
   options: { mergeExisting?: boolean } = {},
 ): Promise<HighlightImportResult> {
-  const text = await fs.readFile(sourcePath, 'utf8')
+  // Kindle 的 My Clippings.txt 常见 UTF-8 BOM 与 UTF-16LE，Readwise CSV 也有 GBK 变体。
+  const text = decodeText(await fs.readFile(sourcePath))
   const entries = parseHighlightsFile(text, path.basename(sourcePath))
   if (entries.length === 0) {
     throw new Error('没有从文件里读出划线。支持 Readwise CSV 和 Kindle 的 My Clippings.txt。')

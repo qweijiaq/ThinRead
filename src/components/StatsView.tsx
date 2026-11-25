@@ -31,6 +31,21 @@ function formatTokens(value: number): string {
   return Math.max(0, Math.round(value)).toLocaleString()
 }
 
+/**
+ * 按实际字形宽度截断（#155）。原来按「18 个字符」估算，但进度条从 x=360 起、留给标题的宽度
+ * 只有 280px，22px 宋体下 18 个中文字符宽约 396px，导出图片里书名会压到进度条和数值上。
+ * 用 `measureText` 逐字回退，中英混排/全角标点都不会算错；用码点切分避免劈开代理对。
+ */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text
+  const chars = [...text]
+  const ellipsis = '…'
+  let end = chars.length
+  while (end > 0 && ctx.measureText(`${chars.slice(0, end).join('')}${ellipsis}`).width > maxWidth) end--
+  if (end === 0) return ellipsis
+  return `${chars.slice(0, end).join('').trimEnd()}${ellipsis}`
+}
+
 function drawStatsImage(
   summary: ReturnType<typeof getReadingSummary>,
   month: ReturnType<typeof getReadingMonth>,
@@ -148,8 +163,8 @@ function drawStatsImage(
     const y = 1080 + index * 52
     ctx.fillStyle = '#2a2521'
     ctx.font = '22px "Songti SC", serif'
-    const title = titleOf(book.bookId)
-    ctx.fillText(title.length > 18 ? `${title.slice(0, 18)}…` : title, 80, y)
+    // 标题列宽度 = 进度条起点 360 - 左内边距 80 = 280px（#155）。
+    ctx.fillText(fitText(ctx, titleOf(book.bookId), 280), 80, y)
     ctx.fillStyle = '#e5ddd0'
     ctx.fillRect(360, y - 16, 420, 10)
     ctx.fillStyle = '#b06a3b'

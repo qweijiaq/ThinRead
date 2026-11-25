@@ -85,7 +85,11 @@ function normalizePreCode(html: string): string {
           .filter((name) => name.startsWith('language-') || name.startsWith('lang-')),
       ),
     ]
-    const code = $('<code></code>').text(pre.text())
+    // `<pre>` 里的换行常用 `<br>` 表示（EPUB / 网页导出），`pre.text()` 只取文本节点会把整段代码
+    // 压成一行；先克隆一份把 `<br>` 换成换行符再取文本。
+    const plain = pre.clone()
+    plain.find('br').replaceWith('\n')
+    const code = $('<code></code>').text(plain.text())
     if (languageClasses.length > 0) code.attr('class', languageClasses.join(' '))
     pre.empty().append(code)
   })
@@ -119,7 +123,9 @@ export function htmlToText(html: string): string {
   })
   return $('body')
     .text()
-    .replace(/ /g, ' ')
+    // `&nbsp;` 解码出的 U+00A0 与全角空格 U+3000 先归一成普通空格：原 `.replace(/ /g, ' ')`
+    // 两侧都是 ASCII 空格（空操作），而 NBSP 不属于 `[ \t]`，后面的空白清理永远命中不到它。
+    .replace(/[\u00a0\u3000]/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -133,15 +139,19 @@ export function normalizeForMatch(value: string): string {
     .replace(/[“”"'‘’「」『』（）()【】\[\]…—–\-·、，,。.；;：:！!？?《》<>]/g, '')
 }
 
-/** 把内联的 data URL 图片换成短占位，避免把几 MB 图片发给模型。 */
+/**
+ * 把每张图片的 src 换成 `data-img-id` 占位，避免把几 MB 的 data URL 发给模型。
+ * 外链/相对路径图片同样登记并去掉 src —— 它们不会发给模型，但必须能被
+ * `restoreDataImages` 原样回填；原来这里的 `node.remove()` 会把外链图片在 AI 排版后永久删掉。
+ */
 export function extractDataImages(html: string): { html: string; images: Map<string, string> } {
   const $ = cheerio.load(html)
   const images = new Map<string, string>()
   let index = 0
   $('img').each((_, element) => {
     const node = $(element)
-    const src = node.attr('src') ?? ''
-    if (!src.startsWith('data:')) {
+    const src = (node.attr('src') ?? '').trim()
+    if (!src) {
       node.remove()
       return
     }
@@ -189,11 +199,21 @@ function imageBytes(src: string): number {
   return Math.floor(((src.length - comma - 1) * 3) / 4)
 }
 
+/** 真正的罗马数码（含合法重复与减法写法），用来把 `iv`/`xii` 和 `mill`/`did` 这类单词区分开。 */
+const ROMAN_PAGE_NUMBER = /^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/i
+
+/** 页码量级的纯数字：`12`、`204` 是页码，`2024`、`15000` 更可能是年份/金额，不能当噪声删。 */
+const MAX_PAGE_NUMBER_VALUE = 999
+
 function isFormatNoiseText(value: string): boolean {
   const text = value.replace(/\s+/g, ' ').trim()
   if (!text) return true
-  if (/^\d{1,4}$/.test(text)) return true
-  if (/^[ivxlcdm]{1,5}$/i.test(text)) return true
+  // 纯数字段落原先按 `^\d{1,4}$` 一律删除，年份（`2024`）与金额也被当成页码；
+  // 现在只认页码量级（≤999），更长的数字保留。
+  if (/^\d{1,4}$/.test(text) && Number(text) <= MAX_PAGE_NUMBER_VALUE) return true
+  // 原先 `^[ivxlcdm]{1,5}$` 会命中 "mill"/"did"/"ill"/"clim"/"vid" 这类合法短词并直接删掉正文；
+  // 现在要求整串是合法罗马数码，"iv"/"xii"/"MMXXIV" 仍按页码处理。
+  if (text.length <= 8 && ROMAN_PAGE_NUMBER.test(text)) return true
   if (/^[\p{P}\p{S}\s]+$/u.test(text) && text.length <= 20) return true
   return false
 }

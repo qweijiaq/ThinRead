@@ -824,13 +824,17 @@ function renderDeck(canvas: HTMLCanvasElement, input: ShareCardInput): void {
       palette.soft,
     )
 
-    ctx.fillStyle = palette.muted
-    ctx.font = `400 12px ${SANS}`
-    ctx.fillText(
-      note.chapterTitle ? `${note.bookTitle} · ${note.chapterTitle}` : note.bookTitle,
-      left + 52,
-      y + used + 12 + body.lines.length * body.lineHeight + 14,
-    )
+    // 页头出处按 hideSource 隐藏，逐条出处也必须一致：否则「隐藏出处」的摘录集
+    // 每一段底下仍印着书名/章节名。
+    if (!input.hideSource) {
+      ctx.fillStyle = palette.muted
+      ctx.font = `400 12px ${SANS}`
+      ctx.fillText(
+        note.chapterTitle ? `${note.bookTitle} · ${note.chapterTitle}` : note.bookTitle,
+        left + 52,
+        y + used + 12 + body.lines.length * body.lineHeight + 14,
+      )
+    }
     if (index < notes.length - 1) {
       drawHairline(ctx, palette, left, right, y + sectionHeight - 12)
     }
@@ -925,11 +929,23 @@ export function renderShareCard(canvas: HTMLCanvasElement, input: ShareCardInput
 }
 
 export function shareText(input: ShareCardInput): string {
+  // 「隐藏出处」是复制通道与绘制通道共享的约束：卡片按 hideSource 省略出处，
+  // 复制出的文字也必须一致，否则用户以为没带书名、粘贴出去却带着整串出处。
+  const attribution = (source: string | null | undefined): string => {
+    if (input.hideSource) return ''
+    const text = typeof source === 'string' ? source.trim() : ''
+    return text ? `—— ${text}` : ''
+  }
+  const parts = (...values: Array<string | null | undefined>): string[] =>
+    values.map((value) => (typeof value === 'string' ? value.trim() : '')).filter(Boolean)
+
   if (input.template === 'deck') {
     return (input.deck ?? [])
       .map((note, index) => {
         const source = `${note.bookTitle}${note.chapterTitle ? ` · ${note.chapterTitle}` : ''}`
-        return `${index + 1}. ${note.title}\n${note.quote?.trim() || note.content.trim()}\n—— ${source}`
+        return parts(`${index + 1}. ${note.title}`, note.quote?.trim() || note.content.trim(), attribution(source)).join(
+          '\n',
+        )
       })
       .join('\n\n')
   }
@@ -938,10 +954,10 @@ export function shareText(input: ShareCardInput): string {
     return `${t('阅读里程碑\n连续阅读 ')} ${summary.currentStreak}${t(' 天 · 最长 ')}${summary.longestStreak}${t(' 天')}`
   }
   if (input.template === 'quote') {
-    const source = input.source.trim()
-    return [input.quote.trim(), source ? `—— ${source}` : ''].filter(Boolean).join('\n\n')
+    return parts(input.quote, attribution(input.source)).join('\n\n')
   }
-  return [input.title.trim(), input.body.trim(), input.source.trim()].filter(Boolean).join('\n\n')
+  // 标签从不进纯文字导出（`tags` 只在页脚绘制），所以 `hideTags` 在这里无需分支。
+  return parts(input.title, input.body, attribution(input.source)).join('\n\n')
 }
 
 export function shareFilename(input: ShareCardInput): string {

@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 
 import { AI_PRICING_REFERENCE_DATE, PROVIDER_PRESETS } from '../../shared/types.js'
 import { BUILTIN_EXTENSIONS } from '../../shared/extensions.js'
@@ -40,24 +40,27 @@ interface SettingsDialogProps {
   onToggleCoreMode(value: boolean): void
 }
 
+// 只存中文原文，不在模块级调 `t()`：`t()` 读的是 i18n.ts 的模块级 `locale`，模块 import 时
+// 求值一次就把译文固化，本对话框里再切语言（`useLocale()` 只是重渲染）拿不回原文，
+// 「打开时为英文、之后切回中文」会让这几组按钮一直停在英文（#148）。
 const THEME_OPTIONS: Array<[ReaderStyle['theme'], string]> = [
-  ['folio', t('墨蓝')],
-  ['paper', t('纸色')],
-  ['plain', t('纯白')],
-  ['warm', t('暖色')],
-  ['night', t('夜间')],
+  ['folio', '墨蓝'],
+  ['paper', '纸色'],
+  ['plain', '纯白'],
+  ['warm', '暖色'],
+  ['night', '夜间'],
 ]
 
 const MODE_OPTIONS: Array<[GenerationMode, string]> = [
-  ['fast', t('快速')],
-  ['standard', t('标准')],
-  ['deep', t('精读')],
+  ['fast', '快速'],
+  ['standard', '标准'],
+  ['deep', '精读'],
 ]
 
 const MODE_HINTS: Record<GenerationMode, string> = {
-  fast: t('跳过断言回查和卡片延伸，最快、最省 token；适合先看结构。'),
-  standard: t('读薄、回查、卡片延伸都保留，速度和质量的默认平衡。'),
-  deep: t('额外做一轮全局回查，并保留全部延伸；适合重要章节。'),
+  fast: '跳过断言回查和卡片延伸，最快、最省 token；适合先看结构。',
+  standard: '读薄、回查、卡片延伸都保留，速度和质量的默认平衡。',
+  deep: '额外做一轮全局回查，并保留全部延伸；适合重要章节。',
 }
 
 function formatBytes(value: number): string {
@@ -106,6 +109,9 @@ export function SettingsDialog({
   const [detectingLocal, setDetectingLocal] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [modelListError, setModelListError] = useState<string | null>(null)
+  // 模型列表请求的序号：自动刷新（打开 / 切服务商）与手动刷新会并发，响应顺序没有保证，
+  // 只有最新一次允许落盘，否则会显示上一个服务商的列表（#149）。
+  const modelListSeqRef = useRef(0)
   const [readwiseToken, setReadwiseToken] = useState('')
   const [readwiseTest, setReadwiseTest] = useState<TestResult | null>(null)
   const [qwenTtsBaseUrl, setQwenTtsBaseUrl] = useState(settings.qwenTtsBaseUrl)
@@ -241,6 +247,7 @@ export function SettingsDialog({
   ]
 
   async function refreshModels(manual = false): Promise<void> {
+    const seq = ++modelListSeqRef.current
     if (provider === 'demo') {
       setAvailableModels([])
       setModelListError(null)
@@ -254,15 +261,18 @@ export function SettingsDialog({
         baseUrl,
         apiKey: apiKey.trim() || undefined,
       })
+      // 晚到的旧响应（切服务商前发出的那次）直接丢弃，不再覆盖新服务商的列表与错误。
+      if (seq !== modelListSeqRef.current) return
       setAvailableModels(result.models)
       setModelListError(result.error ?? null)
       if (manual && result.models.length > 0) {
         setResult({ ok: true, message: `${t('已读取')} ${result.models.length} ${t('个可用模型。')}` })
       }
     } catch (error) {
+      if (seq !== modelListSeqRef.current) return
       setModelListError(error instanceof Error ? error.message : String(error))
     } finally {
-      setModelListLoading(false)
+      if (seq === modelListSeqRef.current) setModelListLoading(false)
     }
   }
 
@@ -905,6 +915,7 @@ export function SettingsDialog({
                   ariaLabel={t('选择模型')}
                   placeholder={t('选择模型…')}
                   searchable
+                  searchPlaceholder={t('搜索模型…')}
                   options={modelOptions.map((id) => ({ value: id, label: id }))}
                 />
               </div>

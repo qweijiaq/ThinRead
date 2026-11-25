@@ -40,6 +40,22 @@ const LANGUAGE_IDS: Record<string, string> = {
   Text: 'plaintext',
 }
 
+/**
+ * 自动识别的长度上限：`hljs.highlightAuto` 会对 `highlight.js/lib/common` 注册的约 37 种语言
+ * 各做一遍词法扫描，全部同步跑在渲染进程主线程；一章正文里往往有十几个代码块，累计会明显卡顿。
+ */
+const AUTO_DETECT_MAX_LENGTH = 12_000
+/**
+ * 自动识别只喂开头这么多字符的样本：语言特征在开头就足够（导入语句、缩进风格、关键字），
+ * 识别出语言后**着色仍用全文**，所以用户看到的语法高亮不受影响。
+ */
+const AUTO_DETECT_SAMPLE_LENGTH = 4_000
+/**
+ * 连显式语言标记也不做 tokenize 的长度上限。显式分支原来是「多大都完整跑一遍」，
+ * 粘贴进一个几百 KB 的日志/压缩产物时同样会冻结界面；超过上限退回纯文本着色（只做转义）。
+ */
+const MAX_HIGHLIGHT_LENGTH = 200_000
+
 let hljsPromise: Promise<HLJSApi> | null = null
 
 function loadHighlighter(): Promise<HLJSApi> {
@@ -88,16 +104,28 @@ export async function highlightCode(
     // `lib/enhance-code-blocks.ts`）都是 `void highlightCode(...).then(...)` 没挂 `.catch`，
     // 结果既产生 unhandled rejection，代码块也没有回退到 `escapeHtml(code)` 的兜底渲染。
     const hljs = await loadHighlighter()
+    // 超大代码块先兜底：纯文本着色只做转义，不再跑词法分析。
+    if (code.length > MAX_HIGHLIGHT_LENGTH) {
+      const result = hljs.highlight(code, { language: 'plaintext' })
+      return { html: result.value, language: 'plaintext' }
+    }
     if (explicit && hljs.getLanguage(explicit)) {
       const result = hljs.highlight(code, { language: explicit, ignoreIllegals: true })
       return { html: result.value, language: explicit }
     }
-    if (code.length > 12_000) {
+    if (code.length > AUTO_DETECT_MAX_LENGTH) {
       const result = hljs.highlight(code, { language: 'plaintext' })
       return { html: result.value, language: 'plaintext' }
     }
-    const result = hljs.highlightAuto(code)
-    return { html: result.value, language: result.language ?? null }
+    // 只把开头的样本送去识别，再用识别出的语言对全文着色：`highlightAuto(全文)` 是这里
+    // 最贵的一步（37 种语言各扫一遍），样本足够判断语言类型。
+    const detected = hljs.highlightAuto(code.slice(0, AUTO_DETECT_SAMPLE_LENGTH)).language
+    if (detected && hljs.getLanguage(detected)) {
+      const result = hljs.highlight(code, { language: detected, ignoreIllegals: true })
+      return { html: result.value, language: detected }
+    }
+    const result = hljs.highlight(code, { language: 'plaintext' })
+    return { html: result.value, language: null }
   } catch {
     return { html: escapeHtml(code), language: null }
   }

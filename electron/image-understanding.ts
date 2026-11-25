@@ -23,15 +23,29 @@ function imageKey(src: string): string {
   return createHash('sha256').update(src).digest('hex').slice(0, 16)
 }
 
+/**
+ * 图片所在的结构锚点：优先 `<figure>`，否则图片直接所在的块级容器（`<p>`/`<div>`/`<li>`…）。
+ * 原实现只认 `closest('figure')`：EPUB/网页导入里 `<img>` 直接在 `<p>`/`<div>` 里是常态，
+ * 此时锚点是空集合，`prevAll(...)` 必然为空，「图片附近正文」永远是空的。
+ */
+function imageAnchor(image: cheerio.Cheerio<any>): cheerio.Cheerio<any> {
+  for (const selector of ['figure', 'p', 'div', 'li', 'blockquote', 'td']) {
+    const found = image.closest(selector)
+    if (found.length > 0) return found
+  }
+  return image
+}
+
 function nearbyText(image: cheerio.Cheerio<any>): string {
-  const caption = image.closest('figure').find('figcaption').first().text().trim()
-  const before = image
-    .closest('figure')
-    .prevAll('p, blockquote, li')
-    .first()
-    .text()
-    .trim()
-  return [caption, before].filter(Boolean).join('\n').slice(0, 800)
+  const figure = image.closest('figure')
+  const caption = figure.find('figcaption').first().text().trim()
+  const anchor = imageAnchor(image)
+  const before = anchor.prevAll('p, blockquote, li, div, h1, h2, h3, h4, h5, h6').first().text().trim()
+  // 图片直接嵌在正文段落里（没有 <figure> 包裹）时，所在段落自身的文字同样是「附近正文」。
+  const ownBlock = anchor.is('figure') ? null : anchor.clone()
+  ownBlock?.find('img').remove()
+  const own = ownBlock?.text().trim().slice(0, 300) ?? ''
+  return [caption, before, own].filter(Boolean).join('\n').slice(0, 800)
 }
 
 async function describeImage(args: {

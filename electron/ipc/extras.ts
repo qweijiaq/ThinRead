@@ -22,6 +22,7 @@ import {
   updatePdfAnnotation,
 } from '../db-pdf.js'
 import { readAiUsage } from '../ai/usage.js'
+import { reloadWindowSoon } from '../window-reload.js'
 import { getAiPricing, getWebDavConfigView, saveWebDavConfig } from '../settings.js'
 import { chooseSyncFolder, deleteSyncSnapshot, getSyncStatus, mergeSyncSnapshot, pullSyncSnapshot, pushSyncSnapshot } from '../sync.js'
 import { deleteWebDavSnapshot, inspectWebDavSnapshot, listWebDavSnapshots, mergeWebDavSnapshot, pullWebDavSnapshot, pushWebDavNotesSnapshot, pushWebDavSnapshot, testWebDavConnection } from '../webdav-sync.js'
@@ -90,7 +91,7 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     cancelAllAiJobs()
     await pullWebDavSnapshot(dataDir, name, readPassphrase('sync:webdav-pull', passphrase))
     const window = getWindow()
-    setTimeout(() => window?.webContents.reload(), 250)
+    reloadWindowSoon(window)
     return { ok: true }
   })
   ipcMain.handle('sync:webdav-inspect', async (_event, name: unknown, passphrase?: unknown) => {
@@ -145,7 +146,7 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     cancelAllAiJobs()
     pullSyncSnapshot(dataDir, name, readPassphrase('sync:pull', passphrase))
     const window = getWindow()
-    setTimeout(() => window?.webContents.reload(), 250)
+    reloadWindowSoon(window)
     return { ok: true }
   })
 

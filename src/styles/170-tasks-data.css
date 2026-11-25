@@ -4,7 +4,11 @@
   position: fixed;
   right: 18px;
   bottom: 18px;
-  z-index: 55;
+  /* 必须低于弹窗遮罩（.modal-backdrop 50）：原来 55 会让悬浮面板压在
+     role="dialog" aria-modal="true" 的弹窗上，实测重叠区 elementFromPoint 命中的是
+     .task-center-head 而不是弹窗内容，面板按钮在模态期间仍可点击/可聚焦。
+     45 仍在页面 chrome（40）之上、留听条（110-listen 45）同一层。 */
+  z-index: 45;
   display: grid;
   justify-items: end;
   gap: 8px;
@@ -68,8 +72,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
   color: var(--ink);
   font-size: 11.5px;
+}
+/* 标题常带书名/章节名甚至抓取到的长 URL：flex item 默认 min-width: auto，
+   实测 160 字符无断点标题会把 .task-center-panel 撑到 scrollWidth 1205 / clientWidth 338
+   （横向溢出 867px），面板出现横向滚动条。这里明确按单行省略处理。 */
+.task-row-head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .task-row-head em {
   flex: none;

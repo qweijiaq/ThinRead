@@ -79,6 +79,9 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
   const [saveError, setSaveError] = useState<string | null>(null)
   // 写操作的序号：连续勾选会并发多个 IPC，响应顺序没有保证，只有最新一次才允许覆盖本地状态。
   const writeSeqRef = useRef(0)
+  // 加载失败后要能重试：`error` 只在重新挂载时清空，用户此前没有任何恢复入口，
+  // 一次偶发的读取失败就让「阅读计划」永久不可用（#133）。
+  const [loadTick, setLoadTick] = useState(0)
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
 
   useEffect(() => {
@@ -115,7 +118,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
         // 操作（改时长 / 勾选章节）时才由 `persist` 落库，那时主进程会写入正确的时间戳（#130）。
         setPlan(draft)
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setError(`${t('加载失败：')}${messageOf(err)}`)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -123,7 +126,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     return () => {
       cancelled = true
     }
-  }, [book.id])
+  }, [book.id, loadTick])
 
   const chapterMap = useMemo(() => new Map((chapters ?? []).map((chapter) => [chapter.id, chapter])), [chapters])
   const done = useMemo(() => new Set(plan?.done ?? []), [plan?.done])
@@ -158,16 +161,26 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
   function changeMinutes(value: string): void {
     const minutes = Number(value)
     if (!chapters || !plan || !Number.isFinite(minutes) || minutes <= 0 || minutes === dailyMinutes) return
-    setDailyMinutes(minutes)
+    // 先算计划、校验通过后才改 UI 状态：原来先 `setDailyMinutes(minutes)` 再因 `days.length === 0`
+    // 提前 return，下拉框停在新分钟数、`plan.dailyMinutes` 与库里都是旧值，「计划天数/预计用时」
+    // 也不会变，用户以为改了其实没改（#131）。
     const days = buildReadingPlan(chapters, readingPlanDateKey(), minutes)
     if (days.length === 0) return
+    const previousMinutes = dailyMinutes
     const kept = new Set(days.flatMap((day) => day.chapterIds))
+    setDailyMinutes(minutes)
     void persist({
       ...plan,
       startDate: readingPlanDateKey(),
       dailyMinutes: minutes,
       days,
-      done: plan.done.filter((id) => kept.has(id)),
+      // `days` 只收「未隐藏且字数 > 0」的章节，隐藏章/零字章不在这里。但它们此前可能已被标记为
+      // 已读，只要还属于本书就不能被过滤掉——主进程只做「已知章节」过滤，不会把已读记录补回来，
+      // 改一次时长就永久删掉阅读进度（#132）。
+      done: plan.done.filter((id) => kept.has(id) || chapterMap.has(id)),
+    }).then((ok) => {
+      // 写入失败就把下拉框退回旧值，避免「界面已改、库里没改」。
+      if (!ok) setDailyMinutes(previousMinutes)
     })
   }
 
@@ -239,7 +252,12 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
             ))}
           </div>
         ) : error ? (
-          <div className="inline-error" role="alert">{error}</div>
+          <div className="inline-error" role="alert">
+            <span>{error}</span>
+            <button type="button" className="text-button" onClick={() => setLoadTick((tick) => tick + 1)}>
+              {t('重试')}
+            </button>
+          </div>
         ) : !plan || plan.days.length === 0 ? (
           <p className="content-empty">{t('这本书还没有可排入计划的章节。')}</p>
         ) : (
@@ -271,6 +289,8 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
                     onChange={changeMinutes}
                     ariaLabel={t('每天阅读分钟')}
                     options={minuteOptions}
+                    // 写入进行中再改时长会和 `toggleChapter` 的写并发，谁后返回谁覆盖整份计划（#131）。
+                    disabled={saving}
                   />
                 </label>
                 <span className="muted">{planSummary(totalChars, plan.days.length, doneDays)}</span>

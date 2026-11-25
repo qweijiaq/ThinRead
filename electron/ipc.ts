@@ -7,7 +7,8 @@ import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 
 import { backupsDir, createBackup, deleteBackup, exportBackup, importBackupArchive, listBackups, restoreBackup } from './backup.js'
 import { buildDiagnosticsArchive } from './diagnostics.js'
-import { logErrorEvent } from './logger.js'
+import { logErrorEvent, logWarn } from './logger.js'
+import { reloadWindowSoon } from './window-reload.js'
 import { bookStorageDir } from './safe-path.js'
 
 import {
@@ -1561,9 +1562,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     cancelNotesRuns({ bookId }, event.sender)
     cancelFormats({ bookId }, event.sender)
     cancelTranslations({ bookId }, event.sender)
+    cancelComposeRuns({ bookId }, event.sender)
     const record = getBookRecord(bookId)
     if (!record) throw new Error('找不到这本书')
     await autoBackup(`重新解析《${record.title}》前`)
+    // `activeImport` 是单槽位：直接覆盖会让先前启动的导入失去唯一引用，
+    // `books:import-cancel` 再也终止不了它，而且新解析会和旧导入并发写同一批章节。
+    activeImport?.abort()
     const controller = new AbortController()
     activeImport = controller
     try {
@@ -1653,6 +1658,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     cancelNotesRuns({ bookId }, event.sender)
     cancelFormats({ bookId }, event.sender)
     cancelTranslations({ bookId }, event.sender)
+    // 成书任务也要停：否则这本书被删掉后 `composeBook` 仍会跑完并
+    // `saveLabArtifact({ tool: 'book-compose', scope: 'book:<已删除的 bookId>' })`，
+    // 留下孤儿内容行，还继续烧 token。
+    cancelComposeRuns({ bookId }, event.sender)
     const record = getBookRecord(bookId)
     if (record) await autoBackup(`删除《${record.title}》前`)
     const payload = snapshotBookForTrash(bookId)
@@ -1685,20 +1694,78 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     if (!book) throw new Error('回收站里没有这本书，或原书已经存在。')
     const trashDir = path.join(dataDir, 'trash', 'books', bookId)
     const bookDir = bookStorageDir(dataDir, bookId)
+    const relativeTrash = path.relative(dataDir, trashDir)
     try {
       await fs.mkdir(path.dirname(bookDir), { recursive: true })
       await fs.rename(trashDir, bookDir)
-    } catch {
-      // 源文件可能已被清理；数据库行仍能恢复阅读和笔记。
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'EXDEV') {
+        // 跨卷（数据目录在另一个挂载点）：rename 一定失败，用复制 + 删除完成移动，
+        // 否则书「恢复成功」但文件永远搬不回来。
+        try {
+          await fs.cp(trashDir, bookDir, { recursive: true })
+          await fs.rm(trashDir, { recursive: true, force: true })
+        } catch (copyError) {
+          await rollbackTrashRestore(bookId, relativeTrash, book, copyError)
+        }
+      } else if (code === 'ENOENT') {
+        // 源文件可能已被清理；数据库行仍能恢复阅读和笔记，但要留痕。
+        logWarn('trash', '恢复书籍时回收站目录不存在，只恢复了数据库记录', { relative: relativeTrash })
+      } else {
+        await rollbackTrashRestore(bookId, relativeTrash, book, error)
+      }
     }
     return book
   })
 
+  /**
+   * 回收站目录搬不回去时把数据库记录放回回收站：
+   * `restoreTrashedBook()` 已经把记录从回收站移回正式表，若不回滚，
+   * `trash/books/<id>` 会变成没有任何记录指向的孤儿目录（`trash-purge`/`trash-empty`
+   * 都依赖数据库记录，永远清不到它），而用户看到的是一本打不开的书。
+   */
+  const rollbackTrashRestore = async (
+    bookId: string,
+    relativeTrash: string,
+    book: { title: string },
+    cause: unknown,
+  ): Promise<never> => {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    logWarn('trash', '恢复书籍失败，已放回回收站', { relative: relativeTrash, error: message })
+    try {
+      const payload = snapshotBookForTrash(bookId)
+      if (payload) {
+        saveBookTrash(bookId, payload, relativeTrash)
+        deleteBookRow(bookId)
+      }
+    } catch (rollbackError) {
+      logWarn('trash', '回滚回收站记录失败', {
+        relative: relativeTrash,
+        error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+      })
+    }
+    throw new Error(`恢复《${book.title}》失败：无法移动书文件（${message}），这本书已保留在回收站。`)
+  }
+
+  /**
+   * 按**路径片段**判断，而不是硬编码 `'trash/books/'`：写入时用的是
+   * `path.relative(dataDir, trashDir)`，在 Windows 上得到 `trash\books\<id>`，
+   * 原写法 `startsWith('trash/books/')` 恒为 false 并静默 return ——
+   * `books:trash-purge` / `books:trash-empty` 只删数据库行，回收站里的书文件永远残留。
+   */
   const removeTrashDir = async (relative: string): Promise<void> => {
-    if (!relative.startsWith('trash/books/')) return
-    const target = path.resolve(dataDir, relative)
+    const segments = relative.split(/[\\/]+/).filter(Boolean)
+    if (segments.length < 3 || segments[0] !== 'trash' || segments[1] !== 'books') {
+      logWarn('trash', '跳过不是回收站书籍目录的清理请求', { relative })
+      return
+    }
+    const target = path.resolve(dataDir, ...segments)
     const root = path.resolve(dataDir, 'trash', 'books')
-    if (target !== root && !target.startsWith(`${root}${path.sep}`)) return
+    if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
+      logWarn('trash', '回收站清理路径越界，已跳过', { relative })
+      return
+    }
     await fs.rm(target, { recursive: true, force: true })
   }
 
@@ -2775,7 +2842,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     const info = importBackupArchive(dataDir, result.filePaths[0]!)
     restoreBackup(dataDir, info.id, { safetyBackup: true })
     const window = getWindow()
-    setTimeout(() => window?.webContents.reload(), 250)
+    reloadWindowSoon(window)
     return { saved: true, path: result.filePaths[0]! }
   })
 
@@ -2815,10 +2882,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
   ipcMain.handle('backup:restore', async (_event, id: string) => {
     if (typeof id !== 'string') throw new Error('备份编号无效。')
     cancelAllAiJobs()
+    // 先手动备份一次就够了：`restoreBackup` 的 `safetyBackup` 会在内部再创建一份完全相同的
+    // 快照（复制数据库 + 扫描书文件 + zipSync 都是主进程同步 IO）。两份快照之间还夹着恢复动作，
+    // 用户也分不清哪个才是「恢复前」的状态。这里显式备份能带上更清楚的 label，因此不再传 safetyBackup。
     await autoBackup('恢复备份前')
-    restoreBackup(dataDir, id, { safetyBackup: true })
+    restoreBackup(dataDir, id)
     const window = getWindow()
-    setTimeout(() => window?.webContents.reload(), 250)
+    reloadWindowSoon(window)
   })
 
   ipcMain.handle('settings:get', () => getSettingsView())

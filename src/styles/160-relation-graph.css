@@ -445,7 +445,10 @@
   stroke-width: 3;
 }
 .relation-node.role-victim .relation-node-dot {
-  stroke: #5d5670;
+  /* 跟 .relation-role.role-victim / .role-chip.role-victim 一致用令牌：
+     写死的 #5d5670 在夜间（--paper-2 #191c20）描边对画布只有 ~2:1，
+     换 --note-highlight 后夜间是 #b3a2d6（~7:1），theme-warm 也会跟着变 #7c6478。 */
+  stroke: var(--note-highlight);
   stroke-width: 2.5;
 }
 .relation-node.role-witness .relation-node-dot {
@@ -588,7 +591,10 @@
 .relation-canvas .react-flow__node:focus-visible {
   outline: none;
 }
-.relation-node:hover .relation-node-dot {
+/* hover 加粗只对「没有专门状态」的节点生效：.is-selected / .role-killer / .role-detective
+   的描边是 3px，而 :hover 与本规则特异度相同（0,3,0）且写在后面，实测悬停已选中/凶手节点时
+   描边会从 3px 掉回 2.5px（带 transition，肉眼能看到抖动）。 */
+.relation-node:not(.is-selected):not(.role-killer):not(.role-detective):hover .relation-node-dot {
   stroke-width: 2.5;
 }
 .relation-node-cross-ring {
@@ -653,7 +659,9 @@
   overflow: hidden;
 }
 .relation-canvas .react-flow__minimap-mask {
-  fill: rgba(251, 248, 241, 0.66);
+  /* 原来是写死的纸白 rgba(251,248,241,0.66)：夜间主题下实测遮罩对画布对比 7.63:1，
+     等于在深色缩略图上盖一层白纱。改为由 --paper-2 派生，四档主题都跟着走。 */
+  fill: color-mix(in srgb, var(--paper-2) 66%, transparent);
 }
 .relation-canvas .react-flow__attribution {
   background: transparent;

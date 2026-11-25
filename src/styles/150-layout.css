@@ -5,7 +5,11 @@ body,
 #root,
 .app {
   max-width: 100%;
-  overflow-x: hidden;
+  /* 用 clip 而不是 hidden：hidden 会把同轴的 overflow-y: visible 计算成 auto（实测
+     html / #root / .app 的 overflow-y 都变成 auto），凭空多出三层纵向滚动容器，
+     于是顶栏「更多」菜单向下展开时变成 .app 的可滚动溢出内容、触发多余滚动条，
+     而不是干净地盖在正文之上。clip 不创建滚动容器、也不改写另一轴。 */
+  overflow-x: clip;
 }
 .app {
   min-width: 0;

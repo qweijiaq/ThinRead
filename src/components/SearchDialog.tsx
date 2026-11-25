@@ -28,39 +28,42 @@ export type SearchCommandId =
   | 'import'
   | 'manual'
 
+// 模块级常量只存中文原文，不要在这里调 `t()`：`t()` 依赖 i18n.ts 的模块级 `locale`，
+// 模块首次 import 时求值一次就把译文冻住了，之后 `useLocale()` 只会触发重渲染、不会重算常量，
+// 运行期切语言就会出现「命令名/分组名/类型标签/筛选按钮还是旧语言」（#139）。
 const COMMANDS: Array<{ id: SearchCommandId; label: string; requiresBook?: boolean }> = [
-  { id: 'library', label: t('书架') },
-  { id: 'reader', label: t('返回阅读'), requiresBook: true },
-  { id: 'notes', label: t('全库笔记') },
-  { id: 'content', label: t('内容库') },
-  { id: 'compose', label: t('成书'), requiresBook: true },
-  { id: 'map', label: t('知识地图') },
-  { id: 'lab', label: t('AI 工作台') },
-  { id: 'stats', label: t('阅读统计') },
-  { id: 'weekly', label: t('历次周复盘') },
-  { id: 'settings', label: t('设置') },
-  { id: 'import', label: t('导入') },
-  { id: 'manual', label: t('使用手册') },
+  { id: 'library', label: '书架' },
+  { id: 'reader', label: '返回阅读', requiresBook: true },
+  { id: 'notes', label: '全库笔记' },
+  { id: 'content', label: '内容库' },
+  { id: 'compose', label: '成书', requiresBook: true },
+  { id: 'map', label: '知识地图' },
+  { id: 'lab', label: 'AI 工作台' },
+  { id: 'stats', label: '阅读统计' },
+  { id: 'weekly', label: '历次周复盘' },
+  { id: 'settings', label: '设置' },
+  { id: 'import', label: '导入' },
+  { id: 'manual', label: '使用手册' },
 ]
 
 const GROUPS: Array<{ type: SearchResultType; label: string }> = [
-  { type: 'book', label: t('书') },
-  { type: 'chapter', label: t('章节') },
-  { type: 'note', label: t('笔记') },
-  { type: 'content', label: t('生成内容') },
+  { type: 'book', label: '书' },
+  { type: 'chapter', label: '章节' },
+  { type: 'note', label: '笔记' },
+  { type: 'content', label: '生成内容' },
 ]
 
 const KIND_LABEL: Record<SearchResultType, string> = {
-  book: t('书'),
-  chapter: t('章节'),
-  note: t('笔记'),
-  content: t('生成'),
+  book: '书',
+  chapter: '章节',
+  note: '笔记',
+  content: '生成',
 }
 
 type Filter = 'all' | SearchResultType
 const PAGE_SIZE = 12
 const FILTERS: Array<{ value: Filter; label: string }> = [
-  { value: 'all', label: t('全部') },
+  { value: 'all', label: '全部' },
   ...GROUPS.map((group) => ({ value: group.type as Filter, label: group.label })),
 ]
 
@@ -123,12 +126,17 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
     }
     let cancelled = false
     setLoading(true)
+    // 换关键词就从干净状态开始：原来不清 `results`，全文结果回来后又会把**上一关键词**的语义结果
+    // `filter(source === 'semantic')` 并回本轮；同时 `results.length !== 0` 让骨架屏不显示，
+    // 用户输入新词时看到的是上一次的混合结果（#140）。错误也要一起清，否则上一轮的失败会一直挂着。
+    setResults([])
+    setError(null)
     const timer = window.setTimeout(() => {
       void bridge
         .search(term)
         .then((found) => {
           if (cancelled) return
-          setResults((current) => mergeResults(found, current.filter((item) => item.source === 'semantic')))
+          setResults(found)
           setActive(0)
           setError(null)
         })
@@ -148,9 +156,12 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
             void bridge
               .searchSemantic(term)
               .then((extra) => {
-                if (!cancelled && extra.length > 0) {
-                  setResults((current) => mergeResults(current, extra))
-                }
+                if (cancelled || extra.length === 0) return
+                setResults((current) => mergeResults(current, extra))
+                // RRF 合并会按分数重排整表：不重置 `active` 的话，用户用方向键停在第 N 条时
+                // 列表顺序已经变了，回车打开的、`is-active`/`aria-current`/aria-live 播报的都
+                // 不是同一条（#141）。
+                setActive(0)
               })
               .catch(() => undefined)
           }, 520)

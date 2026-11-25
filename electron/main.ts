@@ -584,7 +584,8 @@ app.whenReady().then(async () => {
         initSettings(dataDir)
         initAiTrace(dataDir)
         initTtsCache(dataDir)
-        await runRealBookEval(limit, process.env.THINREAD_EVAL_CHAPTER)
+        // 输出目录由调用方注入（userData/eval），不再依赖不可靠的 process.cwd()。
+        await runRealBookEval(limit, process.env.THINREAD_EVAL_CHAPTER, path.join(dataDir, 'eval'))
       },
       () => closeDatabase(),
     )

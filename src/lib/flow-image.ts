@@ -113,18 +113,57 @@ async function composePaperBackground(
   const radius = Math.max(1, 0.9 * options.zoom * options.pixelRatio)
   const offsetX = (((options.offsetX * options.pixelRatio) % step) + step) % step
   const offsetY = (((options.offsetY * options.pixelRatio) % step) + step) % step
-  context.fillStyle = lineColor()
-  context.globalAlpha = 0.7
-  for (let y = offsetY; y < canvas.height; y += step) {
-    for (let x = offsetX; x < canvas.width; x += step) {
-      context.beginPath()
-      context.arc(x, y, radius, 0, Math.PI * 2)
-      context.fill()
-    }
-  }
+  drawDotPattern(context, canvas, step, radius, offsetX, offsetY, lineColor())
   context.globalAlpha = 1
   context.drawImage(image, 0, 0)
   return canvas.toDataURL('image/png')
+}
+
+/**
+ * 把纸色点阵铺满整块画布。
+ *
+ * 原来是逐点 `beginPath + arc + fill`：画布最长约 4800×9600 设备像素，而
+ * `step = 22 * zoom * pixelRatio`（zoom 取下限时不足 10px）意味着最坏情况约 550×1090 ≈ 60 万次
+ * 绘制调用，全部同步跑在渲染进程主线程上，导出时会卡住界面数秒。
+ *
+ * 现在把「一个点」渲染进一块 step×step 的离屏 tile，再用 `createPattern` + 一次 `fillRect` 铺满。
+ * pattern tile 只能是整数像素，而 step 常是小数（zoom×pixelRatio），所以 tile 按 `Math.round(step)`
+ * 建、再用 `scale(step / size)` 把间距校正回精确的 step——否则每行每列都会累积偏移。
+ */
+function drawDotPattern(
+  context: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  step: number,
+  radius: number,
+  offsetX: number,
+  offsetY: number,
+  color: string,
+): void {
+  if (!Number.isFinite(step) || step <= 0) return
+  const size = Math.max(1, Math.round(step))
+  const scale = step / size
+  const tile = document.createElement('canvas')
+  tile.width = size
+  tile.height = size
+  const tileContext = tile.getContext('2d')
+  if (!tileContext) return
+  tileContext.fillStyle = color
+  // 点可能在 tile 边界的两个方向上被切开，所以四个角各画一份（只有跨界的副本会落到可见区）。
+  for (const dx of [-size, 0]) {
+    for (const dy of [-size, 0]) {
+      tileContext.beginPath()
+      tileContext.arc(offsetX / scale + dx, offsetY / scale + dy, radius / scale, 0, Math.PI * 2)
+      tileContext.fill()
+    }
+  }
+  const pattern = context.createPattern(tile, 'repeat')
+  if (!pattern) return
+  context.save()
+  context.globalAlpha = 0.7
+  context.fillStyle = pattern
+  context.scale(scale, scale)
+  context.fillRect(0, 0, canvas.width / scale + size, canvas.height / scale + size)
+  context.restore()
 }
 
 function imageSize(bounds: { width: number; height: number }): { width: number; height: number } {

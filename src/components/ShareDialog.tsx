@@ -2,6 +2,7 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
+import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { Checkbox } from './Checkbox.js'
 
@@ -25,22 +26,25 @@ interface ShareDialogProps {
   onClose(): void
 }
 
+// 只存中文原文，不在模块级调 `t()`：`t()` 读 i18n.ts 的模块级 `locale`，模块 import 时求值
+// 一次就固化，运行期切语言后（`useLocale()` 只重渲染）模板名与提示语仍停在启动时那种语言，
+// 同一块 UI 会出现中英混杂（#150）。渲染处的 `t(option.label)` / `t(TEMPLATE_HINT[...])` 是唯一一次翻译。
 const TEMPLATE_OPTIONS: Array<{ value: ShareTemplate; label: string }> = [
-  { value: 'quote', label: t('金句卡') },
-  { value: 'knowledge', label: t('知识卡') },
-  { value: 'condensed', label: t('读薄卡') },
-  { value: 'book', label: t('整本书') },
-  { value: 'deck', label: t('长图') },
-  { value: 'badge', label: t('里程碑') },
+  { value: 'quote', label: '金句卡' },
+  { value: 'knowledge', label: '知识卡' },
+  { value: 'condensed', label: '读薄卡' },
+  { value: 'book', label: '整本书' },
+  { value: 'deck', label: '长图' },
+  { value: 'badge', label: '里程碑' },
 ]
 
 const TEMPLATE_HINT: Record<ShareTemplate, string> = {
-  quote: t('把一句原文放大，适合摘录和转发。'),
-  knowledge: t('一句话主张 + 简短解释，适合知识点。'),
-  condensed: t('一段读薄稿，适合分享一章的完整意思。'),
-  book: t('书名 + 关键卡片，适合读完一本书后发总结。'),
-  deck: t('把多张笔记排成一张长图，适合一次分享一组摘录。'),
-  badge: t('把连续阅读和 7/30/100 天徽章做成一张分享卡。'),
+  quote: '把一句原文放大，适合摘录和转发。',
+  knowledge: '一句话主张 + 简短解释，适合知识点。',
+  condensed: '一段读薄稿，适合分享一章的完整意思。',
+  book: '书名 + 关键卡片，适合读完一本书后发总结。',
+  deck: '把多张笔记排成一张长图，适合一次分享一组摘录。',
+  badge: '把连续阅读和 7/30/100 天徽章做成一张分享卡。',
 }
 
 function preferredTemplate(note: ShareNote): ShareTemplate {
@@ -99,7 +103,12 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
   const [busy, setBusy] = useState<'copy' | 'save' | 'text' | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** AI 优化前的快照：模型输出会整体覆盖标题/正文，必须留一份可撤销的原值（#151）。 */
+  const [optimizeUndo, setOptimizeUndo] = useState<{ title: string; body: string; points: string[] | null } | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  // 在途 AI 优化的令牌与存活标记：换分享对象 / 关闭弹窗后，迟到的结果不能再写回。
+  const optimizeTokenRef = useRef(0)
+  const aliveRef = useRef(true)
 
   /**
    * 草稿归属：只有「分享对象真的换了」才重新灌入默认文案。
@@ -137,6 +146,9 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     setPoints(null)
     setNotice(null)
     setError(null)
+    // 换对象后上一份 AI 优化的撤销快照也不该挂在新对象上。
+    setOptimizeUndo(null)
+    optimizeTokenRef.current++
     // 换对象后上一份「隐藏出处/标签」和旧预览都不该残留。
     setHideSource(false)
     setHideTags(false)
@@ -154,6 +166,15 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      aliveRef.current = false
+      // 卸载后迟到的模型结果不能再写回组件状态（#151）。
+      optimizeTokenRef.current++
+    }
+  }, [])
 
   useEffect(() => {
     try {
@@ -245,6 +266,42 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     }
   }
 
+  /**
+   * AI 优化文案（#151）：模型输出会整体覆盖用户手写的标题/正文，所以
+   * ① 覆盖前留 `optimizeUndo` 快照并给「撤销」入口；② 用令牌 + 存活标记守住在途请求，
+   * 期间换了分享对象或关了弹窗，迟到的结果直接丢弃（原来会把上一份草稿的文案写到新对象上）。
+   */
+  async function optimizeCopy(): Promise<void> {
+    if (optimizing || !body.trim()) return
+    const token = ++optimizeTokenRef.current
+    const snapshot = { title, body, points }
+    setOptimizing(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const result = await bridge.optimizeShareCopy({ title, body, kind: template })
+      if (!aliveRef.current || token !== optimizeTokenRef.current) return
+      setOptimizeUndo(snapshot)
+      setTitle(result.title)
+      setBody(result.points.join('\n'))
+      setPoints(result.points)
+      setNotice(result.note ?? t('文案已优化，可继续手动修改。'))
+    } catch (err) {
+      if (token === optimizeTokenRef.current) setError(messageOf(err))
+    } finally {
+      if (token === optimizeTokenRef.current) setOptimizing(false)
+    }
+  }
+
+  function undoOptimize(): void {
+    if (!optimizeUndo) return
+    setTitle(optimizeUndo.title)
+    setBody(optimizeUndo.body)
+    setPoints(optimizeUndo.points)
+    setOptimizeUndo(null)
+    setNotice(t('已撤销 AI 优化。'))
+  }
+
   async function copyText(): Promise<void> {
     if (busy) return
     setBusy('text')
@@ -307,27 +364,15 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
                 type="button"
                 className="ghost-button small"
                 disabled={optimizing || !body.trim()}
-                onClick={() => {
-                  void (async () => {
-                    setOptimizing(true)
-                    setError(null)
-                    setNotice(null)
-                    try {
-                      const result = await bridge.optimizeShareCopy({ title, body, kind: template })
-                      setTitle(result.title)
-                      setBody(result.points.join('\n'))
-                      setPoints(result.points)
-                      setNotice(result.note ?? t('文案已优化，可继续手动修改。'))
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : String(err))
-                    } finally {
-                      setOptimizing(false)
-                    }
-                  })()
-                }}
+                onClick={() => void optimizeCopy()}
               >
                 {optimizing ? t('优化中…') : t('AI 优化文案')}
               </button>
+              {optimizeUndo ? (
+                <button type="button" className="text-button small" onClick={undoOptimize} disabled={optimizing}>
+                  {t('撤销')}
+                </button>
+              ) : null}
               <span className="field-hint">{t('用当前模型改写成 3 条更适合分享的要点。')}</span>
             </div>
           ) : null}

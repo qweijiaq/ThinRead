@@ -153,13 +153,24 @@
   white-space: nowrap;
 }
 .share-segmented button.active {
+  /* 选中态用「令牌描边 + 令牌阴影」表达，不依赖「比轨道更亮」：
+     夜间主题下 --white(#1d2126) 比轨道 --paper-3(#23272d) 更暗，实测 active/track 亮度
+     0.0149 vs 0.0200（对比 1.08），选中态反而读成凹陷；原来写死的暖黑阴影
+     rgba(43,39,32,0.08) 在深色轨道上的边缘对比只有 1.01，等于没有。
+     --line-strong 在四个浅色主题里都比 --paper-3 深、夜间比它浅，两套主题都拿得到可见边界。 */
   background: var(--white);
-  box-shadow: 0 2px 8px rgba(43, 39, 32, 0.08);
+  box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-sm);
   color: var(--ink);
   font-weight: 600;
 }
 .share-segmented.compact button {
   padding: 5px 14px;
+}
+/* 上面的选中态自带 box-shadow，特异度 (0,2,1) 会盖掉全局 :where(...):focus-visible 的焦点环
+   （实测：键盘 Tab 到 .active 分段按钮时 box-shadow 只剩自身那条，焦点环完全消失）。
+   状态类规则必须显式把 --focus-ring 复合回阴影里。 */
+.share-segmented button.active:focus-visible {
+  box-shadow: var(--focus-ring), inset 0 0 0 1px var(--line-strong), var(--shadow-sm);
 }
 .share-field {
   display: flex;
@@ -417,6 +428,11 @@
 .content-row.is-active {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+/* 同上：is-active 的 box-shadow 会压掉全局焦点环，键盘聚焦已选行时看不到焦点框
+   （实测 focus-visible=true 但阴影只剩 accent 16% 那条 1px 环）。 */
+.content-row.is-active:focus-visible {
+  box-shadow: var(--focus-ring), 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .content-row-top {
   display: flex;
