@@ -11,20 +11,25 @@ import { SparkleIcon } from './Icon.js'
 import { Markdown } from './Markdown.js'
 import { SentenceCheck } from './SentenceCheck.js'
 
+/**
+ * 模块级常量里**不要**调 `t()`：`t()` 在 import 时刻求值，译文会被永久固化，
+ * `setLocale()` 切换语言不会重算（英文启动后再切回中文，标签会一直停在英文）。
+ * 这里只存中文原文，翻译统一发生在渲染处：`t(KIND_LABEL[note.kind])`。
+ */
 export const KIND_LABEL: Record<NoteKind, string> = {
-  condensed: t('读薄稿'),
-  summary: t('摘要'),
-  claim: t('论点'),
-  point: t('知识点'),
-  question: t('问题'),
-  highlight: t('高亮'),
-  thought: t('想法'),
+  condensed: '读薄稿',
+  summary: '摘要',
+  claim: '论点',
+  point: '知识点',
+  question: '问题',
+  highlight: '高亮',
+  thought: '想法',
 }
 
 const DIVERGENCE_LABEL = {
-  boundary: t('边界'),
-  crossbook: t('跨书'),
-  transfer: t('触类'),
+  boundary: '边界',
+  crossbook: '跨书',
+  transfer: '触类',
 } as const
 
 interface NoteCardProps {
@@ -100,6 +105,9 @@ function NoteCardImpl({
   const [draftTitle, setDraftTitle] = useState(note.title)
   const [draftContent, setDraftContent] = useState(note.content)
   const [draftTags, setDraftTags] = useState(note.tags.join('，'))
+  // 编辑期间的颜色也是草稿的一部分：点取色器不再立即落盘，否则「取消」只回滚标题/正文/标签，
+  // 颜色却已经被写进库里，编辑模式的语义会前后不一致（#100）。
+  const [draftColor, setDraftColor] = useState(note.color)
   const [autoSaved, setAutoSaved] = useState(false)
   const busyRef = useRef(false)
   const closeAfterRef = useRef(false)
@@ -107,7 +115,16 @@ function NoteCardImpl({
   const latestPatchRef = useRef<NotePatch | null>(null)
   const onUpdateRef = useRef(onUpdate)
   onUpdateRef.current = onUpdate
-  const initialRef = useRef({ title: note.title, content: note.content, tags: note.tags })
+  // note.* 每次渲染同步一份 ref：防抖计时（#98）与「是否脏」的判断都读它，
+  // 这样 note 的引用变化不会参与定时器依赖，自动保存不会被上游刷新无限推迟。
+  const noteRef = useRef(note)
+  noteRef.current = note
+  // 所有写库都排进这条 Promise 链：防抖保存、完成/取消、卸载兜底互不并发，
+  // FIFO 顺序也保证「旧 patch 后到覆盖新内容」不会发生（#97）。
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve())
+  // 同一个 focusKey 只自动进入编辑一次（#96）。
+  const autoEditFocusRef = useRef<number | null>(null)
+  const initialRef = useRef({ title: note.title, content: note.content, tags: note.tags, color: note.color })
   const [previewOpen, setPreviewOpen] = useState(false)
   const [colorOpen, setColorOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -125,17 +142,27 @@ function NoteCardImpl({
   // 链接候选只在编辑时用到；memo 化后按 allNotes 缓存，避免每次父组件渲染都filter 一遍。
   const linkCandidates = useMemo(() => allNotes.filter((candidate) => candidate.id !== note.id), [allNotes, note.id])
 
+  // 滚动 + 高亮只依赖 focusKey：之前把 note.content 放进依赖，自动保存回写一次就会
+  // smooth scroll 并重新 flash，正在输入时视图会跳、输入被打断（#96）。
   useEffect(() => {
     if (focusKey === 0) return
     rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     rootRef.current?.classList.add('flash')
     const timer = window.setTimeout(() => rootRef.current?.classList.remove('flash'), 1400)
-    if (note.author === 'user' && note.content.trim() === '') beginEdit()
     return () => window.clearTimeout(timer)
+  }, [focusKey])
+
+  // 空正文的用户笔记被定位时顺便进入编辑态；同一个 focusKey 只做一次，
+  // 否则 note.content 一变就会重跑 beginEdit()，把用户此刻的标题/标签输入基线重置掉。
+  useEffect(() => {
+    if (focusKey === 0 || autoEditFocusRef.current === focusKey) return
+    autoEditFocusRef.current = focusKey
+    if (note.author === 'user' && note.content.trim() === '') beginEdit()
   }, [focusKey, note.author, note.content])
 
   function computedTitle(): string {
-    const titleUnchanged = draftTitle.trim() === note.title.trim()
+    // 读最新 note（ref），定时器回调里才不会拿调度那一刻的旧标题做「未改动」判断。
+    const titleUnchanged = draftTitle.trim() === noteRef.current.title.trim()
     return titleUnchanged && repeatsTitle
       ? titleFromContent(draftContent)
       : draftTitle.trim() && draftTitle.trim() !== t('未命名笔记')
@@ -144,23 +171,46 @@ function NoteCardImpl({
   }
 
   function currentPatch(): NotePatch {
-    return { title: computedTitle(), content: draftContent, tags: parseTags(draftTags) }
+    return {
+      title: computedTitle(),
+      content: draftContent,
+      tags: parseTags(draftTags),
+      color: draftColor ?? null,
+    }
   }
 
+  /** 「是否与落库值不同」用 ref 里最新的 note 算，不受 effect 依赖影响。 */
   function isDirty(): boolean {
     const patch = currentPatch()
+    const current = noteRef.current
     return (
-      patch.title !== note.title ||
-      patch.content !== note.content ||
-      patch.tags!.join('\u0000') !== note.tags.join('\u0000')
+      patch.title !== current.title ||
+      patch.content !== current.content ||
+      patch.tags!.join('\u0000') !== current.tags.join('\u0000') ||
+      (draftColor ?? null) !== (current.color ?? null)
     )
   }
 
+  /**
+   * 唯一写库入口：所有写入按 FIFO 排进同一条 Promise 链。
+   * 链条本身吞掉失败（否则一次 reject 会让后续写入全部跳过），调用方拿到的 `run` 仍是原样的拒绝。
+   */
+  function enqueueWrite(noteId: string, patch: NotePatch): Promise<void> {
+    const run = writeQueueRef.current.then(() => onUpdateRef.current(noteId, patch))
+    writeQueueRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
   function beginEdit(): void {
-    initialRef.current = { title: note.title, content: note.content, tags: note.tags }
-    setDraftTitle(note.title)
-    setDraftContent(note.content)
-    setDraftTags(note.tags.join('，'))
+    const current = noteRef.current
+    initialRef.current = { title: current.title, content: current.content, tags: current.tags, color: current.color }
+    setDraftTitle(current.title)
+    setDraftContent(current.content)
+    setDraftTags(current.tags.join('，'))
+    setDraftColor(current.color)
     setPreviewOpen(false)
     setSaveError(null)
     setAutoSaved(false)
@@ -180,7 +230,7 @@ function NoteCardImpl({
     setSaveError(null)
     let ok = true
     try {
-      await onUpdate(note.id, currentPatch())
+      await enqueueWrite(note.id, currentPatch())
     } catch (error) {
       ok = false
       closeAfterRef.current = false
@@ -204,28 +254,38 @@ function NoteCardImpl({
   }
 
   // 记录当前未保存的草稿；切换章节/卸载时用它做最后一次落盘，避免防抖窗口里的输入丢失。
+  // 依赖收窄成草稿本身：原先没有依赖数组，每次渲染都要重算一遍 isDirty()/currentPatch()。
   useEffect(() => {
     const dirty = editing && isDirty() && Boolean(draftContent.trim() || draftTitle.trim())
     latestPatchRef.current = dirty ? currentPatch() : null
-  })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, draftTitle, draftContent, draftTags, draftColor, note])
 
   useEffect(
     () => () => {
       const patch = latestPatchRef.current
       if (!patch) return
       latestPatchRef.current = null
-      void onUpdateRef.current(note.id, patch).catch(() => undefined)
+      // 兜底写入也走同一条 FIFO 链：若此刻还有一次防抖保存在飞，它会排在其后，
+      // 不会出现两次 onUpdate 并发、旧 patch 后到覆盖新内容（#97）。
+      // 卸载路径没有 UI 可以提示，失败只能是尽力而为。
+      void enqueueWrite(note.id, patch).catch(() => undefined)
     },
     [note.id],
   )
 
   useEffect(() => {
-    if (!editing || !isDirty()) return
-    if (!draftContent.trim() && !draftTitle.trim()) return
-    const timer = window.setTimeout(() => void persist(false), 1200)
+    if (!editing) return
+    // 只在草稿变化时重排计时器。note.* 不参与依赖（上游刷新比 1200ms 快时，自动保存会
+    // 永远排不到触发，用户看到「一直在编辑、始终没保存」），是否脏在触发时用 noteRef 现算（#98）。
+    const timer = window.setTimeout(() => {
+      if (!draftContent.trim() && !draftTitle.trim()) return
+      if (!isDirty()) return
+      void persist(false)
+    }, 1200)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, draftTitle, draftContent, draftTags, note.title, note.content, note.tags])
+  }, [editing, draftTitle, draftContent, draftTags, draftColor])
 
   async function cancel(): Promise<void> {
     const initial = initialRef.current
@@ -245,7 +305,8 @@ function NoteCardImpl({
     const changed =
       patch.title !== initial.title ||
       patch.content !== initial.content ||
-      patch.tags!.join('\u0000') !== initial.tags.join('\u0000')
+      patch.tags!.join('\u0000') !== initial.tags.join('\u0000') ||
+      (patch.color ?? null) !== (initial.color ?? null)
     // 取消就是把草稿丢弃，别再让卸载兜底把它写回去。
     latestPatchRef.current = null
     pendingRef.current = false
@@ -255,9 +316,15 @@ function NoteCardImpl({
     setDraftTitle(initial.title)
     setDraftContent(initial.content)
     setDraftTags(initial.tags.join('，'))
+    setDraftColor(initial.color)
     if (changed) {
       try {
-        await onUpdate(note.id, { title: initial.title, content: initial.content, tags: initial.tags })
+        await enqueueWrite(note.id, {
+          title: initial.title,
+          content: initial.content,
+          tags: initial.tags,
+          color: initial.color ?? null,
+        })
       } catch (error) {
         setSaveError(error instanceof Error ? error.message : String(error))
       }
@@ -294,6 +361,13 @@ function NoteCardImpl({
 
   function applySectionRewrite(): void {
     if (!sectionRewrite) return
+    // 区间是发起改写那一刻的快照；对比对话框停留期间正文可能被继续输入/回写/二次改写过，
+    // 直接按旧偏移切片会把正文拼成一段损坏的文本（本地数据损坏类风险），先校验再拼。
+    if (draftContent.slice(sectionRewrite.start, sectionRewrite.end) !== sectionRewrite.before) {
+      setSaveError(t('正文已变动，请重新选择要重写的段落。'))
+      setSectionRewrite(null)
+      return
+    }
     setDraftContent(
       `${draftContent.slice(0, sectionRewrite.start)}${sectionRewrite.after}${draftContent.slice(sectionRewrite.end)}`,
     )
@@ -312,23 +386,39 @@ function NoteCardImpl({
     setPreviewOpen(true)
   }
 
+  /**
+   * 取色：编辑期间只改草稿（与 title/content/tags 一起由 persist 提交，取消时一并回滚），
+   * 非编辑态才立即落库。落库失败要看得见——否则界面显示新颜色、库里还是旧的（#100）。
+   */
+  function pickColor(color: Note['color']): void {
+    if (editing) {
+      setDraftColor(color)
+      setColorOpen(false)
+      return
+    }
+    setSaveError(null)
+    void enqueueWrite(note.id, { color }).catch((error: unknown) => {
+      setSaveError(error instanceof Error ? error.message : String(error))
+    })
+    setColorOpen(false)
+  }
+
+  const activeColor = editing ? draftColor : note.color
+
   return (
     <>
       <article
         className={`note-card kind-${note.kind}`}
         ref={rootRef}
-        style={note.color ? { borderLeftColor: colorHex(note.color) } : undefined}
+        style={activeColor ? { borderLeftColor: colorHex(activeColor) } : undefined}
       >
       <div className="note-head">
         <span className={`kind-badge kind-${note.kind}`}>{t(KIND_LABEL[note.kind])}</span>
-        {note.color ? (
+        {activeColor ? (
           <span
             className="note-color-dot"
             title={t('笔记颜色')}
-            style={{
-              background:
-                note.color === 'red' ? '#d65345' : note.color === 'yellow' ? '#d8a53a' : note.color === 'green' ? '#4f8a63' : '#4f7fa8',
-            }}
+            style={{ background: colorHex(activeColor) }}
           />
         ) : null}
         <span className={`author-badge ${note.author}`}>
@@ -382,7 +472,10 @@ function NoteCardImpl({
                     confirmLabel: t('删除'),
                     danger: true,
                   }).then((confirmed) => {
-                    if (confirmed) void onDelete(note.id)
+                    if (!confirmed) return
+                    void onDelete(note.id).catch((error: unknown) => {
+                      setSaveError(error instanceof Error ? error.message : String(error))
+                    })
                   })
                 }}
               >
@@ -394,6 +487,13 @@ function NoteCardImpl({
       </div>
 
       {note.section ? <div className="note-section">{note.section}</div> : null}
+
+      {/* 保存/取色/删除的失败统一挂在这里（不再只在编辑态里可见）。 */}
+      {saveError ? (
+        <div className="inline-error" role="alert">
+          {t('保存失败')}：{saveError}
+        </div>
+      ) : null}
 
       {colorOpen && !editing ? (
         <div className="note-color-picker" aria-label={t('笔记颜色')}>
@@ -410,20 +510,10 @@ function NoteCardImpl({
               aria-label={colorLabel(color)}
               title={colorLabel(color)}
               style={{ background: hex }}
-              onClick={() => {
-                void onUpdate(note.id, { color })
-                setColorOpen(false)
-              }}
+              onClick={() => pickColor(color)}
             />
           ))}
-          <button
-            type="button"
-            className="note-color-clear"
-            onClick={() => {
-              void onUpdate(note.id, { color: null })
-              setColorOpen(false)
-            }}
-          >
+          <button type="button" className="note-color-clear" onClick={() => pickColor(null)}>
             {t('清除颜色')}
           </button>
         </div>
@@ -431,11 +521,6 @@ function NoteCardImpl({
 
       {editing ? (
         <div className="note-editor">
-          {saveError ? (
-            <div className="inline-error" role="alert">
-              {t('保存失败')}：{saveError}
-            </div>
-          ) : null}
           <input
             className="note-title-input"
             value={draftTitle}
@@ -459,14 +544,14 @@ function NoteCardImpl({
               <button
                 key={color}
                 type="button"
-                className={note.color === color ? 'active' : ''}
+                className={activeColor === color ? 'active' : ''}
                 aria-label={colorLabel(color)}
                 title={colorLabel(color)}
                 style={{ background: hex }}
-                onClick={() => void onUpdate(note.id, { color })}
+                onClick={() => pickColor(color)}
               />
             ))}
-            <button type="button" className="note-color-clear" onClick={() => void onUpdate(note.id, { color: null })}>
+            <button type="button" className="note-color-clear" onClick={() => pickColor(null)}>
               {t('清除颜色')}
             </button>
           </div>

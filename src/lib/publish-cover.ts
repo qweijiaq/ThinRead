@@ -52,10 +52,21 @@ const PALETTES: Record<PublishCoverStyle, CoverPalette> = {
 const SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", Georgia, serif'
 const SANS = '"PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif'
 
-function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-  const lines: string[] = []
+const DEFAULT_COVER_STYLE: PublishCoverStyle = 'paper'
+
+/**
+ * `style` 常来自持久化数据（`metadata.json` 的 `coverStyle`、导入的笔记 JSON）或后续新增的枚举，
+ * 只挡 `undefined` 不够：未知字符串会让 `palette` 为 undefined，下一行 `palette.background[0]`
+ * 抛一个和业务无关的 TypeError，整个发布/导出流程失败。未知值一律回落默认调色板。
+ */
+function paletteFor(style: PublishCoverStyle | undefined): CoverPalette {
+  return style && Object.hasOwn(PALETTES, style) ? PALETTES[style] : PALETTES[DEFAULT_COVER_STYLE]
+}
+
+/** 单个单词本身超宽（超长英文、没有空格的中文串）时才退化为逐字符折行。 */
+function wrapChars(ctx: CanvasRenderingContext2D, word: string, maxWidth: number, lines: string[]): string {
   let line = ''
-  for (const char of text.replace(/\s+/g, ' ').trim()) {
+  for (const char of word) {
     const next = line + char
     if (line && ctx.measureText(next).width > maxWidth) {
       lines.push(line.trimEnd())
@@ -64,8 +75,43 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): st
       line = next
     }
   }
+  return line
+}
+
+/**
+ * 断行：先按空格分词、整词放得下就整体追加。
+ * 纯逐字符断行对 CJK 是对的，但会把拉丁单词从中间劈开（`Understanding` → `Understandi` / `ng`）——
+ * 本产品会导入 Kindle / Readwise / 网页剪藏的英文书名与作者名，断词会直接影响可发布质量。
+ */
+function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
+    if (!word) continue
+    const candidate = line ? `${line} ${word}` : word
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      line = candidate
+      continue
+    }
+    if (line) {
+      lines.push(line.trimEnd())
+      line = ''
+    }
+    line = wrapChars(ctx, word, maxWidth, lines)
+  }
   if (line.trim()) lines.push(line.trimEnd())
   return lines
+}
+
+/** 标题字号/行距口径集中在这里：字号与行高公式各写一份，改一处很容易漏另一处。 */
+const TITLE_SIZE_MAX = 88
+const TITLE_SIZE_MIN = 46
+const TITLE_SIZE_STEP = 4
+const TITLE_LINE_RATIO = 1.32
+const TITLE_MAX_LINES = 3
+
+function titleLineHeight(size: number): number {
+  return Math.round(size * TITLE_LINE_RATIO)
 }
 
 function fitTitle(
@@ -74,17 +120,26 @@ function fitTitle(
   width: number,
   maxHeight: number,
 ): { lines: string[]; size: number; lineHeight: number } {
-  for (let size = 88; size >= 46; size -= 4) {
+  for (let size = TITLE_SIZE_MAX; size >= TITLE_SIZE_MIN; size -= TITLE_SIZE_STEP) {
     ctx.font = `600 ${size}px ${SERIF}`
     const lines = wrap(ctx, title, width)
-    const lineHeight = Math.round(size * 1.32)
-    if (lines.length <= 3 && lines.length * lineHeight <= maxHeight) {
+    const lineHeight = titleLineHeight(size)
+    if (lines.length <= TITLE_MAX_LINES && lines.length * lineHeight <= maxHeight) {
       return { lines, size, lineHeight }
     }
   }
-  ctx.font = `600 46px ${SERIF}`
-  const lines = wrap(ctx, title, width).slice(0, 3)
-  return { lines, size: 46, lineHeight: 61 }
+  // 兜底也必须真的按最小字号量一次（原实现直接进兜底，46 号/行高 61 都是硬编码猜测）。
+  ctx.font = `600 ${TITLE_SIZE_MIN}px ${SERIF}`
+  const all = wrap(ctx, title, width)
+  const lineHeight = titleLineHeight(TITLE_SIZE_MIN)
+  if (all.length <= TITLE_MAX_LINES && all.length * lineHeight <= maxHeight) {
+    return { lines: all, size: TITLE_SIZE_MIN, lineHeight }
+  }
+  // 仍然放不下就截断，但补上省略号：以前 `slice(0, 3)` 静默丢字，封面（同时也是 OG 图）
+  // 上是一句没有省略号的断句，用户无法察觉内容缺失。
+  const lines = all.slice(0, TITLE_MAX_LINES)
+  if (lines.length > 0) lines[lines.length - 1] = `${lines[lines.length - 1]}…`
+  return { lines, size: TITLE_SIZE_MIN, lineHeight }
 }
 
 /** 生成 1200×630 的发布封面，也作为 Open Graph 图片使用。 */
@@ -95,7 +150,7 @@ export function renderPublishCover(input: PublishCoverInput): string {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error(t('无法创建封面画布。'))
 
-  const palette = PALETTES[input.style ?? 'paper']
+  const palette = paletteFor(input.style)
   const background = ctx.createLinearGradient(0, 0, 1200, 630)
   background.addColorStop(0, palette.background[0])
   background.addColorStop(0.55, palette.background[1])

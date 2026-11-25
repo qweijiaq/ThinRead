@@ -95,7 +95,13 @@
 .book-meta {
   display: flex;
   min-height: 2.7em;
-  max-height: 3.2em;
+  /* 高度上限必须和「行数 × 行高 + 行间距」对齐：正文继承的 line-height 是 1.55，
+     两行 = 2 × 1.55em，加上 5px 行间距后是 37.6px（10.5px 字号），原先写死的 3.2em
+     （33.6px）比两行还矮，配合 overflow: hidden 会把第二行标签的下半截切掉
+     （实测窄卡片下 scrollHeight 74 > clientHeight 32，超出 42px 被裁）。
+     行高在这里显式声明，避免主题改字号后 calc 与实际行盒脱钩。 */
+  max-height: calc(2 * 1.55em + 5px);
+  line-height: 1.55;
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 5px 10px;

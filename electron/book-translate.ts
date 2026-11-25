@@ -1,5 +1,6 @@
 import type { BookTranslationOptions } from '../shared/types.js'
 
+import { detectSourceLanguage } from './ai/notes-prompts.js'
 import { translateChapter } from './ai/translate.js'
 import {
   getBookSummary,
@@ -103,6 +104,16 @@ export async function runBookTranslation(args: {
     })
   }
 
+  // 通知是「译完之后的副作用」：ipc.ts 里它走 webContents.send，窗口销毁/序列化异常都可能抛。
+  // 若让它留在翻译的 try 里，同一章会被同时计入 translated 和 failed，任务中心重试等于重复付费。
+  const notifyTranslated = (event: BookTranslationChapterEvent): void => {
+    try {
+      args.onChapterTranslated?.(event)
+    } catch (error) {
+      console.warn('[translate] 译文通知失败', error instanceof Error ? error.message : error)
+    }
+  }
+
   const worker = async (): Promise<void> => {
     while (!args.signal.aborted) {
       const index = cursor++
@@ -131,8 +142,19 @@ export async function runBookTranslation(args: {
           continue
         }
 
+        // translateChapter 会为这两类**预期内**情况直接抛错（空正文 / 本来就是中文）。
+        // 事先判掉并计入 skipped：混合语言书籍里的中文附录章节此前会被永久记入 failed，
+        // 任务中心于是把整次任务置成 error，用户点「重试」只会再失败一次，永远不收敛。
+        if (!chapter.text.trim() || !detectSourceLanguage(chapter.text).foreign) {
+          skipped++
+          completed++
+          emit(meta.id, meta.title)
+          continue
+        }
+
         // 开始一章前先更新任务中心，长章节不会看起来卡住。
         emit(meta.id, meta.title, `正在翻译「${meta.title}」`)
+        let saved: BookTranslationChapterEvent | null = null
         try {
           const result = await translateChapter({
             bookTitle: book.title,
@@ -145,13 +167,13 @@ export async function runBookTranslation(args: {
           if (args.signal.aborted) return
           const { translatedAt } = saveChapterTranslation(chapter.id, result.html, result.text)
           translated++
-          args.onChapterTranslated?.({
+          saved = {
             chapterId: chapter.id,
             title: chapter.title,
             text: result.text,
             html: result.html,
             translatedAt,
-          })
+          }
         } catch (error) {
           if (args.signal.aborted) return
           failed.push({
@@ -160,6 +182,7 @@ export async function runBookTranslation(args: {
             message: error instanceof Error ? error.message : String(error),
           })
         }
+        if (saved) notifyTranslated(saved)
         completed++
         emit(meta.id, meta.title)
       } catch (error) {

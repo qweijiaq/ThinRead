@@ -13,14 +13,15 @@ interface NoteTrashDialogProps {
   onChanged(): void
 }
 
+/** 只存中文原文：模块级 `t()` 会把译文固化在 import 时刻，渲染处 `t(KIND_LABEL[...])` 翻一次即可。 */
 const KIND_LABEL: Record<TrashedNote['kind'], string> = {
-  condensed: t('读薄稿'),
-  summary: t('摘要'),
-  claim: t('论点'),
-  point: t('知识点'),
-  question: t('问题'),
-  thought: t('想法'),
-  highlight: t('划线'),
+  condensed: '读薄稿',
+  summary: '摘要',
+  claim: '论点',
+  point: '知识点',
+  question: '问题',
+  thought: '想法',
+  highlight: '划线',
 }
 
 function deletedLabel(value: string): string {
@@ -35,13 +36,17 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'button')
+  // 恢复/彻底删除进行中不允许 Esc 关掉（`useDialogFocus` 每次渲染刷新 closeRef，读到的是最新 busy）。
+  const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, 'button')
 
   useEffect(() => {
     if (!open) return
     let cancelled = false
     setLoading(true)
     setError(null)
+    // 拉取前先清空：第二次打开时组件只是 `return null`、state 不会销毁，
+    // 旧列表会和骨架屏一起渲染，行上的恢复/彻底删除按钮也都能点（#101）。
+    setNotes([])
     void bridge
       .listTrashedNotes()
       .then((items) => {
@@ -148,7 +153,8 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
         ) : null}
         {!loading && notes.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
 
-        {notes.length > 0 ? (
+        {/* loading 期间只留骨架屏：即便有残留数据也不渲染旧行。 */}
+        {!loading && notes.length > 0 ? (
           <div className="trash-list">
             {notes.map((item) => (
               <article key={item.id} className="trash-row">
@@ -177,8 +183,13 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
         ) : null}
 
         <div className="trash-foot">
-          <span className="muted">{notes.length > 0 ? `${notes.length} ${t('条笔记')}` : ''}</span>
-          <button type="button" className="ghost-button small" onClick={() => void empty()} disabled={notes.length === 0 || Boolean(busy)}>
+          <span className="muted">{!loading && notes.length > 0 ? `${notes.length} ${t('条笔记')}` : ''}</span>
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={() => void empty()}
+            disabled={loading || notes.length === 0 || Boolean(busy)}
+          >
             {busy === 'empty' ? t('清理中…') : t('清空回收站')}
           </button>
         </div>

@@ -166,11 +166,16 @@
   color: var(--muted);
   font-size: 10px;
 }
+/* 摘要/meta 里会进来 Readwise、Kindle 与网页剪藏的原文：长 URL 或无空格的长英文串
+   不会自己断行，而 `.notes-library` 是 overflow-x: hidden（150-layout.css），
+   溢出的部分会被直接裁掉且无法横向滚动（实测 180 字符的 URL：scrollWidth 1312 /
+   clientWidth 378，溢出 934px 静默丢失）。按 `.chapter-html a` 的既有做法允许断行。 */
 .library-note-meta,
 .library-note-snippet,
 .library-note-tags {
   display: block;
   margin-top: 5px;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 10.5px;
 }

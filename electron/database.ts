@@ -7,7 +7,15 @@ export function getDatabase(): DatabaseSync {
   return db
 }
 
-export function setDatabase(connection: DatabaseSync | null): void {
+/**
+ * 接管一个已打开的连接。允许传 null 会绕过 closeDatabase() 直接丢句柄（不 close、不 checkpoint），
+ * 所以签名只收一个真实连接；「清空连接」的语义统一由 closeDatabase() 负责。
+ *
+ * 替换前先关闭旧连接：initDatabase() 被重复调用时（恢复备份、切换数据目录、测试用例），
+ * 前一个 DatabaseSync 既没 close 也没 finalize，WAL 里未 checkpoint 的写入会丢，句柄也会泄漏。
+ */
+export function setDatabase(connection: DatabaseSync): void {
+  if (db && db !== connection) closeDatabase()
   db = connection
 }
 

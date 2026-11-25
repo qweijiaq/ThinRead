@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { memo, useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { ChapterContent, GeneratePartial, GenerationMode, Note, NoteColor, NoteDraft, NotePatch, NoteReport, ReaderMark, RelatedNote } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { buildChapterMarkdown, markdownFilename, todayStamp } from '../lib/export.js'
@@ -50,13 +50,17 @@ interface NotesPanelProps {
   compareModels?: string[]
 }
 
+/**
+ * 只存中文原文：模块级 `t()` 会在 import 时刻把译文固化（切语言不重算），
+ * 渲染处再 `t()` 一次就变成拿英文串当中文 key 查表。翻译统一发生在使用点。
+ */
 const STAGE_LABEL: Record<string, string> = {
-  condense: t('读薄'),
-  'audit-fidelity': t('保真回查'),
-  'audit-details': t('细节回查'),
-  'extract-cards': t('卡片提炼'),
-  'refilter-cards': t('卡片筛选'),
-  'expand-cards': t('卡片延伸'),
+  condense: '读薄',
+  'audit-fidelity': '保真回查',
+  'audit-details': '细节回查',
+  'extract-cards': '卡片提炼',
+  'refilter-cards': '卡片筛选',
+  'expand-cards': '卡片延伸',
 }
 
 function degradedSummary(report: NoteReport): string {
@@ -175,6 +179,9 @@ function NotesPanelImpl({
   onRevealMark,
   compareModels = [],
 }: NotesPanelProps): JSX.Element {
+  // 本组件是 memo 导出的：没有 useLocale() 订阅 locale 时，设置里切 zh/en 只会让订阅了
+  // useSyncExternalStore 的组件重渲染，这里的 `t(...)` 文案会一直停在旧语言（#108）。
+  useLocale()
   // 单次扫描建索引；卡片渲染只做 Map 查找，不再对每条笔记做一次 allNotes.filter/includes。
   const noteIndex = useMemo(() => buildNoteIndex(allNotes), [allNotes])
   const openWikiLink = useCallback(
@@ -201,6 +208,8 @@ function NotesPanelImpl({
   const [colorBusy, setColorBusy] = useState(false)
   const [colorProgress, setColorProgress] = useState({ done: 0, total: 0 })
   const [colorStatus, setColorStatus] = useState<string | null>(null)
+  /** 批量配色的 run 令牌：切章/卸载时自增，让在途循环失效（#109）。 */
+  const colorRunRef = useRef(0)
   const byColor = (list: Note[]): Note[] =>
     colorFilter === 'all' ? list : list.filter((note) => note.color === colorFilter)
   const colorLabel = (color: NoteColor): string =>
@@ -221,22 +230,39 @@ function NotesPanelImpl({
       setColorStatus(t('所有卡片都已有颜色。'))
       return
     }
+    // 每次点击开一个 run：切章/卸载会让旧 run 失效，跨越多次 await 的循环不会继续写上一章的
+    // 笔记，也不会把「配色中 x/y」的进度显示到新章节上（#109）。
+    const runId = colorRunRef.current + 1
+    colorRunRef.current = runId
+    const stale = (): boolean => colorRunRef.current !== runId
     setColorBusy(true)
     setColorStatus(null)
     setColorProgress({ done: 0, total: pending.length })
     let done = 0
+    let failed = 0
     try {
       for (let start = 0; start < pending.length; start += 6) {
+        if (stale()) return
         const chunk = pending.slice(start, start + 6)
-        await Promise.all(chunk.map((note) => onUpdate(note.id, { color: colorForKind[note.kind] })))
-        done += chunk.length
+        // 逐条结算：某一条失败不该中断整批，否则用户既不知道实际改了多少、也无法只重试剩下的。
+        const results = await Promise.allSettled(
+          chunk.map((note) => onUpdate(note.id, { color: colorForKind[note.kind] })),
+        )
+        if (stale()) return
+        for (const result of results) {
+          if (result.status === 'fulfilled') done += 1
+          else failed += 1
+        }
         setColorProgress({ done, total: pending.length })
       }
-      setColorStatus(`${t('已为')} ${done} ${t('张卡片配色。')}`)
-    } catch (err) {
-      setColorStatus(`${t('配色失败')}：${err instanceof Error ? err.message : String(err)}`)
+      setColorStatus(
+        failed === 0
+          ? `${t('已为')} ${done} ${t('张卡片配色。')}`
+          : `${t('已为')} ${done} ${t('张卡片配色，')} ${failed} ${t('张失败，可以再试一次。')}`,
+      )
     } finally {
-      setColorBusy(false)
+      // 旧 run 已经失效时不要回写状态：那个位置可能已经是新章节（或组件已卸载）。
+      if (!stale()) setColorBusy(false)
     }
   }
   const { evidenceNotes, evidenceWithQuote, evidenceVerified, evidenceUnverified, evidenceMissing } = useMemo(() => {
@@ -270,11 +296,30 @@ function NotesPanelImpl({
   const [compareError, setCompareError] = useState<string | null>(null)
   const [compareDiff, setCompareDiff] = useState<{ before: string; after: string } | null>(null)
 
+  // 切章要把**所有**视图态复位。只清 4 项时，A 章开着的「只看待核对」或某个颜色筛选会让
+  // B 章的核心观点/摘要/问题/我的笔记整块变空，而 colorStatus 已被清空、界面上没有任何
+  // 「筛选生效中」的提示（颜色按钮的 active 态只在 cards tab 可见），用户很容易判定
+  // 「这一章的笔记被清空了」；残留的 compareDiff 还会把旧的模型对比弹窗挂到新章节上（#110）。
   useEffect(() => {
+    // 在途的批量配色作废（循环每轮开头检查），不会继续写上一章的笔记。
+    colorRunRef.current += 1
     setExportState('idle')
     setExportError(null)
     setSentenceCheck(false)
     setColorStatus(null)
+    setColorBusy(false)
+    setColorProgress({ done: 0, total: 0 })
+    setVerifyOnly(false)
+    setColorFilter('all')
+    setIncludeCards(false)
+    setPanelTab('draft')
+    setCompareOpen(false)
+    setCompareDiff(null)
+    setCompareError(null)
+    return () => {
+      // 卸载同样让在途 run 失效。
+      colorRunRef.current += 1
+    }
   }, [chapter?.id])
 
   function markdown(): string {

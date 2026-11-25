@@ -79,6 +79,55 @@ const NOT_NULL_FALLBACKS: Record<string, string | number> = {
   updated_at: '',
 }
 
+/**
+ * 时间戳排序值（毫秒）。快照里的 `updated_at` 可能是带/不带毫秒的 ISO、本地时区
+ * `2025-01-05 08:00` 形式，或干脆是 null / ''。
+ * 字符串字典序比较隐含了「所有设备、所有版本都写同一种 UTC ISO」这个前提，
+ * 一旦不成立就会「旧记录覆盖新记录」——用户笔记被静默改掉且无法回滚，是本项目最不能接受的丢失。
+ * 解析不出来一律当最旧（0）：宁可保留本地，也不拿一条时间不明的数据去覆盖它。
+ */
+function timeRank(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0
+  if (typeof value !== 'string') return 0
+  const trimmed = value.trim()
+  if (!trimmed) return 0
+  const parsed = Date.parse(trimmed)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** 快照这一行是否比本地记录更新（时间相等视为不更新，与原先「新记录才覆盖」的口径一致）。 */
+function isNewer(incoming: unknown, existing: unknown): boolean {
+  return timeRank(incoming) > timeRank(existing)
+}
+
+/**
+ * 按主键去重，同一 key 只保留时间最新的一行。
+ * 快照可能来自别的版本/别的导出工具，同一 chapter_id 出现多行时会互相覆盖、让计数虚高；
+ * 没有 key 的行没法去重，原样返回交给调用方按「跳过」处理。
+ */
+function dedupeNewestBy(
+  rows: Array<Record<string, unknown>>,
+  key: string,
+): { rows: Array<Record<string, unknown>>; duplicates: number } {
+  const newest = new Map<string, Record<string, unknown>>()
+  let duplicates = 0
+  for (const row of rows) {
+    const id = String(row[key] ?? '').trim()
+    if (!id) {
+      newest.set(crypto.randomUUID(), row)
+      continue
+    }
+    const kept = newest.get(id)
+    if (!kept) {
+      newest.set(id, row)
+      continue
+    }
+    duplicates += 1
+    if (isNewer(row.updated_at, kept.updated_at)) newest.set(id, row)
+  }
+  return { rows: [...newest.values()], duplicates }
+}
+
 function cellValue(row: Record<string, unknown>, col: string): string | number | null {
   const value = sqlValue(row[col])
   if (value !== null) return value
@@ -217,11 +266,10 @@ export function mergeSnapshotDatabase(
               continue
             }
             const existing = find.get(String(row.id)) as unknown as { updated_at?: string } | undefined
-            const incoming = String(row.updated_at ?? '')
             if (!existing) {
               insert.run(...cols.map((col) => sqlValue(row[col])))
               result.notes += 1
-            } else if (incoming > String(existing.updated_at ?? '')) {
+            } else if (isNewer(row.updated_at, existing.updated_at)) {
               update.run(...cols.filter((col) => col !== 'id').map((col) => sqlValue(row[col])), String(row.id))
               result.notes += 1
             }
@@ -262,7 +310,7 @@ export function mergeSnapshotDatabase(
             if (!existing) {
               insert.run(...cols.map((col) => cellValue(row, col)))
               result.annotations += 1
-            } else if (String(row.updated_at ?? '') > String(existing.updated_at ?? '')) {
+            } else if (isNewer(row.updated_at, existing.updated_at)) {
               update.run(...cols.filter((col) => col !== 'id').map((col) => cellValue(row, col)), String(row.id))
               result.annotations += 1
             }
@@ -287,36 +335,48 @@ export function mergeSnapshotDatabase(
       const update = conn.prepare(
         'UPDATE reading_positions SET book_id = ?, scroll_ratio = ?, scroll_top = ?, page = ?, updated_at = ? WHERE chapter_id = ?',
       )
+      // 同一 chapter_id 在快照里出现多行时只保留最新一行（本表 chapter_id 是主键）。
+      const deduped = dedupeNewestBy(rows, 'chapter_id')
+      result.skipped += deduped.duplicates
       conn.exec('BEGIN IMMEDIATE')
       try {
-        for (const row of rows) {
-          const chapterId = String(row.chapter_id ?? '')
-          const bookId = String(row.book_id ?? '')
-          if (!books.has(bookId) || !chapters.has(chapterId)) {
+        for (const row of deduped.rows) {
+          const chapterId = String(row.chapter_id ?? '').trim()
+          const bookId = String(row.book_id ?? '').trim()
+          if (!chapterId || !bookId || !books.has(bookId) || !chapters.has(chapterId)) {
             result.skipped += 1
             continue
           }
-          const existing = find.get(chapterId) as unknown as { updated_at?: string } | undefined
-          if (!existing) {
-            insert.run(
-              chapterId,
-              bookId,
-              cellValue(row, 'scroll_ratio'),
-              cellValue(row, 'scroll_top'),
-              sqlValue(row.page),
-              cellValue(row, 'updated_at'),
-            )
-            result.positions += 1
-          } else if (String(row.updated_at ?? '') > String(existing.updated_at ?? '')) {
-            update.run(
-              bookId,
-              cellValue(row, 'scroll_ratio'),
-              cellValue(row, 'scroll_top'),
-              sqlValue(row.page),
-              cellValue(row, 'updated_at'),
-              chapterId,
-            )
-            result.positions += 1
+          // 逐行 try/catch：reading_positions 的 book_id/scroll_*/updated_at 都是 NOT NULL，
+          // 快照里一条缺列就足以让整个分区 ROLLBACK，把同批已合并的进度一起丢掉。
+          try {
+            const existing = find.get(chapterId) as unknown as { updated_at?: string } | undefined
+            if (!existing) {
+              insert.run(
+                chapterId,
+                bookId,
+                cellValue(row, 'scroll_ratio'),
+                cellValue(row, 'scroll_top'),
+                sqlValue(row.page),
+                cellValue(row, 'updated_at'),
+              )
+              result.positions += 1
+            } else if (isNewer(row.updated_at, existing.updated_at)) {
+              update.run(
+                bookId,
+                cellValue(row, 'scroll_ratio'),
+                cellValue(row, 'scroll_top'),
+                sqlValue(row.page),
+                cellValue(row, 'updated_at'),
+                chapterId,
+              )
+              result.positions += 1
+            }
+          } catch (error) {
+            result.skipped += 1
+            logWarn('db-merge', '阅读位置合并跳过一行', {
+              error: error instanceof Error ? error.message : String(error),
+            })
           }
         }
         conn.exec('COMMIT')
@@ -333,19 +393,34 @@ export function mergeSnapshotDatabase(
       if (cols.length) {
         const rows = source.prepare('SELECT * FROM bookmarks').all() as unknown as Array<Record<string, unknown>>
         const exists = conn.prepare('SELECT 1 FROM bookmarks WHERE id = ?')
+        // 不能用 `INSERT OR IGNORE`：它连 NOT NULL / CHECK / 外键冲突一起忽略，
+        // 被丢掉的书签既不计入 bookmarks 也不计入 skipped，用户完全感知不到同步少了数据。
         const insert = conn.prepare(
-          `INSERT OR IGNORE INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+          `INSERT INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
         )
         conn.exec('BEGIN IMMEDIATE')
         try {
           for (const row of rows) {
+            const id = String(row.id ?? '').trim()
+            if (!id) {
+              result.skipped += 1
+              continue
+            }
             if (!books.has(String(row.book_id ?? '')) || !chapters.has(String(row.chapter_id ?? ''))) {
               result.skipped += 1
               continue
             }
-            if (exists.get(String(row.id))) continue
-            insert.run(...cols.map((col) => cellValue(row, col)))
-            result.bookmarks += 1
+            // 已存在就是幂等合并，不算丢失。
+            if (exists.get(id)) continue
+            try {
+              insert.run(...cols.map((col) => cellValue(row, col)))
+              result.bookmarks += 1
+            } catch (error) {
+              result.skipped += 1
+              logWarn('db-merge', '书签合并跳过一行', {
+                error: error instanceof Error ? error.message : String(error),
+              })
+            }
           }
         conn.exec('COMMIT')
       } catch (error) {
@@ -420,7 +495,7 @@ export function mergeSnapshotDatabase(
             continue
           }
           const existing = find.get(bookId) as unknown as { updated_at?: string } | undefined
-          if (!existing || String(row.updated_at ?? '') > String(existing.updated_at ?? '')) {
+          if (!existing || isNewer(row.updated_at, existing.updated_at)) {
             upsert.run(bookId, sqlValue(row.plan), sqlValue(row.created_at), sqlValue(row.updated_at))
             result.plans += 1
           }
@@ -466,7 +541,7 @@ export function mergeSnapshotDatabase(
               cellValue(row, 'updated_at'),
             )
             result.reviews += 1
-          } else if (String(row.updated_at ?? '') > String(existing.updated_at ?? '')) {
+          } else if (isNewer(row.updated_at, existing.updated_at)) {
             update.run(cellValue(row, 'title'), cellValue(row, 'content'), cellValue(row, 'updated_at'), week)
             result.reviews += 1
           }

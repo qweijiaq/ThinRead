@@ -119,8 +119,10 @@ export function artifactSource(
     const row = database().prepare('SELECT book_id FROM chapters WHERE id = ?').get(chapterId) as
       | { book_id: string }
       | undefined
+    // chapters 表里查不到这个 id：扔回一个悬空的 chapter_id 只会让内容库的
+    // `LEFT JOIN chapters` 匹配不到、丢掉书名/章节名，所以直接丢弃这个无效引用。
     if (row) bookId = bookId ?? row.book_id
-    else if (!chapterMatch && !chapterId) chapterId = null
+    else chapterId = null
   }
   if (!bookId && scope) {
     // 章节问答 / 出题 / 费曼的 scope 直接就是章节 id。
@@ -147,9 +149,24 @@ export function artifactSource(
   return { bookId, chapterId }
 }
 
+/**
+ * 明确可以「跨作用域取最新」的工具：结果本身就是全局的（去重/合并建议），
+ * 或者渲染层会按 payload 里的 {bookId, page} 再核一遍归属（LabPdfPage 用无 scope 查询恢复上次看的页）。
+ * 其余工具带 'latest'/空 scope 查询时只读旧版全局记录，绝不扫别的书/章节的产物。
+ */
+const GLOBAL_LATEST_TOOLS = new Set(['lab-dedupe', 'lab-merge', 'lab-pdf-page'])
+
+/** 旧版全局作用域，以及新版里同样表示「全局」的作用域名：只有这些才回退到旧数据。 */
+const GLOBAL_FALLBACK_SCOPES = new Set(['latest', 'library'])
+
 export function getLabArtifact(tool: string, scope = 'latest'): LabArtifact | null {
   const conn = database()
-  let row = (scope === 'latest'
+  const cleanScope = typeof scope === 'string' ? scope.trim() || 'latest' : 'latest'
+  // 「全局最新」= 跨作用域取该工具最新一条。只有本来就是全局的工具才允许这样读：
+  // 按书/章节定作用域的工具（book-compose / relation-graph / 章节问答 / 出题 / 费曼…）
+  // 用默认参数查询时会拿到别的书、别的章节的生成结果，上层很难察觉。
+  const wantsGlobalLatest = cleanScope === 'latest' && GLOBAL_LATEST_TOOLS.has(tool)
+  let row = (wantsGlobalLatest
     ? conn
         .prepare(
           "SELECT * FROM lab_artifact_versions WHERE tool = ? AND status != 'deleted' ORDER BY COALESCE(current_at, created_at) DESC LIMIT 1",
@@ -159,9 +176,10 @@ export function getLabArtifact(tool: string, scope = 'latest'): LabArtifact | nu
         .prepare(
           "SELECT * FROM lab_artifact_versions WHERE tool = ? AND scope = ? AND status != 'deleted' ORDER BY COALESCE(current_at, created_at) DESC LIMIT 1",
         )
-        .get(tool, scope)) as LabArtifactRow | undefined
-  // 兼容旧版本只保存 latest 的结果：新作用域没有记录时回退到旧结果。
-  if (!row && scope !== 'latest') {
+        .get(tool, cleanScope)) as LabArtifactRow | undefined
+  // 兼容旧版本只保存 latest 的结果：**只对全局作用域**回退。
+  // 按书/章节定作用域时绝不回退——否则「这本书还没有成稿」会显示成另一本书的成稿。
+  if (!row && cleanScope !== 'latest' && GLOBAL_FALLBACK_SCOPES.has(cleanScope)) {
     row = conn
       .prepare(
         "SELECT * FROM lab_artifact_versions WHERE tool = ? AND scope = 'latest' AND status != 'deleted' ORDER BY COALESCE(current_at, created_at) DESC LIMIT 1",
@@ -351,8 +369,10 @@ export function listContentPage(filter: ContentFilter = {}): PageResult<ContentI
   )
   const rows = database()
     .prepare(
+      // 排序口径与本文件其余查询统一：`updated_at` 允许为 NULL/空串（旧数据、未经迁移补齐的行），
+      // SQLite 在 DESC 下会把 NULL 排到最后，那些内容会永远沉底、翻页也翻不到。
       `SELECT a.*, b.title AS book_title, c.title AS chapter_title ${from}
-       ORDER BY a.updated_at DESC, a.created_at DESC LIMIT ? OFFSET ?`,
+       ORDER BY COALESCE(NULLIF(a.updated_at, ''), a.created_at) DESC, a.created_at DESC LIMIT ? OFFSET ?`,
     )
     .all(...params, limit, offset) as unknown as ContentRow[]
   return { items: rows.map(mapContentItem), total }
@@ -376,7 +396,7 @@ export function listContentVersions(tool: string, scope: string): ContentItem[] 
     .prepare(
       `${contentSelect()}
        WHERE a.tool = ? AND a.scope = ? AND a.status != 'deleted'
-       ORDER BY a.updated_at DESC, a.created_at DESC
+       ORDER BY COALESCE(NULLIF(a.updated_at, ''), a.created_at) DESC, a.created_at DESC
        LIMIT 100`,
     )
     .all(tool, scope) as unknown as ContentRow[]

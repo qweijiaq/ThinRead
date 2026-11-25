@@ -1,9 +1,13 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { messageOf } from '../lib/errors.js'
 import type { ChapterContent, LabReport } from '../../shared/types.js'
 import { Markdown } from './Markdown.js'
+
+/** 「已复制」提示的停留时长；与 CodeReviewDialog / LabReport 同一口径。 */
+const COPIED_MS = 1600
 
 interface MarginNoteDialogProps {
   chapter: ChapterContent
@@ -20,18 +24,37 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  /** 卸载/换引用时清掉「已复制」计时器，避免对已卸载组件（或已换掉的引用）写状态。 */
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    },
+    [],
+  )
 
   useEffect(() => {
     let cancelled = false
+    // 换引用/换章节时把结果态一起复位：只清 loading/error 会让上一段引用的批注继续渲染，
+    // 「存为笔记」就会把旧引用的批注存到新引用名下；已保存/已复制的标记残留还会让新批注存不下来。
     setLoading(true)
     setError(null)
+    setResult(null)
+    setSaved(false)
+    setCopied(false)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
     void bridge
       .marginNote(chapter.id, quote)
       .then((value) => {
         if (!cancelled) setResult(value)
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (!cancelled) setError(messageOf(err))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -49,9 +72,27 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
       await onSave(result.markdown)
       setSaved(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function copyText(): Promise<void> {
+    if (!result) return
+    setError(null)
+    try {
+      await bridge.copyText(result.markdown)
+      setCopied(true)
+      // 连续点击先清再排，不会被上一个计时器提前复位。
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopied(false)
+      }, COPIED_MS)
+    } catch (err) {
+      setCopied(false)
+      setError(t('复制失败：') + messageOf(err))
     }
   }
 
@@ -88,13 +129,7 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
             <button
               type="button"
               className="text-button"
-              onClick={() => {
-                if (!result) return
-                void bridge.copyText(result.markdown).then(() => {
-                  setCopied(true)
-                  window.setTimeout(() => setCopied(false), 1600)
-                })
-              }}
+              onClick={() => void copyText()}
               disabled={!result}
             >
               {copied ? t('已复制') : t('复制全文')}

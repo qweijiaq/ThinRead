@@ -520,7 +520,16 @@ export function optimizeDatabase(): void {
 }
 
 export function setProgress(bookId: string, chapterId: string): void {
-  database()
+  const conn = database()
+  // 归属校验：`books:progress` 把 renderer 传来的两个 id 原样透传到这里。若不校验，
+  // 写入别的书的章节后 BOOK_SELECT 的 current_pos 会取到那本书的 idx，
+  // 该书的 read_count / read_chars / progress 会被一起污染（进度显示 100% 或倒退）。
+  const owned = conn.prepare('SELECT 1 AS ok FROM chapters WHERE id = ? AND book_id = ?').get(chapterId, bookId)
+  if (!owned) {
+    console.warn('[db] 忽略不属于该书的阅读进度', { bookId, chapterId })
+    return
+  }
+  conn
     .prepare(
       "UPDATE books SET current_chapter_id = ?, last_opened_at = ?, shelf_status = CASE WHEN shelf_status = 'inbox' THEN 'reading' ELSE shelf_status END WHERE id = ?",
     )
@@ -863,7 +872,11 @@ function ensureCurrentChapter(conn: DatabaseSync, bookId: string): void {
     | undefined
   const current = book?.current_chapter_id ?? null
   if (current) {
-    const valid = conn.prepare('SELECT id FROM chapters WHERE id = ? AND hidden = 0').get(current)
+    // 必须带 book_id：有效性检查少了归属条件时，`current_chapter_id` 指向别书章节
+    // （见 setProgress 的归属校验）且该章节未隐藏就会直接 return，错误进度被永久保留。
+    const valid = conn
+      .prepare('SELECT id FROM chapters WHERE id = ? AND book_id = ? AND hidden = 0')
+      .get(current, bookId)
     if (valid) return
   }
   const next = conn
@@ -1224,29 +1237,39 @@ export function replaceBookChapters(
 
 /** 在已有书末尾追加一章，用于合并 Readwise/Kindle 划线。 */
 export function appendChapter(bookId: string, chapter: NewChapter): string {
-  const book = database().prepare('SELECT id FROM books WHERE id = ?').get(bookId) as { id: string } | undefined
+  const conn = database()
+  const book = conn.prepare('SELECT id FROM books WHERE id = ?').get(bookId) as { id: string } | undefined
   if (!book) throw new Error('找不到这本书。')
-  const nextIdx =
-    (database().prepare('SELECT COALESCE(MAX(idx), -1) AS max_idx FROM chapters WHERE book_id = ?').get(bookId) as {
-      max_idx: number
-    }).max_idx + 1
   const id = crypto.randomUUID()
-  database()
-    .prepare(
-      'INSERT INTO chapters (id, book_id, idx, title, text, html, chars, hidden, kind, reason, classified_by, part_title, part_index, is_part) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, NULL, NULL, 0)',
-    )
-    .run(
-      id,
-      bookId,
-      nextIdx,
-      chapter.title,
-      chapter.text,
-      chapter.html,
-      chapter.text.length,
-      chapter.kind ?? 'content',
-      chapter.classifiedBy ?? 'user',
-    )
-  database().prepare('UPDATE books SET last_opened_at = ? WHERE id = ?').run(new Date().toISOString(), bookId)
+  // 取 MAX(idx) 与 INSERT 必须在同一个 BEGIN IMMEDIATE 里：chapters 有 UNIQUE(book_id, idx)，
+  // 两条语句分开时，同一本书的并发追加（同步与手动合并同时触发）会抛 SQLITE_CONSTRAINT 中断导入。
+  conn.exec('BEGIN IMMEDIATE')
+  try {
+    const row = conn
+      .prepare('SELECT COALESCE(MAX(idx), -1) AS max_idx FROM chapters WHERE book_id = ?')
+      .get(bookId) as { max_idx: number }
+    const nextIdx = Number(row.max_idx) + 1
+    conn
+      .prepare(
+        'INSERT INTO chapters (id, book_id, idx, title, text, html, chars, hidden, kind, reason, classified_by, part_title, part_index, is_part) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, NULL, NULL, 0)',
+      )
+      .run(
+        id,
+        bookId,
+        nextIdx,
+        chapter.title,
+        chapter.text,
+        chapter.html,
+        chapter.text.length,
+        chapter.kind ?? 'content',
+        chapter.classifiedBy ?? 'user',
+      )
+    conn.prepare('UPDATE books SET last_opened_at = ? WHERE id = ?').run(new Date().toISOString(), bookId)
+    conn.exec('COMMIT')
+  } catch (error) {
+    conn.exec('ROLLBACK')
+    throw error
+  }
   return id
 }
 

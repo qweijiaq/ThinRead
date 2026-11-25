@@ -18,25 +18,30 @@ interface NotesLibraryProps {
 
 const PAGE_SIZE = 30
 
+/**
+ * 模块级常量里**不要**调 `t()`：`t()` 在 import 时刻求值，值会永久冻结在那一刻（以后再切
+ * 语言不会重算），而渲染处又做一次 `t(...)`，等于把英文串当中文 key 再查一遍必然 miss。
+ * 这里只存中文原文，翻译统一发生在渲染处（`useLocale()` 已订阅，切语言会重渲染）。
+ */
 const KIND_LABEL: Record<NoteKind, string> = {
-  condensed: t('读薄稿'),
-  summary: t('摘要'),
-  claim: t('论点'),
-  point: t('知识点'),
-  question: t('问题'),
-  thought: t('想法'),
-  highlight: t('划线'),
+  condensed: '读薄稿',
+  summary: '摘要',
+  claim: '论点',
+  point: '知识点',
+  question: '问题',
+  thought: '想法',
+  highlight: '划线',
 }
 
 const KIND_OPTIONS: Array<{ value: NoteKind | ''; label: string }> = [
-  { value: '', label: t('全部类型') },
-  { value: 'point', label: t('知识点') },
-  { value: 'claim', label: t('论点') },
-  { value: 'summary', label: t('摘要') },
-  { value: 'question', label: t('问题') },
-  { value: 'thought', label: t('想法') },
-  { value: 'highlight', label: t('划线') },
-  { value: 'condensed', label: t('读薄稿') },
+  { value: '', label: '全部类型' },
+  { value: 'point', label: '知识点' },
+  { value: 'claim', label: '论点' },
+  { value: 'summary', label: '摘要' },
+  { value: 'question', label: '问题' },
+  { value: 'thought', label: '想法' },
+  { value: 'highlight', label: '划线' },
+  { value: 'condensed', label: '读薄稿' },
 ]
 
 export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: NotesLibraryProps): JSX.Element {
@@ -63,12 +68,14 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
   const [trashOpen, setTrashOpen] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
 
+  // 标签集合与计数同样跟着 `refreshTick` 走：回收站恢复/彻底删除后，笔记与审计数字会刷新，
+  // 标签条若还停在旧值，用户能看到已失效的筛选项、计数也与「全部标签」下的结果不一致（#103）。
   useEffect(() => {
     void bridge
       .listLibraryTags(bookId || null)
       .then(setTags)
       .catch(() => setTags([]))
-  }, [bookId])
+  }, [bookId, refreshTick])
 
   useEffect(() => {
     let cancelled = false
@@ -95,9 +102,12 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
     setSelected(new Set())
   }, [bookId, kind, tag, query, auditFilter, sort])
 
+  // 列表内容重载（翻页 / 回收站恢复或彻底删除后的 refreshTick）都要清空多选：
+  // 否则 `selected` 里会残留已删除或不在当前列表的 id，「已选 N/12」与实际条数不一致，
+  // 分享按钮可点却直接 return，导出还会把看不见的 id 一并传给主进程（#104）。
   useEffect(() => {
     setSelected(new Set())
-  }, [page])
+  }, [page, refreshTick])
 
   useEffect(() => {
     const element = tagStripRef.current
@@ -157,13 +167,21 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
   }, [bookId, kind, tag, query, page, auditFilter, sort, refreshTick])
 
   function toggleSelected(id: string): void {
-    setSelected((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else if (next.size < 12) next.add(id)
-      else window.setTimeout(() => setNotice(t('一次最多选择 12 条笔记。')), 0)
-      return next
-    })
+    // 上限判断放在事件处理里，updater 保持纯函数：StrictMode/并发渲染会重放 updater，
+    // 在里面调度 notice（还会漏 clearTimeout）会重复触发副作用（#105）。
+    if (selected.has(id)) {
+      setSelected((current) => {
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
+      return
+    }
+    if (selected.size >= 12) {
+      setNotice(t('一次最多选择 12 条笔记。'))
+      return
+    }
+    setSelected((current) => new Set(current).add(id))
   }
 
   function selectAllVisible(): void {

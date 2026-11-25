@@ -104,7 +104,17 @@ let loader: Promise<MermaidInstance> | null = null
 let sequence = 0
 
 function loadMermaid(): Promise<MermaidInstance> {
-  if (!loader) loader = import('mermaid').then((module) => module.default)
+  if (!loader) {
+    loader = import('mermaid')
+      .then((module) => module.default)
+      .catch((error: unknown) => {
+        // 不缓存失败的 promise：dev 环境 chunk 加载失败、打包资源未就绪都是偶发的，
+        // 缓存 rejection 会让本页内所有图表永久失败（调用方只能吞错显示代码块），
+        // 用户只能重启应用恢复。置回 null 后下一次渲染就能重试。
+        loader = null
+        throw error
+      })
+  }
   return loader
 }
 
@@ -120,8 +130,22 @@ function mermaidConfig(): MermaidConfig {
   }
 }
 
-/** 把一段 Mermaid 语法渲染成独立的 SVG 字符串；解析失败时抛错，由调用方回退到代码块。 */
-export async function renderMermaidSvg(source: string): Promise<string> {
+/**
+ * mermaid 是进程级单例：`initialize()` 改的是它的全局配置，`render()` 内部还会往
+ * `document.body` 挂临时容器。同一 commit 里多个 `MermaidDiagram` 会几乎同时进入渲染，
+ * A 还在 await 时 B 的 `initialize()` 就会改掉 A 后半段用的配置（切主题后配色不一致/渲染报错），
+ * 临时容器也会互相踩。这里用一条 promise 链把「配置 + 解析 + 渲染」整体串行化。
+ */
+let queue: Promise<unknown> = Promise.resolve()
+
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task, task)
+  // 队列自身必须是「已消化错误」的状态，否则一次失败会让后面排队的图表全部直接 reject。
+  queue = run.catch(() => undefined)
+  return run
+}
+
+async function renderMermaidSvgNow(source: string): Promise<string> {
   const mermaid = await loadMermaid()
   mermaid.initialize(mermaidConfig())
   const parsed = await mermaid.parse(source, { suppressErrors: true })
@@ -129,4 +153,9 @@ export async function renderMermaidSvg(source: string): Promise<string> {
   const id = `mermaid-diagram-${++sequence}`
   const { svg } = await mermaid.render(id, source)
   return svg
+}
+
+/** 把一段 Mermaid 语法渲染成独立的 SVG 字符串；解析失败时抛错，由调用方回退到代码块。 */
+export function renderMermaidSvg(source: string): Promise<string> {
+  return enqueue(() => renderMermaidSvgNow(source))
 }

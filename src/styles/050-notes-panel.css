@@ -175,15 +175,20 @@
   color: var(--muted);
 }
 
+/* opacity: 0 只是视觉隐藏，按钮仍在命中测试里（实测：卡片未 hover 时 elementFromPoint
+   命中的就是「删除」按钮），行内那一片看不见的区域会误触破坏性操作。隐藏时同时关掉
+   指针事件；卡片 hover 或内部获得焦点（键盘 Tab）时再一起恢复。 */
 .note-actions {
   display: flex;
   gap: 2px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.15s ease;
 }
 .note-card:hover .note-actions,
 .note-card:focus-within .note-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .note-title {

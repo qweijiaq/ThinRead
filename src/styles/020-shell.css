@@ -16,9 +16,22 @@
   z-index: 40;
 }
 
+/* `-webkit-app-region: drag` 会覆盖整个顶栏矩形，后代元素必须逐个声明 no-drag 才能收到
+   指针事件（Chromium 在 computed style 里也会把子元素解析成 drag）。只列 button/select/input
+   时，`.topbar-more` / `.topbar-more-menu` 这类容器（role=menu）以及分隔条仍是拖拽区：
+   点在菜单内边距/间隙上不会产生 pointerdown，TopBar 挂在外面的「点外面关闭」收不到事件，
+   菜单关不掉；从菜单区域按下还会直接拖动窗口。这里按「可交互元素」整体放行。 */
 .topbar button,
 .topbar select,
-.topbar input {
+.topbar input,
+.topbar textarea,
+.topbar a,
+.topbar label,
+.topbar [role='button'],
+.topbar [role='menu'],
+.topbar [role='menuitem'],
+.topbar [tabindex],
+.topbar .topbar-more {
   -webkit-app-region: no-drag;
 }
 

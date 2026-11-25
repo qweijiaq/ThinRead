@@ -43,13 +43,50 @@ function edgeLabel(kind: KnowledgeMapEdge['kind']): string {
   return t('语义')
 }
 
+/**
+ * 图表配色集中在这里：`classDef` 与节点 `:::类名` 必须同名，两处各写一份很容易改漏
+ * （知识地图原先只声明了 book/concept，`note` 节点会以默认主题渲染、跟其它节点不一致）。
+ */
+const CLASS_FILL = {
+  book: '#e7ebf4',
+  note: '#f2eee5',
+  concept: '#fbf8ef',
+  person: '#f4e4db',
+  organization: '#e4efe9',
+  place: '#e6e9f3',
+  event: '#f3ebdc',
+} as const
+
+const CLASS_STROKE = {
+  book: '#264f8a',
+  note: '#a89a83',
+  concept: '#d7d0c0',
+  person: '#a84a2b',
+  organization: '#3d6e5d',
+  place: '#2f4f9e',
+  event: '#a4772a',
+} as const
+
+const CLASS_TEXT = '#1b1a15'
+
+function classDefLines(classes: Array<keyof typeof CLASS_FILL>): string[] {
+  return classes.map(
+    (name) => `  classDef ${name} fill:${CLASS_FILL[name]},stroke:${CLASS_STROKE[name]},color:${CLASS_TEXT}`,
+  )
+}
+
+/** 节点类型只用于拼 `:::类名`；未知值（历史数据/AI 输出）回落到概念节点，避免 `:::undefined`。 */
+function knowledgeClass(type: string): keyof typeof CLASS_FILL {
+  return Object.hasOwn(CLASS_FILL, type) ? (type as keyof typeof CLASS_FILL) : 'concept'
+}
+
 export function knowledgeMapToMermaid(data: KnowledgeMapData): string {
   const ids = new Map(data.nodes.map((node, index) => [node.id, nodeId(index)]))
   const lines = ['flowchart LR']
   data.nodes.forEach((node) => {
     const id = ids.get(node.id)!
     const label = escapeLabel(node.label)
-    lines.push(`  ${id}["${label}"]:::${node.type}`)
+    lines.push(`  ${id}["${label}"]:::${knowledgeClass(node.type)}`)
   })
   const seen = new Set<string>()
   for (const edge of data.edges) {
@@ -61,17 +98,25 @@ export function knowledgeMapToMermaid(data: KnowledgeMapData): string {
     seen.add(key)
     lines.push(`  ${source} -->|${edgeLabel(edge.kind)}${edge.cross ? ` · ${t('跨书')}` : ''}| ${target}`)
   }
-  lines.push('  classDef book fill:#e7ebf4,stroke:#264f8a,color:#1b1a15')
-  lines.push('  classDef concept fill:#fbf8ef,stroke:#d7d0c0,color:#1b1a15')
+  lines.push(...classDefLines(['book', 'note', 'concept']))
   return lines.join('\n')
 }
 
-const RELATION_CLASS: Record<RelationNodeKind, string> = {
+const RELATION_CLASS: Record<RelationNodeKind, keyof typeof CLASS_FILL> = {
   person: 'person',
   organization: 'organization',
   place: 'place',
   event: 'event',
   concept: 'concept',
+}
+
+/** 未知 `kind` 的兜底类名：`:::undefined` 不是合法 class 引用，节点会整块失去样式。 */
+const FALLBACK_RELATION_CLASS: keyof typeof CLASS_FILL = 'concept'
+
+function relationClass(kind: string): keyof typeof CLASS_FILL {
+  return Object.hasOwn(RELATION_CLASS, kind)
+    ? RELATION_CLASS[kind as RelationNodeKind]
+    : FALLBACK_RELATION_CLASS
 }
 
 export function relationGraphToMermaid(graph: RelationGraph): string {
@@ -80,7 +125,7 @@ export function relationGraphToMermaid(graph: RelationGraph): string {
   graph.nodes.forEach((node) => {
     const id = ids.get(node.id)!
     const role = node.kind === 'person' && node.role !== 'other' ? ` · ${escapeLabel(node.role, 20)}` : ''
-    lines.push(`  ${id}["${escapeLabel(node.label, 22)}<br/>${node.kind}${role}"]:::${RELATION_CLASS[node.kind]}`)
+    lines.push(`  ${id}["${escapeLabel(node.label, 22)}<br/>${node.kind}${role}"]:::${relationClass(node.kind)}`)
   })
   const seen = new Set<string>()
   for (const edge of graph.edges) {
@@ -92,11 +137,7 @@ export function relationGraphToMermaid(graph: RelationGraph): string {
     seen.add(key)
     lines.push(`  ${source} -->|${escapeLabel(edge.label, 18)}| ${target}`)
   }
-  lines.push('  classDef person fill:#f4e4db,stroke:#a84a2b,color:#1b1a15')
-  lines.push('  classDef organization fill:#e4efe9,stroke:#3d6e5d,color:#1b1a15')
-  lines.push('  classDef place fill:#e6e9f3,stroke:#2f4f9e,color:#1b1a15')
-  lines.push('  classDef event fill:#f3ebdc,stroke:#a4772a,color:#1b1a15')
-  lines.push('  classDef concept fill:#fbf8ef,stroke:#d7d0c0,color:#1b1a15')
+  lines.push(...classDefLines(['person', 'organization', 'place', 'event', 'concept']))
   return lines.join('\n')
 }
 
