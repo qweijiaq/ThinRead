@@ -96,6 +96,19 @@ export function useTranslation(options: TranslationOptions): TranslationState {
     }
   }, [chapterId, notify, setChapter])
 
+  // 取消翻译后主进程不会再发 chapter:translation:error，也不会再发进度事件；
+  // 只靠上面两个回调的话 translating/progress 会永久卡在「翻译中」，这里按任务状态兜底。
+  useEffect(() => {
+    if (!chapterId) return
+    const off = bridge.onAiJobUpdate((job) => {
+      if (job.kind !== 'translate' || job.chapterId !== chapterId) return
+      if (job.status === 'running') return
+      setTranslating(false)
+      setProgress(null)
+    })
+    return () => off()
+  }, [chapterId])
+
   const hasTranslation = Boolean(chapter?.translatedHtml?.trim() || chapter?.translatedText?.trim())
 
   const translate = useCallback(
@@ -128,10 +141,16 @@ export function useTranslation(options: TranslationOptions): TranslationState {
 
   const cancel = useCallback(async () => {
     if (!chapterId) return
-    await bridge.cancelTranslation({ chapterId })
-    setTranslating(false)
-    setProgress(null)
-  }, [chapterId])
+    try {
+      await bridge.cancelTranslation({ chapterId })
+    } catch (err) {
+      // 取消失败也要放开界面，否则用户再也点不了重试。
+      notify({ kind: 'error', text: messageOf(err) })
+    } finally {
+      setTranslating(false)
+      setProgress(null)
+    }
+  }, [chapterId, notify])
 
   return { translating, showTranslation, progress, error, hasTranslation, toggle, retranslate, cancel }
 }

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type MainView = 'reader' | 'notes' | 'map' | 'lab' | 'compose' | 'content' | 'stats' | 'weekly' | 'manual'
 
 interface ViewOptions {
   bookId: string | null
-  openBook(bookId: string): Promise<void>
+  /** 返回 false 表示打开失败（已由 useBookshelf 提示过）。 */
+  openBook(bookId: string): Promise<boolean | void>
   clearBook(): void
   resetGeneration(): void
   resetOrganize(): void
@@ -37,8 +38,12 @@ export function useViews(options: ViewOptions): ViewState {
   const [labMounted, setLabMounted] = useState(false)
   const [composeMountedBookId, setComposeMountedBookId] = useState<string | null>(null)
   const [contentFocusId, setContentFocusId] = useState<string | null>(null)
+  // 视图切换代数：openCompose 期间用户可能已经离开阅读器或又点了另一本书，
+  // 只有最后发起、且确实打开成功的那次可以改视图。
+  const composeSeq = useRef(0)
 
   const leaveReader = useCallback(() => {
+    composeSeq.current += 1
     resetGeneration()
     clearBook()
     setComposeMountedBookId(null)
@@ -53,7 +58,18 @@ export function useViews(options: ViewOptions): ViewState {
 
   const openCompose = useCallback(
     async (targetBookId?: string) => {
-      if (targetBookId && bookId !== targetBookId) await openBook(targetBookId)
+      const seq = ++composeSeq.current
+      if (targetBookId && bookId !== targetBookId) {
+        try {
+          const opened = await openBook(targetBookId)
+          // openBook 内部已经提示过错误；失败时留在原视图，不要挂载一本没打开的书。
+          if (opened === false) return
+        } catch {
+          // 调用方以 void openCompose(...) 使用本函数，抛出去会变成未捕获的 rejection。
+          return
+        }
+        if (seq !== composeSeq.current) return
+      }
       const mounted = targetBookId ?? bookId
       if (mounted) setComposeMountedBookId(mounted)
       setMainView('compose')

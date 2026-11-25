@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 
 import type { ChapterFlag, ChapterSuggestion, ClassifyResult } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
@@ -38,29 +38,44 @@ export function useOrganize(options: OrganizeOptions): OrganizeState {
   const [classifyMode, setClassifyMode] = useState<ClassifyResult['mode'] | null>(null)
   const [classifyError, setClassifyError] = useState<string | null>(null)
   const [classifying, setClassifying] = useState(false)
+  // 分类请求序号 + 重入标记：连点会重复花 AI 调用，切书后旧结果还会写回当前面板
+  // （应用标记时 IPC 只按 chapterId 提交，等于把标记打到另一本书上）。
+  const classifySeq = useRef(0)
+  const classifyRunning = useRef(false)
 
   const resetOrganize = useCallback(() => {
+    // 作废还在飞的分类请求，避免上一本的建议被写进当前面板。
+    classifySeq.current += 1
+    classifyRunning.current = false
     setOrganizeOpen(false)
     setSuggestions([])
     setClassifyMode(null)
     setClassifyError(null)
+    setClassifying(false)
   }, [])
 
   const openOrganize = useCallback(() => setOrganizeOpen(true), [])
 
   const classifyChaptersForBook = useCallback(async () => {
-    if (!bookId) return
+    if (!bookId || classifyRunning.current) return
+    const seq = ++classifySeq.current
+    classifyRunning.current = true
     setClassifying(true)
     setClassifyError(null)
     try {
       const result = await bridge.classifyChapters(bookId)
+      if (seq !== classifySeq.current) return
       setSuggestions(result.suggestions)
       setClassifyMode(result.mode)
       setClassifyError(result.error ?? null)
     } catch (err) {
+      if (seq !== classifySeq.current) return
       setClassifyError(messageOf(err))
     } finally {
-      setClassifying(false)
+      if (seq === classifySeq.current) {
+        classifyRunning.current = false
+        setClassifying(false)
+      }
     }
   }, [bookId])
 

@@ -18,7 +18,8 @@ interface NavigationOptions {
   book: BookSummary | null
   chapter: ChapterContent | null
   chapters: ChapterMeta[]
-  openBook(bookId: string): Promise<void>
+  /** 返回 false 表示打开失败（已由 useBookshelf 提示过）。 */
+  openBook(bookId: string): Promise<boolean | void>
   openBookAt(bookId: string, chapterId?: string | null): Promise<ChapterMeta | null>
   openChapter(bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]): Promise<void>
   setPendingNoteId: React.Dispatch<React.SetStateAction<string | null>>

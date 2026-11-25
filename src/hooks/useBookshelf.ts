@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useState, type MutableRefObject } from 'react'
+import { useCallback, useRef, useState, type MutableRefObject } from 'react'
 
 import { DEFAULT_READER_STYLE, type BookSummary,
   ChapterContent,
@@ -43,7 +43,8 @@ export interface Bookshelf {
   setLoadingChapter: React.Dispatch<React.SetStateAction<boolean>>
   updateBook(bookId: string, patch: Partial<BookSummary>): void
   clearBook(): void
-  openBook(bookId: string): Promise<void>
+  /** 打开一本书；返回是否真的打开了（false 表示失败并已提示过用户）。 */
+  openBook(bookId: string): Promise<boolean>
   /** 打开一本书并尽量定位到指定章节；返回实际打开的章节（没有可用章节时为 null）。 */
   openBookAt(bookId: string, chapterId?: string | null): Promise<ChapterMeta | null>
   openChapter(bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]): Promise<void>
@@ -59,6 +60,9 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
   const [chapter, setChapter] = useState<ChapterContent | null>(null)
   const [readerMarks, setReaderMarks] = useState<ReaderMark[]>([])
   const [loadingChapter, setLoadingChapter] = useState(false)
+  // 切章请求序号：快速连点目录时先发出的请求可能后返回，
+  // 只有最新一次请求可以写章节内容、阅读标记和进度，否则旧章节会覆盖新章节。
+  const chapterSeq = useRef(0)
 
   const updateBook = useCallback((bookId: string, patch: Partial<BookSummary>) => {
     setBook((current) => (current && current.id === bookId ? { ...current, ...patch } : current))
@@ -66,6 +70,8 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
   }, [])
 
   const clearBook = useCallback(() => {
+    // 离开阅读器时作废还在飞的切章请求，否则它回来后会把章节写回已清空的状态。
+    chapterSeq.current += 1
     setBook(null)
     setChapters([])
     setChapter(null)
@@ -75,6 +81,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
   const openChapter = useCallback(
     async (bookId: string, meta: ChapterMeta, chapterList: ChapterMeta[]) => {
       const helpers = actions.current
+      const seq = ++chapterSeq.current
       helpers.resetChapterView()
       setLoadingChapter(true)
       setReaderMarks([])
@@ -83,6 +90,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           bridge.getChapter(meta.id),
           bridge.listChapterMarks(meta.id),
         ])
+        if (seq !== chapterSeq.current) return
         setChapter(content)
         setReaderMarks(marks)
         // 笔记列表和阅读进度互不依赖，并行取，章节切换少一次等待。
@@ -90,21 +98,24 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           helpers.refreshNotes(bookId, meta.id),
           bridge.setProgress(bookId, meta.id),
         ])
+        if (seq !== chapterSeq.current) return
         const visible = chapterList.filter((item) => !item.hidden)
         const position = visible.findIndex((item) => item.id === meta.id)
         const progress = visible.length === 0 ? 0 : position >= 0 ? (position + 1) / visible.length : 0
         updateBook(bookId, { currentChapterId: meta.id, currentChapterIdx: meta.idx, progress })
       } catch (err) {
+        if (seq !== chapterSeq.current) return
         helpers.notify({ kind: 'error', text: messageOf(err) })
       } finally {
-        setLoadingChapter(false)
+        // 早期的请求不能替最新的那次关掉 loading。
+        if (seq === chapterSeq.current) setLoadingChapter(false)
       }
     },
     [actions, updateBook],
   )
 
-  const openBookAt = useCallback(
-    async (bookId: string, chapterId?: string | null): Promise<ChapterMeta | null> => {
+  const openBookCore = useCallback(
+    async (bookId: string, chapterId?: string | null): Promise<{ ok: boolean; target: ChapterMeta | null }> => {
       try {
         const opened = await bridge.openBook(bookId)
         const helpers = actions.current
@@ -130,49 +141,59 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           setChapter(null)
           helpers.resetNotes()
           helpers.notify({ kind: 'info', text: t('这本书的章节都被隐藏了，打开「整理」可以恢复。') })
-          return null
+          return { ok: true, target: null }
         }
         await openChapter(opened.book.id, target, opened.chapters)
-        return target
+        return { ok: true, target }
       } catch (err) {
         actions.current.notify({ kind: 'error', text: messageOf(err) })
-        return null
+        return { ok: false, target: null }
       }
     },
     [actions, openChapter],
   )
 
+  const openBookAt = useCallback(
+    async (bookId: string, chapterId?: string | null): Promise<ChapterMeta | null> =>
+      (await openBookCore(bookId, chapterId)).target,
+    [openBookCore],
+  )
+
   const openBook = useCallback(
-    async (bookId: string) => {
-      await openBookAt(bookId)
-    },
-    [openBookAt],
+    async (bookId: string): Promise<boolean> => (await openBookCore(bookId)).ok,
+    [openBookCore],
   )
 
   const refreshBook = useCallback(
     async (bookId: string) => {
       const helpers = actions.current
-      const opened = await bridge.openBook(bookId)
-      setBook(opened.book)
-      setChapters(opened.chapters)
-      helpers.refreshBookmarks(bookId)
-      setBooks((current) => current.map((item) => (item.id === bookId ? opened.book : item)))
-      const visible = opened.chapters.filter((item) => !item.hidden)
-      const currentIdx = chapter?.idx ?? -1
-      const target =
-        visible.find((item) => item.id === chapter?.id) ??
-        visible.find((item) => item.idx >= currentIdx && item.kind === 'content') ??
-        visible.find((item) => item.idx >= currentIdx) ??
-        [...visible].reverse().find((item) => item.kind === 'content') ??
-        visible[visible.length - 1] ??
-        null
-      if (!target) {
-        setChapter(null)
-        helpers.resetNotes()
-        return
+      try {
+        const opened = await bridge.openBook(bookId)
+        setBook(opened.book)
+        setChapters(opened.chapters)
+        helpers.refreshBookmarks(bookId)
+        setBooks((current) => current.map((item) => (item.id === bookId ? opened.book : item)))
+        const visible = opened.chapters.filter((item) => !item.hidden)
+        const currentIdx = chapter?.idx ?? -1
+        const target =
+          visible.find((item) => item.id === chapter?.id) ??
+          visible.find((item) => item.idx >= currentIdx && item.kind === 'content') ??
+          visible.find((item) => item.idx >= currentIdx) ??
+          [...visible].reverse().find((item) => item.kind === 'content') ??
+          visible[visible.length - 1] ??
+          null
+        if (!target) {
+          setChapter(null)
+          helpers.resetNotes()
+          return
+        }
+        if (target.id !== chapter?.id) await openChapter(bookId, target, opened.chapters)
+        else await helpers.refreshNotes(bookId, target.id)
+      } catch (err) {
+        // 回收站恢复、整理应用等调用方大多丢弃返回值，这里必须自己提示，
+        // 否则 openBook 失败只会变成一个 unhandled rejection，用户看不到任何反馈。
+        helpers.notify({ kind: 'error', text: messageOf(err) })
       }
-      if (target.id !== chapter?.id) await openChapter(bookId, target, opened.chapters)
-      else await helpers.refreshNotes(bookId, target.id)
     },
     [actions, chapter?.id, openChapter],
   )

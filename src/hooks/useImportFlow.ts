@@ -10,7 +10,8 @@ import type { ToastState } from './useToast.js'
 
 interface ImportFlowOptions {
   bookId: string | null
-  openBook(bookId: string): Promise<void>
+  /** 返回 false 表示打开失败（已由 useBookshelf 提示过）。 */
+  openBook(bookId: string): Promise<boolean | void>
   refreshBook(bookId: string): Promise<void>
   setBooks: React.Dispatch<React.SetStateAction<BookSummary[]>>
   setTasks: React.Dispatch<React.SetStateAction<BackgroundTask[]>>

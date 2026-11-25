@@ -167,10 +167,16 @@ export function useGeneration(options: GenerationOptions): GenerationState {
   }, [chapterId])
 
   const cancelGeneration = useCallback(async () => {
-    if (chapterId) await bridge.cancelGeneration({ chapterId })
-    setGenerating(false)
-    setPartial(null)
-  }, [chapterId])
+    try {
+      if (chapterId) await bridge.cancelGeneration({ chapterId })
+    } catch (err) {
+      // 取消失败也要放开界面，否则用户会卡在“生成中”且再也点不了取消。
+      setError(messageOf(err))
+    } finally {
+      setGenerating(false)
+      setPartial(null)
+    }
+  }, [chapterId, setError, setGenerating, setPartial])
 
   return {
     generating,

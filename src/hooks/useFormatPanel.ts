@@ -34,6 +34,11 @@ export function useFormatPanel(options: FormatPanelOptions): FormatPanelState {
   const [note, setNote] = useState<string | null>(null)
   const [messages, setMessages] = useState<FormatMessage[]>([])
   const tokenRef = useRef(0)
+  // 「还原原文」会推进 epoch；之后到达的旧 `chapter:formatted` 事件必须丢弃，
+  // 否则会把已经还原掉的 AI 排版结果重新写回正文并弹出“已完成排版”。
+  const resetEpochRef = useRef(0)
+  // 最近一次发起的排版任务属于哪一章、哪个 epoch；切章不清空（切回来还要接上结果）。
+  const pendingFormatRef = useRef<{ chapterId: string; epoch: number } | null>(null)
   const [attachKey, setAttachKey] = useState(0)
 
   const resetFormatState = useCallback(() => {
@@ -108,6 +113,9 @@ export function useFormatPanel(options: FormatPanelOptions): FormatPanelState {
   useEffect(() => {
     const off = bridge.onChapterFormatted((event) => {
       if (event.chapterId !== chapterId) return
+      // 还原原文之后到达的旧排版事件：丢弃，避免静默撤销用户的「还原原文」。
+      const pending = pendingFormatRef.current
+      if (pending && pending.chapterId === event.chapterId && pending.epoch !== resetEpochRef.current) return
       setBusy(false)
       setNote(event.note)
       setError(null)
@@ -126,6 +134,7 @@ export function useFormatPanel(options: FormatPanelOptions): FormatPanelState {
     async (instruction?: string, options?: { skipReferences?: boolean }) => {
       if (!chapterId) return
       const token = ++tokenRef.current
+      pendingFormatRef.current = { chapterId, epoch: resetEpochRef.current }
       setBusy(true)
       setError(null)
       setNote(null)
@@ -165,11 +174,16 @@ export function useFormatPanel(options: FormatPanelOptions): FormatPanelState {
     })
     if (!confirmed) return
     tokenRef.current += 1
+    // 让还在飞的排版任务作废：主进程里的任务也会被取消，
+    // 否则它稍后完成时会把 AI 排版结果重新写回刚还原的正文（并弹出“已完成排版”）。
+    resetEpochRef.current += 1
+    pendingFormatRef.current = null
     setBusy(false)
     setError(null)
     setNote(null)
     setMessages([])
     try {
+      await bridge.cancelFormat({ chapterId }).catch(() => undefined)
       const chars = await bridge.resetChapterFormat(chapterId)
       setChapter((current) =>
         current && current.id === chapterId ? { ...current, formattedHtml: null, removed: [], chars } : current,

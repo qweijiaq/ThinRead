@@ -96,11 +96,19 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
 
   const clearReaderMarks = useCallback(
     async (ids: string[]) => {
-      try {
-        await Promise.all(ids.map((id) => bridge.deleteChapterMark(id)))
-        setReaderMarks((current) => current.filter((mark) => !ids.includes(mark.id)))
-      } catch (err) {
-        notify({ kind: 'error', text: messageOf(err) })
+      // 逐条删除不是原子操作：用 allSettled 区分成败，
+      // 只把真正删掉的那些从本地状态移除，否则会留下“点了删不掉”的幽灵划线。
+      const results = await Promise.allSettled(ids.map((id) => bridge.deleteChapterMark(id)))
+      const deleted = ids.filter((_, index) => results[index]?.status === 'fulfilled')
+      const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+      if (deleted.length > 0) {
+        setReaderMarks((current) => current.filter((mark) => !deleted.includes(mark.id)))
+      }
+      if (failed) {
+        notify({
+          kind: 'error',
+          text: deleted.length > 0 ? t('部分划线没删掉，请重试。') : messageOf(failed.reason),
+        })
       }
     },
     [notify, setReaderMarks],

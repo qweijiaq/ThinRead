@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { BookSummary, ChapterContent, Note, NoteDraft, NotePatch } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
@@ -22,12 +22,25 @@ interface NoteActionsOptions {
   notify(toast: ToastState): void
 }
 
+/** 保存工作台/章节报告时的显式意图；不传时按标题猜（只读，不覆盖已有复盘）。 */
+export interface SaveReportOptions {
+  kind?: 'note' | 'weekly-review'
+  /** 补写往期复盘时显式指定 ISO 周次（例如 2026-W45）。 */
+  week?: string
+}
+
 export interface NoteActions {
   expandingNoteId: string | null
   setExpandingNoteId: React.Dispatch<React.SetStateAction<string | null>>
   createNote(draft: NoteDraft): Promise<Note>
   saveTutorNote(title: string, content: string): Promise<void>
-  saveLabReport(title: string, markdown: string, targetBookId: string, targetChapterId: string): Promise<void>
+  saveLabReport(
+    title: string,
+    markdown: string,
+    targetBookId: string,
+    targetChapterId: string,
+    options?: SaveReportOptions,
+  ): Promise<void>
   saveMarginNote(markdown: string): Promise<void>
   updateNote(noteId: string, patch: NotePatch): Promise<void>
   removeNote(noteId: string): Promise<void>
@@ -50,6 +63,11 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
     notify,
   } = options
   const [expandingNoteId, setExpandingNoteId] = useState<string | null>(null)
+  // 撤销回调可能比“翻章”晚很久才被点：用 ref 读当前书/章节，避免把旧章节的笔记写回新章节。
+  const currentRef = useRef({ bookId: book?.id ?? null, chapterId: chapter?.id ?? null })
+  useEffect(() => {
+    currentRef.current = { bookId: book?.id ?? null, chapterId: chapter?.id ?? null }
+  }, [book?.id, chapter?.id])
 
   const createNote = useCallback(
     async (draft: NoteDraft): Promise<Note> => {
@@ -70,30 +88,50 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
   )
 
   const saveLabReport = useCallback(
-    async (title: string, markdown: string, targetBookId: string, targetChapterId: string) => {
-      const weekly = /每周复盘|Weekly review/i.test(title)
-      if (weekly) {
-        await bridge.saveWeeklyReview({ week: isoWeekLabel(), title, content: markdown })
-      }
+    async (
+      title: string,
+      markdown: string,
+      targetBookId: string,
+      targetChapterId: string,
+      options: SaveReportOptions = {},
+    ) => {
+      // 只有调用方显式声明 kind='weekly-review' 才算“我要更新周复盘”；
+      // 标题里恰好含「每周复盘」的报告按普通笔记处理，避免 saveWeeklyReview 的
+      // ON CONFLICT(week) DO UPDATE 静默覆盖本周已有复盘。
+      const explicitWeekly = options.kind === 'weekly-review'
+      const guessedWeekly =
+        options.kind === undefined ? /每周复盘|Weekly review/i.test(title) : explicitWeekly
+      const week = options.week?.trim() || isoWeekLabel()
       const ownerId = targetBookId || book?.id || books[0]?.id
-      if (!ownerId) {
-        if (weekly) {
-          notify({ kind: 'info', text: t('已存为本周复盘。') })
+      if (!ownerId && !guessedWeekly) throw new Error(t('还没有导入书。'))
+
+      // 先落笔记（不会破坏任何已有数据），再考虑写周复盘，避免第二次写入失败留下半提交状态。
+      if (ownerId) {
+        await bridge.createNote({
+          bookId: ownerId,
+          chapterId: targetChapterId || null,
+          kind: 'summary',
+          title,
+          content: markdown,
+        })
+        if (book?.id === ownerId && (!targetChapterId || chapter?.id === targetChapterId)) {
+          await refreshNotes(ownerId, chapter?.id ?? null)
+        }
+      }
+      if (!guessedWeekly) {
+        notify({ kind: 'info', text: t('已存为笔记。') })
+        return
+      }
+      if (!explicitWeekly) {
+        // 按标题猜出来的周复盘不覆盖已有记录：本周已有复盘时只保留这次的笔记。
+        const existing = await bridge.listWeeklyReviews().catch(() => [])
+        if (existing.some((item) => item.week === week)) {
+          notify({ kind: 'info', text: t('本周已有复盘，这次报告已存为笔记，没有覆盖原复盘。') })
           return
         }
-        throw new Error(t('还没有导入书。'))
       }
-      await bridge.createNote({
-        bookId: ownerId,
-        chapterId: targetChapterId || null,
-        kind: 'summary',
-        title,
-        content: markdown,
-      })
-      if (book?.id === ownerId && (!targetChapterId || chapter?.id === targetChapterId)) {
-        await refreshNotes(ownerId, chapter?.id ?? null)
-      }
-      notify({ kind: 'info', text: weekly ? t('已存为本周复盘。') : t('已存为笔记。') })
+      await bridge.saveWeeklyReview({ week, title, content: markdown })
+      notify({ kind: 'info', text: t('已存为本周复盘。') })
     },
     [book, books, chapter?.id, notify, refreshNotes],
   )
@@ -127,6 +165,7 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
     async (noteId: string) => {
       await bridge.deleteNote(noteId)
       if (book) await refreshNotes(book.id, chapter?.id ?? null)
+      const deletedBookId = book?.id ?? null
       notify({
         kind: 'info',
         text: t('笔记已删除，可撤销。'),
@@ -137,7 +176,15 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
               .restoreNote(noteId)
               .then((restored) => {
                 if (!restored) throw new Error(t('笔记所在的书或章节已经不存在，无法恢复。'))
-                if (book) return refreshNotes(book.id, chapter?.id ?? null)
+                const now = currentRef.current
+                if (now.bookId && now.bookId === deletedBookId) {
+                  // 还停在同一本书：按当前章节重新取，绝不会把删除时那章的列表写回。
+                  return refreshNotes(now.bookId, now.chapterId)
+                }
+                // 已经翻到别的书：只把恢复出来的这条插回本地列表，不覆盖当前章节。
+                setAllNotes((current) =>
+                  current.some((note) => note.id === restored.id) ? current : [restored, ...current],
+                )
                 return undefined
               })
               .then(() => notify({ kind: 'info', text: t('笔记已恢复。') }))
@@ -146,7 +193,7 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
         },
       })
     },
-    [book, chapter?.id, notify, refreshNotes],
+    [book, chapter?.id, notify, refreshNotes, setAllNotes],
   )
 
   const expandNote = useCallback(
