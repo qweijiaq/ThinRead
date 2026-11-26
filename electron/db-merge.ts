@@ -128,6 +128,16 @@ function dedupeNewestBy(
   return { rows: [...newest.values()], duplicates }
 }
 
+/**
+ * 快照里的阅读时长。`Math.floor(Number(x) || 0)` 会把 NaN / 负数静默归零，
+ * 等于把对方记的时长当成 0 丢掉却还计一次「已合并」；这里返回 null 让调用方记成跳过。
+ */
+function mergeSeconds(value: unknown): number | null {
+  const seconds = Number(value)
+  if (!Number.isFinite(seconds) || seconds < 0) return null
+  return Math.floor(seconds)
+}
+
 function cellValue(row: Record<string, unknown>, col: string): string | number | null {
   const value = sqlValue(row[col])
   if (value !== null) return value
@@ -450,14 +460,25 @@ export function mergeSnapshotDatabase(
         day: string
         seconds: number
       }>
+      // DO UPDATE 带 WHERE：本地值更大时不再执行更新，`changes` 才能反映「真的并入了一行」。
+      // 否则 MAX() 保留下来的旧值也会被计进 result.stats，返回给 UI 的合并统计是虚高的。
       const upsert = conn.prepare(
         `INSERT INTO reading_stats_days (day, seconds) VALUES (?, ?)
-         ON CONFLICT(day) DO UPDATE SET seconds = MAX(reading_stats_days.seconds, excluded.seconds)`,
+         ON CONFLICT(day) DO UPDATE SET seconds = excluded.seconds
+         WHERE excluded.seconds > reading_stats_days.seconds`,
       )
       conn.exec('BEGIN IMMEDIATE')
       try {
         for (const row of rows) {
-          upsert.run(row.day, Math.max(0, Math.floor(Number(row.seconds) || 0)))
+          const seconds = mergeSeconds(row.seconds)
+          if (seconds === null) {
+            result.skipped += 1
+            continue
+          }
+          if (Number(upsert.run(row.day, seconds).changes) === 0) {
+            result.skipped += 1
+            continue
+          }
           result.stats += 1
         }
         conn.exec('COMMIT')
@@ -474,7 +495,8 @@ export function mergeSnapshotDatabase(
       }>
       const upsert = conn.prepare(
         `INSERT INTO reading_stats_books (book_id, seconds) VALUES (?, ?)
-         ON CONFLICT(book_id) DO UPDATE SET seconds = MAX(reading_stats_books.seconds, excluded.seconds)`,
+         ON CONFLICT(book_id) DO UPDATE SET seconds = excluded.seconds
+         WHERE excluded.seconds > reading_stats_books.seconds`,
       )
       conn.exec('BEGIN IMMEDIATE')
       try {
@@ -483,7 +505,15 @@ export function mergeSnapshotDatabase(
             result.skipped += 1
             continue
           }
-          upsert.run(row.book_id, Math.max(0, Math.floor(Number(row.seconds) || 0)))
+          const seconds = mergeSeconds(row.seconds)
+          if (seconds === null) {
+            result.skipped += 1
+            continue
+          }
+          if (Number(upsert.run(row.book_id, seconds).changes) === 0) {
+            result.skipped += 1
+            continue
+          }
           result.stats += 1
         }
         conn.exec('COMMIT')

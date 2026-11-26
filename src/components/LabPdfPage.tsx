@@ -22,6 +22,20 @@ function pageScope(bookId: string, page: number): string {
   return `pdf:${bookId}:${page}`
 }
 
+/**
+ * 页码校验的唯一出处（`analyze()` 与读缓存的 effect 共用）。
+ *
+ * `Number.isFinite` 挡不住小数：`Number('2.5')` 能通过，主进程 `analyzePdfPage` 却会
+ * `Math.floor` 成第 3 页去渲染，而缓存 scope / 存档里的 `page` 仍是 2.5——同一份结果
+ * 落在「2.5 页」这个谁都查不到的键上。这里要求正整数。
+ * 上界无法在渲染层校验：`BookSummary` 不带页数，超出范围的页码由主进程的 PDF 渲染
+ * （读不出文字 → 报错）兜底。
+ */
+function parsePageNumber(value: string): number | null {
+  const page = Number(value.trim())
+  return Number.isInteger(page) && page >= 1 ? page : null
+}
+
 interface LabPdfPageProps {
   books: BookSummary[]
 }
@@ -59,7 +73,9 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
         // 写 `result`，mount 时谁后完成谁赢——scope 里没有记录就会 `setResult(null)` 把刚
         // 恢复出来的结果抹掉，反之亦然。现在 result 只有一个数据源：按页缓存。
         if (typeof parsed.bookId === 'string' && pdfs.some((book) => book.id === parsed.bookId)) setBookId(parsed.bookId)
-        if (typeof parsed.page === 'number' && Number.isFinite(parsed.page) && parsed.page >= 1) setPage(String(parsed.page))
+        // 旧存档里可能存着小数页码（主进程会 floor 成另一页），同样交给 `parsePageNumber` 过滤。
+        const restoredPage = typeof parsed.page === 'number' ? parsePageNumber(String(parsed.page)) : null
+        if (restoredPage !== null) setPage(String(restoredPage))
       } catch {
         // 忽略旧格式。
       }
@@ -77,8 +93,11 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
 
   useEffect(() => {
     if (!bookId) return
-    const pageNumber = Number(page)
-    if (!Number.isFinite(pageNumber) || pageNumber < 1) return
+    const pageNumber = parsePageNumber(page)
+    if (pageNumber === null) return
+    // 换书/换页后先把上一条错误收掉：否则某次「加载这一页失败」会以 `role="alert"` 常驻，
+    // 之后正常切页也一直显示这条陈旧错误（屏幕阅读器还会反复播报）。
+    setError(null)
     let cancelled = false
     const wanted = pageScope(bookId, pageNumber)
     void bridge
@@ -119,8 +138,8 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
   }, [bookId, page])
 
   async function analyze(): Promise<void> {
-    const pageNumber = Number(page)
-    if (!bookId || !Number.isFinite(pageNumber) || pageNumber < 1 || busy) return
+    const pageNumber = parsePageNumber(page)
+    if (!bookId || pageNumber === null || busy) return
     const requestedBookId = bookId
     const requestedPage = pageNumber
     setBusy(true)

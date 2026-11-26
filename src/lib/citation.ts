@@ -121,8 +121,15 @@ export function citationExtension(style: CitationStyle): 'bib' | 'ris' | 'txt' {
 export function citationFilename(style: CitationStyle, meta: CitationMeta): string {
   const base = clean(meta.title)
     .replace(/[\\/:*?"<>|#%{}]/g, ' ')
+    // 控制字符（含 `\u0000`）必须一起过滤：标题来自网页/电子书元数据，`\0` 会让主进程的
+    // `dialog.showSaveDialog` 与随后的 `fs` 写入拿到非法路径（ERR_INVALID_ARG_VALUE），
+    // 用户只会看到「导出失败」；其余控制字符会生成终端里不可读的文件名。
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80)
+    // 截断之后再 trim 一次：`slice` 可能正好落在空格上，留下以空格结尾的文件名
+    // （macOS 共享目录 / SMB 会直接拒绝）。
+    .trim()
   return `${base || 'citation'}.${citationExtension(style)}`
 }

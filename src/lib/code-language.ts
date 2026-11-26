@@ -230,8 +230,12 @@ export function detectCodeLanguage(code: string, className?: string | null): str
   if (looksLikeJson(trimmed)) return 'JSON'
   if (looksLikeDiff(trimmed)) return 'Diff'
   if (looksLikeDocker(trimmed)) return 'Dockerfile'
+  // SVG 必须在 `looksLikeHtml` 之前单独判断：`ALIASES` 把 svg 映射成 'SVG'，而原实现把
+  // `^<svg` 归到 HTML 分支里返回 'XML'，标签与别名表不一致；而且 SVG 片段通常没有
+  // `</div>`/`</p>` 之类的闭合标签，`looksLikeHtml` 的前置条件基本匹配不到，这个分支几乎不可达。
+  if (/^<svg[\s>]/i.test(trimmed)) return 'SVG'
   if (looksLikeHtml(trimmed)) {
-    return /^<\?xml/i.test(trimmed) || /^<svg[\s>]/i.test(trimmed) ? 'XML' : 'HTML'
+    return /^<\?xml/i.test(trimmed) ? 'XML' : 'HTML'
   }
   if (looksLikeSql(trimmed)) return 'SQL'
   if (looksLikeCss(trimmed)) return 'CSS'

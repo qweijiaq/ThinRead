@@ -72,6 +72,13 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 12px 常驻自定义滚动条（010-foundation.css）不预留沟槽时，会话从「空态」变成
+     「有消息」会让内容宽度突变 12px（实测 clientWidth 383 → 371），右侧只留 2px
+     padding，气泡因此在切换瞬间抖一下。overscroll 不再重复声明：外层
+     `.side-panel > .qa-panel` 不是滚动容器，链式滚动到 body 就停了，而 body 是
+     `overflow: hidden` + `overscroll-behavior: none`（010-foundation.css:212），
+     实测没有可被带动的祖先滚动区。 */
+  scrollbar-gutter: stable;
   padding: 12px 2px 8px;
   display: flex;
   flex-direction: column;

@@ -55,14 +55,22 @@ function decodeCover(coverDataUrl: string): Uint8Array {
   return bytes
 }
 
+/**
+ * `safeName` 的结果会拼成 `pkg.fileName` 并交给 `bridge.saveBinary` 真正落盘。
+ * 除了路径分隔符与保留字符，还必须过滤控制字符（`\n`/`\r`/`\0`，从网页剪藏与微信读书
+ * 导入的标题里可能出现），并在截断**之后**再去掉首尾空格与结尾的点：`slice(0, 70)` 可能
+ * 正好落在空格上，macOS（及共享目录/SMB）会直接把这种文件名判为无效，保存对话框报错且原因难查。
+ */
 function safeName(value: string): string {
-  return (
-    value
-      .replace(/[\\/:*?"<>|#%{}]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 70) || 'reading-notes'
-  )
+  const base = value
+    .replace(/[\\/:*?"<>|#%{}]/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 70)
+    .replace(/[\s.]+$/, '')
+    .trim()
+  return base || 'reading-notes'
 }
 
 function readme(input: PublishPackageInput): string {

@@ -50,16 +50,42 @@ export function sanitizePublishDate(value: string): string {
   return Number.isNaN(Date.parse(text)) ? '' : text
 }
 
+/**
+ * 摘要按码点截断，并对英文回退到词边界。
+ * `slice(0, length)` 按 UTF-16 码元切：截断点落在代理对中间（emoji、生僻字）时会留下孤立代理项，
+ * `og:description` / JSON-LD 里显示成乱码方块；英文单词也会被拦腰切断。
+ */
+function truncateDescription(text: string, length: number): string {
+  const chars = Array.from(text)
+  if (chars.length <= length) return text
+  const head = chars.slice(0, length).join('')
+  if (/[A-Za-z0-9]$/.test(head)) {
+    // 只在这个词不是唯一内容时才回退，避免整段被砍成空串。
+    const lastSpace = head.lastIndexOf(' ')
+    if (lastSpace > length * 0.6) return head.slice(0, lastSpace).trimEnd()
+  }
+  // 截断后仍要去掉尾巴空格：SMB/共享目录里以空格结尾的字段会被下游拒绝。
+  return head.trimEnd()
+}
+
 export function bookDescription(markdown: string, length = 150): string {
   const text = markdown
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    // 原始 HTML（`<div>`、`<br>`）与脚注引用（`[^1]`）也要剥掉：它们会以 `&lt;div`、
+    // `[^1]` 的形式原样进入 `og:description` 与 JSON-LD。
+    .replace(/\[\^[^\]]*\]/g, ' ')
+    .replace(/<\/?[a-z][^>]*>/gi, ' ')
     .replace(/^#{1,6}\s+/gm, '')
+    // 表格：分隔行整行丢掉，其余去掉竖线，避免摘要里出现 `| 时间 | 内容 |`。
+    .replace(/^[\s|:-]*\|[\s|:-]*$/gm, ' ')
+    .replace(/\|/g, ' ')
     .replace(/[>*_`~]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-  return text.slice(0, length)
+  return truncateDescription(text, length)
 }
 
 function withAnchors(body: string): { article: string; toc: Array<{ id: string; text: string; level: number }> } {

@@ -80,14 +80,33 @@ function knowledgeClass(type: string): keyof typeof CLASS_FILL {
   return Object.hasOwn(CLASS_FILL, type) ? (type as keyof typeof CLASS_FILL) : 'concept'
 }
 
+/**
+ * 节点 id → mermaid 节点名。**按去重后的顺序**生成下标：`node.id` 在数据层没有唯一性约束
+ * （知识地图来自多表 JOIN、关系图来自 AI JSON），而按原数组下标生成时，重复 id 会让 Map
+ * 只记住最后一个下标，前面的同 id 节点行变成没有任何连边的「孤儿重复节点」，所有边都指向最后一个。
+ * 同名节点只输出首次出现的那一个。
+ */
+function nodeIdMap(nodes: ReadonlyArray<{ id: string }>): Map<string, string> {
+  const ids = new Map<string, string>()
+  for (const node of nodes) {
+    if (ids.has(node.id)) continue
+    ids.set(node.id, nodeId(ids.size))
+  }
+  return ids
+}
+
 export function knowledgeMapToMermaid(data: KnowledgeMapData): string {
-  const ids = new Map(data.nodes.map((node, index) => [node.id, nodeId(index)]))
+  const ids = nodeIdMap(data.nodes)
   const lines = ['flowchart LR']
-  data.nodes.forEach((node) => {
-    const id = ids.get(node.id)!
+  const emitted = new Set<string>()
+  for (const node of data.nodes) {
+    const id = ids.get(node.id)
+    // 未命中的 id 说明节点已被去重跳过；不再用非空断言，避免生成 `nundefined[...]`。
+    if (!id || emitted.has(id)) continue
+    emitted.add(id)
     const label = escapeLabel(node.label)
     lines.push(`  ${id}["${label}"]:::${knowledgeClass(node.type)}`)
-  })
+  }
   const seen = new Set<string>()
   for (const edge of data.edges) {
     const source = ids.get(edge.source)
@@ -120,13 +139,16 @@ function relationClass(kind: string): keyof typeof CLASS_FILL {
 }
 
 export function relationGraphToMermaid(graph: RelationGraph): string {
-  const ids = new Map(graph.nodes.map((node, index) => [node.id, nodeId(index)]))
+  const ids = nodeIdMap(graph.nodes)
   const lines = ['flowchart LR']
-  graph.nodes.forEach((node) => {
-    const id = ids.get(node.id)!
+  const emitted = new Set<string>()
+  for (const node of graph.nodes) {
+    const id = ids.get(node.id)
+    if (!id || emitted.has(id)) continue
+    emitted.add(id)
     const role = node.kind === 'person' && node.role !== 'other' ? ` · ${escapeLabel(node.role, 20)}` : ''
     lines.push(`  ${id}["${escapeLabel(node.label, 22)}<br/>${node.kind}${role}"]:::${relationClass(node.kind)}`)
-  })
+  }
   const seen = new Set<string>()
   for (const edge of graph.edges) {
     const source = ids.get(edge.source)

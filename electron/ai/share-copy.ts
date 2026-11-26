@@ -34,7 +34,10 @@ function fallback(title: string, source: string): ShareCopyResult {
     .split(/(?<=[。！？!?])/)
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence.length >= 12)
+  // 正文只剩章节标题时 plain 会被清空，此时 points 应该是空数组而不是 ['']：
+  // 空字符串要点会让分享卡渲染出一行空白，也让 `points[0]?.split(...)` 拿到 '' 却当真值。
   const points = (sentences.length > 0 ? sentences : [plain])
+    .filter((sentence) => sentence.length > 0)
     .map((sentence) => (sentence.length > 80 ? `${sentence.slice(0, 78)}…` : sentence))
     .slice(0, 3)
   const generic = /读薄稿|摘录|知识点/.test(title)
@@ -129,7 +132,11 @@ export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyRe
     return { ...fallback(args.title, source), note: '模型输出无法解析，已使用本地提炼。' }
   }
   return {
-    title: typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 24) : args.title,
+    // 回退到原标题时也要按同一口径截断：IPC 允许标题最长 120 字，长章节名会撑破分享卡/封面排版。
+    title:
+      typeof parsed?.title === 'string' && parsed.title.trim()
+        ? parsed.title.trim().slice(0, 24)
+        : args.title.trim().slice(0, 24),
     points,
   }
 }

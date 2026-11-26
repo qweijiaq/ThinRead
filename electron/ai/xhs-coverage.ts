@@ -170,7 +170,10 @@ export async function auditXhsCoverage(args: {
       const value = item as Record<string, unknown>
       const point = typeof value.point === 'string' ? value.point.replace(/\s+/g, ' ').trim() : ''
       if (!point) return null
-      const chapterTitle = typeof value.chapterTitle === 'string' ? value.chapterTitle.trim() : null
+      // 纯空白也要归一成 null：渲染端用 `chapterTitle ?? '未分章'` 兜底，空串会让兜底失效。
+      const chapterTitle = typeof value.chapterTitle === 'string' && value.chapterTitle.trim()
+        ? value.chapterTitle.trim()
+        : null
       const chapter = chapters.find((entry) => entry.title === chapterTitle)
       // id 只由内容派生：重复检查同一条漏点时要能被渲染端识别成同一条，而不是多出一张重复卡片。
       const id = `coverage:${createHash('sha256').update(`${chapterTitle ?? ''}|${point}`).digest('hex').slice(0, 12)}`

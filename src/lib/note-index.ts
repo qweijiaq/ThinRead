@@ -41,5 +41,8 @@ export function buildNoteIndex(notes: Note[]): NoteIndex {
 const EMPTY = Object.freeze([] as Note[]) as Note[]
 
 export function backlinksFor(index: NoteIndex, note: Note): Note[] {
-  return index.backlinks.get(normalizeWikiTitle(note.title)) ?? EMPTY
+  const list = index.backlinks.get(normalizeWikiTitle(note.title)) ?? EMPTY
+  // 自己链接自己（`[[本笔记标题]]`）不该出现在自己卡片的「被引用」里。
+  // 过滤必然产生新数组，顺带也不会把索引内部冻结的数组外泄。
+  return list.length === 0 ? list : list.filter((item) => item.id !== note.id)
 }

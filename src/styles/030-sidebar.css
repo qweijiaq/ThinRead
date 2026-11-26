@@ -34,6 +34,14 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 章节列表是侧栏唯一的滚动容器，且 010-foundation.css 自定义了 12px 宽的
+     ::-webkit-scrollbar（常驻、不是 overlay）：不预留沟槽时，「章节多到溢出」
+     与「不溢出」两种情况的行内容宽度差 12px，同一本书翻章时标题会左右抖。
+     实测：few（2 章）标题宽 626px / 内容宽 694px，many（8 章）标题宽 614px /
+     内容宽 682px —— 12px 全被滚动条吃掉。另外滚到底后滚动链会继续传给外层，
+     显式 contain。 */
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
   padding: 4px 8px 12px;
 }
 

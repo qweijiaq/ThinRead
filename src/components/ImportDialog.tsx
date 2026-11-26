@@ -19,6 +19,22 @@ interface ImportDialogProps {
 
 type ImportMode = 'file' | 'text' | 'url' | 'highlights' | 'opds'
 
+/**
+ * OPDS 目录跨页（甚至同一页里）重复给出同一条 acquisition 链接很常见。
+ * 列表按 `key={entry.url}` 渲染，重复项会撞 key：React 复用错行，`opdsBusy === entry.url`
+ * 的「导入中…」状态就会串到别的行上。所有写入 `opdsEntries` 的路径都先过这里。
+ */
+function uniqueOpdsEntries(entries: InputOpdsEntry[]): InputOpdsEntry[] {
+  const seen = new Set<string>()
+  const unique: InputOpdsEntry[] = []
+  for (const entry of entries) {
+    if (seen.has(entry.url)) continue
+    seen.add(entry.url)
+    unique.push(entry)
+  }
+  return unique
+}
+
 /** 留空返回 null，非法输入返回 undefined（调用方需要区分这两者）。 */
 function parsePageInput(value: string): number | null | undefined {
   const text = value.trim()
@@ -263,7 +279,7 @@ export function ImportDialog({
     setError(null)
     try {
       const page = await bridge.listOpds(opdsUrl.trim(), { username: opdsUser, password: opdsPass })
-      setOpdsEntries(page.entries)
+      setOpdsEntries(uniqueOpdsEntries(page.entries))
       setOpdsNext(page.next)
       setOpdsSearchTemplate(page.searchTemplate)
     } catch (err) {
@@ -289,7 +305,7 @@ export function ImportDialog({
         .replace(/\?&/g, '?')
         .replace(/&&+/g, '&')
       const page = await bridge.listOpds(url, { username: opdsUser, password: opdsPass })
-      setOpdsEntries(page.entries)
+      setOpdsEntries(uniqueOpdsEntries(page.entries))
       setOpdsNext(page.next)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -318,7 +334,11 @@ export function ImportDialog({
     setError(null)
     try {
       const page = await bridge.listOpds(opdsNext, { username: opdsUser, password: opdsPass })
-      setOpdsEntries((current) => [...current, ...page.entries])
+      setOpdsEntries((current) => {
+        const appended = uniqueOpdsEntries([...current, ...page.entries])
+        // 整页都是重复项时直接返回原数组，省掉一次无意义的列表重渲染。
+        return appended.length === current.length ? current : appended
+      })
       setOpdsNext(page.next)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -373,6 +393,16 @@ export function ImportDialog({
       setBusy(false)
     }
   }
+
+  /**
+   * 「上次未完成的 OCR 任务」只查一次。
+   * 旧写法在渲染体里连写 5 次 `ocrJobs.find(job => job.status !== 'done')!`：条件与使用点
+   * 分离，任何一次改动都可能让非空断言落空（列表在 render 之间被 `listOcrJobs` 换掉）。
+   * 状态判据保持「不是 done」：`running`（本进程在跑）/`interrupted`（上次退出时被标记）
+   * 固然可续，`error`/`cancelled` 的任务同样能从起始页重跑（`ocr:resume` 不看状态，
+   * 直接用 job 的页码范围重开），把它们排掉等于砍掉一条恢复入口。
+   */
+  const pendingOcrJob = ocrJobs.find((job) => job.status !== 'done') ?? null
 
   return (
     <div className="modal-backdrop import-backdrop" onMouseDown={() => !busy && onClose()}>
@@ -546,18 +576,16 @@ export function ImportDialog({
                 {t('扫描版 PDF（OCR）')}{isMac ? '' : ` · ${t('仅 macOS')}`}
               </button>
             </div>
-            {ocrJobs.find((job) => job.status !== 'done') ? (
+            {pendingOcrJob ? (
               <div className="ocr-resume">
                 <span>
-                  {t('上次 OCR 未完成')}：{ocrJobs.find((job) => job.status !== 'done')!.fileName}
-                  {ocrJobs.find((job) => job.status !== 'done')!.total > 0
-                    ? ` · ${ocrJobs.find((job) => job.status !== 'done')!.current}/${ocrJobs.find((job) => job.status !== 'done')!.total}`
-                    : ''}
+                  {t('上次 OCR 未完成')}：{pendingOcrJob.fileName}
+                  {pendingOcrJob.total > 0 ? ` · ${pendingOcrJob.current}/${pendingOcrJob.total}` : ''}
                 </span>
                 <button
                   type="button"
                   className="ghost-button small"
-                  onClick={() => void resumeOcr(ocrJobs.find((job) => job.status !== 'done')!)}
+                  onClick={() => void resumeOcr(pendingOcrJob)}
                   disabled={importing}
                 >
                   {t('继续')}

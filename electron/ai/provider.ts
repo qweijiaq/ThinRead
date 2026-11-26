@@ -69,7 +69,10 @@ export function createLanguageModel(config: ModelConfig): LanguageModel {
   const provider = createOpenAICompatible({
     name: config.provider,
     baseURL: config.baseUrl.trim(),
-    apiKey: config.apiKey ?? 'local',
+    // `?? 'local'` 只挡 null/undefined：本地服务商（ollama/lmstudio）允许不填 Key，
+    // 用户在设置里清空输入框后 apiKey 是空串，会透传成 `Authorization: Bearer ` 这种畸形头，
+    // 开了鉴权的本地网关会直接 401。空串一律走兜底值。
+    apiKey: config.apiKey || 'local',
     headers,
     includeUsage: true,
   })

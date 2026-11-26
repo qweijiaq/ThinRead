@@ -23,6 +23,15 @@ function isContentCurrentDetail(value: unknown): value is ContentCurrentDetail {
 }
 
 export function notifyContentCurrent(detail: ContentCurrentDetail): void {
+  // 派发端也要校验：`detail` 来自 DB 记录（`ContentView` 的 `item.tool` / `item.scope`），
+  // 字段缺失或空串是可能的，而监听端的守卫会静默丢弃这类事件——表现为「点了『设为当前内容』
+  // 各面板都没刷新，也没有任何日志」。这里留一条可观测信号，避免这次点击完全无声。
+  if (!isContentCurrentDetail(detail)) {
+    if (typeof console !== 'undefined') {
+      console.warn('[content-events] 忽略缺少 tool/scope 的当前内容事件', detail)
+    }
+    return
+  }
   window.dispatchEvent(new CustomEvent<ContentCurrentDetail>(EVENT_NAME, { detail }))
 }
 

@@ -391,7 +391,12 @@
   font-size: 15px;
 }
 .note-card.kind-condensed .markdown {
-  max-height: 500px;
+  /* 高度跟视口走：写死 500px 时，600px 高的窗口里这块内层滚动区仍是 500px
+     （实测 renderedH=500 / viewportH=600），而在 260px 高的面板里嵌一个 500px
+     的滚动区，用户只会看到「内层滚到底、外层不动」的滚动陷阱。60vh 让矮窗口
+     先收缩，overscroll-behavior: contain 把滚动链截在内层。 */
+  max-height: min(500px, 60vh);
+  overscroll-behavior: contain;
   overflow-y: auto;
   padding-right: 6px;
   font-size: 14px;
@@ -565,7 +570,12 @@
   color: var(--accent);
   font-size: 11.5px;
 }
-.expansion-trigger:hover {
+/* 排除 :disabled：禁用态（生成中 / 配额受限）下鼠标经过仍会拿到背景与强调色
+   边框，和下面的 opacity: 0.6 语义打架。实测（Electron 44 + 真实指针）：
+   改前 disabled 按钮 hover 时 background 从 rgba(0,0,0,0) 变成 rgb(251,251,250)
+   （--paper-2）、border 从 rgb(211,213,208) 变成 rgb(43,74,99)（--accent）；
+   改后两者都保持非 hover 值。 */
+.expansion-trigger:hover:not(:disabled) {
   background: var(--paper-2);
   border-color: var(--accent);
 }

@@ -174,7 +174,22 @@ export function LabMergeConcepts(): JSX.Element {
       const result = normalizeGroups(await bridge.suggestConceptMerges())
       if (!aliveRef.current) return
       setGroups(result)
-      setNames(Object.fromEntries(result.map((group) => [groupKey(group), group.canonical])))
+      /**
+       * 「重新分析」不能把用户改过的标准名整批冲掉：旧写法直接
+       * `Object.fromEntries(result.map(... canonical))`，等于每分析一次就把所有手工改名
+       * 重置回 AI 建议。这里按稳定 `groupKey` 对齐——仍然存在的分组保留用户输入，新出现的
+       * 分组才用 `canonical` 初始化（已被合并掉的分组自然被丢弃）。
+       */
+      setNames((current) => {
+        const next: Record<string, string> = {}
+        for (const group of result) {
+          const key = groupKey(group)
+          next[key] = current[key] ?? group.canonical
+        }
+        return next
+      })
+      // 顶部「已更新 N 条」是上一次合并的结果；列表已经换成新一轮建议，继续显示会自相矛盾。
+      setDone(null)
     } catch (err) {
       if (!aliveRef.current) return
       setError(err instanceof Error ? err.message : String(err))

@@ -112,8 +112,11 @@ async function composePaperBackground(
   const canvas = document.createElement('canvas')
   canvas.width = image.width
   canvas.height = image.height
+  // 拿不到 2d 上下文时不能静默返回原图（没有纸色、没有点阵，用户只会拿到一张背景缺失的 PNG）。
+  // Chromium 在画布超过尺寸/内存上限时正是让 `getContext('2d')` 返回 null，也就是大图导出
+  // 最可能触发的路径——这里必须报错，而不是降级成一张看起来「成功」的坏图。
   const context = canvas.getContext('2d')
-  if (!context) return dataUrl
+  if (!context) throw new Error(t('导出图片失败：画布不可用。'))
 
   context.fillStyle = paperBackground()
   context.fillRect(0, 0, canvas.width, canvas.height)

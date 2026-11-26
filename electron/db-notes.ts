@@ -49,6 +49,16 @@ interface NoteRow {
   updated_at: string
 }
 
+/**
+ * 「已核对」的唯一口径：quote 非空且 quote_verified = 1。
+ * 质量面板与审计面板原来各写一份，历史脏数据（quote 为空但 quote_verified = 1）会让两个面板
+ * 给出互相矛盾的数字，所以抽成一处共用。prefix 用于 `n.` 这类带表别名的查询。
+ */
+function verifiedQuoteSql(prefix = ''): string {
+  const quote = `${prefix}quote`
+  return `${quote} IS NOT NULL AND TRIM(${quote}) != '' AND ${prefix}quote_verified = 1`
+}
+
 export function getNoteQuality(): NoteQualitySummary {
   const row = database()
     .prepare(
@@ -56,7 +66,7 @@ export function getNoteQuality(): NoteQualitySummary {
               SUM(CASE WHEN author = 'ai' THEN 1 ELSE 0 END) AS ai,
               SUM(CASE WHEN edited = 1 THEN 1 ELSE 0 END) AS edited,
               SUM(CASE WHEN quote IS NOT NULL AND TRIM(quote) != '' THEN 1 ELSE 0 END) AS quoted,
-              SUM(CASE WHEN quote IS NOT NULL AND TRIM(quote) != '' AND quote_verified = 1 THEN 1 ELSE 0 END) AS verified
+              SUM(CASE WHEN ${verifiedQuoteSql()} THEN 1 ELSE 0 END) AS verified
        FROM notes`,
     )
     .get() as unknown as {
@@ -426,7 +436,7 @@ export function getLibraryNoteAudit(filter: LibraryFilter = {}): LibraryNoteAudi
       `SELECT COUNT(*) AS notes,
         COALESCE(SUM(CASE WHEN n.author = 'ai' THEN 1 ELSE 0 END), 0) AS ai,
         COALESCE(SUM(CASE WHEN n.edited = 1 THEN 1 ELSE 0 END), 0) AS edited,
-        COALESCE(SUM(CASE WHEN n.quote_verified = 1 THEN 1 ELSE 0 END), 0) AS verified,
+        COALESCE(SUM(CASE WHEN ${verifiedQuoteSql('n.')} THEN 1 ELSE 0 END), 0) AS verified,
         COALESCE(SUM(CASE WHEN n.quote IS NOT NULL AND TRIM(n.quote) <> '' AND n.quote_verified = 0 THEN 1 ELSE 0 END), 0) AS unverified,
         COALESCE(SUM(CASE WHEN n.quote IS NULL OR TRIM(n.quote) = '' THEN 1 ELSE 0 END), 0) AS no_quote
        ${from}`,
@@ -561,6 +571,9 @@ export function mergeNotes(keepId: string, mergeId: string): Note {
   const role = keep.role || duplicate.role
   const section = keep.section || duplicate.section
   const importance = Math.max(keep.importance ?? 0, duplicate.importance ?? 0) || null
+  // `edited` 的含义是「AI 笔记被人工修改过」：用户自建卡片合并后不该被记成人工修订，
+  // 否则 getNoteQuality().edited 会虚高。用户卡片保留原标记。
+  const edited = keep.author === 'ai' || keep.edited ? 1 : 0
   const now = new Date().toISOString()
   const conn = database()
   conn.exec('BEGIN IMMEDIATE')
@@ -568,7 +581,7 @@ export function mergeNotes(keepId: string, mergeId: string): Note {
     conn
       .prepare(
         `UPDATE notes SET content = ?, quote = ?, quote_verified = ?, tags = ?, section = ?, importance = ?,
-         role = ?, expansion = ?, edited = 1, updated_at = ? WHERE id = ?`,
+         role = ?, expansion = ?, edited = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         content,
@@ -579,9 +592,13 @@ export function mergeNotes(keepId: string, mergeId: string): Note {
         importance,
         role,
         divergences.length > 0 ? JSON.stringify(divergences) : null,
+        edited,
         now,
         keepId,
       )
+    // 被合并掉的两条向量显式删除，不依赖外键级联：webdav-sync 会临时
+    // `PRAGMA foreign_keys = OFF`，在那个窗口里合并会留下孤儿向量行。
+    conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(mergeId)
     conn.prepare('DELETE FROM notes WHERE id = ?').run(mergeId)
     conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(keepId)
     conn.exec('COMMIT')

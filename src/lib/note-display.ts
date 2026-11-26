@@ -16,8 +16,14 @@ const ELLIPSIS_MARKS = /[…⋯]+|\.{3,}|。{3,}/g
 /** 收尾/开头标点不影响「是不是同一段话」，比较前统一剥掉。 */
 const EDGE_PUNCTUATION = /^[\s，,。．.、；;：:！!？?—–\-·]+|[\s，,。．.、；;：:！!？?—–\-·]+$/g
 
-function flatten(value: string): string {
-  return value.replace(/\s+/g, ' ').trim()
+/**
+ * `Note.title` / `Note.content` 在类型上标注为 `string`、数据库里也是 `NOT NULL`，但这些卡片文本
+ * 还来自 EPUB / 网页 / 微信读书 / Readwise / Kindle 导入与 sync 合并结果（跨 IPC 的 JSON），
+ * 运行时完全可能出现 `undefined` 或非字符串。`value.replace` 抛 TypeError 会让笔记库/知识地图
+ * 整块渲染崩溃（白屏），所以这里做类型保护，非字符串一律当空串。
+ */
+function flatten(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 }
 
 /** 比较用归一化：折叠空白、去掉省略号与首尾标点、忽略大小写。 */

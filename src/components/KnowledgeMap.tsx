@@ -1,7 +1,7 @@
 import { bridge } from '../lib/bridge.js'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 
-import { t, useLocale, useT } from '../lib/i18n.js'
+import { countUnit, t, useLocale, useT } from '../lib/i18n.js'
 import {
   Background,
   BackgroundVariant,
@@ -195,7 +195,7 @@ const MapNodeView = memo(function MapNodeView({ data }: NodeProps): JSX.Element 
               {node.label}
             </text>
             <text className="map-book-count" x={center} y={center + radius + 30}>
-              {node.noteCount ?? 0} {t('条笔记')}
+              {node.noteCount ?? 0} {countUnit(node.noteCount ?? 0, t('条笔记'), t('条笔记一'))}
             </text>
           </>
         ) : (
@@ -389,13 +389,20 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
   const dimmed = useCallback(
     (node: KnowledgeMapNode): boolean => {
       if (focusId) return !(node.id === focusId || neighbours.has(node.id))
-      if (bookFilter) {
-        if (node.type === 'book') return node.bookId !== bookFilter
-        return !conceptBooks.get(node.id)?.has(bookFilter)
-      }
-      if (crossOnly && node.type === 'concept') return (conceptBooks.get(node.id)?.size ?? 0) < 2
-      if (query.trim() && !matches(node)) return true
-      return false
+      /**
+       * 三个维度是**叠加**关系，不能写成互斥的 early-return。
+       * 旧写法先 `if (bookFilter) return …`、再 `if (crossOnly) return …`、最后才判 query，
+       * 于是选中某本书或勾上「只看跨书概念」之后，搜索词的匹配着色被整段跳过（搜索框看起来
+       * 失效）。这里把每个维度算成布尔值再统一取并集。
+       */
+      const failsBook = bookFilter
+        ? node.type === 'book'
+          ? node.bookId !== bookFilter
+          : !conceptBooks.get(node.id)?.has(bookFilter)
+        : false
+      const failsCross = crossOnly && node.type === 'concept' && (conceptBooks.get(node.id)?.size ?? 0) < 2
+      const failsQuery = query.trim() !== '' && !matches(node)
+      return failsBook || failsCross || failsQuery
     },
     [bookFilter, conceptBooks, crossOnly, focusId, matches, neighbours, query],
   )
@@ -627,6 +634,14 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
   const selectedRelationBook = relationBooks.find((book) => book.id === relationBookId) ?? null
   const conceptCount = data?.nodes.filter((node) => node.type === 'concept').length ?? 0
   const crossConceptCount = [...conceptBooks.values()].filter((entry) => entry.size > 1).length
+  /**
+   * `bookFilter` 与 `relationBookId` 一样需要事后校正：书籍被删除或重新导入后 `bookId` 会变，
+   * 旧 id 留在筛选里会让 `dimmed` 把所有节点判为不相关——整张图变灰，用户看不出原因。
+   */
+  useEffect(() => {
+    if (!bookFilter) return
+    if (!bookOptions.some((book) => book.bookId === bookFilter)) setBookFilter('')
+  }, [bookFilter, bookOptions])
   const selectedEdge = useMemo(
     () => (selectedEdgeId ? data?.edges.find((edge) => edge.id === selectedEdgeId) ?? null : null),
     [data, selectedEdgeId],
@@ -680,8 +695,15 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
 
   function focusFirstMatch(): void {
     if (!data) return
+    // 空搜索框回车也要拦住：`matches()` 对空 query 恒为 true，会「随机」选中并聚焦第一个
+    // 节点，跟用户意图无关。
+    if (!query.trim()) return
     const found = data.nodes.find((node) => matches(node))
-    if (!found) return
+    if (!found) {
+      // 找不到时原本静默 return，用户不知道回车有没有生效。
+      showNotice(t('没有匹配的节点'), NOTICE_MS)
+      return
+    }
     setSelected(found.id)
     setSelectedEdgeId(null)
     requestAnimationFrame(() => focusNode(found.id))
@@ -828,7 +850,11 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
           <p>
             {mode === 'map' ? (
               <>
-                {conceptCount} {t('个概念')} · {bookOptions.length} {t('本书')} · {crossConceptCount} {t('个跨书概念')} · {data?.displayedNotes ?? 0} {t('条带标签笔记')}
+                {/* 英文里 1 个概念/1 本书要换单数形，所以统一走 `countUnit`（与 Library / NotesLibrary 一致）。 */}
+                {conceptCount} {countUnit(conceptCount, t('个概念'), t('个概念一'))} · {bookOptions.length}{' '}
+                {countUnit(bookOptions.length, t('本书'), t('本书一'))} · {crossConceptCount}{' '}
+                {countUnit(crossConceptCount, t('个跨书概念'), t('个跨书概念一'))} · {data?.displayedNotes ?? 0}{' '}
+                {countUnit(data?.displayedNotes ?? 0, t('条带标签笔记'), t('条带标签笔记一'))}
                 {data && data.untaggedNotes > 0 ? ` · ${data.untaggedNotes} ${t('条未归类')}` : ''}
                 {data && data.totalNotes > data.displayedNotes + data.untaggedNotes
                   ? `${t('（共')} ${data.totalNotes} ${t('条）')}`
@@ -1036,8 +1062,10 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
           <div className="map-tooltip">
             <span className="map-tooltip-source">
               {hoveredNode.type === 'book'
-                ? `${hoveredNode.noteCount ?? 0} ${t('条笔记')}`
-                : `${hoveredNode.noteCount ?? 0} ${t('条笔记')} · ${conceptBooks.get(hoveredNode.id)?.size ?? 0} ${t('本书')}`}
+                ? `${hoveredNode.noteCount ?? 0} ${countUnit(hoveredNode.noteCount ?? 0, t('条笔记'), t('条笔记一'))}`
+                : `${hoveredNode.noteCount ?? 0} ${countUnit(hoveredNode.noteCount ?? 0, t('条笔记'), t('条笔记一'))} · ${
+                    conceptBooks.get(hoveredNode.id)?.size ?? 0
+                  } ${countUnit(conceptBooks.get(hoveredNode.id)?.size ?? 0, t('本书'), t('本书一'))}`}
             </span>
             <strong>{hoveredNode.label}</strong>
             <span className="map-tooltip-open">{t('点击查看详情')}</span>
@@ -1066,8 +1094,10 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
             <div className="map-detail-head">
               <span className="map-tooltip-source">
                 {selectedNode.type === 'book'
-                  ? `${t('书')} · ${selectedNode.noteCount ?? 0} ${t('条笔记')}`
-                  : `${t('概念')} · ${selectedNode.noteCount ?? 0} ${t('条笔记')} · ${conceptBooks.get(selectedNode.id)?.size ?? 0} ${t('本书')}`}
+                  ? `${t('书')} · ${selectedNode.noteCount ?? 0} ${countUnit(selectedNode.noteCount ?? 0, t('条笔记'), t('条笔记一'))}`
+                  : `${t('概念')} · ${selectedNode.noteCount ?? 0} ${countUnit(selectedNode.noteCount ?? 0, t('条笔记'), t('条笔记一'))} · ${
+                      conceptBooks.get(selectedNode.id)?.size ?? 0
+                    } ${countUnit(conceptBooks.get(selectedNode.id)?.size ?? 0, t('本书'), t('本书一'))}`}
               </span>
               <button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label={t('关闭详情')}>
                 ×

@@ -163,7 +163,11 @@
 }
 .welcome-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* 硬编码 3 列时没有任何断点（250 只改了 gap/margin），窗口一窄三段中文说明
+     就被压成极窄列。实测改前：容器 640px → 3 列各 195px；460px → 3 列各 135px。
+     改用 auto-fit + minmax 后：640px → 2 列各 ~306px；460px → 2 列各 ~216px；
+     更窄时自然降到 1 列。min(200px, 100%) 防止容器比 200px 还窄时列宽溢出。 */
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 22px;
   margin-top: 62px;
   text-align: left;

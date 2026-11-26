@@ -76,13 +76,24 @@ export function backoffDelay(attempt: number, baseMs = 800, capMs = 15_000): num
 }
 
 /**
+ * 取消统一用 `AbortError` 语义：上层（BookCompose / LabPdfPage / ShareDialog…）靠
+ * `error.name === 'AbortError'` 区分「用户取消」和「真实失败」，普通 Error 只能靠中文字符串匹配，
+ * 文案一改就会把取消当成失败上报。
+ */
+function abortError(): Error {
+  const error = new Error('请求已取消')
+  error.name = 'AbortError'
+  return error
+}
+
+/**
  * 可中断的等待：用户取消后不必等满一次退避（最长 15 秒）才收敛。
  * 不传 signal 时行为与普通 setTimeout 一致。
  */
 export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   const delay = Math.max(0, Math.floor(ms))
   if (!signal) return new Promise((resolve) => setTimeout(resolve, delay))
-  if (signal.aborted) return Promise.reject(new Error('请求已取消'))
+  if (signal.aborted) return Promise.reject(abortError())
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort)
@@ -90,7 +101,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     }, delay)
     function onAbort(): void {
       clearTimeout(timer)
-      reject(new Error('请求已取消'))
+      reject(abortError())
     }
     signal.addEventListener('abort', onAbort, { once: true })
   })
@@ -108,6 +119,65 @@ export interface RetryOptions {
 const MAX_ATTEMPTS = 6
 const DEFAULT_ATTEMPTS = 3
 
+/**
+ * `Retry-After` 的上限。配额窗口动辄要等 30–60 秒，比本地退避的 15 秒上限长得多；
+ * 但不设上限就等于让主进程挂着一整段请求，所以单独给一个能覆盖常见配额窗口的硬上限。
+ */
+const RETRY_AFTER_CAP_MS = 60_000
+
+/** `Retry-After` 可能是秒数、也可能是 HTTP 日期；解析不出来就当没有。 */
+function parseRetryAfter(value: unknown, now = Date.now()): number | null {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0) return null
+    return Math.min(RETRY_AFTER_CAP_MS, Math.round(value * 1000))
+  }
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  if (!text) return null
+  if (/^\d+(?:\.\d+)?$/.test(text)) return Math.min(RETRY_AFTER_CAP_MS, Math.round(Number(text) * 1000))
+  const at = Date.parse(text)
+  if (!Number.isFinite(at)) return null
+  return Math.min(RETRY_AFTER_CAP_MS, Math.max(0, at - now))
+}
+
+/** `headers` 可能是 undici 的 Headers，也可能是普通对象。 */
+function headerValue(headers: unknown, name: string): string | null {
+  if (!headers || typeof headers !== 'object') return null
+  const get = (headers as { get?: unknown }).get
+  if (typeof get === 'function') {
+    try {
+      const value = (get as (key: string) => unknown).call(headers, name)
+      if (typeof value === 'string') return value
+    } catch {
+      // 头部不可读（getter 抛错）时当作没有，不能让取头部把重试链打挂。
+    }
+  }
+  const record = headers as Record<string, unknown>
+  const direct = record[name] ?? record['Retry-After']
+  return typeof direct === 'string' ? direct : null
+}
+
+/**
+ * 取服务商给的重试等待时间。只看本地抖动退避时，429 的配额窗口（常见 30–60 秒）
+ * 会比这里的 15 秒上限长得多：提前重试只会再吃一个 429，三次用尽后失败。
+ */
+function retryAfterMs(error: unknown, now = Date.now()): number | null {
+  let current: unknown = error
+  for (let depth = 0; depth < MAX_STATUS_DEPTH; depth += 1) {
+    if (!current || typeof current !== 'object') return null
+    const row = current as { retryAfter?: unknown; headers?: unknown; response?: unknown; cause?: unknown }
+    const direct = parseRetryAfter(row.retryAfter, now)
+    if (direct !== null) return direct
+    const nested = row.response && typeof row.response === 'object' ? (row.response as { headers?: unknown }) : undefined
+    for (const headers of [row.headers, nested?.headers]) {
+      const parsed = parseRetryAfter(headerValue(headers, 'retry-after'), now)
+      if (parsed !== null) return parsed
+    }
+    current = row.cause
+  }
+  return null
+}
+
 function normalizeAttempts(attempts: number | undefined): number {
   const value = Math.floor(Number(attempts ?? DEFAULT_ATTEMPTS))
   if (!Number.isFinite(value) || value < 1) return 1
@@ -119,14 +189,19 @@ export async function retryWithBackoff<T>(run: () => Promise<T>, options: RetryO
   const attempts = normalizeAttempts(options.attempts)
   let lastError: unknown
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    if (options.signal?.aborted) throw new Error('请求已取消')
+    if (options.signal?.aborted) throw abortError()
     try {
       return await run()
     } catch (error) {
       lastError = error
       if (attempt >= attempts - 1 || !isRetryableError(error)) throw error
-      const delay = backoffDelay(attempt, options.baseMs, options.capMs)
-      options.onRetry?.(attempt + 1, error, delay)
+      const delay = retryAfterMs(error) ?? backoffDelay(attempt, options.baseMs, options.capMs)
+      try {
+        // 约定：onRetry 只做打点 / 进度推送，它抛错不能顶替原始错误终止整条重试链。
+        options.onRetry?.(attempt + 1, error, delay)
+      } catch {
+        // 忽略回调自身的异常。
+      }
       await sleep(delay, options.signal)
     }
   }

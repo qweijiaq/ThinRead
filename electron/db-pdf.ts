@@ -137,19 +137,27 @@ export function updatePdfAnnotation(
     .prepare(`SELECT ${ANNOTATION_COLUMNS} FROM pdf_annotations WHERE id = ?`)
     .get(id) as unknown as PdfAnnotationRow | undefined
   if (!current) throw new Error('找不到这条标注。')
+  // 回填旧值也要防御：历史库/合并进来的行 note 可能是 NULL（列是 NOT NULL，
+  // 但早年可行时为空的库仍会让 NULL 写回并触发 NOT NULL constraint failed），
+  // patch.note 也来自 IPC，非字符串（类型断言绕过）时直接 `.slice` 会抛
+  // `patch.note.slice is not a function`。
+  const nextNote =
+    typeof patch.note === 'string'
+      ? patch.note.slice(0, MAX_ANNOTATION_NOTE_LENGTH)
+      : typeof current.note === 'string'
+        ? current.note
+        : ''
   getDb()
     .prepare('UPDATE pdf_annotations SET note = ?, color = ?, updated_at = ? WHERE id = ?')
-    .run(
-      patch.note !== undefined ? patch.note.slice(0, MAX_ANNOTATION_NOTE_LENGTH) : current.note,
-      patch.color ?? current.color,
-      new Date().toISOString(),
-      id,
-    )
+    .run(nextNote, patch.color ?? current.color, new Date().toISOString(), id)
   return readPdfAnnotation(id, '更新标注')
 }
 
 export function deletePdfAnnotation(id: string): void {
-  getDb().prepare('DELETE FROM pdf_annotations WHERE id = ?').run(id)
+  const result = getDb().prepare('DELETE FROM pdf_annotations WHERE id = ?').run(id)
+  // 静默成功会让 UI 无从提示：ID 已被删除、传错，或书被级联删除时都要说清，
+  // 与 updatePdfAnnotation 的「找不到这条标注。」保持一致。
+  if (Number(result.changes) === 0) throw new Error('找不到这条标注。')
 }
 
 

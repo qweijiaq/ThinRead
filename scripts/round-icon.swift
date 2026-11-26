@@ -99,7 +99,9 @@ guard let png = rep.representation(using: .png, properties: [:]) else {
     fail("cannot encode png", code: 1)
 }
 do {
-    try png.write(to: URL(fileURLWithPath: dst))
+    // .atomic：先写临时文件再 rename，打包中途被打断也不会留下半截 PNG（图标是
+    // electron-builder 直接读 build/icon.png 的，半截文件会让打包失败且看不出原因）。
+    try png.write(to: URL(fileURLWithPath: dst), options: .atomic)
 } catch {
     fail("cannot write \(dst): \(error.localizedDescription)", code: 1)
 }

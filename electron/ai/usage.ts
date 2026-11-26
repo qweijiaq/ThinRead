@@ -249,8 +249,25 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
         continue
       }
 
-      // 汇总行只包含子步骤已经计过的 token，跳过以免双计。
-      if (entry.aggregate) continue
+      // 汇总行只包含子步骤已经计过的 token（和调用次数），跳过以免双计；
+      // 但顶层任务失败时只会写 aggregate 行（trace.ts 的 traceAsync），
+      // 失败发生在模型调用之前（预算超限、参数校验、IO 异常）时没有任何非汇总行，
+      // 所以这里的失败数必须算进去，否则用量页的失败数与失败率会明显偏低。
+      if (entry.aggregate) {
+        if (entry.ok === false) {
+          const failedDay = daysMap.get(day) ?? emptyRow()
+          failedDay.failed += 1
+          daysMap.set(day, failedDay)
+          const failedModel = models.get(model) ?? emptyRow()
+          failedModel.failed += 1
+          models.set(model, failedModel)
+          const failedStep = steps.get(entry.step?.trim() || 'unknown') ?? emptyRow()
+          failedStep.failed += 1
+          steps.set(entry.step?.trim() || 'unknown', failedStep)
+          totalFailed += 1
+        }
+        continue
+      }
 
       const inputTokens = countOf(entry.inputTokens)
       const outputTokens = countOf(entry.outputTokens)

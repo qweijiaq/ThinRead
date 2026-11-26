@@ -1261,6 +1261,10 @@
   box-shadow: 0 12px 34px rgba(43, 39, 32, 0.14);
   font-size: 12.5px;
   line-height: 1.5;
+  /* toast 是 provider 报错信息的主要落点：长 URL / 无空格的英文错误串原本会直接
+     顶出圆角容器。实测改前：620px 宽的 toast 里 scrollWidth 696px（溢出 78px），
+     改后 618px（无溢出）。overflow-wrap 可继承，匿名文本节点与子元素一起生效。 */
+  overflow-wrap: anywhere;
 }
 .toast.error {
   border-color: color-mix(in srgb, var(--danger) 30%, var(--line));

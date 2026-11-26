@@ -255,21 +255,27 @@ def main() -> int:
     pipeline.heading_hierarchy_options = HeadingHierarchyOptions(enabled=True)
 
     def on_progress(event) -> None:
-        kind = getattr(getattr(event, "kind", None), "value", "")
-        if kind == "phase_started":
-            phase = getattr(getattr(event, "phase", None), "value", "")
-            print(json.dumps({"type": "phase", "phase": phase}), flush=True)
-        elif kind == "page_completed":
-            print(
-                json.dumps(
-                    {
-                        "type": "pages",
-                        "done": int(getattr(event, "completed_pages", 0)),
-                        "total": int(getattr(event, "total_pages", 0)),
-                    }
-                ),
-                flush=True,
-            )
+        # 进度只是给上层画进度条用的非关键路径：它在转换线程内部被调用，任何异常都会
+        # 打断整本（可能几分钟）的解析，让用户看到「深度解析失败」。属性缺失之外，属性
+        # 存在但为 None / 字符串时 int() 也会抛 TypeError/ValueError，所以整段兜住。
+        try:
+            kind = getattr(getattr(event, "kind", None), "value", "")
+            if kind == "phase_started":
+                phase = getattr(getattr(event, "phase", None), "value", "")
+                print(json.dumps({"type": "phase", "phase": phase}), flush=True)
+            elif kind == "page_completed":
+                print(
+                    json.dumps(
+                        {
+                            "type": "pages",
+                            "done": int(getattr(event, "completed_pages", 0) or 0),
+                            "total": int(getattr(event, "total_pages", 0) or 0),
+                        }
+                    ),
+                    flush=True,
+                )
+        except Exception:
+            pass
 
     converter = DocumentConverter(
         format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline)},

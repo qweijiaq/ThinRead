@@ -29,5 +29,15 @@ export function snippet(value: string | null | undefined, length = 60): string {
   // 旧实现在 `value.replace(...)` 处抛 TypeError，`NotesPanel` / `NotesLibrary` 都在渲染路径里
   // 直接调用它，一条坏数据就能让整个列表白屏。
   const flat = String(value ?? '').replace(/\s+/g, ' ').trim()
-  return flat.length > length ? `${flat.slice(0, length)}…` : flat
+  // 按码点截断：`slice(0, length)` 按 UTF-16 码元切，截断点落在代理对中间时（微信读书/Kindle
+  // 摘录里的 emoji、部分生僻字）会留下孤立代理项，界面显示成乱码方块。
+  const chars = Array.from(flat)
+  if (chars.length <= length) return flat
+  const head = chars.slice(0, length).join('')
+  // 英文单词被拦腰切断时回退到上一个空格；中文没有词间空格，按码点截断即可。
+  if (/[A-Za-z0-9]$/.test(head)) {
+    const boundary = head.lastIndexOf(' ')
+    if (boundary > 0) return `${head.slice(0, boundary)}…`
+  }
+  return `${head.trimEnd()}…`
 }

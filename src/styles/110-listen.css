@@ -103,9 +103,18 @@
   font-family: var(--font-serif);
   font-size: 19px;
 }
+/* 标题区要吃掉剩余宽度再由 ellipsis 截断，而不是写死 280px：
+   `.listen-head` 是 space-between、`.listen-controls` 是 flex: none，
+   780px 面板里标题实际有 ~547px 可用，原来只用 280px。
+   实测改前 `#lh-p` clientWidth 280 / scrollWidth 346（547px 可用却提前省略），
+   改后 clientWidth 547。 */
+.listen-head > div:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .listen-head p {
   margin: 4px 0 0;
-  max-width: 280px;
+  max-width: 100%;
   overflow: hidden;
   color: var(--muted);
   font-size: 11px;

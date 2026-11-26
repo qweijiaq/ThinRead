@@ -418,7 +418,11 @@ export function ensureDailyBackup(dataDir: string): BackupInfo | null {
   try {
     return createBackup(dataDir, 'auto', '每日自动备份')
   } catch (error) {
-    console.warn('[backup] daily snapshot failed', error instanceof Error ? error.message : error)
+    // 打包后的 macOS 应用 stdout 通常不进日志文件：每日备份长期失败属于数据安全问题，
+    // 必须落盘才能在诊断包里看到。
+    logWarn('backup', '每日自动备份失败', {
+      error: error instanceof Error ? error.message : String(error),
+    })
     return null
   }
 }

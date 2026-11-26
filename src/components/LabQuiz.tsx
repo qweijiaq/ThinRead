@@ -359,7 +359,12 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
       {!quiz && !busy ? (
         <p className="lab-empty">
-          {chapterTitle ? t('当前章节：{title}。').replace('{title}', chapterTitle) : t('选好章节后点「开始出题」。')}
+          {/*
+            `String.replace` 的第二个参数会把 `$&` / `$1` 当替换模式解释，而 `chapterTitle`
+            来自书名/章节标题（外部数据）：标题里带 `$&` 时整句会变成「当前章节：{title}。」。
+            split/join 是纯字面替换，不受替换模式影响。
+          */}
+          {chapterTitle ? t('当前章节：{title}。').split('{title}').join(chapterTitle) : t('选好章节后点「开始出题」。')}
         </p>
       ) : null}
       {quiz ? (

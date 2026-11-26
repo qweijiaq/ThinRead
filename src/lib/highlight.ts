@@ -35,6 +35,9 @@ const LANGUAGE_IDS: Record<string, string> = {
   'C++': 'cpp',
   'C#': 'csharp',
   Ruby: 'ruby',
+  // `R` 必须在这里有一条：`code-language` 的 ALIASES 会把 `r` 映射成标签 `'R'`，
+  // 漏配时标签显示 R、着色却静默走 `highlightAuto`，结果可能是完全另一种语言。
+  R: 'r',
   PHP: 'php',
   Dockerfile: 'dockerfile',
   Diff: 'diff',
@@ -57,6 +60,15 @@ const AUTO_DETECT_SAMPLE_LENGTH = 4_000
  * 粘贴进一个几百 KB 的日志/压缩产物时同样会冻结界面；超过上限退回纯文本着色（只做转义）。
  */
 const MAX_HIGHLIGHT_LENGTH = 200_000
+
+/**
+ * `LANGUAGE_IDS` 是普通对象字面量，带 `Object.prototype`：`LANGUAGE_IDS['constructor']` /
+ * `['toString']` 会取到原型上的函数（真值），随后被当成语言名交给 `hljs.getLanguage`。
+ * 标签来自 EPUB/网页的 `class`，属于用户可控输入，因此必须做自有属性检查。
+ */
+function languageIdOf(label: string): string | null {
+  return Object.prototype.hasOwnProperty.call(LANGUAGE_IDS, label) ? LANGUAGE_IDS[label]! : null
+}
 
 let hljsPromise: Promise<HLJSApi> | null = null
 
@@ -91,7 +103,7 @@ export async function highlightCode(
   languageLabel?: string | null,
 ): Promise<HighlightedCode> {
   if (!code.trim()) return { html: escapeHtml(code), language: null }
-  const explicit = languageLabel ? LANGUAGE_IDS[languageLabel] : null
+  const explicit = languageLabel ? languageIdOf(languageLabel) : null
   try {
     // `await loadHighlighter()` 以前在 try 之外：动态 import 失败（chunk 加载失败、打包/离线
     // 场景）时本函数会直接 reject，而两个调用方（`components/CodeBlock.tsx`、

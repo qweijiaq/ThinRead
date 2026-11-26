@@ -672,6 +672,14 @@ export function createBookmark(input: {
   label: string
   quote?: string | null
 }): BookmarkRecord {
+  // 存在性先自己校验：bookmarks 有外键，`PRAGMA foreign_keys = ON` 下传入失效 id 时
+  // SQLite 会把英文的 `FOREIGN KEY constraint failed` 原样抛给渲染层，用户看不懂。
+  // 与同文件 createChapterMark 保持同一套中文提示。
+  const chapter = database().prepare('SELECT book_id FROM chapters WHERE id = ?').get(input.chapterId) as
+    | { book_id: string }
+    | undefined
+  if (!chapter) throw new Error('找不到这一章。')
+  if (chapter.book_id !== input.bookId) throw new Error('这一章不属于这本书。')
   const scrollTop = Math.max(0, Number(input.scrollTop) || 0)
   const scrollRatio = Math.min(1, Math.max(0, Number(input.scrollRatio) || 0))
   const page = input.page == null ? null : normalizeReadingPage(input.page)

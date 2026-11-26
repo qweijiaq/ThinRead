@@ -13,7 +13,12 @@
   background: var(--reader-bg, var(--paper));
 }
 .reader-wrap ::selection {
-  background: var(--accent-soft);
+  /* 走本文件自己的主题钩子（`--reader-accent-soft`），否则主题只想覆盖
+     `--reader-accent-soft` 时选中底色不跟随，形成「定义了却无效」的假变量。
+     实测：给 `.reader-wrap` 设 `--reader-accent-soft: #ff0000` 后，
+     改前 `::selection` 解析成 rgb(234, 240, 244)（= 全局 `--accent-soft`），
+     改后为 rgb(255, 0, 0)。默认值链路不变（= `--accent-soft`）。 */
+  background: var(--reader-accent-soft, var(--accent-soft));
 }
 
 .reader {

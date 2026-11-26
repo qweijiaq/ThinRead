@@ -28,7 +28,10 @@ const PAPER_THEME: Record<string, string> = {
  * Mermaid 的 themeVariables 是 any，这里只传会用到的键，缺省时回落到纸色主题。
  */
 function currentThemeVariables(): Record<string, string> {
-  if (typeof document === 'undefined') return { ...PAPER_THEME }
+  // `documentElement` 也要判空：文档尚未解析完成、或 mermaid 在 detached document（导出用的
+  // 隐藏窗口被提前销毁）上取样式时它可能为 null，`getComputedStyle(null)` 会抛 TypeError，
+  // 该异常不在 `parse` 的兜底路径里，会让整次渲染失败（导出页静默回退成代码块、配色错乱）。
+  if (typeof document === 'undefined' || !document.documentElement) return { ...PAPER_THEME }
   const style = getComputedStyle(document.documentElement)
   const read = (name: string, fallback: string): string => style.getPropertyValue(name).trim() || fallback
   const paper = read('--paper', '#f4efe5')

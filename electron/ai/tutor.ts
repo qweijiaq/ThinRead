@@ -143,6 +143,9 @@ export async function askChapter(
     abortSignal: AbortSignal.timeout(remainingMs),
   })
   const parsed = parseJsonObject(response.text)
+  // 解析失败时不能把 `{"answer": …}` 这类协议内容原样塞进聊天窗：协议文本对读者没有意义。
+  // 与费曼评测（evaluateExplanation）保持同一套容错策略——形似 JSON 就直接提示重试。
+  if (!parsed && /^\s*[{[]/.test(response.text)) throw new Error('模型返回的回答无法解析，请重试。')
   const answer =
     parsed && typeof parsed.answer === 'string' && parsed.answer.trim()
       ? parsed.answer.trim()
@@ -371,10 +374,15 @@ function demoAnswer(context: TutorContext, question: string, mode: ChatMode): Ch
       .split(/(?<=[。！？!?])/)
       .map((item) => item.trim())
       .find((item) => item.length >= 8) ?? context.chapterTitle
+  // 演示模式也走同一套核对口径：拿不到正文句子时会回退成章节标题，
+  // 标题通常不在正文里，硬写 `verified: true` 等于给读者一条并不存在的「已核实原文依据」。
+  // 判定条件与 normalizeCitations 完全一致（归一化后命中正文且长度达标）。
+  const quoteKey = normalizeForMatch(sentence)
+  const verified = quoteKey.length >= MIN_VERIFIED_QUOTE_CHARS && normalizeForMatch(context.chapterText).includes(quoteKey)
   if (mode === 'socratic') {
     return {
       answer: `演示模式：如果作者坐在这里，他可能会先反问你——关于「${question.slice(0, 18)}」，这一章最想让你记住的断言是什么？先试着用自己的话回答，我再顺着你的答案追问。`,
-      citations: [{ quote: sentence, verified: true }],
+      citations: [{ quote: sentence, verified }],
     }
   }
   const summary = context.condensed
@@ -382,7 +390,7 @@ function demoAnswer(context: TutorContext, question: string, mode: ChatMode): Ch
     : sentence
   return {
     answer: `演示模式：${summary}${summary.length >= 180 ? '…' : ''}`,
-    citations: [{ quote: sentence, verified: true }],
+    citations: [{ quote: sentence, verified }],
   }
 }
 

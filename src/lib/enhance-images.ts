@@ -29,7 +29,10 @@ function setButtonStatus(button: HTMLButtonElement, text: string, fallback: stri
 }
 
 async function imageToDataUrl(src: string): Promise<string> {
-  if (/^data:image\//i.test(src)) return src
+  // 只放行 base64 的 data URL：主进程的兜底正则只接受 `;base64,`，把
+  // `data:image/svg+xml;utf8,...` 原样传过去只会以不可读的「复制失败」告终。
+  // 非 base64 的 data URL 落到下面的 fetch 分支，重新编码成 base64 再传。
+  if (/^data:image\/[a-z0-9.+-]+;base64,/i.test(src)) return src
   // `file://` 在 Chromium 里会直接拒绝（Not allowed to load local resource），
   // 图像能显示却 fetch 不到；给出可解释的错误而不是原始的英文拒绝信息。
   if (/^file:/i.test(src)) throw new Error(t('无法读取本地图片'))
@@ -44,7 +47,16 @@ async function imageToDataUrl(src: string): Promise<string> {
     if (blob.size > MAX_IMAGE_BYTES) throw new Error(t('图片过大，无法复制'))
     return await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result ?? ''))
+      // `reader.result` 为 null（读取被中断/BLOB 已失效）时不能静默当成空串往下传：
+      // 主进程只会报「图片数据无效」，用户看不到真正的原因。
+      reader.onload = () => {
+        const result = reader.result
+        if (typeof result !== 'string' || !result) {
+          reject(new Error(t('读取图片失败')))
+          return
+        }
+        resolve(result)
+      }
       reader.onerror = () => reject(reader.error ?? new Error(t('读取图片失败')))
       reader.readAsDataURL(blob)
     })

@@ -401,6 +401,20 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
       if (event.key !== 'Escape') return
+      // 全局监听，但只管「没人认领」的 Esc：弹窗（ConfirmDialog 等）已经在 document 上
+      // preventDefault 关闭自身时，这里再清一遍选中属于跨组件误伤；焦点在输入控件里时，
+      // 用户按 Esc 指的是「取消输入」，不是「清空关系图选中」。
+      if (event.defaultPrevented) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement ||
+          target instanceof HTMLSelectElement)
+      ) {
+        return
+      }
       if (fullscreen) setFullscreen(false)
       setSelectedId(null)
       setSelectedEdgeId(null)
@@ -496,7 +510,10 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
     for (let attempt = 0; attempt < attempts; attempt++) {
       // 必须每轮重建：forceLink 会就地把 source/target 改写成上一轮的节点对象。
       const simLinks: SimLink[] = usableEdges.map((edge) => ({ source: edge.source, target: edge.target, edge }))
-      let seed = (attempt + 1 + layoutKey * 17) * 2654435761
+      // `>>> 0` 先把种子收敛到 32 位：LCG 的第一次乘法是 `seed * 1664525`，种子里带着
+      // `layoutKey * 17 * 2654435761` 时高位会越滚越大，最终靠 `>>> 0` 取模——先收敛与
+      // 后收敛在这里等价，但值域明确，读到代码的人不必自己推一遍。
+      let seed = ((attempt + 1 + layoutKey * 17) * 2654435761) >>> 0
       const random = (): number => {
         seed = (seed * 1664525 + 1013904223) >>> 0
         return seed / 4294967296

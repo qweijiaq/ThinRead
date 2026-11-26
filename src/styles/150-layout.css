@@ -294,6 +294,8 @@ body,
 .lab-rail,
 .notes-panel,
 .notes-library,
+.echo-current,
+.echo-side,
 .reader {
   scrollbar-gutter: stable;
 }

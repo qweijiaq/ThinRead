@@ -236,7 +236,10 @@ export function extractCharacterCandidates(
           const value = run.slice(end - len + 1, end + 1)
           if (!PLACE_SUFFIX.test(value)) continue
           addRaw(value)
-          if (isChineseNameLike(value, true)) bump(counts, value)
+          // 人名扫描已经计过账的候选（“悬空庙”这种既像地名又像人名的三字词）不再加一次：
+          // 同一份 counts 被两路扫描重复 bump 会系统性放大计数，后面的
+          // longerSupport / segmentWords 过滤和打分都直接用这个数，地名就会压过真实人名。
+          if (isChineseNameLike(value, true) && !isChineseNameLike(value)) bump(counts, value)
         }
       }
     }

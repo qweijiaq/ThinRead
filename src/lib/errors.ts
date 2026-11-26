@@ -88,10 +88,28 @@ function rawMessage(error: unknown): string {
   return String(error)
 }
 
+/**
+ * Electron 的 IPC 包装前缀。渲染进程调主进程、主进程再调 SDK 时会出现嵌套包装
+ * （`Error invoking remote method 'notes:generate': Error invoking remote method 'x': Error: …`），
+ * 只剥一层会残留前缀，既污染兜底展示文本，也可能让 FRIENDLY 规则错位匹配。
+ */
+const IPC_PREFIX = /^Error invoking remote method '[^']+': (Error: )?/
+
+/** 反复剥离嵌套前缀；上限只是防御异常输入（前缀不可能真的嵌套几十层）。 */
+function stripIpcPrefix(value: string): string {
+  let current = value
+  for (let depth = 0; depth < 8; depth += 1) {
+    const next = current.replace(IPC_PREFIX, '')
+    if (next === current) break
+    current = next
+  }
+  return current
+}
+
 /** 去掉 Electron IPC 包装前缀，把常见技术错误翻译成下一步能做什么。 */
 export function messageOf(error: unknown): string {
   const raw = rawMessage(error)
-  const message = raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '').trim()
+  const message = stripIpcPrefix(raw).trim()
   if (!message) return getLocale() === 'zh' ? EMPTY_ERROR_ZH : t(EMPTY_ERROR_ZH)
   // 规则里大量形如 `invalid.*(api.?key)` 的 `.*` / `.{0,30}`，在没有 `s`(dotAll) 标志时会在
   // 换行处停止。provider SDK 与 Electron IPC 转上来的消息经常是多行的（`Error: Request failed
