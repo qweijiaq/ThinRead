@@ -560,24 +560,11 @@
   height: 12px;
 }
 
-/* 阅读器加载：标题、正文、引文块都先占位，加载完不跳高 */
+/* 阅读器加载：标题、正文都先占位，加载完不跳高。
+ * 宽度由 Reader.tsx 的内联 `maxWidth`（跟随用户的阅读区宽度设置）写入，
+ * 上边距由 275-recent-additions.css 的 6px 决定；这里只负责水平居中。 */
 .reader-skeleton {
-  max-width: 720px;
   margin: 0 auto;
-  padding-top: 2px;
-}
-.skeleton-line.kicker {
-  width: 22%;
-  height: 10px;
-  margin-bottom: 22px;
-}
-.skeleton-quote {
-  height: 72px;
-  margin: 26px 0;
-  border-radius: 8px;
-  background: linear-gradient(90deg, var(--paper-3), var(--paper-2), var(--paper-3));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite linear;
 }
 
 /* 知识地图加载 */

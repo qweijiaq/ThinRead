@@ -25,7 +25,12 @@
   // 用 waitFor 的返回值点击：原来丢弃返回值后又 re-query 一次，两次查询之间列表重渲染
   // 就可能点到已卸载的节点（或直接 null.click()）。
   const card = await waitFor(() => document.querySelector('.book-card'), '书架书籍')
-  // PDF 封面依赖 macOS PDFKit/Swift，CI 环境可能没有；没有封面时书架会显示文字封面。
+  // 封面有没有图取决于环境（macOS 上用 PDFKit/Swift 抽首页，其他平台或抽取失败时没有），
+  // 所以不写死结论：点开书之前先看书架卡片渲染的是 <img> 还是文字占位
+  // （Library.tsx 的 BookCoverFrame：有封面 → img，没有 → .book-cover-placeholder），
+  // 再把实测到的形态作为 cover 字段返回，交给调用方判断。
+  const coverImage = card.querySelector('.book-cover-frame img')
+  const cover = coverImage ? 'image' : 'text'
   card.click()
   await waitFor(() => document.querySelector('.reader article'), '打开 PDF 阅读器')
   // 入口在章节头部「更多」菜单里：先开菜单，再在菜单里找。
@@ -82,7 +87,11 @@
   if (!beforeWidth) throw new Error('PDF 画布已绘制但没有写入 style.width，无法校验缩放')
   const zoomLabel = () => (viewer.querySelector('.pdf-zoom')?.textContent ?? '').trim()
   const beforeZoom = zoomLabel()
-  const zoomIn = [...viewer.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === '放大')
+  // aria-label 会随界面语言变（en.json: 放大 → Zoom in），只比中文版会让英文界面下
+  // 这条「放大按钮存在」的断言永远失败。
+  const zoomIn = [...viewer.querySelectorAll('button')].find((button) =>
+    ['放大', 'Zoom in'].includes((button.getAttribute('aria-label') ?? '').trim()),
+  )
   if (!zoomIn) throw new Error('PDF 查看器没有放大按钮')
   zoomIn.click()
   // 同时校验倍率文案与画布宽度：只比 style.width 时，一旦取整后宽度没变就会误报超时；
@@ -98,7 +107,7 @@
     return { label, width: node.style.width }
   }, `PDF 缩放生效（倍率 ${beforeZoom || '缺失'}，宽度 ${beforeWidth}）`)
   return {
-    cover: true,
+    cover,
     canvas: `${painted.width}x${painted.height}`,
     page: pageInput.value,
     zoom: true,

@@ -116,10 +116,10 @@
   display: grid;
   gap: 5px;
 }
+/* 只有 textarea 与 input 两种控件：LabView 的书/章下拉已经是自绘 Select（`.ui-select`），
+ * src 里不再有任何原生 `<select>`（`grep '<select' src/components/*.tsx src/App.tsx` 只剩注释）。 */
 .lab-source-block textarea,
-.lab-source-block input,
-.lab-source-block select,
-.lab-inline-source select {
+.lab-source-block input {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--line-strong);
@@ -132,9 +132,7 @@
   resize: vertical;
 }
 .lab-source-block textarea:focus,
-.lab-source-block input:focus,
-.lab-source-block select:focus,
-.lab-inline-source select:focus {
+.lab-source-block input:focus {
   border-color: var(--accent);
 }
 .lab-inline-source {
@@ -882,15 +880,12 @@
   background: var(--ai-soft);
   color: var(--ai);
 }
-.compose-history {
-  max-width: 220px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--white);
-  color: var(--ink-soft);
-  font-size: 10.5px;
-}
+/* 成书页的历史下拉：外层包装已由 150-layout.css 的 `.ui-select.*` 分组重置成
+ * padding:0 / border:0 / background:transparent，并给出 width/max-width: 220px；
+ * 视觉值（padding 6px 8px、font-size 10.5px、border-radius 6px）全部落在
+ * `.ui-select.compose-history .ui-select-trigger` 上。这里原先重复声明的
+ * padding/border/background/max-width 都是死值，另留的 border-radius 只加在
+ * 一层透明、无边框、无自有文本的包装层上，采样能读到 7px 但屏幕上没有像素可看。 */
 .compose-options {
   display: flex;
   flex-wrap: wrap;

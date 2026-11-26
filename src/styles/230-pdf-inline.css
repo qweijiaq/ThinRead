@@ -1,7 +1,7 @@
 /* ─── collapsible side panel ─────────────────────────────── */
-.workspace.is-side-collapsed {
-  grid-template-columns: 228px minmax(0, 1fr) 34px;
-}
+/* 栅格轨道不在这里写：260-late-polish.css 的「侧栏宽度可拖拽」一节同时持有
+ * `.workspace` 与 `.workspace.is-side-collapsed`（并解释了 228/34 的来源），
+ * 两处同名同值同特异性，这里那份恒被覆盖。 */
 .workspace.is-side-collapsed .side-panel {
   display: none;
 }
@@ -304,25 +304,27 @@
   cursor: crosshair;
 }
 
+/* 三色取自 010-foundation 的 --pdf-mark-*（与色板圆点、标注列表左边条同源）：
+ * 这里是「压在纸面上的半透明高亮」，所以底色透明度比色板更淡、描边用 -ink 的 0.55。 */
 .pdf-annotation {
   position: absolute;
   padding: 0;
-  border: 1px solid rgba(180, 130, 20, 0.55);
+  border: 1px solid rgb(var(--pdf-mark-yellow-ink) / 0.55);
   border-radius: 2px;
-  background: rgba(255, 214, 64, 0.28);
+  background: rgb(var(--pdf-mark-yellow) / 28%);
   pointer-events: auto;
   cursor: pointer;
   transition: box-shadow 0.12s ease;
 }
 
 .pdf-annotation.is-green {
-  border-color: rgba(40, 130, 80, 0.55);
-  background: rgba(96, 200, 140, 0.26);
+  border-color: rgb(var(--pdf-mark-green-ink) / 0.55);
+  background: rgb(var(--pdf-mark-green) / 26%);
 }
 
 .pdf-annotation.is-blue {
-  border-color: rgba(50, 100, 180, 0.55);
-  background: rgba(110, 160, 240, 0.24);
+  border-color: rgb(var(--pdf-mark-blue-ink) / 0.55);
+  background: rgb(var(--pdf-mark-blue) / 24%);
 }
 
 .pdf-annotation.is-draft {
@@ -369,17 +371,17 @@
   height: 18px;
   border-radius: 50%;
   border: 1px solid rgba(0, 0, 0, 0.2);
-  background: #ffd640;
+  background: rgb(var(--pdf-mark-yellow));
   cursor: pointer;
   padding: 0;
 }
 
 .pdf-annotation-color.is-green {
-  background: #60c88c;
+  background: rgb(var(--pdf-mark-green));
 }
 
 .pdf-annotation-color.is-blue {
-  background: #6ea0f0;
+  background: rgb(var(--pdf-mark-blue));
 }
 
 .pdf-annotation-color.is-active {

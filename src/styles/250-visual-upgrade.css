@@ -243,9 +243,8 @@
 }
 
 /* 工作区与章节栏 */
-.workspace {
-  grid-template-columns: 232px minmax(0, 1fr) 500px;
-}
+/* `.workspace` 的栅格定义在 260-late-polish.css（四轨：侧栏 / 阅读区 / 拖拽条 / 侧面板，
+ * 侧面板轨道带 clamp），这里原来的三轨版本缺了 `.side-resizer` 那条，从未生效。 */
 .sidebar {
   background: var(--paper-2);
 }

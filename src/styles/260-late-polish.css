@@ -29,11 +29,12 @@
   gap: 4px 5px;
 }
 
+/* 字号不写在这里：文件末尾「可读性下限」一节把同一组徽章的 font-size 定到 10.5px，
+ * 这里再写 10px 只会让人以为卡片内外的徽章字号不同。padding/letter-spacing 仍是唯一来源。 */
 .note-group .kind-badge,
 .note-group .author-badge,
 .note-group .importance-badge {
   padding: 1px 6px;
-  font-size: 10px;
   letter-spacing: 0.04em;
 }
 

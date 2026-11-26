@@ -101,18 +101,6 @@
     radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--white) 72%, transparent), transparent 62%),
     var(--paper-2);
 }
-.map-svg {
-  position: relative;
-  z-index: 1;
-  display: block;
-  width: 100%;
-  height: 100%;
-  cursor: grab;
-  touch-action: none;
-}
-.map-stage.is-dragging .map-svg {
-  cursor: grabbing;
-}
 .map-edge {
   pointer-events: none;
   stroke: var(--line-strong);
@@ -148,34 +136,38 @@
   cursor: pointer;
   outline: none;
 }
-.map-node circle {
+/* 只描节点圆点 `.map-node-dot`。节点里还有一枚半径 +8 的透明命中环 `.map-hit`，
+ * 用 `circle` 通配会把它一起描上 —— 命中环于是继承了 fill/stroke/stroke-width 与
+ * transition，只能靠 `.map-hit` 的 !important 再压回去（同一件事写在两个地方，
+ * 还让命中环在 hover 时按圆点的规则做过渡）。 */
+.map-node .map-node-dot {
   fill: var(--white);
   stroke: var(--line-strong);
   stroke-width: 1.2;
   transition: opacity 0.15s ease, stroke-width 0.15s ease;
 }
-.map-node.note circle {
+.map-node.note .map-node-dot {
   fill: var(--accent);
   stroke: var(--paper-2);
   stroke-width: 1.5;
 }
-.map-node.note.kind-claim circle {
+.map-node.note.kind-claim .map-node-dot {
   fill: var(--ai);
 }
-.map-node.note.kind-question circle {
+.map-node.note.kind-question .map-node-dot {
   fill: var(--warn);
 }
-.map-node.note.kind-thought circle {
+.map-node.note.kind-thought .map-node-dot {
   fill: var(--note-thought);
 }
-.map-node.note.kind-highlight circle {
+.map-node.note.kind-highlight .map-node-dot {
   fill: var(--note-highlight);
 }
-.map-node.note.kind-summary circle,
-.map-node.note.kind-condensed circle {
+.map-node.note.kind-summary .map-node-dot,
+.map-node.note.kind-condensed .map-node-dot {
   fill: var(--accent-dark);
 }
-.map-node.book circle {
+.map-node.book .map-node-dot {
   fill: var(--accent-soft);
   stroke: var(--accent);
   stroke-width: 1.5;
@@ -183,12 +175,12 @@
 .map-node.is-dim {
   opacity: 0.14;
 }
-.map-node.is-hovered circle,
-.map-node:focus-visible circle {
+.map-node.is-hovered .map-node-dot,
+.map-node:focus-visible .map-node-dot {
   stroke: var(--accent-dark);
   stroke-width: 2.5;
 }
-.map-node.is-match circle {
+.map-node.is-match .map-node-dot {
   stroke: var(--warn);
   stroke-width: 2.5;
 }
@@ -291,12 +283,6 @@
 .map-legend .legend-note {
   background: var(--accent);
 }
-.map-legend .legend-cross {
-  width: 12px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-}
 .map-legend .legend-tag {
   width: 12px;
   height: 0;
@@ -391,8 +377,12 @@
 }
 
 /* knowledge map refinements */
+/* 地图页头里那句操作提示。以前三个地方写同一个选择器：这里只给颜色/字号，中间那块又加了
+ * padding-left + border-left（竖分隔线），文件末尾再把它俩清零并改 margin —— 后两处互斥，
+ * 前者从未生效。合并成一条，取最终计算结果（无分隔线、margin-left: 4px）。 */
 .map-usage {
-  margin-left: 10px;
+  display: inline-block;
+  margin-left: 4px;
   color: var(--accent);
   font-size: 10px;
 }
@@ -422,6 +412,8 @@
   fill: color-mix(in srgb, var(--accent) 8%, transparent);
   stroke: color-mix(in srgb, var(--accent) 38%, var(--line));
 }
+/* 命中环只负责接指针事件，永不绘制：透明填充 + 无描边。
+ * 节点圆点的样式现在都挂在 `.map-node-dot` 上（见上文），这里不再需要 !important 去压通配规则。 */
 .map-node .map-hit {
   fill: transparent;
   stroke: none;
@@ -522,17 +514,6 @@
   background: var(--white);
 }
 
-.map-usage {
-  display: inline-block;
-  margin-left: 10px;
-  padding-left: 10px;
-  border-left: 1px solid var(--line);
-}
-.map-node .map-hit {
-  fill: transparent !important;
-  stroke: none !important;
-}
-
 /* knowledge cards: the body is the title when the auto title is only a truncated prefix */
 .note-statement {
   margin-top: 8px;
@@ -582,6 +563,9 @@
   background: var(--white);
   border: 1px solid var(--accent);
 }
+/* 跨书概念在图例里就是一个圆点：浅强调色底 + 深强调色描边，跟「书」（1px 描边的方底）、
+ * 「概念」（实心强调色圆点）区分开。曾另有一处把 legend-cross 写成 12×2 的线段
+ * （「跨书连线」的旧语义），两条同特异性、这条在文件后面恒胜，线段版从未生效。 */
 .map-legend .legend-cross {
   width: 8px;
   height: 8px;
@@ -632,10 +616,4 @@
 .map-detail-notes .muted {
   margin: 2px 0;
   font-size: 10.5px;
-}
-
-.map-usage {
-  margin-left: 4px;
-  padding-left: 0;
-  border-left: 0;
 }

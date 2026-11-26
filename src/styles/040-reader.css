@@ -280,6 +280,12 @@
   margin-top: 0;
 }
 
+/* 标题字号只给 `.chapter-html` 写：`.chapter-plain` 的分支只产出 `<p>`。
+ * 纯文本章节在 Reader.tsx 里由两处渲染，都是把正文按空行切成段落再映射成 `<p>`
+ * （译文 `\n{2,}` 切段、无标记章节同样切段），DOM 里不会出现 h1–h6 / ul / dl / code /
+ * img / hr / figure。给 `.chapter-plain h2` 补字号换来的只是永不生效的死规则，
+ * 而且在采样里会显示成「plain 与 html 排版不一致」（plain 的 h2 拿到 UA 默认 25.5px）。
+ * 若以后真的允许纯文本保留标题，应当先在 Reader.tsx 产出对应的标签，再来这里加样式。 */
 .chapter-html h1,
 .chapter-html h2,
 .chapter-html h3,

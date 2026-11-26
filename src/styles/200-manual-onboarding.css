@@ -1,6 +1,8 @@
 /* ─── 内嵌用户手册 ───────────────────────────────────────────── */
 .manual-view {
-  height: calc(100vh - 56px);
+  /* 顶栏高度走 token（010-foundation）。原先写死 56px：改 --topbar-height 会让手册页
+     多出/少掉一条与顶栏等高的滚动区，而 56 与 56px 之间没有任何字面联系可查。 */
+  height: calc(100vh - var(--topbar-height));
   min-height: 0;
   display: flex;
   flex-direction: column;

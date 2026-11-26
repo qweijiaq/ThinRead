@@ -49,6 +49,17 @@ html.theme-paper {
   --code-edge: color-mix(in srgb, #fff 8%, transparent);
   --primary-hover: #000;
   --danger-ink: #fff;
+  /* PDF 标注三色（黄/绿/蓝）。同一套色相在三个地方各写了一遍字面量：
+     230 的高亮框（`rgb(... / 28%)` 半透明底 + `-ink` 描边）、230 的色板圆点、
+     240 的标注列表左边条。它们必须始终是同一个颜色（用户靠颜色认标注），
+     所以收成 rgb 三元组，各处只决定透明度：`rgb(var(--pdf-mark-yellow) / 28%)`
+     用于半透明底，`rgb(var(--pdf-mark-yellow))` 用于实心色块。 */
+  --pdf-mark-yellow: 255 214 64;
+  --pdf-mark-yellow-ink: 180 130 20;
+  --pdf-mark-green: 96 200 140;
+  --pdf-mark-green-ink: 40 130 80;
+  --pdf-mark-blue: 110 160 240;
+  --pdf-mark-blue-ink: 50 100 180;
   /* 阅读区底色默认等同纸面。这里写成别名而不是字面量：自定义属性的 var() 在
      computed-value time 解析，各主题只覆盖 --paper 就能同步跟上，不必在每个主题块
      里重复一遍（重复写死时调色漏改一处就会出现阅读区与外壳背景不一致）。 */

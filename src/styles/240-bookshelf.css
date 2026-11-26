@@ -72,7 +72,8 @@
   width: 100%;
   padding: 7px 9px;
   border: 1px solid var(--line);
-  border-left: 3px solid #ffd640;
+  /* 左边条的颜色必须与 PDF 上的高亮框、色板圆点一致：三处共用 010-foundation 的 --pdf-mark-*。 */
+  border-left: 3px solid rgb(var(--pdf-mark-yellow));
   border-radius: 7px;
   background: transparent;
   text-align: left;
@@ -80,11 +81,11 @@
 }
 
 .pdf-annotation-list-item.is-green {
-  border-left-color: #60c88c;
+  border-left-color: rgb(var(--pdf-mark-green));
 }
 
 .pdf-annotation-list-item.is-blue {
-  border-left-color: #6ea0f0;
+  border-left-color: rgb(var(--pdf-mark-blue));
 }
 
 /* 只描三条边：`border-color` 是四边简写，(0,2,0) 且写在 .is-green/.is-blue 之后，
@@ -171,16 +172,14 @@
 
 
 /* ─── 书架：继续阅读 ─────────────────────────────────────── */
+/* 只留布局：间距、描边、圆角、底色与字号全部由 250-visual-upgrade.css 的
+ * `.library-continue*` 组给出（那里是产物实际的视觉来源），两边同特异性、250 在后，
+ * 这一份的 14px 内边距 / 12px 圆角 / 强调色描边 / 5% 强调色底从未生效。 */
 .library-continue {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin: 0 0 14px;
-  padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--accent) 5%, var(--white, #fff));
 }
 
 .library-continue-main {
@@ -189,21 +188,13 @@
   min-width: 0;
 }
 
-.library-continue-kicker {
-  font-size: 10px;
-  letter-spacing: 0.09em;
-  color: var(--accent);
-}
-
 .library-continue-main strong {
   overflow: hidden;
-  font-size: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .library-continue-main > span:last-child {
-  font-size: 11.5px;
   color: var(--muted);
 }
 

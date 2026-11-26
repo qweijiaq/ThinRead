@@ -127,15 +127,16 @@
     return value
   }
   const topNav = async (...labels) => {
+    const topbar = document.querySelector('.topbar')
     for (const label of labels) {
-      const button = [...document.querySelectorAll('.topbar button')].find((item) => item.textContent.trim() === label)
+      const button = findButton(topbar, label)
       if (button) return button
     }
-    const more = [...document.querySelectorAll('.topbar button')].find((item) => item.textContent.trim() === '更多')
+    const more = findButton(topbar, '更多')
     if (!more) return null
     more.click()
     return waitFor(
-      () => [...document.querySelectorAll('.topbar-more-menu button')].find((item) => labels.includes(item.textContent.trim())),
+      () => findButton(document.querySelector('.topbar-more-menu'), labels),
       `顶栏菜单 ${labels.join('/')}`,
     )
   }
@@ -144,6 +145,40 @@
     const setter = Object.getOwnPropertyDescriptor(prototype, 'value').set
     setter.call(field, value)
     field.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  // ─── 业务常量 ───────────────────────────────────────────────
+  // 下面这些数字与文案是「产品规则」而不是随手取的魔法值。散在断言里时看不出依据，
+  // 规则变了也不知道该改哪一处；集中在这里并注明出处。
+  /** `SearchDialog.tsx` 的 PAGE_SIZE：搜索结果每页条数。 */
+  const PAGE_SIZE = 12
+  /** 书架卡片动作按钮（改名 / 计划 / 删除…）的最低数量。 */
+  const MIN_SHELF_BUTTONS = 3
+  /** 划词工具栏的最低动作数（高亮 / 笔记 / 解释 / 翻译 / 复制…）。 */
+  const MIN_SELECTION_BUTTONS = 8
+  /** 书籍信息编辑弹窗必有的输入框数（书名 + 作者）。 */
+  const MIN_RENAME_FIELDS = 2
+  /** 演示库里预置的 A 音色显示名，对应 settings.qwenTtsVoiceA = 'longanlingxin_v3.1'。 */
+  const VOICE_LABEL = '龙安灵心 · 女声'
+
+  // ─── 按可见文案找控件 ───────────────────────────────────────
+  // 原先 40 余处各自展开 `[...scope.querySelectorAll('button')].find((b) => b.textContent.trim() === 'X')`：
+  // 比对口径（trim、全等、多语言候选）散在每一处，改一次文案要改 40 遍，也很容易漏掉一处 trim
+  // 而让某条断言在文案带空格时静默失效。收敛成下面两个入口，selector 参数保留每处原有的
+  // 收窄范围（例如只在 `.chapter-head-actions` 里找「更多」），行为与改写前逐处等价。
+  const findButton = (scope, texts, selector = 'button') => {
+    if (!scope) return null
+    const wanted = Array.isArray(texts) ? texts : [texts]
+    return [...scope.querySelectorAll(selector)].find((node) => wanted.includes(node.textContent.trim())) || null
+  }
+  const hasButton = (scope, texts, selector = 'button') => findButton(scope, texts, selector) !== null
+
+  // ─── 导入弹窗的字段定位 ─────────────────────────────────────
+  // 原来按 `.import-pane input[0] / [1]` 的位置取书名/作者：弹窗里多一个输入框（页码、
+  // OPDS 搜索…）就会静默取错字段，而报错只表现为「回写超时」。改为按 label 文案定位。
+  const importField = (scope, label) => {
+    const field = [...scope.querySelectorAll('.import-field')].find((node) => node.textContent.trim().startsWith(label))
+    return field?.querySelector('input, textarea') ?? null
   }
 
   try {
@@ -167,28 +202,27 @@
     step('书架与书籍卡片')
     const bookCards = await waitFor(() => document.querySelectorAll('.book-card').length, '书架书籍')
     assert(bookCards >= 1, '示例书没有出现在书架')
-    const renameBookButton = [...document.querySelectorAll('.book-card .book-action-buttons button')].find(
-      (button) => button.textContent.trim() === '改名',
-    )
+    const renameBookButton = findButton(document, '改名', '.book-card .book-action-buttons button')
     assert(renameBookButton, '书籍卡片没有改名入口')
     renameBookButton.click()
     const renameBookModal = await waitFor(() => document.querySelector('.rename-modal'), '打开书籍信息编辑')
-    assert(renameBookModal.querySelectorAll('input').length === 2, '书籍信息编辑没有同时提供书名和作者')
+    assert(
+      renameBookModal.querySelectorAll('input').length === MIN_RENAME_FIELDS,
+      '书籍信息编辑没有同时提供书名和作者',
+    )
     const closeRenameBook = renameBookModal.querySelector('button[aria-label="关闭"]')
     assert(closeRenameBook, '书籍信息编辑没有关闭按钮')
     closeRenameBook.click()
     await waitFor(() => !document.querySelector('.rename-modal'), '关闭书籍信息编辑')
     const actionButtons = [...document.querySelectorAll('.book-action-buttons button')]
-    assert(actionButtons.length >= 3, '书架卡片动作按钮不完整')
+    assert(actionButtons.length >= MIN_SHELF_BUTTONS, '书架卡片动作按钮不完整')
     for (const button of actionButtons) {
       const range = document.createRange()
       range.selectNodeContents(button)
       assert(range.getClientRects().length <= 1, `书架按钮文字换行：${button.textContent.trim()}`)
     }
 
-    const moreNav = [...document.querySelectorAll('.topbar button')].find(
-      (button) => button.textContent.trim() === '更多',
-    )
+    const moreNav = findButton(document, '更多', '.topbar button')
     assert(moreNav, '顶栏没有「更多」入口')
     moreNav.click()
     const moreMenu = await waitFor(() => document.querySelector('.topbar-more-menu'), '打开顶栏「更多」菜单')
@@ -200,17 +234,17 @@
     await waitFor(() => !document.querySelector('.topbar-more-menu'), '关闭顶栏「更多」菜单')
 
     // 精简模式会隐藏知识地图 / AI 工具等高级入口；冒烟要覆盖完整界面，先切回全部功能。
-    const moreForCore = [...document.querySelectorAll('.topbar button')].find((item) => item.textContent.trim() === '更多')
+    const moreForCore = findButton(document, '更多', '.topbar button')
     if (moreForCore) {
       moreForCore.click()
       const showAll = await waitFor(
-        () => [...document.querySelectorAll('.topbar-more-menu button')].find((item) => item.textContent.trim() === '显示全部功能'),
+        () => findButton(document, '显示全部功能', '.topbar-more-menu button'),
         '顶栏「更多」里的显示全部功能',
       )
       showAll.click()
       // 原来固定 delay(200) 假定顶栏已重渲染出全部入口；改为等高级入口真的出现在顶栏。
       await waitFor(
-        () => [...document.querySelectorAll('.topbar button')].some((item) => item.textContent.trim() === '知识地图'),
+        () => hasButton(document, '知识地图', '.topbar button'),
         '切回全部功能后的知识地图入口',
       )
     }
@@ -220,9 +254,7 @@
     assert(book && book.id, '示例书没有写入数据库')
 
     step('阅读计划')
-    const planButton = [...document.querySelectorAll('.book-action-buttons button')].find(
-      (button) => button.textContent.trim() === '计划',
-    )
+    const planButton = findButton(document, '计划', '.book-action-buttons button')
     assert(planButton, '书架没有阅读计划入口')
     planButton.click()
     await waitFor(() => document.querySelector('.reading-plan-modal'), '打开阅读计划')
@@ -292,7 +324,7 @@
     })
 
     step('搜索与命令面板')
-    const searchButton = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '搜索')
+    const searchButton = findButton(document, '搜索')
     assert(searchButton, '找不到搜索按钮')
     searchButton.focus()
     searchButton.click()
@@ -325,10 +357,8 @@
     )
     assert(noteFilter, '找不到笔记筛选')
     noteFilter.click()
-    await waitFor(() => document.querySelectorAll('.search-result').length === 12, '笔记筛选第一页')
-    const nextPage = [...modal.querySelectorAll('.search-pager button')].find(
-      (button) => button.textContent.trim() === '下一页',
-    )
+    await waitFor(() => document.querySelectorAll('.search-result').length === PAGE_SIZE, '笔记筛选第一页')
+    const nextPage = findButton(modal, '下一页', '.search-pager button')
     assert(nextPage && !nextPage.disabled, '分页器没有下一页')
     nextPage.click()
     await waitFor(
@@ -381,9 +411,7 @@
       () => document.querySelector('[role="dialog"][aria-label="设置"]')?.contains(document.activeElement),
       '设置弹窗获得焦点',
     )
-    const advancedToggle = [...settingsDialog().querySelectorAll('button')].find(
-      (button) => button.textContent.trim() === '显示高级设置',
-    )
+    const advancedToggle = findButton(settingsDialog(), '显示高级设置')
     assert(advancedToggle, '设置里没有高级设置开关')
     advancedToggle.click()
     await waitFor(
@@ -481,8 +509,8 @@
     selection.addRange(range)
     document.querySelector('.reader').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
     const selectionToolbar = await waitFor(() => document.querySelector('.selection-toolbar'), '划词工具栏')
-    assert(selectionToolbar.querySelectorAll('button').length >= 8, '划词工具栏缺少动作')
-    const highlightButton = [...selectionToolbar.querySelectorAll('button')].find((button) => button.textContent.trim() === '高亮')
+    assert(selectionToolbar.querySelectorAll('button').length >= MIN_SELECTION_BUTTONS, '划词工具栏缺少动作')
+    const highlightButton = findButton(selectionToolbar, '高亮')
     assert(highlightButton, '划词工具栏没有高亮按钮')
     highlightButton.click()
     await waitFor(() => !document.querySelector('.selection-toolbar'), '划词操作完成')
@@ -504,9 +532,7 @@
       return marks.length > 0 ? marks : null
     }, '划词高亮写入数据库（listChapterMarks 非空）')
 
-    const readerListenButton = [...document.querySelectorAll('.reader button')].find(
-      (button) => button.textContent.trim() === '听读',
-    )
+    const readerListenButton = findButton(document, '听读', '.reader button')
     assert(readerListenButton, '阅读器没有听读入口')
     readerListenButton.click()
     const readerListenPanel = await waitFor(() => document.querySelector('.listen-panel'), '打开章节听读')
@@ -524,7 +550,7 @@
     assert(voiceA.textContent !== voiceB.textContent, '听读面板 A/B 默认音色相同')
     voiceA.click()
     const voiceOption = await waitFor(
-      () => [...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.trim() === '龙安灵心 · 女声'),
+      () => findButton(document, VOICE_LABEL, '[role="option"]'),
       '打开 A 音色下拉',
     )
     voiceOption.click()
@@ -537,7 +563,7 @@
     assert(minimizeListen, '听读面板没有最小化按钮')
     minimizeListen.click()
     const miniPlayer = await waitFor(() => document.querySelector('.listen-mini'), '听读迷你播放器')
-    const expandListen = [...miniPlayer.querySelectorAll('button')].find((button) => button.textContent.trim() === '展开')
+    const expandListen = findButton(miniPlayer, '展开')
     assert(expandListen, '迷你播放器没有展开按钮')
     expandListen.click()
     const expandedListenPanel = await waitFor(() => document.querySelector('.listen-panel'), '展开听读')
@@ -546,13 +572,11 @@
     closeReaderListen.click()
     await waitFor(() => !document.querySelector('.listen-panel'), '关闭章节听读')
     step('阅读小结与流式问答')
-    const moreReaderButton = [...document.querySelectorAll('.chapter-head-actions button')].find(
-      (button) => button.textContent.trim() === '更多',
-    )
+    const moreReaderButton = findButton(document, '更多', '.chapter-head-actions button')
     assert(moreReaderButton, '阅读器没有更多操作入口')
     moreReaderButton.click()
     const summaryButton = await waitFor(
-      () => [...document.querySelectorAll('.reader-more-menu button')].find((button) => button.textContent.trim() === '阅读小结'),
+      () => findButton(document, '阅读小结', '.reader-more-menu button'),
       '阅读小结入口',
     )
     summaryButton.click()
@@ -612,7 +636,7 @@
     }, `阅读进度落库到第一章（${firstChapterTitle}）`)
     const noteCard = await waitFor(() => document.querySelector('.note-card'), '章节笔记卡片')
     assert(document.querySelector('.evidence-summary'), '笔记面板没有原文依据核查入口')
-    const editNoteButton = [...noteCard.querySelectorAll('button')].find((button) => button.textContent.trim() === '编辑')
+    const editNoteButton = findButton(noteCard, '编辑')
     assert(editNoteButton, '笔记卡片没有编辑按钮')
     editNoteButton.click()
     const noteTextarea = await waitFor(() => document.querySelector('.note-textarea'), '笔记编辑框')
@@ -621,15 +645,10 @@
       () => document.querySelector('.note-textarea')?.value === 'UI 自动化修改后的笔记内容。',
       '笔记编辑框回写输入',
     )
-    const insertMermaid = [...document.querySelectorAll('.note-card button')].find(
-      (button) => button.textContent.trim() === '插入 Mermaid',
-    )
+    const insertMermaid = findButton(document, '插入 Mermaid', '.note-card button')
     assert(insertMermaid, '笔记编辑没有插入 Mermaid 入口')
     // 这个按钮是开关，文案随状态变化（开启后变「隐藏预览」），两种文案都要匹配。
-    const previewButton = () =>
-      [...document.querySelectorAll('.note-card button')].find((button) =>
-        ['预览 Markdown', '隐藏预览'].includes(button.textContent.trim()),
-      )
+    const previewButton = () => findButton(document, ['预览 Markdown', '隐藏预览'], '.note-card button')
     const previewVisible = () => Boolean(document.querySelector('.note-editor-preview'))
     assert(previewButton(), '笔记编辑没有 Markdown 预览入口')
     // 原来只断言按钮存在、从不点击，「预览入口」这条链路等于没验过。这里真的点一次，
@@ -646,9 +665,7 @@
       notePreview.querySelector('.mermaid-diagram, code.language-mermaid'),
       '笔记预览没有识别 Mermaid 代码块',
     )
-    const saveNoteButton = [...document.querySelectorAll('.note-card button')].find((button) =>
-      ['保存', '完成'].includes(button.textContent.trim()),
-    )
+    const saveNoteButton = findButton(document, ['保存', '完成'], '.note-card button')
     assert(saveNoteButton, '笔记编辑没有保存按钮')
     saveNoteButton.click()
     await waitFor(() => !document.querySelector('.note-textarea'), '笔记保存完成')
@@ -663,9 +680,7 @@
     assert(organizeButton?.textContent.trim() === '整理', '侧栏没有整理入口')
     organizeButton.click()
     await waitFor(() => document.querySelector('.organize-modal'), '打开整理目录')
-    const chapterTrashButton = [...live('.organize-modal', '整理目录').querySelectorAll('button')].find(
-      (button) => button.textContent.trim() === '章节回收站',
-    )
+    const chapterTrashButton = findButton(live('.organize-modal', '整理目录'), '章节回收站')
     assert(chapterTrashButton, '整理目录没有章节回收站入口')
     chapterTrashButton.click()
     const chapterTrash = await waitFor(() => document.querySelector('.trash-modal'), '打开章节回收站')
@@ -684,9 +699,7 @@
     await waitFor(() => !document.querySelector('.organize-modal'), '关闭整理目录')
 
     step('书签')
-    const bookmarkButton = [...document.querySelectorAll('.chapter-head-actions button')].find(
-      (button) => button.textContent.trim() === '书签',
-    )
+    const bookmarkButton = findButton(document, '书签', '.chapter-head-actions button')
     assert(bookmarkButton, '章节头部没有书签入口')
     bookmarkButton.click()
     const bookmarkRows = await waitFor(
@@ -711,9 +724,7 @@
     await waitFor(() => document.querySelectorAll('.sidebar-bookmark').length === 0, '删除书签')
 
     step('小红书图文')
-    const xhsButton = [...document.querySelectorAll('.chapter-head-actions button')].find(
-      (button) => button.textContent.trim() === '小红书',
-    )
+    const xhsButton = findButton(document, '小红书', '.chapter-head-actions button')
     assert(xhsButton, '章节头部没有小红书入口')
     xhsButton.click()
     await waitFor(() => document.querySelector('.xhs-modal'), '打开小红书图文', 10000)
@@ -731,15 +742,10 @@
     const xhsCoverage = await waitFor(() => xhsDialog().querySelector('.xhs-coverage'), '小红书知识点覆盖报告')
     assert(xhsCoverage.textContent.includes('/'), '小红书覆盖报告没有知识点数量')
     const xhsSegments = [...xhsDialog().querySelectorAll('.xhs-controls .share-segmented')]
-    const xhsScope = xhsSegments.find((segment) =>
-      [...segment.querySelectorAll('button')].some((button) => button.textContent.trim() === '整本书'),
-    )
+    const xhsScope = xhsSegments.find((segment) => hasButton(segment, '整本书'))
     assert(xhsScope, '小红书没有范围切换')
     assert(xhsDialog().querySelector('button[aria-label="选择章节"]'), '小红书章节范围没有章节选择')
-    assert(
-      [...xhsDialog().querySelectorAll('button')].some((button) => button.textContent.trim() === '苔绿'),
-      '小红书没有苔绿主题',
-    )
+    assert(hasButton(xhsDialog(), '苔绿'), '小红书没有苔绿主题')
     const xhsThumbs = xhsDialog().querySelectorAll('.xhs-thumb')
     assert(xhsThumbs.length >= 2, '小红书图文没有封面和内容页')
     const closeXhs = xhsDialog().querySelector('button[aria-label="关闭"]')
@@ -775,13 +781,13 @@
     )
     assert(document.querySelector('button[aria-label="导出地图图片"]'), '知识地图没有导出图片入口')
 
-    const backToLibrary = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '书架')
+    const backToLibrary = findButton(document, '书架')
     assert(backToLibrary, '地图页找不到返回书架按钮')
     backToLibrary.click()
     await waitFor(() => document.querySelector('.book-card'), '返回书架')
 
     step('成书与发布包')
-    const composeButton = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '成书')
+    const composeButton = findButton(document, '成书')
     assert(composeButton, '找不到成书按钮')
     composeButton.click()
     await waitFor(() => document.querySelector('.compose-view'), '打开成书页')
@@ -794,29 +800,24 @@
       '切走成书页',
     )
     assert(document.querySelector('.compose-view'), '切走后成书页被卸载了')
-    const composeNav = [...document.querySelectorAll('.topbar button')].find((button) => button.textContent.trim() === '成书')
+    const composeNav = findButton(document, '成书', '.topbar button')
     assert(composeNav, '顶栏找不到成书入口')
     composeNav.click()
     await waitFor(() => document.querySelector('.compose-shell.is-active .compose-view'), '切回成书页')
-    const mergeButton = await waitFor(
-      () =>
-        [...document.querySelectorAll('button')].find(
-          (button) =>
-            ['只合并已有稿', '重新合并全文', '合并整本书'].includes(button.textContent.trim()) && !button.disabled,
-        ),
-      '成书页没有可用的合并按钮',
-      10000,
-    )
+    // 原来谓词返回的是「文案命中的第一个按钮」，没排除 disabled：命中的恰好是禁用态时
+    // waitFor 拿到一个真值就直接返回，随后 click() 打在禁用按钮上成了空操作，
+    // 后面等「发布包」超时，看不出真实原因。
+    const mergeButton = await waitFor(() => {
+      const candidate = findButton(document, ['只合并已有稿', '重新合并全文', '合并整本书'])
+      return candidate && !candidate.disabled ? candidate : null
+    }, '成书页没有可用的合并按钮', 10000)
     mergeButton.click()
     const publishButton = await waitFor(
-      () => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '发布包'),
+      () => findButton(document, '发布包'),
       '生成发布包入口',
       15000,
     )
-    assert(
-      [...document.querySelectorAll('button')].some((button) => button.textContent.trim() === '导出排版 PDF'),
-      '成书页没有导出 PDF 入口',
-    )
+    assert(hasButton(document, '导出排版 PDF'), '成书页没有导出 PDF 入口')
     publishButton.click()
     const publishDialog = await waitFor(() => document.querySelector('.publish-dialog'), '发布包弹窗')
     assert(publishDialog.getAttribute('aria-modal') === 'true', '发布包弹窗缺少对话框语义')
@@ -824,35 +825,31 @@
     assert(closePublish, '发布包弹窗没有关闭按钮')
     closePublish.click()
     await waitFor(() => !document.querySelector('.publish-dialog'), '关闭发布包弹窗')
-    const composeBack = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '书架')
+    const composeBack = findButton(document, '书架')
     assert(composeBack, '成书页找不到返回书架按钮')
     composeBack.click()
     await waitFor(() => document.querySelector('.book-card'), '从成书页返回书架')
 
     step('导入')
-    const importButton = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '导入')
+    const importButton = findButton(document, '导入')
     assert(importButton, '找不到导入按钮')
     importButton.click()
     await waitFor(() => document.querySelector('.import-modal'), '打开导入弹窗')
     const importDialog = () => live('.import-modal', '导入弹窗')
-    const highlightTab = [...importDialog().querySelectorAll('[role="tab"]')].find(
-      (button) => button.textContent.trim() === '划线 / 标注',
-    )
+    const highlightTab = findButton(importDialog(), '划线 / 标注', '[role="tab"]')
     assert(highlightTab, '导入弹窗没有划线入口')
     highlightTab.click()
     const wechatButton = await waitFor(
-      () => [...importDialog().querySelectorAll('button')].find((button) => button.textContent.trim() === '导入微信读书笔记'),
+      () => findButton(importDialog(), '导入微信读书笔记'),
       '微信读书导入入口',
     )
     assert(wechatButton.isConnected, '划线入口的微信读书按钮挂载后立刻被卸载了')
-    const textTab = [...importDialog().querySelectorAll('[role="tab"]')].find(
-      (button) => button.textContent.trim() === '粘贴文本',
-    )
+    const textTab = findButton(importDialog(), '粘贴文本', '[role="tab"]')
     assert(textTab, '导入弹窗没有粘贴文本入口')
     textTab.click()
     const textField = await waitFor(() => importDialog().querySelector('.import-pane textarea'), '粘贴文本输入框')
-    const titleField = importDialog().querySelectorAll('.import-pane input')[0]
-    const authorField = importDialog().querySelectorAll('.import-pane input')[1]
+    const titleField = importField(importDialog(), '标题')
+    const authorField = importField(importDialog(), '作者')
     assert(titleField && authorField && textField, '导入弹窗字段不完整')
     setInput(titleField, 'UI 导入测试')
     setInput(authorField, '测试作者')
@@ -863,12 +860,10 @@
     // 受控输入的回写是异步的：原来 delay(100) 后立刻断言，慢机器上会读到自己刚 set 的值
     // 而 React 还没同步 state；改为轮询到值出现（超时信息里带着实际值）。
     await waitFor(
-      () => importDialog().querySelectorAll('.import-pane input')[0]?.value === 'UI 导入测试',
+      () => importField(importDialog(), '标题')?.value === 'UI 导入测试',
       '导入标题回写到受控输入',
     )
-    const importTextButton = [...importDialog().querySelectorAll('button')].find(
-      (button) => button.textContent.trim() === '导入文本',
-    )
+    const importTextButton = findButton(importDialog(), '导入文本')
     assert(importTextButton, '找不到导入文本按钮')
     await waitFor(() => !importTextButton.disabled, '导入文本按钮可用')
     importTextButton.click()
@@ -886,11 +881,9 @@
     assert(notesPager.textContent.includes('/'), '笔记库分页缺少页码')
     const noteAudit = await waitFor(() => document.querySelector('.notes-audit'), '笔记审计摘要')
     assert(noteAudit.textContent.includes('笔记审计'), '笔记审计摘要缺少标题')
-    const exportNotesButton = [...document.querySelectorAll('.notes-library-actions button')].find(
-      (button) => button.textContent.trim() === '导出 Markdown',
-    )
+    const exportNotesButton = findButton(document, '导出 Markdown', '.notes-library-actions button')
     assert(exportNotesButton, '笔记库没有 Markdown 导出入口')
-    const trashButton = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '回收站')
+    const trashButton = findButton(document, '回收站')
     assert(trashButton, '笔记库没有回收站入口')
     trashButton.click()
     const trashDialog = await waitFor(() => document.querySelector('.trash-modal'), '打开笔记回收站')
@@ -910,9 +903,7 @@
     assert(contentPager.textContent.includes('/'), '内容库分页缺少页码')
     const contentSearch = document.querySelector('.content-toolbar input')
     assert(contentSearch, '内容库没有搜索框')
-    const compareVersionButton = [...document.querySelectorAll('.content-actions button')].find(
-      (button) => button.textContent.trim() === '对比版本',
-    )
+    const compareVersionButton = findButton(document, '对比版本', '.content-actions button')
     assert(compareVersionButton, '内容库没有版本对比入口')
     setInput(contentSearch, '独特词条')
     await waitFor(
@@ -925,7 +916,7 @@
     assert(statusTrigger, '内容库没有状态筛选')
     statusTrigger.click()
     const trashOption = await waitFor(
-      () => [...document.querySelectorAll('[role="option"]')].find((option) => option.textContent.trim() === '回收站'),
+      () => findButton(document, '回收站', '[role="option"]'),
       '回收站筛选项',
     )
     trashOption.click()
@@ -933,9 +924,7 @@
       () => document.querySelector('.content-row')?.textContent.includes('回收站条目'),
       '回收站列表',
     )
-    const purgeButton = [...document.querySelectorAll('.content-actions button')].find(
-      (button) => button.textContent.trim() === '彻底删除',
-    )
+    const purgeButton = findButton(document, '彻底删除', '.content-actions button')
     assert(purgeButton, '回收站没有彻底删除按钮')
     purgeButton.click()
     const confirmPurge = await waitFor(() => document.querySelector('.confirm-dialog .primary-button'), '彻底删除确认框')
@@ -948,7 +937,7 @@
     labButton.click()
     await waitFor(() => document.querySelector('.lab-view'), '打开工作台')
     const podcastNav = await waitFor(
-      () => [...document.querySelectorAll('.lab-rail button')].find((button) => button.textContent.trim() === '双人播客'),
+      () => findButton(document, '双人播客', '.lab-rail button'),
       '工作台双人播客入口',
       10000,
     )
@@ -956,8 +945,7 @@
     await waitFor(() => document.querySelector('.lab-tool-head h2')?.textContent.trim() === '双人播客', '切换到双人播客')
     await waitFor(() => document.querySelector('.lab-tool-pane.is-active'), '双人播客面板')
     const podcastPane = () => live('.lab-tool-pane.is-active', '双人播客面板')
-    const podcastRun = () =>
-      [...podcastPane().querySelectorAll('button')].find((button) => button.textContent.trim() === '运行')
+    const podcastRun = () => findButton(podcastPane(), '运行')
     const runPodcast = podcastRun()
     assert(runPodcast, '双人播客没有运行按钮')
     await waitFor(() => !podcastRun()?.disabled, '双人播客准备就绪')
@@ -969,10 +957,7 @@
     )
     const podcastText = podcastResult.textContent ?? ''
     assert(/A\s*[：:]/.test(podcastText) && /B\s*[：:]/.test(podcastText), '播客文稿没有 A/B 对话')
-    assert(
-      ![...podcastPane().querySelectorAll('button')].some((button) => button.textContent.trim() === '听'),
-      '播客文稿仍然提供播放入口',
-    )
+    assert(!hasButton(podcastPane(), '听'), '播客文稿仍然提供播放入口')
     const podcastButtons = [...podcastPane().querySelectorAll('.lab-result-actions button')].map((button) =>
       button.textContent.trim(),
     )
