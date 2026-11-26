@@ -611,4 +611,6 @@ CodeBlock 高亮失败降级纯文本、深解析进度的可访问性与 aria �
 #243 四段嵌套三元改模板表、#244 徽章里程碑自适应间距、#245 任务中心黑白名单矛盾改穷举、
 #247 WebDAV 时间比较从字符串字典序改毫秒数、#249–#251 stories 打桩样板下沉、
 #253 api-stub 补 has 陷阱并用真实运行时验证 6 项行为、#255 fixtures 用 withThemes() 生成矩阵。
+| 255 | fixtures.ts | FIXED | shareInputs 的 10 条成对重复改为 withThemes() 生成 6 模板 × 3 配色。 |
+| 258 | ShareCardPreview.stories.tsx | FIXED | 补 badge 三配色与 AllTemplatesSage 网格，description 与事实对齐。 |
 

@@ -39,17 +39,17 @@ pnpm test:e2e     → [e2e-real] PASSED（真实 provider：opencode-go / deepse
 
 ## medium 批次（2026-11-26 凌晨）
 
-1030 条 medium 分 12 波处理，累计落判定 **944 条**：
+1030 条 medium 分 16 波处理完毕，**全部有判定**：
 
 | 判定 | 条数 |
 | --- | --- |
-| FIXED | 843 |
-| SKIPPED（实测驳回） | 59 |
-| NEEDS-DECISION | 30 |
-| DEFERRED | 8 |
-| LOW-VALUE / 局部 | 4 |
+| FIXED | 901 |
+| SKIPPED（实测驳回或确认已修） | 78 |
+| NEEDS-DECISION | 32 |
+| DEFERRED | 17 |
+| LOW-VALUE | 2 |
 
-剩余约 88 条见 `BACKLOG.md`。medium 记录见 `fix-log-medium-{electron,components,hooks-lib,misc}.md`。
+`BACKLOG.md` 已清空。medium 记录见 `fix-log-medium-{electron,components,hooks-lib,misc}.md`。
 
 门禁（每波都过）：`pnpm typecheck` / `pnpm test`（328 用例 / 327 通过 / 0 失败）/ `pnpm build:renderer` / `pnpm test:ui` / `pnpm test:ui:pdf`。
 
