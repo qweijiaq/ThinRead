@@ -717,3 +717,9 @@ typecheck 一度因 src/stories 的他人半成品报红（缺 storybook/test �
 其中 ui-smoke 曾因 #201 把小红书预览从 dataURL 换成 blob URL 而误报「没有生成预览图」，
 已把断言改为接受 data:/blob: 并要求图片真的解码出像素（naturalWidth > 0）。
 
+### 第 13 波（backlog 收尾）：分析完成、改动未落盘
+
+本波在 macOS 桌面目录权限被撤销前完成了 25 条的实测与逐条判定，但代码改动无法落盘。
+完整记录见 `fix-log-medium-misc-wave13.md`（含真实 Chromium 采样基线、每条「删/合并成什么」的补丁方案、
+5 条 NEEDS-DECISION 的理由）。这些条目仍计入 backlog，下一轮可直接照该文件执行。
+

@@ -413,3 +413,158 @@ $ node scripts/check-boundaries.mjs
 **全文没有任何一处置 `true`**，所以「用户点取消 → 展示中性提示」这条分支目前是死代码，用户点取消
 后仍然会看到红色原文错误。补 `true` 的位置应是该弹窗的取消按钮处理函数（同时把英文 key 补进
 `src/lib/locales/en.json`），两处补完 i18n 用例即恢复绿。
+
+### 第十一批（166、180：hooks-lib 线剩余的 2 条 backlog）
+
+派工说明：这两条「很可能之前按别的编号修过」，先核对再定 SKIPPED / 真修。逐条核对结论：
+**两条都没落实**，不是重复条目。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 166 | src/lib/xhs-carousel.ts:440 | FIXED | 换行结果与 `perPage` 无关，改成整次排版共用一份缓存（每张卡只 measure 一次）；「哪张卡归哪一章」提到试探循环外，组内 note id 改 `Set`；`coverHook` 先打分再稳定排序，比较器不再反复跑正则。实测单章 `measureText` 73,440 → 4,320（−94.1%），`pages` 逐字节指纹前后一致，真 canvas 渲染的 PNG sha256 与视觉基线一致。 |
+| 180 | src/hooks/useFormatPanel.ts:136 | FIXED | 排版结果收口到 `chapter:formatted` 事件这条唯一写入源：删掉 promise 路径的 `removedRef`/`setChapter`/`setStyle`/`setNote`，只留「AI 回复入 `messages`」+ busy/error 收尾，`useCallback` 依赖收成 `[chapterId]`。原来那段不是兜底（章切走时 `setChapter` 无效，却把别的章的 style/note/removed 写到当前面板），事件先到是同一条 IPC 管道保证的。 |
+
+#### #166 核对与改法
+
+**核对（改前逐条对着 finding 看）**：`while (contentPages.length > 16 && perPage < 20) { perPage += 1; contentPages = buildPages(perPage) }` 原样在
+（`:505-509`）；`buildPages` 里的 `selectedCards.filter(card => group.notes.some(note => note.id === card.id))` 原样在（`:496-501`）；
+`packCards` 内部对每张卡现跑两次 `wrapLines`（无任何缓存），而 `wrapLines` 每个 token 都要 `ctx.measureText`。三条子问题一条没修。
+
+**改法（三处，都是「把与 `perPage` 无关的计算移出试探循环」）**：
+
+1. 新增 `WrappedCard` + `wrappedLines(cache, measure, card)`；`packCards` 签名改成
+   `(cards, chapterTitle, measure, perPage, cache)` —— `perPage` 的 `= 2` 默认值一并删掉，第五个参数必须显式传，
+   避免以后有人「以为传了缓存其实拿了空 Map」。`headingLines`/`bodyLines` 在整次 `planXhsCarousel` 里每张卡只测量一次。
+2. `planXhsCarousel` 把「哪张卡属于哪一章」提到循环外（`chapterCards`），组内 note id 先做 `Set`，
+   替掉 O(组数 × 卡数 × 组内笔记数) 的三重线性查找。
+3. `coverHook` 改成「先给每张卡打一次 `hookScore` → 再按分数排序」，比较器里不再 O(n log n) 次重跑那串正则；
+   `Array#sort` 稳定，同分顺序与原来逐次评分时一致（`pickStoryCards` 本来就是这么写的，这里补齐同一个模式）。
+
+**实测**（60 条笔记 / 2 章 / 计数版 `MeasureContext`，同一份输入改前改后各跑一次；`measureText` 用等宽估算，
+真 canvas 的单次成本更高，所以这里的倍数只低不高）：
+
+```
+                         改前         改后
+chapter  measureText     73,440  →    4,320    (−94.1%)
+chapter  plan 耗时       36.87ms →    5.87ms
+book     measureText      4,320  →    4,320    (不变：book 不进 while 试探，本来只排一次)
+pages 指纹（逐字节）      chapter 471045842:9500 ／ book 835654013:12390  → 完全相同
+```
+
+**等价性另有像素级证据**：`env -u CI node --test .test-build/visual-baseline.test.cjs`（该用例在 `CI=1` 下会被 skip，
+本机实跑真 `@napi-rs/canvas` 渲染），`xhs-cover` / `xhs-content` 两张 1080×1440 PNG 的 sha256 与提交的
+`docs/visual-baseline.json` **完全相同** —— 换行缓存没有改变任何一页的排布。
+
+#### #180 核对与改法
+
+**核对**：两条写入路径都还在 —— 事件在 `:142-167`（`setChapter`/`setStyle`/`setNote`/`setBusy`/`removedRef`/`offerUndo`），
+promise 在 `:183-197`（`removedRef.current`/`setChapter`/`setStyle`/`setNote`/`messages`）。finding 说的
+「`removed`/`chars`/`style` 连设两次」「事件路径不带 token 校验」原样成立 → 真修。
+
+**为什么事件一定先到**：`chapters:format` 里 `sender.send('chapter:formatted', result)` 在 `return result` **之前**
+（`electron/ipc.ts:1120` → `:1129`），且这两条消息走同一条 IPC 管道（本文件 #19 已确立该顺序保证）；
+事件与 invoke 的 payload 是同一个 `FormatResult` 的两份序列化，字段值逐一相同。
+所以「正常路径上重复写入不出错、改一条就分叉」正是 finding 担心的情况。
+
+**改法**（finding 的第一个建议，也是本线唯一能落地的那个）：promise 路径删掉
+`removedRef.current = result.removed` / `setChapter(...)` / `setStyle(result.style)` / `setNote(result.note)`，
+只保留「把 AI 回复接进 `messages`」（只有这条路径知道用户这次的 `instruction`）+ busy/error 收尾；
+`useCallback` 依赖从 `[chapterId, setChapter, setStyle]` 收成 `[chapterId]`。
+
+**删掉的那段为什么不是真兜底**：`setChapter` 的 updater 自带 `current && current.id === chapterId` 守卫——
+章已切走时它什么都不改，而 `removedRef`/`setStyle`/`setNote` 却会把**别的章**的结果盖到当前面板上。
+也就是说「事件丢了」的场合它没兜住（还串味），「事件到达」的场合它只是把同样的值再写一遍。
+
+**为什么选「唯一写入源」而不是「事件按 token 跳过」**：`chapter:formatted` 的 payload 里没有请求 token，
+渲染层无法把事件与某次请求关联起来；要加 token 就得改 `electron/`（越界）。既然事件是唯一写入源，
+token/epoch 就只承担「作废」职责，两个守卫原样保留：promise 路径的 `token !== tokenRef.current`、
+事件路径的 `pending.epoch !== resetEpochRef.current`、`resetFormatState()` 的 `tokenRef.current += 1`。
+`removedBeforeFormatRef`（发起时快照）与 `offerUndo` 也不动。
+
+**行为变化（有意）**：①章已切走后才到达的事件照旧被丢弃，但 promise 不再把它的 style/note 盖到当前面板；
+②极端情况下事件未送达（同一管道的顺序已保证不会），正文不再由 promise 补写——正文本身已落库
+（`formatChapterToDb`），重新进入该章由正文加载与 `getChapterAiJobs` 恢复。
+
+**验证限制**：仓库没有 React hook 级测试环境（`tests/` 全是 `node:test` + 纯逻辑，没有一个用例 import 这个 hook），
+`tests/` 也不在本线边界内，所以这一条以 typecheck + 全量用例 + 上面逐条的顺序/守卫核对为依据，没有新增用例。
+
+#### 第十一批小结
+
+- 判定：**FIXED 2 / SKIPPED 0 / PENDING 0 / NEEDS-DECISION 0 / DEFERRED 0**。#166、#180 都没有「已被别的编号修过」的情况。
+- 涉及文件（仅 2 个，均在本线边界内）：`src/lib/xhs-carousel.ts`、`src/hooks/useFormatPanel.ts`。未新增 i18n 键、未新增文件。
+- 模式归类：`compute-once`（与试探参数无关的计算只做一次：#166）、`index-instead-of-scan`（`Set` 取代三重查找：#166）、
+  `decorate-sort`（先打分再排序：#166）、`single-writer`（同一份结果只由一个来源写入：#180）。
+
+#### 跨线观察（本波未做，已按线归属登记）
+
+1. **本次 `pnpm test` 唯一红项不是漏翻译，而是注释被当成调用**：`tests/i18n.test.ts:22` 用正则扫源码、**不跳注释**，
+   而并发 components 线在 `src/components/AppLockScreen.tsx:27-32` 的 JSDoc 里写了反例
+   `原来是 \`t('尝试次数过多，请') + 数字 + t('秒后再试。')\``；真正的代码（`:35`）用的是整句
+   `尝试次数过多，请 {seconds} 秒后再试。`，`src/lib/locales/en.json:2103` 已有对应英文。
+   修法是改注释措辞（注释里不要写出 `t('…')` 的调用形态，比如去掉引号或写成 `t(…)`），属 components 线，未代改。
+2. **视觉基线漂移（与 #166 无关）**：`env -u CI` 下只有 `share-condensed` 与提交基线不一致（其余 5 张一致，含两张 xhs）。
+   `src/lib/share-card.ts` 最后一次改动是 `ead381b`（第 7 波），而 `docs/visual-baseline.json` 最后更新是 `0776a68`（更早），
+   `CI=1` 下该用例被 skip，所以一直没被发现。`docs/` 不在本线边界，未动。
+
+#### 收尾门禁真实输出（2026-11-27 本机实跑）
+
+本线两条改完后的第一轮全量门禁（约 00:45，工作区里本线只动了下面这 2 个文件）：
+
+```
+$ pnpm typecheck
+> reading-notes@0.2.2 typecheck
+> tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.test.json
+typecheck_exit=0
+
+$ pnpm test
+1..328
+# tests 328
+# suites 0
+# pass 327
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 8087.043708
+
+$ pnpm check:boundaries
+> node scripts/check-boundaries.mjs
+[check:boundaries] PASSED
+```
+
+（`skipped 1` 就是 `tests/visual-baseline.test.ts`，`CI=1` 下它自己 skip。本机 `env -u CI` 单跑该用例，
+`xhs-cover` / `xhs-content` 与提交基线一致，只有 `share-condensed` 漂移，见「跨线观察」第 2 条。）
+
+收尾时刻重复同一组命令，红项**全部落在并发 components 线的文件**上（这两个文件在本波开始时就已经是工作区里的 `M`，
+不是本线改的）：
+
+```
+$ pnpm typecheck                                   # 01:10:52
+src/components/BookCompose.tsx(74,10): error TS6133: 'composeOutputTarget' is declared but its value is never read.
+src/components/BookCompose.tsx(207,9): error TS6133: 'mergeRequests' is declared but its value is never read.
+src/components/BookCompose.tsx(1122,113): error TS2304: Cannot find name 'mergeBatches'.
+ELIFECYCLE  Command failed with exit code 2.
+
+$ pnpm test                                        # 01:03
+1..328
+# pass 326
+# fail 1
+  not ok 103 - every literal passed to t() has an English translation
+    error: |-
+      缺少英文翻译：
+      尝试次数过多，请 (src/components/AppLockScreen.tsx)
+      秒后再试。 (src/components/AppLockScreen.tsx)
+
+$ pnpm check:boundaries
+[check:boundaries] PASSED
+```
+
+红线归属（逐条核过，均在本线边界 `src/hooks/`、`src/lib/`、`shared/` 之外）：
+
+- **`BookCompose.tsx` 三处**：并发 components 线的半成品改名（`mergeBatches` 已删，`mergeRequests` /
+  `composeOutputTarget` 还没接上）。本线这 2 个文件在 `tsc` 输出里零报错——同一份代码在上一轮
+  全量 typecheck 里是 `exit=0`。
+- **i18n 那 1 条不是漏翻译**：`grep -c "t('尝试次数过多，请'" src/components/AppLockScreen.tsx` = **1**，且只出现在
+  `:29` 的 JSDoc 里（反例说明）；`grep -c` 那两条碎片 key 在 `src/lib/locales/en.json` 里是 **0**，而代码真正用到的整句
+  `尝试次数过多，请 {seconds} 秒后再试。` 在 `:2103` 有英文。`tests/i18n.test.ts:22` 的扫描正则不跳注释，
+  于是把注释里的反例当成了调用。改注释措辞（别在注释里写出 `t('…')` 的调用形态）即绿，属 components 线，未代改。

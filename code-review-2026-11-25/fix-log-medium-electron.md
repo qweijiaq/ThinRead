@@ -356,3 +356,39 @@ replaceAiNotes 与 inContentSavepoint 都改走它。修复后 pnpm test 326/325
 合并书籍流式写、xhs 覆盖检查限章与可取消、导出先弹框后建包）。#236 只做了章节上限、worker 迁移未做。
 本波 agent 未跑门禁，由我收口：typecheck 绿、328 用例 327 通过 0 失败、build:renderer 与 test:ui 均通过。
 
+## 第 13 波浪：BACKLOG「## electron」前 25 条（#51–#251）
+
+本波按 `BACKLOG.md` 的 electron 小节顺序处理，配额 25 条（#51 → #251）。
+前置核对口径：BACKLOG 是「日志表格缺该编号的行」统计出来的，不少条目在早前波次已按别的编号落地，
+因此每条先读当前源码判定，已在源码里落实的一律判 `SKIPPED`（说明里写「已修复」+ 证据）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| #51 | electron/ai/limiter.ts:17 | SKIPPED（已修复） | 校验已下沉到 `createLimiter` 内部：`normalizeLimit()` 把 NaN/负数/非有限值退回 `DEFAULT_CONCURRENCY = 6`，并把上限钳到 `MAX_CONCURRENCY = 32`（`Infinity` 不再等于不限流），`createLimiter` 第 28 行 `const max = normalizeLimit(limit)`。等价实现来自早前「AI 并发工厂入参校验」那条。 |
+| #76 | electron/ai/retry.ts:26 | SKIPPED（已修复） | `statusOf()` 沿 `cause`/`response` 链下钻（`MAX_STATUS_DEPTH = 4` 防环），再退回 `STATUS_IN_MESSAGE`（第 12 行）从消息里解析 `HTTP 429` / `status: 503`，`isRetryableError` 用同一套 `retryableStatus()` 判 4xx/5xx。等价实现来自早前「重试状态码识别」那条。 |
+| #77 | electron/ai/retry.ts:111 | SKIPPED（已修复） | `normalizeAttempts()`：非有限值/`< 1` 退回 1，上限 `MAX_ATTEMPTS = 6`，`Math.floor(Infinity)` 不会再变成无限重试。等价实现来自早前「重试次数上限」那条。 |
+| #78 | electron/ai/retry.ts:82 | SKIPPED（已修复） | `sleep(ms, signal)` 已是可中断版本（`addEventListener('abort')` + `clearTimeout` + 立即 reject），`retryWithBackoff` 用 `await sleep(delay, options.signal)` 退避，取消不必再等满 15s。等价实现来自早前「可中断退避」那条。 |
+| #83 | electron/ai/trace.ts:49 | SKIPPED（已修复） | 两个子问题都已落地：`addSpent()` 在每次记录 token 后把本次花费增量累加进 `budgetCache.spent`（第 66 行，`tracedGenerateText` 第 299 行调用），批量任务不会再「整段跑完都碰不到护栏」；护栏改读 `traceDataDir`（第 20/77/89 行，`initAiTrace` 第 155 行直接记住 dataDir），不再用 `path.dirname(traceDir)` 反推。等价实现来自早前「预算护栏增量累加」那条。 |
+| #84 | electron/ai/trace.ts:268 | SKIPPED（已修复） | 取消已提前到 `acquire` 之前完成：`aiLimiter.acquire(options.abortSignal)` 本身接受 signal —— 已 abort 时立刻 reject（不占并发位），排队中被 abort 会从队列里摘掉并 reject；`tracedGenerateText` 进入 try 后还有一次 `options.abortSignal?.aborted` 兜底。等价实现来自早前「限流器支持 AbortSignal」那条。 |
+| #149 | electron/ipc.ts:1578 | SKIPPED（已修复） | `books:reparse` 覆盖单槽位前先 `activeImport?.abort()`（第 1576–1580 行有注释说明），随后 `activeImport = controller`，先前任务不会失去唯一引用变成失控后台任务。等价实现来自早前「导入单槽位重建」那条。 |
+| #150 | electron/ipc.ts:1618 | SKIPPED（已修复） | `books:delete` 已补齐四类任务取消：`cancelNotesRuns`/`cancelFormats`/`cancelTranslations`/`cancelComposeRuns`（第 1615–1622 行，成书那条带注释说明孤儿内容行问题），再 `autoBackup` 与快照。等价实现来自早前「删除书籍取消全部 AI 任务」那条。 |
+| #151 | electron/ipc.ts:1748 | SKIPPED（已修复） | `books:trash-restore` 的目录移动失败不再被吞：`EXDEV` 走 `fs.cp` + `fs.rm`，`ENOENT` 记 `logWarn`，其余错误走 `rollbackTrashRestore()`（第 1748 行）把数据库记录放回回收站并抛可读中文错误，不会留下无记录指向的孤儿目录。等价实现来自早前「回收站恢复回滚」那条。 |
+| #152 | electron/ipc.ts:1777 | SKIPPED（已修复） | `removeTrashDir` 改成按**路径片段**判断（`split(/[\\/]+/)` + `segments[0] === 'trash' && segments[1] === 'books'`）并追加 `path.resolve` 前缀校验，Windows 的 `trash\books\<id>` 不再恒为 false 而静默 return。等价实现来自早前「回收站清理路径」那条。 |
+| #153 | electron/ipc.ts:2922 | SKIPPED（已修复） | `backup:restore` 不再传 `safetyBackup: true`（第 2917–2926 行，注释写明「先手动备份一次就够了」，两份快照夹着恢复动作还分不清哪份是恢复前），只保留显式 `await autoBackup('恢复备份前')`。等价实现来自早前「避免连续两份快照」那条。 |
+| #154 | electron/ipc/extras.ts:94 | SKIPPED（已修复） | 延迟 reload 抽成共享的 `reloadWindowSoon()`（`electron/window-reload.ts:18`）：回调里同时判 `window.isDestroyed()` 与 `webContents.isDestroyed()`，`reload()` 包 try/catch 并 `logWarn`，窗口在这 250ms 内关闭不会再抛 "Object has been destroyed"。等价实现来自早前「延迟重载加固」那条。 |
+| #239 | electron/parsers/pdf-vision.ts:140 | FIXED | 主进程同步 IO 全部换成 `fsp.*`：`mkdtempSync` → `await fsp.mkdtemp`（顺带去掉「await 一个同步返回值」的多余写法）、`mkdirSync` → `fsp.mkdir`、每页缓存的 `readFileSync` → `await fsp.readFile`、`writeCacheFile` 改成 async（`fsp.writeFile` + `fsp.rename`，失败 `fsp.rm` 兜底）。新增 `pruneVisionCache()`：按 `CACHE_TTL_MS = 30 天` 删过期文件、再按 `MAX_CACHE_FILES = 2_000` 删最旧的，`vision-pdf-cache` 不再只写不删。 |
+| #240 | electron/parsers/pdf.ts:107 | FIXED（部分采纳） | 加了两层收敛：① 早退 —— `figurePages` 按页码递增且下游只用 `slice(0, MAX_FIGURE_PAGES=60)`，所以 `figurePages.length < MAX_FIGURE_PAGES` 是前置条件，凑够 60 页后不再为剩下的页解析操作流（行为完全等价，只是不再做无用功）；② `page.cleanup?.()`（`void Promise.resolve(...).catch()`）把每页的字体/图片缓存还给 pdf.js，几百页不会把整本的操作流和资源都留在内存里。未采纳「按文本长度/页面尺寸预筛」：那会把「文字多但含大图」的教材页漏掉，属于行为变更而不是性能优化，已在日志写明取舍。 |
+| #242 | electron/pdf.ts:69 | FIXED | `renderHtmlToPdf` 里三处同步 IO 全部换成 `fs/promises`：`mkdtempSync` → `await fs.mkdtemp`、`writeFileSync` → `await fs.writeFile`、finally 里的 `rmSync` → `await fs.rm`（函数本来就是 async，import 从 `node:fs` 换成 `node:fs/promises`），数 MB 的分享页 HTML 不再卡住主进程的事件循环。 |
+| 241 | electron/parsers/wechat-reading.ts:31 | SKIPPED | 实测推翻「18 次全量 replace 很慢」的前提：8MB 正常 HTML 原实现 85ms，agent 改的 token 正则 170ms（更慢），indexOf 手写 145ms。真正的病态输入（20 万个孤立 `<`）确实是平方级 15s，但微信导出不会是这种形状。已把该文件回退到已提交版本，保留原实现；若将来要治病态输入，正确方向是 indexOf 单调扫描而不是正则。 |
+
+## 第 13 波浪说明（backlog 收尾，15 条）
+
+12 条判 SKIPPED：核对后确认早前波次已按别的编号修好（limiter 的 normalizeLimit、retry 的 statusOf 下钻 /
+normalizeAttempts 上限 / 可中断 sleep、trace 的 addSpent 增量与 acquire(signal)、
+ipc 的重解析 abort / 删书取消四类任务 / rollbackTrashRestore / 回收站路径片段判断 / 去掉双快照 /
+reloadWindowSoon 判销毁），每条都给了文件与代码要点。
+3 条真修：pdf-vision 全改 fsp.* 并新增 30 天 TTL / 2000 条上限的缓存清理、
+pdf 图表页凑够 60 就停 + 每页 cleanup、renderHtmlToPdf 改 fs/promises。
+#241 见上（回退并记录实测）。
+本波中断于 macOS 桌面目录权限被撤销，剩余条目留待下一轮。
+

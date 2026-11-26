@@ -519,3 +519,22 @@ CodeBlock 高亮失败降级纯文本、深解析进度的可访问性与 aria �
 费曼面板空内容不落库与保存失败可见、知识地图复制失败提示、LabChat 建议语与 busy 期间刷新、
 合并书籍两步确认。新增 8 条 en.json 词条。
 
+## 第 13 波浪：components backlog 收尾（#221–#245，25 条）
+
+来源：`BACKLOG.md` 的「## components」一节（#221 起，共 42 条）。本轮按 BACKLOG 顺序处理前 25 条（#221–#245），做完即停。
+前提：清单是按「日志缺该编号的行」统计的，部分条目早前已修但记在别的编号下，所以每条先核对当前代码再决定改不改。
+判定口径：FIXED = 代码已改；SKIPPED = 复核后当前代码已是修好的形态（附证据）；NEEDS-DECISION = 需产品/架构拍板，本轮不动代码。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/en.json`；不新增原生表单控件。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 221 | src/components/Reader.tsx | FIXED | 「复制全文」原来只挂了 `.then()`：`bridge.copyText` 会 reject（主进程剪贴板不可用 / IPC 异常），失败时既无提示、又留一条 unhandled rejection，按钮文案还停在「复制全文」让人以为没点到。抽成 `copyFullText()`：`await` + `catch` 走 `onNotify({ kind: 'error' })`（`${t('复制失败：')}${messageOf(error)}`，与 ReaderSelectionToolbar / FeynmanPanel 同一套文案）。同一处的「复制深链」是同一个根因且更严重——`void bridge.copyText(...)` 之后**无条件** `setLinkCopied(true)`，连 await 都没有，属于假报成功；一并抽成 `copyDeepLink()` 同样 await + catch。菜单项只负责 `setMoreOpen(false)` 再调这两个函数。 |
+| 222 | src/components/AppLockScreen.tsx | FIXED | 冷却提示改成「整句 + 占位符」：新增 `cooldownMessage(seconds)`，key 为 `尝试次数过多，请 {seconds} 秒后再试。`，替换 `t('尝试次数过多，请')` + 数字 + `t('秒后再试。')` 的三段拼接。同一根因还波及冷却期间的倒计时文案（输入框占位符 `${t('请等待')} ${cooldown} ${t('秒')}` 与按钮 `${t('请等待')} ${cooldown}s`，`秒` 在词典里还是空串、`s` 后缀在中文界面里也是英文残留）——一并收进 `waitMessage(seconds)`，key `请等待 {seconds} 秒`，两处共用。`en.json` 侧删掉三条死词条（`尝试次数过多，请` / `秒后再试。` / `请等待`），换成整句。 |
+| 223 | src/components/AppLockScreen.tsx | FIXED | 剩余次数同为碎片拼接（`t('还可以尝试')` + 数字 + `t('次尝试。')`），且英文单复数无解：`MAX_ATTEMPTS - next <= 2` 时剩余次数正好是 2 和 1，`1 attempts` 必然出现。改为 `attemptMessage(remaining)`：剩余 > 2 只给 `密码不对，请再试一次。`；否则用 `countUnit(remaining, …)` 在两条整句模板里选（`…还可以尝试 {count} 次。` → "{count} attempts left."，`…还剩最后 {count} 次。` → "{count} attempt left."），中文不分单复数、始终取「many」那条，行为与原来一致。`en.json` 删掉 `还可以尝试` / `次尝试。` 两条碎片。 |
+| 224 | BookCompose.tsx | FIXED | 分批请求数改按主进程真实 BATCH_CHARS=12000 估算（原来按 7000 高报近一倍）；目标字数走 composeOutputTarget helper；`Date.parse` 的 10 分钟魔法数字换成 isFreshJobError。本行由我收尾：agent 改到一半（mergeBatches 已删、引用未改、helper 未用）。 |
+
+## 第 13 波浪说明（backlog 收尾，4 条）
+
+#221 复制全文/深链改 await + 可见失败（顺带修掉深链假报成功）、#222/#223 锁屏文案改整句 + 占位符（解决英文单复数与语序）、
+#224 见上。其余条目因 macOS 桌面目录权限在运行中被撤销而中断，未处理。
+
