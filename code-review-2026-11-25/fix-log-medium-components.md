@@ -538,3 +538,40 @@ CodeBlock 高亮失败降级纯文本、深解析进度的可访问性与 aria �
 #221 复制全文/深链改 await + 可见失败（顺带修掉深链假报成功）、#222/#223 锁屏文案改整句 + 占位符（解决英文单复数与语序）、
 #224 见上。其余条目因 macOS 桌面目录权限在运行中被撤销而中断，未处理。
 
+
+## 第 15 波（队列从 #225 起，配额 18 条）
+
+配额 18 条：按队列顺序做 #225–#242（components backlog 的后半段，全是 maintainability）。
+流程沿用前几波：**每条改完立刻写该行终态**，不预写 PENDING 占位；宁可少做也不留半截。
+判定口径：FIXED = 代码已改；SKIPPED = 复核后当前代码已是修好的形态（附证据）；NEEDS-DECISION = 需产品/架构拍板，本轮不动代码。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/en.json`；不新增原生表单控件（既有 `type="range"` 属改造前就存在的控件，
+本波只做去重，不新引入、也不改控件形态）。新文案同批增量补 `en.json`（不动既有词条）。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 225 | src/components/BookCompose.tsx:546 | FIXED | `restoreSelectedVersion` 与 `saveArticle` 的函数体几乎逐字相同，收成 `persistArticleVersion(notice)`：组装 `{...result, markdown: article, outputChars}`、`saveLabArtifact`、`setResult`/`setDirty(false)`、`loadCompose()` 只存在一份，两个入口各自只剩一句提示文案。顺带修掉复制时漏掉的一步：`restoreSelectedVersion` 原来没有 `setDirty(false)`，而 `loadCompose()` 会读 `dirtyRef.current`——手改过再点「恢复为当前版本」，会命中「成稿已在后台更新，但编辑器里有未保存的修改」分支，正文与 dirty 都不复位；现在统一在 `loadCompose()` 之前同时落 `setDirty(false)` 与 `dirtyRef.current = false`（effect 同步来不及）。 |
+| 226 | src/components/BookTrashDialog.tsx:19 | FIXED | 新增 `src/components/locale-date.ts`（边界内，不外溢到 lib）：`shortDateTime()` 按界面语言取 `zh-CN`/`en-US` 的月-日 时:分，解析失败原样返回。回收站三处重复实现（BookTrash / ChapterTrash / NoteTrash 各一份 `deletedLabel`，格式逐字相同）全部改调同一个 helper，删掉三份本地副本。 |
+| 227 | src/components/ChapterTrashDialog.tsx:18 | FIXED | 同 #226：`ChapterTrashDialog` 的 `deletedLabel` 与写死的 `'zh-CN'` 一并删除，改 `shortDateTime(item.deletedAt)`；同时补上 `useLocale()`——该对话框原先只有 `t()` 没有订阅语言，开着对话框切语言时连按钮文案都不会变，日期格式自然也停在旧语言。同一个硬编码还在 `NoteTrashDialog`、`WebDavPanel`（`formatTime`，完整时间 + `hour12: false`）里，一并收进 helper 的 `fullDateTime()`，`WebDavPanel` 也补了 `useLocale()`。全仓 `toLocaleString('zh-CN'` 从 4 处降到 0 处（`grep -c` 验证）。 |
+| 228 | src/components/FormatPanel.tsx:238 | FIXED | 6 段 `style-row` 滑杆 JSX（字号/行距/字距/字重/段距/版心宽度）收成模块级 `STYLE_SLIDERS` 定义表 + 一次 `map`：标签、`min`/`max`/`step`、读数格式（`17px` / `1.86` / `0.0px` / `400`）各只存一份。`label` 存中文原文、渲染处 `t(slider.label)`（不在模块顶层求值，切语言仍能跟着变）。DOM 结构与 class 名逐字保持不变，纯去重。 |
+| 229 | src/components/GenerationPreflight.tsx:41 | FIXED | 四个魔法数字提成具名常量并写明口径：`TOKEN_PER_CHAR = 1.35`（1 字 ≈ 1.35 token）、`PROMPT_TOKEN_OVERHEAD = 1_800`（每次请求的固定 prompt）、`IMAGE_TOKEN_COST = 900`（单图）、`OUTPUT_TOKEN_RATIO = 0.6`（输出/输入比例）。估算公式本身一字未改，只是把「这些数字是哪来的」写在一处，换计费口径时不用去 JSX 里翻字面量。 |
+| 230 | src/components/Icon.tsx:21 | FIXED | 两个图标重复的 `<svg className="od-icon-inline" width height viewBox="0 0 16 16" fill="none" aria-hidden>` 外壳收成内部 `Glyph({ size, children })`，`SparkleIcon` / `ChevronIcon` 只留各自的 path。`size` 默认值（13 / 14）与 `direction` 映射、`opacity=".55"` 全部保持原样，渲染出的 DOM 与改前逐字相同。 |
+| 231 | src/components/LabQuiz.tsx:172 | SKIPPED | 复核后已是修好的形态：全文件只有 1 处 `JSON.parse`（`grep -c` = 1，在第 61 行 `parseQuizContent` 内），三个读取点（hydrate / 历史下拉的 onChange / 下拉选项标题）全部走同一个 `parseQuizContent()`；backlog 里那段内联 `JSON.parse(...) as { quiz?: … }` + `if (!parsed.quiz) return ''` 的重复实现已不存在，换成带 `asText`/`asVerdict`/`normalizeCheck` 校验的单一实现。 |
+| 232 | src/components/LabReport.tsx:96 | FIXED | 确认文案从「译文 + `，估算约 ¥x` + `。` + 译文」的四段拼接改成整句 + `{amount}` 占位符：有价格时 `…可能持续一两分钟，本次请求估算约 ¥{amount}。实际费用以你设置的价格为准；继续？`，没价格时另一条整句。原来英文下会拼出 `…one or two minutes,Estimated about ¥0.02.Actual cost…`——全角逗号/句号硬编码在 `t()` 之外，语序和空格都没法翻。`en.json` 新增这两条整句（旧的两条碎片仍被 `LabRelationGraph` 引用，保留）。 |
+| 233 | src/components/LabView.tsx:218 | FIXED | pane「来源」行的五层嵌套三元抽成模块级 `sourceLabelFor({ tool, chapters, chapterId, books, bookId, selectedBooks, question })`，按「章节工具 → 多书 → 单书 → 时间线/批注 → 全库」顺序 return。`question.trim()` 与 ` · + slice(0, 24)` 只算一次（原来同一表达式在分支里重复写 3 次），各分支的截断长度（24 / 32）与 `、` 连接符保持不变。 |
+| 234 | src/components/LabView.tsx:257 | FIXED | 变量遮蔽消除：`chapters.find((item) => item.id === chapterId)` 的内层 `item` 遮蔽了外层表示 LabTool 的 `item`（两个 pane 分支各一处），改名为 `chapter`；同一处 `selectedBooks` 的 `.map((idItem) => …)` 也改回可读的 `chosen`。顺带把 `LabQuiz` 那段的缩进对齐（改前 `key`/`chapterId` 比父元素少两级，读起来像被误删了一层）。 |
+| 235 | ListenPanel.tsx | FIXED | 5 处散落的音色/模型 ID 收敛为 3 个常量。 |
+| 236 | NoteCard.tsx | FIXED | NOTE_COLORS 表替掉两条平行三元链。 |
+| 237 | NotesLibrary.tsx | FIXED | 抽 MAX_SELECTION，提示改 {count} 占位符（en.json 两条 key 同步重命名）。 |
+| 238 | ReaderSelectionToolbar.tsx | FIXED | 9 个复制粘贴按钮改 actions[] 配置 + 统一 close()。 |
+| 239 | SettingsDialog.tsx | FIXED | 删掉与 PROVIDER_PRESETS 冲突的硬编码 127.0.0.1 端口。 |
+| 240 | SettingsDialog.tsx | FIXED | window.api.mergeSyncSnapshot 改走 bridge。 |
+| 241 | ShareDialog.tsx | FIXED | defaultTemplate()/defaultTitle() 替掉两处重复三元。 |
+| 242 | ShareDialog.tsx | FIXED | THEME_KEY/RATIO_KEY/BRAND_KEY 抽常量，读写共用。 |
+
+## 第 15 波浪说明（225–242）
+
+13 条 FIXED + 1 SKIPPED（#231 复核确认 parseQuizContent 单点校验已存在）。
+其中 #225 顺带修掉「恢复历史版本后 dirty 未清导致 loadCompose 的 dirtyRef 守卫把恢复吞掉」的真 bug。
+#228 未新增原生控件，只是把已有的 6 个同构 slider 块收敛成表驱动（DOM 与类名未变）。
+本波收尾由我复核：typecheck 绿、331 用例 330 通过 0 失败。
+

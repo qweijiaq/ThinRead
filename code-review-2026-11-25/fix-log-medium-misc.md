@@ -754,3 +754,92 @@ typecheck 一度因 src/stories 的他人半成品报红（缺 storybook/test �
 | 274 | `tests/ui-smoke.js:147` | FIXED | 5 个常量集中定义；导入弹窗字段改按 label 定位；顺带修掉「合并按钮」谓词返回 disabled 候选导致空点击的真实缺陷 |
 
 30 个观测点里 **27 个逐值不变、3 个变化全部符合预期**。采样脚本与 before/after JSON 在 `/tmp/probe14/`，未入库。
+
+### 第 11 波判定补表（227–237，按批次处理）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 227 | — | FIXED | shots 脚本去重：新增 OVERLAY_SELECTORS 常量、删死选择器 .update-banner。 |
+| 228 | — | FIXED | 同上：新增 clearOverlaysTwice 替掉三处逐字重复。 |
+| 229 | — | FIXED | 同上：六个脚本各加 try/catch，把已完成步骤拼进异常消息。 |
+| 230 | — | FIXED | 同上。 |
+| 231 | — | FIXED | 同上。 |
+| 232 | — | FIXED | 同上。 |
+| 233 | — | FIXED | 同上。 |
+| 234 | — | FIXED | 同上。 |
+| 235 | — | FIXED | stats.js 演示数据改固定跳过周末，同日重跑字节一致。 |
+| 236 | — | FIXED | 同上（键名/形状与 reading-stats.ts 对齐）。 |
+| 237 | — | FIXED | tests/shots-helpers.test.ts 同步并新增 2 条用例。 |
+
+### 第 15 波（218、238–241、275–279，配额 10 条）
+
+批次：misc 线收尾，把 backlog 里剩下的 10 个编号一次跑完。本轮边界按任务书放宽：`tsconfig*.json` 与
+`vite.config.ts` 现在允许改（改动对门禁的影响见下节「放开配置后的实际影响」），**`docs/` 仍不动**，
+#278/#279 保持 NEEDS-DECISION。可改：`scripts/`、`tests/`、`browser-extension/`、`src/styles/`、
+`index.html`、`.github/`、`package.json`、`tsconfig*.json`、`vite.config.ts`；不可改：`docs/`、
+`electron/`、`src/components/`、`src/hooks/`。
+
+每条都先对着当前代码复核：**7 条仍然成立且未修**（其中 5 条落在白名单外、2 条落在 `docs/`），
+**3 条（275/276/277）本轮修掉**。没有一条是"已被别的波次顺手修好"的 SKIPPED。
+
+| 序号 | 位置 | 判定 | 改前 → 改后 / 证据 |
+| --- | --- | --- | --- |
+| 218 | `.storybook/preview.tsx:36` | NEEDS-DECISION（边界外） | 复核**仍成立**：应用真实主题是 `shared/types.ts:124` 的 `READER_THEMES = ['paper','plain','warm','folio','night']`（`010-foundation.css:161` 有 `html.theme-night` 整块规则、`260-late-polish.css:540` 还给它写了 `.code-block`），而 Storybook 工具栏只有 folio/plain/warm/default（+auto/cycle），`src/stories/theme-decorator.tsx:5-6` 的 `APP_THEME_CLASSES` 只有 3 个类名、`CYCLE` 只有 4 项 —— `night`/`paper` 在 Storybook 里根本切不出来。收法（三处同源）：`shared/themes.ts` 导出 `THEME_IDS`，preview 的 `items` 与 decorator 的类名表/`CYCLE` 全部从它派生。**卡在边界**：要改 `.storybook/preview.tsx`、`src/stories/theme-decorator.tsx`、`shared/`，三者都不在招募白名单内 |
+| 238 | `src/App.tsx:262/274/1493/1501` | NEEDS-DECISION（边界外） | 复核**仍成立**：`bridge.listBooks().then(setBooks).catch(() => undefined)` 实测 4 处（`grep -c "catch(() => undefined)" src/App.tsx` = 4）——`handleBooksChanged`（262）、后台排版/读薄完成后的 500ms debounce（274）、`BookTrashDialog.onChanged`（1493）、`ChapterTrashDialog.onChanged`（1501）；四处一律 `.catch(() => undefined)`，刷新失败时书架总字数/笔记数静默停在旧值。收法：其余三处改调 `handleBooksChanged`，并在其中加一次 `setToast({ kind: 'error', ... })`。`src/App.tsx` 不在白名单 |
+| 239 | `src/App.tsx:922–995` | NEEDS-DECISION（边界外） | 复核**仍成立**：主视图仍是 9 级嵌套三元（`mainView ===` 出现在 922/924/928/949/959/968/995：manual → lab → weekly → stats → notes → map → content → compose → book/reader）；`TaskCenter` 的 retry 分支（846/848/857/861/865）同样嵌了四层三元。收法：`const VIEW_RENDERERS: Record<MainView, () => JSX.Element \| null>` 或 `switch (mainView)` 早返回，本文件只留 `{VIEW_RENDERERS[mainView]()}`。`src/App.tsx` 不在白名单 |
+| 240 | `src/main.tsx:21–30` | NEEDS-DECISION（边界外） | 复核**仍成立**：`root.innerHTML = [...].join('')` 手拼 7 段内联样式 HTML（转义 `\'PingFang SC\'`、写死 `#2b2b2b`/`#f6f4ef`/`#8a8378`），和下面的 React 渲染是两套页面构建机制，也不吃主题变量与暗色。收法：抽 `NoBridgeFallback` 组件（文案走 `src/locales`），仍用 `createRoot(root).render(...)` 渲染。`src/main.tsx` 不在白名单 |
+| 241 | `src/styles.css:6` + `:34–36` | NEEDS-DECISION（边界外） | 复核**仍成立**：文件头注释仍写「跨模块的修正放到 260-late-polish.css」，而 `@import` 里 `270-deep-components.css`（35 行）、`275-recent-additions.css`（36 行）都排在 260 之后——按注释操作就会被同权重规则静默推翻。收法：260 改名 `290-final-overrides.css` 并移到最后，或把注释改成「跨模块修正放当前最末层（现为 275）」+ 约定后续层号规则。**`src/styles.css` 严格按白名单不在 `src/styles/` 目录内**（第 13/14 波同一判定），需要单独放开这一个文件 |
+| 275 | `tsconfig.json:2` | FIXED | 抽 `tsconfig.base.json`（共享 12 项：target/module/moduleResolution/strict/noUnusedLocals/noUnusedParameters/skipLibCheck/esModuleInterop/allowSyntheticDefaultImports/resolveJsonModule/isolatedModules/noEmit），`tsconfig.json`、`tsconfig.node.json`、`tsconfig.test.json` 全部 `extends`，各自只留真正差异项（`lib`/`types`/`jsx`/`include`；test 另外去掉了与 base 重复的 `noEmit`）。**语义不变**：用 `tsc --showConfig` 逐键比对 HEAD 版本的三份配置，实质差异 0 项，只有大小写归一（`ES2022`→`es2022`、`Bundler`→`bundler`、`DOM`→`dom`） |
+| 276 | `tsconfig.json:19` → `tsconfig.node.json:7` | FIXED | `vite.config.ts` 纳入 `tsconfig.node.json` 的 `include`（该工程本来就在 `pnpm typecheck` 的链路上，所以没有新增门禁命令）。**A/B 实测**：往 `vite.config.ts` 注入 `build.emptyOutDir: 'yes'` 后 `tsc -p tsconfig.node.json` 报 `vite.config.ts(49,28): error TS2769: Type 'string' is not assignable to type 'boolean \| null \| undefined'`（exit 2），同一时刻 `tsc -p tsconfig.json` 仍 exit 0 —— 正是改前"没有任何工程能拦住它"的形态；还原后 exit 0。`tsc --listFiles -p tsconfig.node.json` 现在能看到 `vite.config.ts` 与 `scripts/dev-server.json` |
+| 277 | `vite.config.ts:7` | FIXED | dev 端口收敛成单一来源 `scripts/dev-server.json`（`{"host":"127.0.0.1","port":5173}`）：`vite.config.ts` 的 `server.host/port/strictPort`、CSP 里的 dev 端点、`scripts/dev.mjs` 的探活地址与 `VITE_DEV_SERVER_URL` 全部从它派生；dev.mjs 删掉 `vite --port/--strictPort` CLI 参数（CLI 优先级更高，删掉后配置文件才真正生效），`index.html` 的 CSP 改成 `connect-src 'self'%DEV_CONNECT_SRC%;`，由 `devConnectSrcPlugin` 按 `command` 注入（serve = `ws://host:port http://host:port`，build = 空串）。**实测**：dev 返回 `connect-src 'self' ws://127.0.0.1:5173 http://127.0.0.1:5173;`、Vite 只打印 `Local: http://127.0.0.1:5173/`（无 `Network` 行 → 回环绑定生效，不再可能暴露局域网）；`pnpm build:renderer` 后 `dist/index.html` 是 `connect-src 'self';`（生产不再多开一个本机端口，`grep 5173 dist/index.html` = 0）。**A/B**：把 JSON 改成 5180 → dev server 与 CSP 同步变 5180，5173 上无监听（`curl` 返回 000），恢复后回到 5173。`pnpm dev` 实跑 22s：build-electron 完成、Vite ready on 127.0.0.1:5173、Electron 起窗口，无警告。新增 `tests/dev-server-config.test.ts`（3 条断言）钉住"谁再抄一个端口进去就红"；它首跑就抓到 `vite.config.ts` 注释里残留的 5173，已改成 `<端口>` |
+| 278 | `docs/user-manual.html:243`（源 `docs/user-manual.md:133–135`） | NEEDS-DECISION（`docs/` 不动） | 复核**仍成立，且比队列描述更具体**：手册说「Key 用 macOS 钥匙串加密后保存在 `settings.json`」，紧接着说钥匙串不可用时「回退为 0600 权限的本地文件」；实现是 `electron/settings.ts:485-489` 的 `encodeKey()`——加密可用时存 `{ enc: safeStorage.encryptString(...) }`，否则存 `{ plain: apiKey }` 进**同一个 settings.json**（`readStoredKey` 也从 `stored.plain` 直接读），并不存在另一个 0600 本地文件；`getSettingsView` 的 `apiKeyStorage` 会返回 `'plain'` 供设置页告警。收法：改这两段为「明文可能就落在 settings.json 里，别复制/上传该文件」+「修复钥匙串后需重新填写全部 Key（含 Readwise、千问 TTS）」，然后 `pnpm manual` 重新生成 html（`pnpm check:docs` 会兜住漏生成） |
+| 279 | `docs/user-manual.html:675`（源 `docs/user-manual.md:535`） | NEEDS-DECISION（`docs/` 不动） | 复核**仍成立**：笔记回收站那句仍只有「删除的笔记进入回收站，可以恢复或彻底删除」，没写保留期。实现确实有 30 天上限并在启动时清理：`electron/db-notes.ts:169` `NOTE_TRASH_RETENTION_DAYS = 30`、`electron/db-content.ts:15` `DELETED_CONTENT_RETENTION_DAYS = 30`、`db-books.ts:1342` `BOOK_TRASH_RETENTION_DAYS = 30`，`electron/main.ts:576-578` 在窗口显示后依次 `pruneNoteTrash() / pruneChapterTrash() / pruneDeletedContent()`。手册只在章节回收站（327 行）写了 30 天，笔记/生成内容/书籍都没写。收法：回收站相关段落统一补「保留 30 天，到期自动清理」，再 `pnpm manual` |
+
+#### 第 15 波：放开配置后的实际影响
+
+1. **`tsconfig.base.json`（新增）**：12 项共享 compilerOptions 只在这里维护一次，三份工程 `extends` 它。
+   生效结果与改前逐键相同（`tsc --showConfig` 比对：实质差异 0 项，只有大小写归一），所以
+   **类型检查的严格度没有任何放松或收紧**；后续加严格项（如 `noUncheckedIndexedAccess`）只需改一处，
+   不会再出现"渲染层拦得住、主进程放过"的分化。
+2. **`tsconfig.node.json` 的 `include` 增加 `vite.config.ts`**：构建配置从此进入 `pnpm typecheck`。
+   改前它不被任何一份配置收下（`tsconfig.json` 只含 `src`/`shared`），别名、插件参数、`build` 选项写错
+   只能在 `vite build` 阶段以难定位的方式暴露；现在 A/B 证明会被 TS2769 直接拦下。
+   没有新增门禁命令，`pnpm typecheck` 仍是三段 `tsc`。
+3. **`vite.config.ts` 新增 `devConnectSrcPlugin` + `server.host`**：这是 #277 的落点。影响的可见行为有三处
+   ——开发服务器只绑回环地址（Vite 输出不再有 `Network:` 行）、dev 的 CSP 端点由插件注入、
+   生产 `dist/index.html` 的 CSP 少一条 `ws://… http://…` 放行项（更严）。`base`/`build` 未改。
+4. **`scripts/dev-server.json`（新增）**：dev server 的 host/port 唯一来源，被 `vite.config.ts`（含 JSON
+   import attributes，避免 Vite 8 native config loader 的未来不兼容警告）与 `scripts/dev.mjs`
+   （按脚本自身位置 `new URL('./dev-server.json', import.meta.url)` 解析，cwd 在 `/tmp` 也能读到）消费。
+5. **`tests/dev-server-config.test.ts`（新增，3 条用例）**：钉住单一来源（两份消费方都不许写死端口、
+   dev.mjs 不许再用 `--port` 覆盖配置）、CSP 里保留占位符且不写死端口、占位符在两种 command 下都被替换。
+   顺带改动：`index.html` 注释改成不提字面占位符（`replace` 会先命中注释里那次，已在实现里改成 `replaceAll` 兜底）。
+
+#### 第 15 波门禁（真实输出）
+
+```
+$ pnpm typecheck
+> reading-notes@0.2.2 typecheck /Users/weijia/Desktop/reading-notes
+> tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.test.json
+typecheck_exit=0
+
+$ pnpm test
+# tests 331
+# pass 330
+# fail 0
+# skipped 1
+test_exit=0
+
+$ pnpm build:renderer
+✓ built in 566ms
+build_exit=0
+
+$ grep -o "connect-src[^;]*;" dist/index.html
+connect-src 'self';
+```
+
+`pnpm test` 的 331 = 改前 328 + 本波新增的 3 条 `dev-server-config` 用例；`pnpm verify` 的其余三段也单独跑过：
+`check:boundaries PASSED`、`check:docs PASSED`、`check:capabilities PASSED · 1 个扩展`。
+本波入库文件：新增 `tsconfig.base.json`、`scripts/dev-server.json`、`tests/dev-server-config.test.ts`；
+修改 `tsconfig.json`、`tsconfig.node.json`、`tsconfig.test.json`、`vite.config.ts`、`index.html`、`scripts/dev.mjs`。
+未留脚本中间产物（`node --check scripts/dev.mjs` 通过；`dist/`、`dist-electron/`、`.test-build/` 均在 `.gitignore` 内）。

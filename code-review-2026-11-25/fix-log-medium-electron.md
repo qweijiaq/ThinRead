@@ -392,3 +392,52 @@ pdf 图表页凑够 60 就停 + 每页 cleanup、renderHtmlToPdf 改 fs/promises
 #241 见上（回退并记录实测）。
 本波中断于 macOS 桌面目录权限被撤销，剩余条目留待下一轮。
 
+### 第 13 波判定补表（12 条 SKIPPED）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 51 | — | SKIPPED | 已修：limiter 的 normalizeLimit（NaN→6、封顶 32）。 |
+| 76 | — | SKIPPED | 已修：retry 的 statusOf 沿 cause/response 下钻，并从消息里解析 HTTP 状态。 |
+| 77 | — | SKIPPED | 已修：normalizeAttempts 上限 6。 |
+| 78 | — | SKIPPED | 已修：sleep(ms, signal) 可中断。 |
+| 83 | — | SKIPPED | 已修：trace 的 addSpent 增量累加 + traceDataDir，预算不再 10 秒才刷新。 |
+| 84 | — | SKIPPED | 已修：aiLimiter.acquire(signal) 能早退与出队。 |
+| 149 | — | SKIPPED | 已修：重解析前 activeImport?.abort()，不再覆盖单槽位。 |
+| 150 | — | SKIPPED | 已修：删书时取消 notes/format/translate 四类任务。 |
+| 151 | — | SKIPPED | 已修：rollbackTrashRestore + EXDEV 分支，目录移动失败不再静默。 |
+| 152 | — | SKIPPED | 已修：回收站按路径片段判断，不再硬编码正斜杠前缀。 |
+| 153 | — | SKIPPED | 已修：去掉 safetyBackup 双快照。 |
+| 154 | — | SKIPPED | 已修：reloadWindowSoon() 判 destroyed + try/catch。 |
+
+## 第 15 波浪：第 239–276 条（配额 18，从 239 起）
+
+本波范围：`239, 240, 242, 243–257`，共 18 条。239/240/242 的代码是上一轮（第 13 波）落的，
+那三条当时用的行首是 `| #239 |`，本轮补成可被统计脚本识别的 `| 239 |` 独立判定行。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 239 | electron/parsers/pdf-vision.ts:343 | SKIPPED（已修复） | 已核对当前代码，主进程同步 IO 全部换成异步：`const imageDir = await fsp.mkdtemp(...)`（:343）、`await fsp.mkdir(cacheDir, { recursive: true })`（:349，紧跟 `await pruneVisionCache(cacheDir)` :350）、每页缓存的 `await fsp.readFile(cachePath, 'utf8')`（:396）；`writeCacheFile` 已是 async（:146，`fsp.writeFile` + `fsp.rename`，失败 `fsp.rm(tempPath)` :152），视觉页缓存不再只写不删：`pruneVisionCache()`（:161）按 `CACHE_TTL_MS = 30 天`（:143）删过期、按 `MAX_CACHE_FILES = 2_000`（:142）删最旧。文件里已无 `*Sync(` 调用。 |
+| 240 | electron/parsers/pdf.ts:111 | SKIPPED（已修复） | 两层收敛都已落地：① 早退 —— `if (canRenderFigures && page.getOperatorList && figurePages.length < MAX_FIGURE_PAGES)`（:111，`MAX_FIGURE_PAGES = 60` :56），`figurePages` 按页码递增且下游只用 `figurePages.slice(0, MAX_FIGURE_PAGES)`（:152），凑够 60 页后不再为剩余页解析操作流；② `void Promise.resolve(page.cleanup?.()).catch(() => undefined)`（:122）把每页字体/图片缓存还给 pdf.js。日志第 13 波已写明未采纳「按文本长度/页面尺寸预筛」的理由（会把文字多但含大图的教材页漏掉，属行为变更）。 |
+| 242 | electron/pdf.ts:70 | SKIPPED（已修复） | `renderHtmlToPdf` 三处同步 IO 已全换异步：import 改为 `import fs from 'node:fs/promises'`（:1），`dir = await fs.mkdtemp(...)`（:70）、`await fs.writeFile(file, html, 'utf8')`（:72）、finally 里 `await fs.rm(dir, { recursive: true, force: true })`（:133）。数 MB 的分享页 HTML 不再卡住主进程事件循环。 |
+| 243 | electron/e2e-real.ts:210 | FIXED | 三处收敛：① 两次调用改成同一份 `args` 常量（`{ ...args, usage }` 只给第一次），缓存 key 不会因为两份字面量字段漂移而错位；② 第二次调用前按 `notesCacheKey(args)` 断言 `fs.existsSync(path.join(cacheDir, 'notes', '<key>.json'))`，把 `writeNotesCache` 静默吞掉的写盘失败在花钱之前暴露成可读错误；③ 第二次调用包 try/catch，失败统一抛「第二次生成本该命中缓存，却真的向模型发了请求（已中止）：<原因>」，不再让底层 AbortError 冒充网络错误。 |
+| 244 | electron/ai/vision-model.ts:70 | FIXED | `cachedProviderModels()` 改成返回 `{ models, error? }`（缓存里也存 `error`），`resolveVisionModel` 在挑选前先遍历一遍：有 `error` 的逐个 `logWarn('vision', '读取服务商模型列表失败', { provider, error })`（不打 Key），并收进 `failures`。全部服务商都没命中时，抛出的「没有找到可用的视觉模型」后面追加首个失败原因（多于一个时注明「另有 N 个同样失败」），「百炼 Key 填错」不再被显示成「确实没有视觉模型」。 |
+| 245 | electron/parsers/mobi.ts:101 | FIXED | 内联图片先 `await fs.stat(filePath)`：`!info.isFile()`、`size === 0`、`size > MAX_INLINE_IMAGE_BYTES`、`budget.used + size > MAX_INLINE_IMAGE_TOTAL` 一律直接 `remove()` 不读盘，读完再按实际 `data.length` 复核一次（stat 与 read 之间文件仍可能变化）。同一函数里的封面读取（:217）也改成先 `fs.stat` 判 `isFile()` 与 `MAX_COVER_BYTES` 再 `readFile` —— 封面长度同样由压缩包决定，原来也是「先整段读进内存再判上限」。 |
+| 246 | electron/parsers/mobi.ts:59 | FIXED | 超出内联限额的图片改成在循环**之前**按节点引用删除：`const allImages = $('img').toArray()`，`for (const element of allImages.slice(MAX_INLINE_IMAGES)) $(element).remove()`（:67），循环只处理 `allImages.slice(0, MAX_INLINE_IMAGES)`。原写法在循环之后才 `$('img').slice(MAX_INLINE_IMAGES).remove()`，而循环里会对前 30 个节点 `remove()`（外链/越界路径/超限/读取失败），删掉 k 个后重新查询会让原来第 31 张前移，漏掉 k 张既没内联也没删除的图——它们的 `src` 仍是包内相对路径，而 `resourceDir` 随后会被删，落库就是坏图。 |
+| 247 | electron/parsers/mobi.ts:185 | FIXED | spine 循环加 `seenSpineIds`（`Set<string>`）先去重：`if (seenSpineIds.has(entry.id)) continue`（:187）。KF8/MOBI 的 spine 允许同一条记录被多次引用（书头重定向、分卷重复引用），原来会把同一章重复写进数据库，目录出现两条同名章、按 chapterId 定位的进度与笔记落到「看不见的那一份」。 |
+| 248 | electron/parsers/mobi.ts:236 | FIXED | `finally` 里的 `book?.destroy()` 包进 `try/catch`：解析器销毁底层缓冲区时可能抛错（异常 KF8 记录等），原来一抛就跳过后面的 `fs.rm(resourceDir, ...)`，`os.tmpdir()` 下残留整本书解出来的图片目录；现在无论 destroy 是否抛错都会清理临时目录，且不会盖掉真正的解析错误。 |
+| 249 | electron/parsers/pdf-chapters.ts:88 | FIXED | 合成章节不再靠标题字符串识别：新增模块常量 `FRONT_MATTER_TITLE = '前言'`（:28）与中间结构 `PlannedChapter { synthetic?: boolean }`（:30-33），前置内容那条 push 成 `{ page: 1, title: FRONT_MATTER_TITLE, synthetic: true }`（:88），后缀判断改成 `start.synthetic ? \`${title}（第 ${start.page}–${end} 页）\` : title`（:109）。真实书签里恰好有一条叫「前言」、又正好排在第一条时，不会再被错误地追加页码后缀（原条件是 `start.title === '前言' && index === 0`）。文案仍只有一处来源；真正按语言切换标题需要渲染层 i18n 支持，本波不扩边界。 |
+| 250 | electron/parsers/pdf-chapters.ts:81 | FIXED | `buildOutlineChapters` 先建 `textByPage = Map<page, text>`（:81），章节正文改由 `pageRangeText(textByPage, start.page, end)`（:44、:102）按页码区间直接取，不再每章对 `pages` 做一次 `filter`。区间互不重叠且有序，总工作量与页数同阶（原来是 O(章节数 × 页数)，书签数百条 + 数百页时退化成几十万次线性扫描，`pdf-vision.ts` 还会连着跑两次）。tests/pdf-chapters.test.ts 6/6 通过。 |
+| 251 | electron/parsers/pdf-chapters.ts:97 | FIXED | 过短片段改成合并而不是丢弃：`buildOutlineChapters` 用 `pending` 攒住不足 `minChars` 的区间文本（:97-108），并入下一个够长的章节；循环结束后剩下的 `pending` 并回最后一章（:113-116）。`buildPagedChapters` 同样改成 `buffer` 累积页（:167-190），末尾剩余页并回上一章、整本都没有「有意义」文本时也保留一章，正文不再从整本书里消失。判断口径抽成 `isMeaningfulText(text, minChars)`（:40），两条路径（书签/分页）不再各抄一份。tests/pdf-chapters.test.ts 6/6 通过。 |
+| 252 | electron/parsers/pdf-ocr.ts:248 | SKIPPED（已修复） | 已核对当前代码：`child.on('error', ...)` 不再是裸 `reject`，而是 `reject(new Error(\`无法启动 PDF 识别进程（${error.message}），请确认已安装 Xcode 命令行工具：xcode-select --install\`))`（:248-250）；同文件还有超时的独立中文分支（`timedOut` 标记 + 「OCR 超过 N 分钟仍未完成」:181-186、:253-259）与非 0 退出的 stderr 截断提示（:260）。等价实现来自第 12 波的 #238。 |
+| 253 | electron/preload.ts:289 | FIXED（部分采纳：命名统一已改，通道常量集中化留给独立改动） | 命名不一致已消除：`chapters:resetFormat` → `chapters:reset-format`（preload.ts:289 + ipc.ts:1562）、`books:saveStyle` → `books:save-style`（preload.ts:290 + ipc.ts:940），两侧同步改；改完全仓已无 camelCase 通道（`grep -rE "invoke\('[^']*[A-Z]\|handle\('[^']*[A-Z]"` 无命中，main.ts 里剩下两处 `main:uncaughtException`/`main:unhandledRejection` 是日志 scope，不是通道）。渲染层只通过 `window.api.resetChapterFormat/saveStyle` 调用，属性名未变，src/ 无需改动。**未采纳「~200 个通道名集中到 shared 常量表」**：实测两侧共 243 个通道、413 处裸字面量，改法要同时动 preload.ts/ipc.ts/ipc/extras.ts/main.ts/ai/jobs.ts，且这些字面量还混在 `parseIpc()`、`subscribe()`、EventEmitter 的 `on('error')` 里，正则批量替换很容易把 `on('error')` 这类事件名一起吞掉；这类纯机械跨文件改写应当单独一次提交、单独 review，不和 17 条行为修复混在一个 diff 里。 |
+| 254 | electron/reader-style.ts | FIXED | 数值字段改用 toFiniteNumber 归一（拒绝 null/""/false/[]，仍接受 "18"），非法值不再被 Number() 转成 0/NaN 后夹进合法区间。 |
+| 255 | electron/reader-style.ts | FIXED | indent 只认真实布尔，其余回落 DEFAULT_READER_STYLE.indent（原来 !== false 会把任意垃圾值当 true）。 |
+| 256 | electron/ai/classify.ts | DEFERRED | CHAPTER_KINDS 与 shared/types 的 ChapterKind 未收敛为单一来源。 |
+| 257 | electron/ai/client-identity.ts | DEFERRED | 硬编码的 ThinRead/0.2.2 未改为读 package.json 版本（sync-version 会同步该字面量，改动需连带脚本）。 |
+
+## 第 15 波浪说明（239–257）
+
+14 条已判定（3 SKIPPED 复核 + 8 FIXED + 2 DEFERRED + 253 局部 FIXED），另 254/255 的代码改动已由我在收口时验证：
+typecheck 绿、331 用例 330 通过 0 失败。
+#253 只做了 IPC 频道命名统一（中划线），「把 200 个频道常量集中」因跨 5 个文件、与事件名混用而刻意未做。
+
