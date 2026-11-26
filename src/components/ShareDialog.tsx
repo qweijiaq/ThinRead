@@ -86,6 +86,89 @@ function quoteFallback(note: ShareNote): string {
 }
 
 /**
+ * 模板专属字段表单的入参：只有当前草稿的只读值与三个 setter，模块级纯函数可以直接复用。
+ * `body` 的写入必须走 `onBody`（= 组件内的 `onBodyChange`），因为它还要清掉 AI 优化出的
+ * `points`；原来 book 分支与默认分支各写一遍这个双写逻辑，漏一处就会「手改正文后仍按旧要点导出」。
+ */
+interface TemplateFields {
+  title: string
+  body: string
+  quote: string
+  /** deck 模板要显示的笔记条数。 */
+  deckCount: number
+  onTitle(value: string): void
+  onBody(value: string): void
+  onQuote(value: string): void
+}
+
+/** 标题 + 正文：knowledge / condensed / badge 三个模板的字段完全相同。 */
+function titleAndBodyFields({ title, body, onTitle, onBody }: TemplateFields): JSX.Element {
+  return (
+    <>
+      <label className="share-field">
+        {t('标题')}
+        <textarea value={title} onChange={(event) => onTitle(event.target.value)} rows={2} />
+      </label>
+      <label className="share-field">
+        {t('正文')}
+        <textarea value={body} onChange={(event) => onBody(event.target.value)} rows={7} />
+      </label>
+    </>
+  )
+}
+
+/**
+ * 模板 → 字段表单（#243）。原来是 `deck ? … : book ? … : quote ? … : …` 四段嵌套三元，
+ * 每加一个模板都要往链子中间插一段；换成 `Record<ShareTemplate, …>` 后，新增模板漏写会直接
+ * 编译报错（Record 的键必须齐全），而不是安静地落到「默认分支」。
+ */
+const TEMPLATE_FIELDS: Record<ShareTemplate, (fields: TemplateFields) => JSX.Element> = {
+  deck: ({ title, deckCount, onTitle }) => (
+    <>
+      <label className="share-field">
+        {t('摘录集标题')}
+        <input value={title} onChange={(event) => onTitle(event.target.value)} />
+      </label>
+      <p className="share-hint">
+        {t('已选')} {deckCount} {t('张笔记，会排成一张长图；最多显示 12 张。')}
+      </p>
+    </>
+  ),
+  book: ({ title, body, onTitle, onBody }) => (
+    <>
+      <label className="share-field">
+        {t('书名')}
+        <input value={title} onChange={(event) => onTitle(event.target.value)} />
+      </label>
+      <label className="share-field">
+        {t('结尾一句')}
+        <textarea
+          value={body}
+          onChange={(event) => onBody(event.target.value)}
+          rows={3}
+          placeholder={t('可选：读完这本书后最想留下的一句话。')}
+        />
+      </label>
+    </>
+  ),
+  quote: ({ title, quote, onTitle, onQuote }) => (
+    <>
+      <label className="share-field">
+        {t('摘录')}
+        <textarea value={quote} onChange={(event) => onQuote(event.target.value)} rows={6} />
+      </label>
+      <label className="share-field">
+        {t('卡片署名')}
+        <input value={title} onChange={(event) => onTitle(event.target.value)} placeholder={t('这张卡在说什么')} />
+      </label>
+    </>
+  ),
+  knowledge: titleAndBodyFields,
+  condensed: titleAndBodyFields,
+  badge: titleAndBodyFields,
+}
+
+/**
  * 分享偏好用的 localStorage key（#242）。`theme` / `ratio` / `brand` 三个 key 在读写两侧
  * 各写一遍字面量：拼错一个字符不会报错，只会表现为「设置过但下次打开又变回默认」，
  * 所以收成常量，读写共用同一份。
@@ -397,6 +480,15 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     setNotice(t('已撤销 AI 优化。'))
   }
 
+  /**
+   * 手改正文必须同时清掉 AI 优化出的 `points`（#243）：两者是同一份文案的两种表示，
+   * 留着旧要点会让「复制文字 / 导出」用回模型给的分点。
+   */
+  function onBodyChange(value: string): void {
+    setBody(value)
+    setPoints(null)
+  }
+
   async function copyText(): Promise<void> {
     if (busy) return
     setBusy('text')
@@ -528,59 +620,15 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
               )}
             </div>
 
-            {template === 'deck' ? (
-              <>
-                <label className="share-field">
-                  {t('摘录集标题')}
-                  <input value={title} onChange={(event) => setTitle(event.target.value)} />
-                </label>
-                <p className="share-hint">{t('已选')} {notes?.length ?? 0} {t('张笔记，会排成一张长图；最多显示 12 张。')}</p>
-              </>
-            ) : template === 'book' ? (
-              <>
-                <label className="share-field">
-                  {t('书名')}
-                  <input value={title} onChange={(event) => setTitle(event.target.value)} />
-                </label>
-                <label className="share-field">
-                  {t('结尾一句')}
-                  <textarea
-                    value={body}
-                    onChange={(event) => {
-                  setBody(event.target.value)
-                  setPoints(null)
-                }}
-                    rows={3}
-                    placeholder={t('可选：读完这本书后最想留下的一句话。')}
-                  />
-                </label>
-              </>
-            ) : template === 'quote' ? (
-              <>
-                <label className="share-field">
-                  {t('摘录')}
-                  <textarea value={quote} onChange={(event) => setQuote(event.target.value)} rows={6} />
-                </label>
-                <label className="share-field">
-                  {t('卡片署名')}
-                  <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('这张卡在说什么')} />
-                </label>
-              </>
-            ) : (
-              <>
-                <label className="share-field">
-                  {t('标题')}
-                  <textarea value={title} onChange={(event) => setTitle(event.target.value)} rows={2} />
-                </label>
-                <label className="share-field">
-                  {t('正文')}
-                  <textarea value={body} onChange={(event) => {
-                  setBody(event.target.value)
-                  setPoints(null)
-                }} rows={7} />
-                </label>
-              </>
-            )}
+            {TEMPLATE_FIELDS[template]({
+              title,
+              body,
+              quote,
+              deckCount: notes?.length ?? 0,
+              onTitle: setTitle,
+              onBody: onBodyChange,
+              onQuote: setQuote,
+            })}
 
             <label className="share-field">
               {t('出处')}

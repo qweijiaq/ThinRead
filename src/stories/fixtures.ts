@@ -1,3 +1,4 @@
+import { DEFAULT_READER_STYLE } from '../../shared/types.js'
 import type {
   BookSummary,
   ChapterContent,
@@ -8,7 +9,7 @@ import type {
   ReaderStyle,
   RelatedNote,
 } from '../../shared/types.js'
-import type { ShareBook, ShareCardInput, ShareNote } from '../lib/share-card.js'
+import type { ShareBook, ShareCardInput, ShareNote, ShareTheme } from '../lib/share-card.js'
 
 export const articleHtml = `
   <div class="chapter-opener">
@@ -117,17 +118,14 @@ export const articleEchoes: RelatedNote[] = [
   },
 ]
 
-export const readerStyle: ReaderStyle = {
-  fontFamily: 'serif',
-  fontSize: 17,
-  lineHeight: 1.86,
-  paragraphSpacing: 0.7,
-  letterSpacing: 0,
-  fontWeight: 400,
-  indent: false,
-  theme: 'folio',
-  maxWidth: 720,
-}
+/**
+ * 排版基线直接复用 `DEFAULT_READER_STYLE`（#254）：原来这 9 个字段与 `shared/types.ts` 里的默认值
+ * 逐字重复，默认字号/行高/段距一旦调整，fixture 会静默漂移 —— Reader 的「默认」story 渲染的
+ * 其实是过期的默认值，视觉回归也就测不到真实的默认排版。
+ * 需要偏离默认值的 story 显式覆盖（`{ ...readerStyle, theme: 'warm' }` / `PlainSans` 那样整份替换）。
+ * 拷贝一份而不是直接导出常量本身：story 里 `style` 是 props，万一有人就地改字段不会污染全局默认值。
+ */
+export const readerStyle: ReaderStyle = { ...DEFAULT_READER_STYLE }
 
 export const shareQuoteNote: ShareNote = {
   id: 'note-quote-1',
@@ -209,85 +207,91 @@ function baseShareInput(overrides: Partial<ShareCardInput> = {}): ShareCardInput
   }
 }
 
+/**
+ * 一个模板的三种配色（#255 / #258）。
+ *
+ * 原来 `shareInputs` 把 paper/ink 两份逐字抄一遍，只有 `theme` 不同：长文案（例如 book 的
+ * 「读完这本书，最想留下的一句话是……」）存在两份，改一处就会和另一处不一致，两张基线图会出现
+ * 「配色不同、文案也不同」的假象。这里让内容只写一份，配色由 `SHARE_THEMES` 生成。
+ *
+ * 顺带补齐覆盖：`ShareTemplate` 有 6 种、`ShareTheme` 有 3 套，而 fixtures 原来只有 5 模板 × 2 配色，
+ * `badge` 模板与 `sage` 配色在视觉验收 story 里根本跑不到，文档却写着「六种模板与三套配色」。
+ */
+function withThemes(fields: Partial<ShareCardInput>): Record<ShareTheme, ShareCardInput> {
+  return {
+    paper: baseShareInput({ ...fields, theme: 'paper' }),
+    ink: baseShareInput({ ...fields, theme: 'ink' }),
+    sage: baseShareInput({ ...fields, theme: 'sage' }),
+  }
+}
+
+const quoteVariants = withThemes({ template: 'quote' })
+const knowledgeVariants = withThemes({
+  template: 'knowledge',
+  title: shareKnowledgeNote.title,
+  body: shareKnowledgeNote.content,
+  quote: shareKnowledgeNote.quote ?? '',
+  source: `${shareKnowledgeNote.bookTitle} · ${shareKnowledgeNote.chapterTitle ?? ''}`,
+  tags: shareKnowledgeNote.tags,
+})
+const condensedVariants = withThemes({
+  template: 'condensed',
+  title: shareCondensedNote.title,
+  body: shareCondensedNote.content,
+  quote: '',
+  source: `${shareCondensedNote.bookTitle} · ${shareCondensedNote.chapterTitle ?? ''}`,
+  tags: shareCondensedNote.tags,
+})
+const bookVariants = withThemes({
+  template: 'book',
+  title: shareBook.title,
+  body: '读完这本书，最想留下的一句话是：自由来自清楚，而不是来自更多。',
+  quote: '',
+  source: shareBook.author,
+  tags: [],
+  book: shareBook,
+})
+const deckVariants = withThemes({
+  template: 'deck',
+  title: '页边样书 · 摘录集',
+  body: '',
+  quote: '',
+  source: '我的读书摘录',
+  tags: [],
+  deck: shareDeckNotes,
+})
+/**
+ * 里程碑卡的画面完全由 `getReadingSummary()` 决定（story 里是空数据 → 0 天 / 未解锁），
+ * title/body 只影响无障碍名称与导出文件名，所以给一段能读出场景的文案即可。
+ */
+const badgeVariants = withThemes({
+  template: 'badge',
+  title: '连续阅读里程碑',
+  body: '连续阅读与 7 / 30 / 100 天徽章。',
+  quote: '',
+  source: '',
+  tags: [],
+})
+
 export const shareInputs = {
-  quotePaper: baseShareInput({ template: 'quote', theme: 'paper' }),
-  quoteInk: baseShareInput({ template: 'quote', theme: 'ink' }),
-  knowledgePaper: baseShareInput({
-    template: 'knowledge',
-    theme: 'paper',
-    title: shareKnowledgeNote.title,
-    body: shareKnowledgeNote.content,
-    quote: shareKnowledgeNote.quote ?? '',
-    source: `${shareKnowledgeNote.bookTitle} · ${shareKnowledgeNote.chapterTitle ?? ''}`,
-    tags: shareKnowledgeNote.tags,
-  }),
-  knowledgeInk: baseShareInput({
-    template: 'knowledge',
-    theme: 'ink',
-    title: shareKnowledgeNote.title,
-    body: shareKnowledgeNote.content,
-    quote: shareKnowledgeNote.quote ?? '',
-    source: `${shareKnowledgeNote.bookTitle} · ${shareKnowledgeNote.chapterTitle ?? ''}`,
-    tags: shareKnowledgeNote.tags,
-  }),
-  condensedPaper: baseShareInput({
-    template: 'condensed',
-    theme: 'paper',
-    title: shareCondensedNote.title,
-    body: shareCondensedNote.content,
-    quote: '',
-    source: `${shareCondensedNote.bookTitle} · ${shareCondensedNote.chapterTitle ?? ''}`,
-    tags: shareCondensedNote.tags,
-  }),
-  condensedInk: baseShareInput({
-    template: 'condensed',
-    theme: 'ink',
-    title: shareCondensedNote.title,
-    body: shareCondensedNote.content,
-    quote: '',
-    source: `${shareCondensedNote.bookTitle} · ${shareCondensedNote.chapterTitle ?? ''}`,
-    tags: shareCondensedNote.tags,
-  }),
-  bookPaper: baseShareInput({
-    template: 'book',
-    theme: 'paper',
-    title: shareBook.title,
-    body: '读完这本书，最想留下的一句话是：自由来自清楚，而不是来自更多。',
-    quote: '',
-    source: shareBook.author,
-    tags: [],
-    book: shareBook,
-  }),
-  bookInk: baseShareInput({
-    template: 'book',
-    theme: 'ink',
-    title: shareBook.title,
-    body: '读完这本书，最想留下的一句话是：自由来自清楚，而不是来自更多。',
-    quote: '',
-    source: shareBook.author,
-    tags: [],
-    book: shareBook,
-  }),
-  deckPaper: baseShareInput({
-    template: 'deck',
-    theme: 'paper',
-    title: '页边样书 · 摘录集',
-    body: '',
-    quote: '',
-    source: '我的读书摘录',
-    tags: [],
-    deck: shareDeckNotes,
-  }),
-  deckInk: baseShareInput({
-    template: 'deck',
-    theme: 'ink',
-    title: '页边样书 · 摘录集',
-    body: '',
-    quote: '',
-    source: '我的读书摘录',
-    tags: [],
-    deck: shareDeckNotes,
-  }),
+  quotePaper: quoteVariants.paper,
+  quoteInk: quoteVariants.ink,
+  quoteSage: quoteVariants.sage,
+  knowledgePaper: knowledgeVariants.paper,
+  knowledgeInk: knowledgeVariants.ink,
+  knowledgeSage: knowledgeVariants.sage,
+  condensedPaper: condensedVariants.paper,
+  condensedInk: condensedVariants.ink,
+  condensedSage: condensedVariants.sage,
+  bookPaper: bookVariants.paper,
+  bookInk: bookVariants.ink,
+  bookSage: bookVariants.sage,
+  deckPaper: deckVariants.paper,
+  deckInk: deckVariants.ink,
+  deckSage: deckVariants.sage,
+  badgePaper: badgeVariants.paper,
+  badgeInk: badgeVariants.ink,
+  badgeSage: badgeVariants.sage,
 } satisfies Record<string, ShareCardInput>
 
 export const libraryBooks: BookSummary[] = [

@@ -4,7 +4,7 @@ import type { ReaderStyle, RemovedPart } from '../../shared/types.js'
 import { cleanFormatHtml, htmlToText, normalizeForMatch, restoreDataImages, sanitizeChapterHtml, extractDataImages } from '../html.js'
 import { normalizeReaderStyle } from '../reader-style.js'
 import { stripReferenceSectionsFromHtml } from '../references.js'
-import { createLanguageModel, nonThinkingProviderOptions } from './provider.js'
+import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions } from './provider.js'
 import type { ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
@@ -46,7 +46,7 @@ export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
   if (args.config.provider === 'demo') {
     throw new Error('演示模式不支持 AI 排版，请先在设置里配置真实模型。')
   }
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法使用 AI 排版。')
   }
   if (!args.html) throw new Error('这一章没有可排版的正文。')

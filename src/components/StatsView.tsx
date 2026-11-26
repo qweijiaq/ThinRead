@@ -33,6 +33,23 @@ function formatTokens(value: number): string {
 }
 
 /**
+ * 热力图分级阈值的**唯一**定义（#261）：读满 5 分钟 / 15 分钟 / 30 分钟各升一级，
+ * 与 `level-0…level-4` 五个样式档位一一对应。原来是 JSX 里四层嵌套三元 + 三个裸数字，
+ * 调阈值要进渲染代码里找；现在阈值有了名字，legend 的 `[0,1,2,3,4]` 也由 `HEAT_LEVELS` 派生。
+ */
+const HEAT_THRESHOLDS = [300, 900, 1800] as const
+const HEAT_LEVELS = [0, 1, 2, 3, 4] as const
+
+function heatLevel(seconds: number): number {
+  if (seconds <= 0) return 0
+  let level = 1
+  for (const threshold of HEAT_THRESHOLDS) {
+    if (seconds >= threshold) level += 1
+  }
+  return level
+}
+
+/**
  * 按实际字形宽度截断（#155）。原来按「18 个字符」估算，但进度条从 x=360 起、留给标题的宽度
  * 只有 280px，22px 宋体下 18 个中文字符宽约 396px，导出图片里书名会压到进度条和数值上。
  * 用 `measureText` 逐字回退，中英混排/全角标点都不会算错；用码点切分避免劈开代理对。
@@ -182,6 +199,21 @@ function drawStatsImage(
   return canvas.toDataURL('image/png')
 }
 
+/**
+ * 徽章图的纵向排版（#244）。里程碑列表只认 `STREAK_MILESTONES`（与页面上的里程碑区块同一个
+ * 真值来源），所以这里不能再硬编码「恰好 3 项、间距 230」：项数变化时按可用高度重新分配，
+ * 但样式取值不超过原来的 230（3 项时结果与改前逐像素相同，多出来的里程碑也不会溢出画布）。
+ */
+const BADGE_FIRST_Y = 320
+/** 最后一枚徽章的中心线允许到达的高度：再往下会压到页脚（y=1120）上方的留白。 */
+const BADGE_LAST_Y = 780
+const BADGE_MAX_STEP = 230
+
+function badgeStep(count: number): number {
+  if (count <= 1) return 0
+  return Math.min(BADGE_MAX_STEP, (BADGE_LAST_Y - BADGE_FIRST_Y) / (count - 1))
+}
+
 function drawBadgeImage(summary: ReturnType<typeof getReadingSummary>, theme: ShareTheme): string {
   const canvas = document.createElement('canvas')
   canvas.width = 900
@@ -189,6 +221,7 @@ function drawBadgeImage(summary: ReturnType<typeof getReadingSummary>, theme: Sh
   const ctx = canvas.getContext('2d')
   if (!ctx) return ''
   const palette = sharePalette(theme)
+  const badgeSpacing = badgeStep(STREAK_MILESTONES.length)
   ctx.fillStyle = palette.background
   ctx.fillRect(0, 0, 900, 1200)
   ctx.fillStyle = palette.sheet
@@ -203,9 +236,9 @@ function drawBadgeImage(summary: ReturnType<typeof getReadingSummary>, theme: Sh
   ctx.font = '22px "Songti SC", serif'
   ctx.fillText(`${t('连续阅读')} ${summary.currentStreak} ${t('天')} · ${t('最长')} ${summary.longestStreak} ${t('天')}`, 450, 220)
 
-  ;[7, 30, 100].forEach((value, index) => {
+  ;STREAK_MILESTONES.forEach((value, index) => {
     const unlocked = summary.longestStreak >= value
-    const y = 320 + index * 230
+    const y = BADGE_FIRST_Y + index * badgeSpacing
     ctx.beginPath()
     ctx.arc(450, y, 82, 0, Math.PI * 2)
     ctx.fillStyle = unlocked ? palette.accent : palette.line
@@ -495,14 +528,13 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
           aria-label={`${t('最近')} ${heatmapDays} ${t('天阅读热力图')}`}
         >
           {heatmap.map((day) => {
-            const level =
-              day.seconds <= 0 ? 0 : day.seconds < 300 ? 1 : day.seconds < 900 ? 2 : day.seconds < 1800 ? 3 : 4
+            const level = heatLevel(day.seconds)
             return <span key={day.date} className={`heatmap-cell level-${level}`} title={`${day.date} · ${duration(day.seconds)}`} />
           })}
         </div>
         <div className="heatmap-legend">
           <span>{t('少')}</span>
-          {[0, 1, 2, 3, 4].map((level) => <span key={level} className={`heatmap-cell level-${level}`} />)}
+          {HEAT_LEVELS.map((level) => <span key={level} className={`heatmap-cell level-${level}`} />)}
           <span>{t('多')}</span>
         </div>
       </section>

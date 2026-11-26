@@ -1,6 +1,7 @@
 import type { BookTranslationOptions } from '../shared/types.js'
 
 import { detectSourceLanguage } from './ai/notes-prompts.js'
+import { isMissingApiKey } from './ai/provider.js'
 import { translateChapter } from './ai/translate.js'
 import {
   getBookSummary,
@@ -83,7 +84,7 @@ export async function runBookTranslation(args: {
   }
 
   const config = getActiveSettings('notes')
-  if (!config.apiKey && config.provider !== 'ollama' && config.provider !== 'lmstudio') {
+  if (isMissingApiKey(config)) {
     throw new Error('还没有配置 API Key，无法翻译原文。')
   }
 

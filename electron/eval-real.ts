@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import type { BookGenre } from '../shared/types.js'
 import { generateChapterNotes } from './ai/notes.js'
+import { isMissingApiKey } from './ai/provider.js'
 import { getChapter, getChapters, listBooks } from './db.js'
 import { getActiveSettings } from './settings.js'
 
@@ -49,7 +50,7 @@ const FIXTURES: EvalFixture[] = [
 /** 真实模型固定样例评测；需要用户在设置里配置 API Key，会消耗 token。 */
 export async function runRealEval(dataDir: string): Promise<void> {
   const settings = getActiveSettings('notes')
-  if (settings.provider === 'demo' || (!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'lmstudio')) {
+  if (settings.provider === 'demo' || isMissingApiKey(settings)) {
     throw new Error('SETUP REQUIRED：请先在设置里配置真实模型和 API Key。')
   }
   const results: Array<Record<string, unknown>> = []
@@ -155,7 +156,7 @@ export async function runRealBookEval(
   // 参数先校验：入参错误要在读数据库/花 token 之前就报出来。
   const chapterLimit = normalizeChapterLimit(limit)
   const settings = getActiveSettings('notes')
-  if (settings.provider === 'demo' || (!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'lmstudio')) {
+  if (settings.provider === 'demo' || isMissingApiKey(settings)) {
     throw new Error('SETUP REQUIRED：请先在设置里配置真实模型和 API Key。')
   }
   const book =

@@ -2,7 +2,7 @@ import * as cheerio from 'cheerio'
 
 import { htmlToText } from '../html.js'
 import type { ModelConfig } from './provider.js'
-import { createLanguageModel, nonThinkingProviderOptions } from './provider.js'
+import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 import { detectSourceLanguage } from './notes-prompts.js'
 
@@ -275,10 +275,10 @@ function isFatalAiError(error: unknown): boolean {
 /** 把 provider/SDK 的英文技术错误收敛成用户能读的一句话（原文过长时截断保留线索）。 */
 function userFacingReason(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '未知错误')
-  if (/401|403|invalid api key|unauthorized|authentication/i.test(raw)) {
+  if (/\b(?:401|403)\b|invalid api key|unauthorized|authentication/i.test(raw)) {
     return '模型服务鉴权失败，请检查 API Key 是否正确。'
   }
-  if (/429|rate limit|quota/i.test(raw)) return '模型服务限流或额度不足，请稍后重试。'
+  if (/\b429\b|rate limit|quota/i.test(raw)) return '模型服务限流或额度不足，请稍后重试。'
   if (/timeout|timed out|超时|aborted due to timeout/i.test(raw)) {
     return '模型服务请求超时，请稍后重试。'
   }
@@ -337,7 +337,7 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
   if (!detectSourceLanguage(args.text).foreign) {
     throw new Error('这一章看起来已经是中文，不需要翻译。')
   }
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法翻译原文。')
   }
 

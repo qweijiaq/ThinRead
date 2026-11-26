@@ -38,7 +38,7 @@ const meta = {
     docs: {
       description: {
         component:
-          '直接调用 renderShareCard 的纯展示组件，不经过 ShareDialog，也不需要 Electron preload。用于检查六种模板与 paper/ink/sage 三套配色。',
+          '直接调用 renderShareCard 的纯展示组件，不经过 ShareDialog，也不需要 Electron preload。覆盖六种模板（quote / knowledge / condensed / book / deck / badge）× 三套配色（paper / ink / sage）：quote…deck 每种模板的 paper、ink 各有一个 story，badge 三种配色各一个，三张「全部模板」网格各用一套配色。',
       },
     },
   },
@@ -105,6 +105,21 @@ export const DeckInk: Story = {
   args: { input: shareInputs.deckInk },
 }
 
+export const BadgePaper: Story = {
+  name: '里程碑 · 纸',
+  args: { input: shareInputs.badgePaper },
+}
+
+export const BadgeInk: Story = {
+  name: '里程碑 · 墨',
+  args: { input: shareInputs.badgeInk },
+}
+
+export const BadgeSage: Story = {
+  name: '里程碑 · 苔绿',
+  args: { input: shareInputs.badgeSage },
+}
+
 export const AllTemplates: Story = {
   name: '全部模板 (paper)',
   render: (args) => (
@@ -115,6 +130,7 @@ export const AllTemplates: Story = {
         shareInputs.condensedPaper,
         shareInputs.bookPaper,
         shareInputs.deckPaper,
+        shareInputs.badgePaper,
       ]}
       width={args.width ?? 260}
     />
@@ -131,6 +147,24 @@ export const AllTemplatesInk: Story = {
         shareInputs.condensedInk,
         shareInputs.bookInk,
         shareInputs.deckInk,
+        shareInputs.badgeInk,
+      ]}
+      width={args.width ?? 260}
+    />
+  ),
+}
+
+export const AllTemplatesSage: Story = {
+  name: '全部模板 (sage)',
+  render: (args) => (
+    <AllTemplatesGrid
+      inputs={[
+        shareInputs.quoteSage,
+        shareInputs.knowledgeSage,
+        shareInputs.condensedSage,
+        shareInputs.bookSage,
+        shareInputs.deckSage,
+        shareInputs.badgeSage,
       ]}
       width={args.width ?? 260}
     />

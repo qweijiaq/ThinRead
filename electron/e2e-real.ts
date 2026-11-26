@@ -7,6 +7,7 @@ import { formatChapter } from './ai/format.js'
 import { runLab } from './ai/lab.js'
 import { generateChapterNotes } from './ai/notes.js'
 import { notesCacheKey } from './ai/notes-cache.js'
+import { isMissingApiKey, type ModelConfig } from './ai/provider.js'
 import { deleteBook, getChapters, insertBook } from './db.js'
 import { getActiveSettings } from './settings.js'
 import { DEFAULT_READER_STYLE } from '../shared/types.js'
@@ -19,9 +20,6 @@ const CHAPTER_TEXT = [
   '环境设计比反复下决心更有效：把诱人的选项移出视线，减少一次选择需要消耗的注意力。',
   '这并不是否认意志的作用，而是把意志用在设计环境上，而不是用在每一次抵抗诱惑上。',
 ].join('')
-
-/** 这些服务商在本机跑，不需要 API Key。 */
-const LOCAL_PROVIDERS = new Set<string>(['ollama', 'lmstudio'])
 
 const TASK_LABELS: Record<string, string> = { notes: '读薄', compose: '成稿', lab: '实验室' }
 
@@ -41,10 +39,25 @@ function assertRealModelReady(task: RealModelTask) {
   if (!settings.model?.trim()) {
     throw new Error(`SETUP REQUIRED：${label}任务没有配置模型名。`)
   }
-  if (!settings.apiKey && !LOCAL_PROVIDERS.has(settings.provider)) {
+  if (isMissingApiKey(settings)) {
     throw new Error(`SETUP REQUIRED：${label}任务缺少 API Key，请先在设置里填写。`)
   }
   return settings
+}
+
+/**
+ * 模型配置对象只在这里组装一次。
+ *
+ * 原来本文件里有 5 处各写一份相同的四个字段，ModelConfig 增加字段（temperature、headers…）
+ * 时就得逐处同步，漏改一处会让 e2e 与真实链路的行为悄悄不一致。
+ */
+function toModelConfig(settings: ReturnType<typeof getActiveSettings>): ModelConfig {
+  return {
+    provider: settings.provider,
+    baseUrl: settings.baseUrl,
+    model: settings.model,
+    apiKey: settings.apiKey,
+  }
 }
 
 /** 需要真实 API Key 的端到端检查；由 --e2e-real 触发，不写用户数据库。 */
@@ -52,12 +65,7 @@ export async function runRealE2e(): Promise<void> {
   const notesSettings = assertRealModelReady('notes')
   const composeSettings = assertRealModelReady('compose')
   const labSettings = assertRealModelReady('lab')
-  const notesConfig = {
-    provider: notesSettings.provider,
-    baseUrl: notesSettings.baseUrl,
-    model: notesSettings.model,
-    apiKey: notesSettings.apiKey,
-  }
+  const notesConfig = toModelConfig(notesSettings)
   const noteUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   const notes = await generateChapterNotes(
     {
@@ -75,12 +83,7 @@ export async function runRealE2e(): Promise<void> {
   )
   if (notes.notes.length === 0) throw new Error('真实模型没有返回任何笔记。')
 
-  const composeConfig = {
-    provider: composeSettings.provider,
-    baseUrl: composeSettings.baseUrl,
-    model: composeSettings.model,
-    apiKey: composeSettings.apiKey,
-  }
+  const composeConfig = toModelConfig(composeSettings)
   const composeUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   const condensed = notes.notes.filter((note) => note.kind === 'condensed').map((note) => note.content).join('\n')
   const source = condensed || notes.notes.map((note) => note.content).join('\n')
@@ -106,12 +109,7 @@ export async function runRealE2e(): Promise<void> {
   try {
     const chapter = getChapters(book.id)[0]!
     const podcast = await runLab({
-      config: {
-        provider: labSettings.provider,
-        baseUrl: labSettings.baseUrl,
-        model: labSettings.model,
-        apiKey: labSettings.apiKey,
-      },
+      config: toModelConfig(labSettings),
       demo: false,
       request: { tool: 'podcast', bookIds: [book.id], chapterId: chapter.id },
     })
@@ -127,12 +125,7 @@ export async function runRealE2e(): Promise<void> {
       currentHtml: null,
       currentRemoved: [],
       style: DEFAULT_READER_STYLE,
-      config: {
-        provider: baseSettings.provider,
-        baseUrl: baseSettings.baseUrl,
-        model: baseSettings.model,
-        apiKey: baseSettings.apiKey,
-      },
+      config: toModelConfig(baseSettings),
       signal: AbortSignal.timeout(180_000),
     })
     if (!formatted.html.trim()) throw new Error('真实模型排版结果为空。')
@@ -170,7 +163,7 @@ export async function runRealE2e(): Promise<void> {
 /** 只跑「标准档 + 缓存」的真实模型检查；不写成稿/播客，成本最低。 */
 export async function runRealNotesE2e(): Promise<void> {
   const settings = getActiveSettings('notes')
-  if (settings.provider === 'demo' || (!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'lmstudio')) {
+  if (settings.provider === 'demo' || isMissingApiKey(settings)) {
     throw new Error('SETUP REQUIRED：请先在设置里配置真实模型和 API Key。')
   }
   const chapterText = [
@@ -196,12 +189,7 @@ export async function runRealNotesE2e(): Promise<void> {
     '把这个问题想清楚，专注就不再是一场苦役。',
   ].join('')
   const longer = `${chapterText}${chapterText}${chapterText}`
-  const config = {
-    provider: settings.provider,
-    baseUrl: settings.baseUrl,
-    model: settings.model,
-    apiKey: settings.apiKey,
-  }
+  const config = toModelConfig(settings)
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'thinread-notes-cache-'))
   // 缓存目录里有模型原始输出，必须无条件删除：两次生成之间或之后的任一断言抛错都不能跳过清理。
   try {

@@ -1,10 +1,10 @@
-import { useEffect, useState, type JSX } from 'react'
+import type { JSX } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 
 import type { ReadingApi, SaveFileResult, TtsAudio, TtsStatus } from '../../shared/types.js'
 import { ListenPanel } from '../components/ListenPanel.js'
-import { createApiStub } from './api-stub.js'
+import { useApiMock } from './api-stub.js'
 
 const script = `A：欢迎来到页边。今天我们不背结论，只把这一章里最难的一点聊清楚。
 B：好。我先给判断：真正稀缺的不是意志力，而是及时发现注意力已经漂走的那个动作。
@@ -43,16 +43,8 @@ const overrides: Partial<ReadingApi> = {
 }
 
 function ListenWithMock(): JSX.Element | null {
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    const previous = window.api
-    // 只有 Proxy 这一层需要断言，上面的 overrides 已经过类型检查。
-    window.api = Object.assign(createApiStub(), overrides) as ReadingApi
-    setReady(true)
-    return () => {
-      window.api = previous
-    }
-  }, [])
+  // 打桩与还原（含多 story 并存的还原守卫）由 `useApiMock` 统一负责（#249/#250）。
+  const ready = useApiMock(overrides)
   return ready ? <ListenPanel title="双人播客 · 样章" text={script} onClose={fn()} /> : null
 }
 

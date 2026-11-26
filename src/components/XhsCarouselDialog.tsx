@@ -20,6 +20,25 @@ function revokeUrls(urls: readonly string[]): void {
   for (const url of urls) URL.revokeObjectURL(url)
 }
 
+/**
+ * 覆盖检查的规模口径（#248）：**主进程**才是这套限额的权威，渲染层只是照它估 token 与费用，
+ * 所以这几个数字必须与 `electron/ai/xhs-coverage.ts` 的 `MAX_CHAPTER_CHARS = 10_000` /
+ * `MAX_TOTAL_CHARS = 36_000` 保持一致。原来三处裸字面量（36_000 / 10_000 / 12_000）散在估算式里，
+ * 与提示文案里的「每章前 1 万字符、全书最多 3.6 万字符」各说各话，后端调了截断策略就会静默失真。
+ *
+ * 边界说明：真正的单一真值需要 shared 层导出（`XHS_AUDIT_LIMITS`）供主进程与渲染端共用，
+ * 但那要改 `shared/` 与 `electron/`，超出本轮「只改 components/stories/locales」的范围。
+ * 这里先收敛成一份具名常量并标注上游出处，改上游时 `grep MAX_CHAPTER_CHARS` 能直接定位到本文件。
+ */
+const XHS_AUDIT_MAX_CHAPTER_CHARS = 10_000
+const XHS_AUDIT_MAX_TOTAL_CHARS = 36_000
+/** 卡片正文进 prompt 的上限（与主进程一致）。 */
+const XHS_AUDIT_MAX_CARD_CHARS = 12_000
+/** 覆盖检查的输出预算：主进程固定要求 2,000 token 的结构化结果。 */
+const XHS_AUDIT_OUTPUT_TOKENS = 2_000
+/** 字符 → token 的粗估系数（中英混排取 0.7 token/字）。 */
+const CHARS_PER_TOKEN_RATIO = 0.7
+
 /** 只在导出/复制的那一刻把 blob 转成 data URL（`bridge.saveImage/copyImage` 只接受 data URL）。 */
 async function blobToDataUrl(blob: Blob): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
@@ -310,12 +329,14 @@ export function XhsCarouselDialog({
         ? chapterOptions.filter((chapter) => chapter.id === selectedChapterId)
         : chapterOptions
     const chapterChars = Math.min(
-      36_000,
-      scopeChapters.reduce((sum, chapter) => sum + Math.min(10_000, chapter.chars), 0),
+      XHS_AUDIT_MAX_TOTAL_CHARS,
+      scopeChapters.reduce((sum, chapter) => sum + Math.min(XHS_AUDIT_MAX_CHAPTER_CHARS, chapter.chars), 0),
     )
     const cardChars = plan.cards.reduce((sum, card) => sum + (card.body || card.heading).length, 0)
-    const inputTokens = Math.ceil((chapterChars + Math.min(12_000, cardChars)) * 0.7)
-    const outputTokens = 2_000
+    const inputTokens = Math.ceil(
+      (chapterChars + Math.min(XHS_AUDIT_MAX_CARD_CHARS, cardChars)) * CHARS_PER_TOKEN_RATIO,
+    )
+    const outputTokens = XHS_AUDIT_OUTPUT_TOKENS
     const settings = await bridge.getSettings().catch(() => null)
     const price = settings ? settings.aiPricing[settings.notesModel || settings.model] : null
     const costHint = price
@@ -326,7 +347,7 @@ export function XhsCarouselDialog({
       : ''
     const confirmed = await confirmDialog({
       title: t('AI 覆盖检查'),
-      message: `${t('本次会检查')} ${scopeChapters.length || 1} ${t('章，发起 1 次模型请求；预计输入约')} ${inputTokens.toLocaleString()} token，${t('输出约 2,000 token')}${costHint}。${t('实际费用以你在设置里填写/配置的价格为准；继续？')}`,
+      message: `${t('本次会检查')} ${scopeChapters.length || 1} ${t('章，发起 1 次模型请求；预计输入约')} ${inputTokens.toLocaleString()} token，${t('输出约')} ${outputTokens.toLocaleString()} token${costHint}。${t('实际费用以你在设置里填写/配置的价格为准；继续？')}`,
       confirmLabel: t('开始检查'),
     })
     if (!confirmed) return

@@ -11,7 +11,7 @@ import type {
   TokenUsage,
 } from '../../shared/types.js'
 import { genreRule } from './genre.js'
-import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
+import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 const COMPOSE_PROMPT_VERSION = 'compose-v5'
@@ -180,7 +180,7 @@ export async function composeBook(args: ComposeArgs): Promise<BookComposeResult>
     const result = demoCompose(args, sources, sourceChars, startedAt)
     return result
   }
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法合并整本书。')
   }
 

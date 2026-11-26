@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { NewChapter } from '../db.js'
-import { createLanguageModel } from '../ai/provider.js'
+import { createLanguageModel, isMissingApiKey } from '../ai/provider.js'
 import type { ModelConfig } from '../ai/provider.js'
 import { supportsVision } from '../ai/note-images.js'
 import { tracedGenerateText } from '../ai/trace.js'
@@ -323,7 +323,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
   if (!supportsVision(options.config)) {
     throw new Error('当前模型不支持视觉。请先在设置里选择一个支持图片的模型，再使用 PDF 视觉解析。')
   }
-  if (!options.config.apiKey && options.config.provider !== 'ollama' && options.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(options.config)) {
     throw new Error('还没有配置 API Key，无法使用 PDF 视觉解析。')
   }
   const pdfjs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfJs

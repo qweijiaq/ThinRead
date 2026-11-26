@@ -20,7 +20,7 @@ import type {
 import { generatedNoteListSchema } from '../../shared/schemas.js'
 import { deriveTitle } from '../db.js'
 import { genreRule } from './genre.js'
-import { createLanguageModel, nonThinkingProviderOptions } from './provider.js'
+import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions } from './provider.js'
 import { traceAiStep, tracedGenerateText } from './trace.js'
 import { backoffDelay, sleep } from './retry.js'
 import type { ModelConfig } from './provider.js'
@@ -340,7 +340,7 @@ async function generateChapterNotesInner(
   signal: AbortSignal,
 ): Promise<GenerateResult> {
   if (args.demo) return demoGeneration(args, onPartial, signal)
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法生成读书笔记。')
   }
 
@@ -556,7 +556,7 @@ async function generateChapterNotesInner(
     createdAt: new Date().toISOString(),
   }
   const result = { notes: validatedNotes(notes), report }
-  if (!report.degraded?.length) await writeNotesCache(args, result, cards)
+  if (!report.degraded?.length) await writeNotesCache(args, result)
   return result
 }
 

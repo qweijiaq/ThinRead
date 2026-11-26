@@ -1,3 +1,5 @@
+import { logWarn } from '../logger.js'
+
 export interface AiLimiter {
   /** 传 signal 时，排队中被取消的请求会立即退出队列，不会白占一个并发位。 */
   acquire(signal?: AbortSignal): Promise<() => void>
@@ -66,5 +68,47 @@ export function createLimiter(limit: number): AiLimiter {
   }
 }
 
-const configured = Number(process.env.THINREAD_AI_CONCURRENCY)
-export const aiLimiter = createLimiter(Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_CONCURRENCY)
+const CONCURRENCY_ENV = 'THINREAD_AI_CONCURRENCY'
+
+/** 环境变量是手填的：非法值退回默认，小数取整，超过上限按上限算；调整过就返回原因。 */
+function concurrencyFromEnv(): { limit: number; adjusted: { configured: string; effective: number } | null } {
+  const raw = process.env[CONCURRENCY_ENV]
+  if (!raw?.trim()) return { limit: DEFAULT_CONCURRENCY, adjusted: null }
+  const configured = Number(raw)
+  const limit = normalizeLimit(configured)
+  // `Number('')` / `Number('abc')` 都是 NaN，`'6.9'` 会被取整成 6：
+  // 用户看不出实际生效值，运维排查时只能猜。这里把「填的值」和「生效的值」一起记下来。
+  const adjusted = !Number.isFinite(configured) || configured !== limit
+    ? { configured: raw, effective: limit }
+    : null
+  return { limit, adjusted }
+}
+
+const configuredConcurrency = concurrencyFromEnv()
+
+/**
+ * 模块求值早于 `initLogger()`，此时写日志会被丢掉，所以把这条提示留到第一次真正
+ * 申请并发位时再写，且只写一次。
+ */
+let concurrencyNoted = false
+function noteConcurrencyAdjustment(): void {
+  if (concurrencyNoted) return
+  concurrencyNoted = true
+  if (!configuredConcurrency.adjusted) return
+  logWarn('ai', 'AI 并发配置已调整', {
+    env: CONCURRENCY_ENV,
+    configured: configuredConcurrency.adjusted.configured,
+    effective: configuredConcurrency.adjusted.effective,
+    max: MAX_CONCURRENCY,
+  })
+}
+
+const innerLimiter = createLimiter(configuredConcurrency.limit)
+
+export const aiLimiter: AiLimiter = {
+  active: innerLimiter.active,
+  acquire(signal?: AbortSignal) {
+    noteConcurrencyAdjustment()
+    return innerLimiter.acquire(signal)
+  },
+}

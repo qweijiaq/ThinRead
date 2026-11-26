@@ -13,6 +13,24 @@ export interface ModelConfig {
 }
 
 /**
+ * 本机部署、不需要 API Key 的服务商。
+ *
+ * 这行判断原本在 book-compose / format / notes / translate / ipc … 十几处各抄一份，
+ * 新增本地后端（或改成按 localhost 判定）时必然漏改一处，本地模式就会被误判成
+ * 「还没有配置 API Key」。统一收在这两个函数里。
+ */
+const LOCAL_PROVIDERS = new Set<string>(['ollama', 'lmstudio'])
+
+export function isLocalProvider(provider: string): boolean {
+  return LOCAL_PROVIDERS.has(provider)
+}
+
+/** 「没填 Key 又不是本地服务商」= 未配置；任何需要真实模型的入口都该用它判断。 */
+export function isMissingApiKey(config: { provider: string; apiKey?: string | null }): boolean {
+  return !config.apiKey && !isLocalProvider(config.provider)
+}
+
+/**
  * DeepSeek V4 默认开启思考模式，会把输出预算花在 reasoning 上，导致 JSON 被截断、
  * 单章生成从几十秒变成十几分钟。读薄/卡片这类结构化任务显式关闭思考。
  * 只对 DeepSeek 模型生效；其他模型保持服务商默认。
@@ -46,7 +64,7 @@ export function createLanguageModel(config: ModelConfig): LanguageModel {
   }
 
   if (!config.baseUrl.trim()) throw new Error('还没有填写 Base URL。')
-  if (!config.apiKey && config.provider !== 'ollama' && config.provider !== 'lmstudio') throw new Error('还没有配置 API Key。')
+  if (isMissingApiKey(config)) throw new Error('还没有配置 API Key。')
 
   const provider = createOpenAICompatible({
     name: config.provider,

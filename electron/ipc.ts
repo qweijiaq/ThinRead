@@ -140,7 +140,7 @@ import {
 import { composeBook } from './ai/book-compose.js'
 import { rewriteComposeSection } from './ai/section-rewrite.js'
 import { expandPoint, generateChapterNotes } from './ai/notes.js'
-import { createLanguageModel } from './ai/provider.js'
+import { createLanguageModel, isMissingApiKey } from './ai/provider.js'
 import type { ModelConfig } from './ai/provider.js'
 import { askChapter, evaluateExplanation } from './ai/tutor.js'
 import { generateSessionSummary } from './ai/session-summary.js'
@@ -431,7 +431,7 @@ function beginNotesRun(
     notesRuns.delete(runKey)
   }
   const settings = getActiveSettings('notes')
-  if (settings.provider !== 'demo' && settings.provider !== 'ollama' && settings.provider !== 'lmstudio' && !settings.apiKey) {
+  if (settings.provider !== 'demo' && isMissingApiKey(settings)) {
     throw new Error('还没有配置 API Key。请打开右上角设置，选择模型并填入 Key。')
   }
   const controller = new AbortController()
@@ -2733,7 +2733,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     const base = listContent({ tool: 'chapter-notes', chapterId: chapter.id, limit: 1 })[0]
     if (!base) throw new Error('这一章还没有生成过笔记，先生成一版再对比。')
     const config = { ...getActiveSettings('notes'), model }
-    if (!config.apiKey && config.provider !== 'ollama' && config.provider !== 'lmstudio') throw new Error('对比模型还没有配置 API Key。')
+    if (isMissingApiKey(config)) throw new Error('对比模型还没有配置 API Key。')
     if (activeCompare) notifyPreviousTaskCancelled(event.sender)
     activeCompare?.abort()
     const controller = new AbortController()
@@ -3195,7 +3195,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     const base = listContent({ tool: 'book-compose', bookId: book.id, limit: 1 })[0]
     if (!base) throw new Error('这本书还没有成稿，先生成一版再对比。')
     const settings = { ...getActiveSettings('compose'), model }
-    if (!settings.apiKey && settings.provider !== 'ollama' && settings.provider !== 'lmstudio') throw new Error('对比模型还没有配置 API Key。')
+    if (isMissingApiKey(settings)) throw new Error('对比模型还没有配置 API Key。')
     const notes = listNotes(book.id)
     const chapters = getChapters(book.id).filter((chapter) => !chapter.hidden)
     const sources = chapters.flatMap((chapter) => {

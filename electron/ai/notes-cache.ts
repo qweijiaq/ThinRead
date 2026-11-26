@@ -4,12 +4,15 @@ import path from 'node:path'
 
 import type { GeneratedNote, NoteReport } from '../../shared/types.js'
 import { generatedNoteListSchema } from '../../shared/schemas.js'
-import type { Card, Chunk, CondenseOutput, GenerateArgs, GenerateResult } from './notes.js'
+import type { Chunk, CondenseOutput, GenerateArgs, GenerateResult } from './notes.js'
 
 export const NOTES_PROMPT_VERSION = 'notes-v8'
 
 const NOTES_CACHE_VERSION = 1
 const NOTES_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000
+/** 缓存目录名只在这里定义：写入与读取各抄一份字符串时，很容易「写一个目录、读另一个目录」。 */
+const NOTES_DIR = 'notes'
+const NOTES_CHECKPOINT_DIR = 'notes-checkpoint'
 
 /**
  * `Date.parse` 对缺失/非法时间戳返回 NaN，而 `NaN > TTL` 恒为 false，
@@ -38,12 +41,20 @@ async function writeAtomically(file: string, data: string): Promise<void> {
   }
 }
 
+/**
+ * 「写一个 JSON 缓存文件」只有这一个入口：目录创建、原子写入、失败静默的语义
+ * 在 `notes` 与 `notes-checkpoint` 两处都必须完全一致。
+ */
+async function writeAtomicJson(dir: string, file: string, payload: unknown): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  await writeAtomically(file, JSON.stringify(payload))
+}
+
 interface NotesCacheEntry {
   version: number
   createdAt: string
   notes: GeneratedNote[]
   report: NoteReport
-  cards: Card[]
 }
 
 export function notesCacheKey(args: GenerateArgs): string {
@@ -71,13 +82,13 @@ export function notesCacheKey(args: GenerateArgs): string {
 export async function readNotesCache(args: GenerateArgs, signal: AbortSignal): Promise<GenerateResult | null> {
   if (!args.cacheDir || args.demo || args.fresh || signal.aborted) return null
   try {
-    const file = path.join(args.cacheDir, 'notes', `${notesCacheKey(args)}.json`)
+    const file = path.join(args.cacheDir, NOTES_DIR, `${notesCacheKey(args)}.json`)
     const entry = JSON.parse(await readFile(file, 'utf8')) as NotesCacheEntry
     if (entry.version !== NOTES_CACHE_VERSION) return null
     if (!isFresh(entry.createdAt)) return null
     // report 只做真值判断会让字符串/数组被 `{...}` 展开成畸形对象（`{0:'x',…}`），
     // 下游 cached.report.cards/.model 全是 undefined。这里要求它是普通对象。
-    if (!Array.isArray(entry.notes) || !Array.isArray(entry.cards)) return null
+    if (!Array.isArray(entry.notes)) return null
     if (!entry.report || typeof entry.report !== 'object' || Array.isArray(entry.report)) return null
     const notes = generatedNoteListSchema.safeParse(entry.notes)
     if (!notes.success) return null
@@ -97,20 +108,19 @@ export async function readNotesCache(args: GenerateArgs, signal: AbortSignal): P
   }
 }
 
-export async function writeNotesCache(args: GenerateArgs, result: GenerateResult, cards: Card[]): Promise<void> {
+export async function writeNotesCache(args: GenerateArgs, result: GenerateResult): Promise<void> {
   if (!args.cacheDir || args.demo) return
   try {
-    const dir = path.join(args.cacheDir, 'notes')
-    await mkdir(dir, { recursive: true })
-    const file = path.join(dir, `${notesCacheKey(args)}.json`)
+    const dir = path.join(args.cacheDir, NOTES_DIR)
     const entry: NotesCacheEntry = {
       version: NOTES_CACHE_VERSION,
       createdAt: new Date().toISOString(),
       notes: result.notes,
       report: result.report,
-      cards,
     }
-    await writeAtomically(file, JSON.stringify(entry))
+    // 只写读得回来的字段：卡片正文曾随缓存一起落盘，但 `readNotesCache` 从不还原它们，
+    // 等于每章缓存里都塞着一份没人消费的死数据（`report.cards` 只是计数）。
+    await writeAtomicJson(dir, path.join(dir, `${notesCacheKey(args)}.json`), entry)
   } catch {
     // 缓存写入失败不影响生成结果。
   }
@@ -142,7 +152,7 @@ export async function readNotesCheckpoint(args: GenerateArgs): Promise<Map<strin
   const result = new Map<string, CondenseOutput>()
   if (!args.cacheDir || args.demo || args.fresh) return result
   try {
-    const file = path.join(args.cacheDir, 'notes-checkpoint', `${notesCacheKey(args)}.json`)
+    const file = path.join(args.cacheDir, NOTES_CHECKPOINT_DIR, `${notesCacheKey(args)}.json`)
     const entry = JSON.parse(await readFile(file, 'utf8')) as NotesCheckpointEntry
     if (entry.version !== NOTES_CHECKPOINT_VERSION) return result
     if (!isFresh(entry.createdAt)) return result
@@ -165,9 +175,7 @@ export async function writeNotesCheckpoint(
 ): Promise<void> {
   if (!args.cacheDir || args.demo) return
   try {
-    const dir = path.join(args.cacheDir, 'notes-checkpoint')
-    await mkdir(dir, { recursive: true })
-    const file = path.join(dir, `${notesCacheKey(args)}.json`)
+    const dir = path.join(args.cacheDir, NOTES_CHECKPOINT_DIR)
     const entry: NotesCheckpointEntry = {
       version: NOTES_CHECKPOINT_VERSION,
       createdAt: new Date().toISOString(),
@@ -178,7 +186,7 @@ export async function writeNotesCheckpoint(
         ]),
       ),
     }
-    await writeAtomically(file, JSON.stringify(entry))
+    await writeAtomicJson(dir, path.join(dir, `${notesCacheKey(args)}.json`), entry)
   } catch {
     // 检查点失败不影响本次生成。
   }

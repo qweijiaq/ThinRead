@@ -1,8 +1,55 @@
 import crypto from 'node:crypto'
 
+/**
+ * KDF 参数随记录一起持久化。
+ *
+ * 原来 `Records` 里只存 salt/hash，成本参数完全依赖 Node 的隐式默认值：Node 调整默认
+ * N/r/p、或将来想提高强度时，历史记录就再也验证不通过 —— 用户被永久锁在应用外
+ * （数据还在，但要手改 settings.json 才能救回来，体验等同丢数据）。
+ * `params` 可缺省：老记录按 `DEFAULT_SCRYPT_PARAMS` 校验，保持向后兼容。
+ */
+export interface AppLockScryptParams {
+  algo: 'scrypt'
+  n: number
+  r: number
+  p: number
+  keyLength: number
+}
+
 export interface AppLockRecord {
   salt: string
   hash: string
+  params?: AppLockScryptParams
+}
+
+const SALT_BYTES = 16
+const KEY_LENGTH = 64
+
+/** 与 Node 当前默认值一致；显式写下来，升级成本参数时才不会把老记录锁死。 */
+const DEFAULT_SCRYPT_PARAMS: AppLockScryptParams = {
+  algo: 'scrypt',
+  n: 16_384,
+  r: 8,
+  p: 1,
+  keyLength: KEY_LENGTH,
+}
+
+/** 记录里的参数可能被手改成任意值：越界/非整数一律退回默认，避免 `scryptSync` 直接抛错。 */
+function scryptParamsOf(record: AppLockRecord): AppLockScryptParams {
+  const params = record.params
+  if (!params || params.algo !== 'scrypt') return DEFAULT_SCRYPT_PARAMS
+  const valid =
+    Number.isInteger(params.n) && params.n >= 1024 && params.n <= 1_048_576 &&
+    Number.isInteger(params.r) && params.r >= 1 && params.r <= 32 &&
+    Number.isInteger(params.p) && params.p >= 1 && params.p <= 16 &&
+    Number.isInteger(params.keyLength) && params.keyLength >= 32 && params.keyLength <= 128
+  return valid
+    ? { algo: 'scrypt', n: params.n, r: params.r, p: params.p, keyLength: params.keyLength }
+    : DEFAULT_SCRYPT_PARAMS
+}
+
+function derive(passcode: string, salt: string, params: AppLockScryptParams): Buffer {
+  return crypto.scryptSync(passcode, salt, params.keyLength, { N: params.n, r: params.r, p: params.p })
 }
 
 /**
@@ -18,17 +65,18 @@ export function createAppLock(passcode: string): AppLockRecord {
   const normalized = normalizePasscode(passcode)
   // 空串/纯空格不该生成一条「看起来合法」的锁记录，否则别的调用路径会形成绕过。
   if (!isUsablePasscode(normalized)) throw new Error('应用锁密码至少 4 个字符。')
-  const salt = crypto.randomBytes(16).toString('hex')
-  const hash = crypto.scryptSync(normalized, salt, 64).toString('hex')
-  return { salt, hash }
+  const salt = crypto.randomBytes(SALT_BYTES).toString('hex')
+  const hash = derive(normalized, salt, DEFAULT_SCRYPT_PARAMS).toString('hex')
+  return { salt, hash, params: DEFAULT_SCRYPT_PARAMS }
 }
 
 export function verifyAppLock(passcode: unknown, record: AppLockRecord | null | undefined): boolean {
   if (!record?.salt || !record.hash) return false
   const normalized = normalizePasscode(passcode)
   if (!normalized) return false
+  const params = scryptParamsOf(record)
   try {
-    const actual = crypto.scryptSync(normalized, record.salt, 64)
+    const actual = derive(normalized, record.salt, params)
     const expected = Buffer.from(record.hash, 'hex')
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
   } catch {

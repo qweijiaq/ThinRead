@@ -82,6 +82,18 @@ export function TopBar({
     : settings.demo
       ? t('演示模式')
       : `${preset?.label ?? settings.provider} · ${settings.model}`
+  /**
+   * 顶栏的视图判定（#246）。
+   *
+   * 原来「当前正停在本书阅读视图」= `book && !notesActive && !mapActive && !labActive && !composeActive && !contentActive`
+   * 在书名和「重新解析」两处各抄一遍，外层 `book || notesActive || mapActive || …` 又是同一组布尔的取反，
+   * `!coreMode` 也散在三处。新增一个视图（统计页/周报）时很容易只改到其中一处，顶栏就会出现
+   * 「书名还显示着、重新解析按钮却没了」这类自相矛盾的状态。这里只留两份语义化判断：
+   * `otherViewActive`（任意非阅读视图开着）与 `fullNav`（非核心模式，显示全部导航项）。
+   * 两处书名/重解析条件仍写成 `book && !otherViewActive`，为的是让 TS 在这个分支里把 `book` 收窄成非空。
+   */
+  const otherViewActive = notesActive || mapActive || labActive || composeActive || contentActive
+  const fullNav = !coreMode
   return (
     <header className="topbar">
       <div className="topbar-left">
@@ -99,12 +111,12 @@ export function TopBar({
         >
           {t('页边')}
         </span>
-        {book || notesActive || mapActive || labActive || composeActive || contentActive ? (
+        {book || otherViewActive ? (
           <>
             <span className="topbar-divider" />
             {/* 「能不能重命名」不能和「显不显示书名」绑在同一个条件里：`onRenameBook` 是可选 prop，
                 调用方没传时书名整条消失，顶栏只剩「书架」，用户看不出当前在哪本书里。 */}
-            {book && !notesActive && !mapActive && !labActive && !composeActive && !contentActive ? (
+            {book && !otherViewActive ? (
               onRenameBook ? (
                 <button
                   type="button"
@@ -123,7 +135,7 @@ export function TopBar({
             <button type="button" className="ghost-button small" onClick={onLibrary}>
               {t('书架')}
             </button>
-            {book && !notesActive && !mapActive && !labActive && !composeActive && !contentActive ? (
+            {book && !otherViewActive ? (
               <button
                 type="button"
                 className="ghost-button small"
@@ -137,7 +149,7 @@ export function TopBar({
         ) : null}
       </div>
       <nav className="topbar-nav" aria-label={t('主要导航')}>
-        {!coreMode ? (
+        {fullNav ? (
           <button
             type="button"
             className={`ghost-button small${contentActive ? ' is-active' : ''}`}
@@ -165,7 +177,7 @@ export function TopBar({
         >
           {t('笔记库')}
         </button>
-        {!coreMode ? (
+        {fullNav ? (
           <button
             type="button"
             className={`ghost-button small${mapActive ? ' is-active' : ''}`}
@@ -175,7 +187,7 @@ export function TopBar({
             {t('知识地图')}
           </button>
         ) : null}
-        {!coreMode ? (
+        {fullNav ? (
           <button
             type="button"
             className={`ghost-button small${labActive ? ' is-active' : ''}`}

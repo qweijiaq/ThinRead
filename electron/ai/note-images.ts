@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import type { VisionMode } from '../../shared/types.js'
+import { logWarn } from '../logger.js'
 import type { ModelConfig } from './provider.js'
 
 export interface NoteImage {
@@ -152,6 +153,7 @@ function loadCanvas(): Promise<CanvasModule> {
 async function compressImage(
   dataUrl: string,
   signal: AbortSignal,
+  imageId: string,
 ): Promise<{ data: string; mediaType: string } | null> {
   if (signal.aborted) return null
   const parsed = parseDataUrl(dataUrl)
@@ -159,7 +161,10 @@ async function compressImage(
   try {
     if (signal.aborted) return null
     const { createCanvas, loadImage } = await loadCanvas()
+    if (signal.aborted) return null
     const image = await loadImage(parsed.bytes)
+    // 解码可能耗时数百毫秒，取消后不必再走一遍缩略图缩放 + JPEG 编码。
+    if (signal.aborted) return null
     if (image.width < MIN_IMAGE_DIMENSION || image.height < MIN_IMAGE_DIMENSION) return null
     const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(image.width, image.height))
     const width = Math.max(1, Math.round(image.width * scale))
@@ -173,7 +178,14 @@ async function compressImage(
     if (output.length > MAX_OUTPUT_BYTES) output = canvas.toBuffer('image/jpeg', 68)
     if (output.length === 0 || output.length > MAX_OUTPUT_BYTES) return null
     return { data: output.toString('base64'), mediaType: 'image/jpeg' }
-  } catch {
+  } catch (error) {
+    // 空 catch 会把「原生模块缺失 / 解码失败 / 内存不足 / 画布 API 变更」全部吞掉，
+    // 与上层 `next.dataUrl = ''` 叠加后，「故意不发的小图」和「链路坏了」在线上无法区分。
+    // 只记 image id 与错误摘要，不记图片内容。
+    logWarn('note-images', '图片处理失败，本次只保留图注', {
+      imageId,
+      error: error instanceof Error ? error.message : String(error),
+    })
     return null
   }
 }
@@ -193,7 +205,7 @@ export async function prepareNoteImages(
   for (const image of images) {
     const next: NoteImage = { ...image }
     if (useVision && used < max) {
-      const compressed = await compressImage(image.dataUrl, signal)
+      const compressed = await compressImage(image.dataUrl, signal, image.id)
       const bytes = compressed ? Math.floor((compressed.data.length * 3) / 4) : 0
       if (compressed && totalBytes + bytes <= MAX_TOTAL_IMAGE_BYTES) {
         next.data = compressed.data

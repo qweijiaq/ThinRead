@@ -1,7 +1,7 @@
 import type { ComposeSectionRewriteResult } from '../../shared/types.js'
 
 import { stripMarkdownFence } from './model-output.js'
-import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
+import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 interface RewriteSectionArgs {
@@ -29,7 +29,7 @@ export async function rewriteComposeSection(args: RewriteSectionArgs): Promise<C
   if (!selected.trim()) throw new Error('先选中要重写的文字。')
   if (selected.length > 6_000) throw new Error('选中片段太长，请分段重写。')
   if (args.demo) return { text: selected, demo: true }
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法重写选中的文字。')
   }
   const before = args.fullText.slice(Math.max(0, args.start - 1_200), args.start)

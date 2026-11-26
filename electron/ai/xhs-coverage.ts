@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 
 import type { XhsCoverageAudit } from '../../shared/types.js'
 
-import { createLanguageModel, type ModelConfig } from './provider.js'
+import { createLanguageModel, isMissingApiKey, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 export interface XhsCoverageChapter {
@@ -21,6 +21,17 @@ const XHS_COVERAGE_PROMPT_VERSION = 'xhs-coverage-v2'
 // 覆盖检查是辅助，不是形式化证明：默认只取每章开头和整本书的有限篇幅，避免一次烧掉近十万字符。
 const MAX_CHAPTER_CHARS = 10_000
 const MAX_TOTAL_CHARS = 36_000
+/**
+ * 卡片/漏点的篇幅与条数上限。
+ *
+ * 这些数字原本散落在代码里，而 prompt 文案里另写着「最多 20 条 / point 不超过 80 字」，
+ * 两边对不上：模型按 prompt 写、被代码悄悄截断。现在 prompt 直接插值引用同一组常量。
+ */
+const MAX_CARDS_CHARS = 12_000
+const MAX_MISSING_ITEMS = 20
+const MAX_POINT_CHARS = 120
+const MAX_EVIDENCE_CHARS = 160
+const COVERAGE_TIMEOUT_MS = 120_000
 
 /**
  * provider/SDK 的英文错误（401、429、TimeoutError、`fetch failed`）会原样进对话框，
@@ -29,10 +40,10 @@ const MAX_TOTAL_CHARS = 36_000
 function readableError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '未知错误')
   if (/本月 AI 预算|已取消|还没有配置 API Key/.test(raw)) return raw
-  if (/401|403|invalid api key|unauthorized|authentication/i.test(raw)) {
+  if (/\b(?:401|403)\b|invalid api key|unauthorized|authentication/i.test(raw)) {
     return '模型服务鉴权失败，请检查 API Key 是否正确。'
   }
-  if (/429|rate limit|quota/i.test(raw)) return '模型服务限流或额度不足，请稍后重试。'
+  if (/\b429\b|rate limit|quota/i.test(raw)) return '模型服务限流或额度不足，请稍后重试。'
   if (/timeout|timed out|aborted/i.test(raw)) return '模型服务请求超时，请稍后重试。'
   if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|fetch failed|Failed to parse URL|network/i.test(raw)) {
     return '无法连接模型服务，请检查网络与服务地址。'
@@ -65,7 +76,7 @@ export async function auditXhsCoverage(args: {
   if (args.demo) {
     return { missing: [], checkedChapters: args.chapters.length, note: '演示模式不会调用模型做覆盖检查。' }
   }
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法检查原书覆盖。')
   }
   if (args.cards.length === 0) return { missing: [], checkedChapters: 0, note: '还没有核心卡片。' }
@@ -100,7 +111,7 @@ export async function auditXhsCoverage(args: {
   const cardLines = args.cards
     .map((card, index) => `${index + 1}. [${card.chapterTitle ?? '未分章'}] ${card.title}：${card.content}`)
     .join('\n')
-    .slice(0, 12_000)
+    .slice(0, MAX_CARDS_CHARS)
   const chapterText = chapters
     .map((chapter) => `## ${chapter.title}\n${chapter.text}`)
     .join('\n\n')
@@ -129,13 +140,13 @@ export async function auditXhsCoverage(args: {
           '',
           '请输出 JSON：',
           '{"missing":[{"chapterTitle":"章节名","point":"一句具体的漏点","evidence":"正文中的短引用"}]}',
-          '没有明显漏点时返回 {"missing":[]}。最多列出 20 条；每条 point 不超过 80 字，evidence 不超过 80 字。',
+          `没有明显漏点时返回 {"missing":[]}。最多列出 ${MAX_MISSING_ITEMS} 条；每条 point 不超过 ${MAX_POINT_CHARS} 字，evidence 不超过 ${MAX_EVIDENCE_CHARS} 字。`,
         ].join('\n'),
         maxOutputTokens: 4_000,
         maxRetries: 1,
         abortSignal: args.signal
-          ? AbortSignal.any([args.signal, AbortSignal.timeout(120_000)])
-          : AbortSignal.timeout(120_000),
+          ? AbortSignal.any([args.signal, AbortSignal.timeout(COVERAGE_TIMEOUT_MS)])
+          : AbortSignal.timeout(COVERAGE_TIMEOUT_MS),
       },
     )
   } catch (error) {
@@ -168,12 +179,15 @@ export async function auditXhsCoverage(args: {
         // 标题匹配不上时返回 null，不要硬挂到第一章上（错章关联会串到按章展示和导出）。
         chapterId: chapter?.id ?? null,
         chapterTitle: chapter?.title ?? chapterTitle,
-        point: point.slice(0, 120),
-        evidence: typeof value.evidence === 'string' ? value.evidence.replace(/\s+/g, ' ').trim().slice(0, 160) : '',
+        point: point.slice(0, MAX_POINT_CHARS),
+        evidence:
+          typeof value.evidence === 'string'
+            ? value.evidence.replace(/\s+/g, ' ').trim().slice(0, MAX_EVIDENCE_CHARS)
+            : '',
       }
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .slice(0, 20)
+    .slice(0, MAX_MISSING_ITEMS)
   return {
     missing,
     checkedChapters: chapters.length,

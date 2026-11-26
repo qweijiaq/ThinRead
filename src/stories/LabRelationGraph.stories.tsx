@@ -1,9 +1,9 @@
-import { useEffect, useState, type JSX } from 'react'
+import type { JSX } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import type { LabArtifact, ReadingApi, RelationGraph } from '../../shared/types.js'
 import { LabRelationGraph } from '../components/LabRelationGraph.js'
-import { createApiStub } from './api-stub.js'
+import { useApiMock } from './api-stub.js'
 
 const relationGraphFixture: RelationGraph = {
   title: '雾港疑云',
@@ -127,26 +127,28 @@ const relationGraphFixture: RelationGraph = {
   ],
 }
 
+/**
+ * mock 与真实声明的签名必须逐字一致（#251）：`shared/types.ts` 里是
+ * `getLabArtifact(tool: string, scope?: string): Promise<LabArtifact | null>`，
+ * 原来这里写成 `scope: string`（必填）且返回不可空的 `Promise<LabArtifact>`，
+ * 又靠 `as ReadingApi` 把偏差吞掉 —— 接口演进时 story 会「假通过」。
+ * 现在 overrides 过 `Partial<ReadingApi>` 检查，签名漂移当场编译报错。
+ */
+const overrides: Partial<ReadingApi> = {
+  getLabArtifact: async (tool: string, scope?: string): Promise<LabArtifact | null> => ({
+    id: 'relation-story',
+    tool,
+    scope: scope ?? '',
+    title: '人物关系图',
+    content: JSON.stringify(relationGraphFixture),
+    meta: null,
+    createdAt: '2026-11-01T00:00:00.000Z',
+  }),
+}
+
 function LabRelationGraphWithMock(): JSX.Element | null {
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    const previous = window.api
-    window.api = Object.assign(createApiStub(), {
-      getLabArtifact: async (tool: string, scope: string): Promise<LabArtifact> => ({
-        id: 'relation-story',
-        tool,
-        scope,
-        title: '人物关系图',
-        content: JSON.stringify(relationGraphFixture),
-        meta: null,
-        createdAt: '2026-11-01T00:00:00.000Z',
-      }),
-    }) as ReadingApi
-    setReady(true)
-    return () => {
-      window.api = previous
-    }
-  }, [])
+  // 打桩与还原（含多 story 并存的还原守卫）由 `useApiMock` 统一负责（#249/#250）。
+  const ready = useApiMock(overrides)
   return ready ? <LabRelationGraph bookId="book-story" bookTitle="雾港疑云" /> : null
 }
 

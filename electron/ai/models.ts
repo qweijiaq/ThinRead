@@ -6,10 +6,19 @@ function trimBase(value: string): string {
   return value.trim().replace(/\/+$/, '')
 }
 
+/**
+ * Anthropic 官方端点。
+ *
+ * 设置页刻意把 `PROVIDER_PRESETS` 里 anthropic 的 `baseUrl` 留空（留空 = 用官方端点，
+ * `createAnthropic` 在缺省时用的也是这个地址），所以这里不能从 preset 推导；
+ * 「读模型列表」是本模块唯一需要具体地址的地方，收敛成这一个常量即可。
+ */
+const ANTHROPIC_DEFAULT_BASE_URL = 'https://api.anthropic.com'
+
 function endpointFor(provider: ProviderId, baseUrl: string): string {
   const base = trimBase(baseUrl)
   if (provider === 'anthropic') {
-    const root = base || 'https://api.anthropic.com'
+    const root = base || ANTHROPIC_DEFAULT_BASE_URL
     return /\/v1$/i.test(root) ? `${root}/models` : `${root}/v1/models`
   }
   return `${base}/models`

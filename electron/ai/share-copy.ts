@@ -1,6 +1,6 @@
 import type { ShareCopyResult } from '../../shared/types.js'
 
-import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
+import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 interface OptimizeArgs {
@@ -64,7 +64,7 @@ export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyRe
   // 空正文校验放在 demo 分支之前：否则演示模式会返回空标题 + 一条空白要点。
   if (!source) throw new Error('没有可以优化的正文。')
   if (args.demo) return fallback(args.title, source)
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法优化文案。')
   }
 

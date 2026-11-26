@@ -77,6 +77,37 @@ interface BookFileRef {
   size: number
 }
 
+/**
+ * `books-manifest.json` 的唯一解析入口。
+ *
+ * 原来「导出快照」与「恢复」各解析一遍、严格程度还不同（一处只校验 hash，另一处还要求
+ * size 是 number），后续只会修一处；且裸 `JSON.parse` 会让损坏的清单把原始 SyntaxError
+ * 抛给用户，与模块其它地方的中文可读错误风格不一致。
+ */
+function parseBooksManifest(raw: Uint8Array | undefined): Record<string, BookFileRef> | null {
+  if (!raw) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(raw))
+  } catch {
+    throw new Error('备份清单（books-manifest.json）已损坏，无法读取书文件。')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('备份清单（books-manifest.json）格式不正确，无法读取书文件。')
+  }
+  const manifest: Record<string, BookFileRef> = {}
+  for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const ref = value as { hash?: unknown; size?: unknown } | null
+    // 缺 hash 的条目等于「这本书的书文件丢了」：静默跳过会让恢复出来的书少文件却看起来成功。
+    if (!ref || typeof ref.hash !== 'string' || !ref.hash) {
+      throw new Error(`备份清单里的书文件条目已损坏：${name}`)
+    }
+    // size 只用于二次校验；缺失时按 0 处理，恢复流程会跳过 size 比对（hash 校验仍然生效）。
+    manifest[name] = { hash: ref.hash, size: typeof ref.size === 'number' ? ref.size : 0 }
+  }
+  return manifest
+}
+
 export function backupsDir(dataDir: string): string {
   return path.join(dataDir, BACKUP_DIR)
 }
@@ -343,13 +374,10 @@ export function exportBackup(dataDir: string, id: string, destination: string): 
 export function exportSelfContainedBackup(dataDir: string, id: string, destination: string): void {
   const archivePath = archivePathFor(dataDir, id)
   const files = unzipBackup(archivePath)
-  const manifestRaw = files['books-manifest.json']
-  if (manifestRaw) {
-    const parsed = JSON.parse(new TextDecoder().decode(manifestRaw)) as Record<string, unknown>
+  const manifest = parseBooksManifest(files['books-manifest.json'])
+  if (manifest) {
     const blobs = backupBlobsDir(dataDir)
-    for (const value of Object.values(parsed)) {
-      const ref = value as Partial<BookFileRef> | null
-      if (!ref || typeof ref.hash !== 'string') continue
+    for (const ref of Object.values(manifest)) {
       const blob = path.join(blobs, ref.hash)
       if (!fs.existsSync(blob)) throw new Error('备份缺少书文件，无法生成自包含快照。')
       files[`blobs/${ref.hash}`] = new Uint8Array(fs.readFileSync(blob))

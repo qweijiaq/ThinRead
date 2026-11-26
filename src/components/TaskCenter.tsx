@@ -83,6 +83,27 @@ const STATUS_LABEL: Record<BackgroundTask['status'], string> = {
 /** 未知状态（旧版本存档/手工改过的 localStorage）的兜底文案。 */
 const STATUS_FALLBACK = '已结束'
 
+/**
+ * 「任务是否已结束」的唯一判据（#245）。
+ *
+ * 上方的角标计数用白名单（`done | error | cancelled`），而「清除已结束」按钮原来用黑名单
+ * （`status !== 'running' && status !== 'paused'`）挑任务——两者只是**碰巧**等价：`BackgroundTask['status']`
+ * 一旦多出一个未结束状态（例如 `pending`），按钮就会把仍在跑的任务一并 dismiss，
+ * 还会连带触发父组件的 `bridge.dismissAiJob`（丢任务存档）。
+ * 写成穷举的 `Record` 后，新增状态必须在这里显式表态，漏写直接编译报错。
+ */
+const STATUS_FINISHED: Record<BackgroundTask['status'], boolean> = {
+  running: false,
+  paused: false,
+  done: true,
+  error: true,
+  cancelled: true,
+}
+
+function isFinished(status: BackgroundTask['status']): boolean {
+  return STATUS_FINISHED[status] ?? false
+}
+
 export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }: TaskCenterProps): JSX.Element | null {
   useLocale()
   const [open, setOpen] = useState(false)
@@ -115,10 +136,15 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
   }, [open])
 
   if (tasks.length === 0) return null
-  const running = tasks.filter((task) => task.status === 'running').length
-  const finished = tasks.filter(
-    (task) => task.status === 'done' || task.status === 'error' || task.status === 'cancelled',
-  ).length
+  const runningTasks = tasks.filter((task) => task.status === 'running')
+  const finishedTasks = tasks.filter((task) => isFinished(task.status))
+  const running = runningTasks.length
+  const finished = finishedTasks.length
+
+  /** 「清除已结束」：角标计数与真正被清掉的任务必须是同一个列表，否则会多清。 */
+  function dismissFinished(): void {
+    finishedTasks.forEach((task) => onDismiss(task.id))
+  }
 
   return (
     <div className={`task-center${open ? ' is-open' : ''}`} aria-live="polite">
@@ -140,7 +166,7 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
               <button
                 type="button"
                 className="text-button muted"
-                onClick={() => tasks.filter((task) => task.status !== 'running' && task.status !== 'paused').forEach((task) => onDismiss(task.id))}
+                onClick={dismissFinished}
               >
                 {t('清除已结束')}
               </button>

@@ -8,13 +8,33 @@ import { confirmDialog } from './ConfirmDialog.js'
 import { fullDateTime } from './locale-date.js'
 
 /**
+ * 时间戳的统一解析口径（#247）：能解析成数字就用数字，解析不了（空串、旧格式、被手改过的配置）
+ * 一律当作「没有这个时间」。
+ *
+ * 原来这里直接比字符串（`latest > (lastPullAt || lastPushAt || '')`），依赖 ISO 串的字典序：
+ * 远端 `createdAt` 由 `electron/webdav-sync.ts` 的 `createdAtFromName()` 固定成
+ * `YYYY-MM-DDTHH:mm:ss.000Z`，而 `lastPullAt/lastPushAt` 是本进程 `new Date().toISOString()`——
+ * 只要一侧少了毫秒（旧配置、手写配置、别的时区偏移写法），字典序就会把「其实更早」判成更新，
+ * 「远端有更新」这个提示直接失真。归一到毫秒数后不再依赖字符串格式。
+ */
+function timestampOf(value: string | undefined): number {
+  if (!value) return Number.NEGATIVE_INFINITY
+  const parsed = Date.parse(value)
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed
+}
+
+/**
  * 「远端有比本地更新的快照」的唯一判据：列表首项（最新）严格晚于上次拉取/推送时间。
  * 原来这套表达式在挂载、保存并测试、推送三处各写一遍，删除分支干脆漏了。
  */
 function remoteHasNewSnapshot(items: SyncSnapshot[], config: WebDavConfigView | null): boolean {
   if (!config) return false
-  const latest = items[0]?.createdAt ?? ''
-  return Boolean(latest && latest > (config.lastPullAt || config.lastPushAt || ''))
+  const latest = items[0]?.createdAt
+  if (!latest) return false
+  const latestAt = timestampOf(latest)
+  if (latestAt === Number.NEGATIVE_INFINITY) return false
+  const lastSyncAt = Math.max(timestampOf(config.lastPullAt), timestampOf(config.lastPushAt))
+  return latestAt > lastSyncAt
 }
 
 /** WebDAV 快照同步：和本地文件夹同步一样是手动快照，不实时改动远端。 */

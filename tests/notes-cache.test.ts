@@ -64,7 +64,7 @@ test('content-hash cache round-trips without calling the model', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'notes-cache-'))
   try {
     const source = args(dir)
-    await writeNotesCache(source, { notes: [note], report }, [])
+    await writeNotesCache(source, { notes: [note], report })
     const cached = await readNotesCache(source, new AbortController().signal)
     assert.ok(cached)
     assert.equal(cached.notes.length, 1)

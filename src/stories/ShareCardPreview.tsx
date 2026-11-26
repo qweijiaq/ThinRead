@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 
+import { t, useLocale } from '../lib/i18n.js'
 import { renderShareCard, type ShareCardInput } from '../lib/share-card.js'
 
 interface ShareCardPreviewProps {
@@ -13,6 +14,9 @@ interface ShareCardPreviewProps {
  * 用于在 Storybook 里并列检查六种模板和 paper/ink/sage 三套配色。
  */
 export function ShareCardPreview({ input, width = 320, className = '' }: ShareCardPreviewProps): JSX.Element {
+  // `t()` 自己不订阅语言变化（#252）：不调 `useLocale()` 的话，无障碍名称会停在挂载时那种语言，
+  // 而卡片像素本身已经按新语言重画（`renderShareCard` 内部走 `t()`）。
+  useLocale()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [error, setError] = useState<string | null>(null)
   /**
@@ -56,7 +60,7 @@ export function ShareCardPreview({ input, width = 320, className = '' }: ShareCa
       <canvas
         ref={canvasRef}
         role="img"
-        aria-label={`分享卡预览：${input.title || input.quote}`}
+        aria-label={`${t('分享卡预览：')}${input.title || input.quote}`}
         style={{
           display: 'block',
           width: '100%',

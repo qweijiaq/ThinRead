@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import type { JSX } from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 
 import type { ReadingApi, XhsCoverageAudit } from '../../shared/types.js'
 import { XhsCarouselDialog } from '../components/XhsCarouselDialog.js'
-import { createApiStub } from './api-stub.js'
+import { useApiMock } from './api-stub.js'
 import { articleChapter, xhsNotes } from './fixtures.js'
 
 /**
@@ -35,24 +35,9 @@ const overrides: Partial<ReadingApi> = {
 }
 
 function XhsCarouselWithMock(): JSX.Element | null {
-  const [ready, setReady] = useState(false)
-  /** 本次挂载写入的 stub：卸载时只有当前值仍是它才还原，见下面的注释。 */
-  const installedRef = useRef<ReadingApi | null>(null)
-  useEffect(() => {
-    const previous = window.api
-    // 只对 Proxy 那一层断言，overrides 已经被类型检查过。
-    const stub = Object.assign(createApiStub(), overrides) as ReadingApi
-    installedRef.current = stub
-    window.api = stub
-    setReady(true)
-    return () => {
-      // Docs 页面会同时挂载多个 story 预览。无条件 `window.api = previous` 会把别人的 stub
-      // 换成本次挂载前捕获的旧值（甚至更早的 mock），别的 story 就静默拿到错误数据。
-      // 只在当前值仍是自己写的那个时才还原，其余情况交给后挂载者自己收尾。
-      if (window.api === installedRef.current) window.api = previous
-      installedRef.current = null
-    }
-  }, [])
+  // Docs 页会同时挂载多个 story 预览：`useApiMock` 只在「当前 window.api 仍是自己写的那份」时还原，
+  // 不会把后挂载者的 stub 换成本次挂载前捕获的旧值（#249/#250）。
+  const ready = useApiMock(overrides)
   return ready ? (
     <XhsCarouselDialog
       bookId="book-thinread-demo"

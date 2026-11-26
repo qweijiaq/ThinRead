@@ -1,7 +1,7 @@
 import type { Note, SessionSummary } from '../../shared/types.js'
 
 import { stripMarkdownFence } from './model-output.js'
-import { createLanguageModel, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
+import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 interface SessionSummaryArgs {
@@ -39,17 +39,42 @@ const SUMMARY_BUDGET_MS = 120_000
 const MIN_RETRY_BUDGET_MS = 20_000
 const TRUNCATED_NOTICE = '> 模型输出上限把这份小结截断了，可以点「重新生成」再试一次。'
 
+/** 输入预算：正文与笔记都按这个口径裁剪，成本核算和 prompt 长度才说得清。 */
+const INPUT_CHAR_BUDGET = 14_000
+const MAX_NOTES = 24
+const NOTE_CONTENT_CHARS = 180
+/** 900 token 会把三节小结截断，所以首轮就给足；仍被截断再用更大的上限重试一次。 */
+const MAX_OUTPUT_TOKENS_FIRST = 2_400
+const MAX_OUTPUT_TOKENS_RETRY = 4_000
+/** 正文被截断时明确告知模型，避免它顺着半个句子「补写」出原文没有的内容。 */
+const INPUT_TRUNCATED_NOTICE = '\n\n（以上正文按长度截断，后面的内容没有提供。）'
+
+/**
+ * 按码点截断：`String.prototype.slice` 按 UTF-16 码元切，边界正好落在 emoji 或
+ * CJK 扩展汉字的代理对中间时会留下孤立代理项（序列化进请求体可能报错或丢字）。
+ * 只有在切口前一格是高位代理时才退一格，因此长度预算仍按码元精确控制。
+ */
+export function truncateAtCodePoint(text: string, maxChars: number): string {
+  if (maxChars <= 0) return ''
+  if (text.length <= maxChars) return text
+  let cut = maxChars
+  const previous = text.charCodeAt(cut - 1)
+  if (previous >= 0xd800 && previous <= 0xdbff) cut -= 1
+  return text.slice(0, cut)
+}
+
 /** 根据当前章节和本次阅读时长生成一份可保存的阅读小结。 */
 export async function generateSessionSummary(args: SessionSummaryArgs): Promise<SessionSummary> {
   if (args.demo) return demoSummary(args)
-  if (!args.config.apiKey && args.config.provider !== 'ollama' && args.config.provider !== 'lmstudio') {
+  if (isMissingApiKey(args.config)) {
     throw new Error('还没有配置 API Key，无法生成阅读小结。')
   }
-  const text = args.chapterText.slice(0, 14_000)
-  if (!text.trim()) throw new Error('这一章没有可总结的正文。')
+  const clipped = truncateAtCodePoint(args.chapterText, INPUT_CHAR_BUDGET)
+  if (!clipped.trim()) throw new Error('这一章没有可总结的正文。')
+  const text = clipped.length < args.chapterText.length ? `${clipped}${INPUT_TRUNCATED_NOTICE}` : clipped
   const notes = args.notes
-    .slice(0, 24)
-    .map((note) => `- ${note.title}：${note.content.slice(0, 180)}`)
+    .slice(0, MAX_NOTES)
+    .map((note) => `- ${note.title}：${truncateAtCodePoint(note.content, NOTE_CONTENT_CHARS)}`)
     .join('\n')
 
   const prompt = [
@@ -92,12 +117,12 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
       },
     )
 
-  // 900 token 会把三节小结截断；先给足空间，若仍被截断再重试一次更大的上限。
+  // 首轮就用 MAX_OUTPUT_TOKENS_FIRST，若仍被截断再重试一次更大的上限。
   // 但重试要把整章正文 + 笔记整包重发（输入 token 直接翻倍），而 trace 的预算护栏只按单次调用算，
   // 120s 的单次超时叠加后最坏墙钟是 240s（渲染层只能一直转圈）。所以重试必须同时满足
   // 「没被取消」和「总预算还够」，否则把第一次的结果当兜底返回并标注可能被截断。
   const startedAt = Date.now()
-  let result = await run(2_400, SUMMARY_BUDGET_MS)
+  let result = await run(MAX_OUTPUT_TOKENS_FIRST, SUMMARY_BUDGET_MS)
   if (result.finishReason === 'length') {
     const remaining = SUMMARY_BUDGET_MS - (Date.now() - startedAt)
     if (args.signal?.aborted || remaining < MIN_RETRY_BUDGET_MS) {
@@ -108,7 +133,7 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
         markdown: `${truncated}\n\n${TRUNCATED_NOTICE}`,
       }
     }
-    result = await run(4_000, Math.min(SUMMARY_BUDGET_MS, remaining))
+    result = await run(MAX_OUTPUT_TOKENS_RETRY, Math.min(SUMMARY_BUDGET_MS, remaining))
     if (result.finishReason === 'length') {
       throw new Error('阅读小结被截断，请重试或换一个模型。')
     }
