@@ -182,15 +182,11 @@ export function useFormatPanel(options: FormatPanelOptions): FormatPanelState {
       try {
         const result = await bridge.formatChapter(chapterId, instruction, options)
         if (token !== tokenRef.current) return
-        // 事件可能因为章已切走被丢弃，这里兜底同步镜像（撤销提示用的是发起时快照，不受顺序影响）。
-        removedRef.current = result.removed
-        setChapter((current) =>
-          current && current.id === chapterId
-            ? { ...current, formattedHtml: result.html, removed: result.removed, chars: result.chars }
-            : current,
-        )
-        setStyle(result.style)
-        setNote(result.note)
+        // 正文/样式/removed 只由 `chapter:formatted` 事件写回（主进程在返回结果之前先 `send`，
+        // 与 invoke 走同一条 IPC 管道，先到）。原来这里再写一遍是**假的兜底**：`setChapter`
+        // 只在「当前章节仍是这一章」时生效，而那正是事件已经到达的情况；章已切走时它什么都不改，
+        // 却会把别的章的 `style`/`note`/`removed` 盖到当前面板上。所以 promise 路径只补事件管不了的
+        // 一件事：把 AI 回复接进对话记录（只有这里知道用户这次输入的 instruction）。
         if (instruction?.trim()) {
           setMessages((previous) => [...previous, { role: 'ai', text: result.note }])
         }
@@ -201,7 +197,7 @@ export function useFormatPanel(options: FormatPanelOptions): FormatPanelState {
         if (token === tokenRef.current) setBusy(false)
       }
     },
-    [chapterId, setChapter, setStyle],
+    [chapterId],
   )
 
   const resetChapterFormat = useCallback(async () => {

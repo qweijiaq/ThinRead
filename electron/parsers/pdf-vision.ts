@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -136,16 +135,52 @@ const CONCURRENCY = 2
 const VISION_PROMPT_VERSION = 'pdf-vision-v1'
 const VISION_FORMAT_PROMPT_VERSION = 'pdf-vision-format-v1'
 
+/**
+ * 视觉缓存保留上限。每页一个 `.md`，内容是整本书的正文，只写不删会随导入量无限增长，
+ * 也等于把用户书籍长期留在磁盘上：超过条数上限按 mtime 删最旧的，超过 TTL 直接删。
+ */
+const MAX_CACHE_FILES = 2_000
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
 /** 缓存写临时文件再 rename：进程被杀 / 磁盘写满不会留下半截文件被当成本次结果永久命中。 */
-function writeCacheFile(cachePath: string, text: string): void {
+async function writeCacheFile(cachePath: string, text: string): Promise<void> {
   const tempPath = `${cachePath}.${process.pid}.tmp`
   try {
-    fs.writeFileSync(tempPath, text, 'utf8')
-    fs.renameSync(tempPath, cachePath)
+    await fsp.writeFile(tempPath, text, 'utf8')
+    await fsp.rename(tempPath, cachePath)
   } catch (error) {
-    fs.rmSync(tempPath, { force: true })
+    await fsp.rm(tempPath, { force: true }).catch(() => undefined)
     logWarn('pdf-vision:cache', '视觉解析缓存写入失败，本次结果不入缓存', {
       cachePath,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+/** 缓存清理：先按 TTL 删过期，再按条数上限删最旧的。失败只记日志，不影响本次导入。 */
+async function pruneVisionCache(cacheDir: string): Promise<void> {
+  try {
+    const now = Date.now()
+    const kept: Array<{ file: string; at: number }> = []
+    for (const name of await fsp.readdir(cacheDir)) {
+      if (!name.endsWith('.md')) continue
+      const file = path.join(cacheDir, name)
+      try {
+        const stat = await fsp.stat(file)
+        if (now - stat.mtimeMs > CACHE_TTL_MS) await fsp.rm(file, { force: true })
+        else kept.push({ file, at: stat.mtimeMs })
+      } catch {
+        // 并发删除或权限问题：跳过这一条即可。
+      }
+    }
+    if (kept.length <= MAX_CACHE_FILES) return
+    kept.sort((left, right) => left.at - right.at)
+    for (const entry of kept.slice(0, kept.length - MAX_CACHE_FILES)) {
+      await fsp.rm(entry.file, { force: true })
+    }
+  } catch (error) {
+    logWarn('pdf-vision:cache', '视觉解析缓存清理失败，已忽略', {
+      cacheDir,
       error: error instanceof Error ? error.message : String(error),
     })
   }
@@ -305,11 +340,15 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
 
   try {
     const pageNumbers = parsePageSelection(options.pages, doc.numPages)
-    const imageDir = await fs.mkdtempSync(path.join(os.tmpdir(), 'thinread-vision-pdf-'))
+    const imageDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'thinread-vision-pdf-'))
     try {
       const model = createLanguageModel(options.config)
       const cacheDir = options.dataDir ? path.join(options.dataDir, 'vision-pdf-cache') : ''
-      if (cacheDir) fs.mkdirSync(cacheDir, { recursive: true })
+      if (cacheDir) {
+        // 主进程里不用同步 IO：整本导入时每页一次同步读写会反复卡住事件循环（IPC、取消信号都排在后面）。
+        await fsp.mkdir(cacheDir, { recursive: true })
+        await pruneVisionCache(cacheDir)
+      }
       let done = 0
       let failed = 0
       let renderMissed = 0
@@ -354,7 +393,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
           const cachePath = cacheDir ? path.join(cacheDir, `${cacheKey}.md`) : ''
           if (cachePath) {
             try {
-              const cached = fs.readFileSync(cachePath, 'utf8').trim()
+              const cached = (await fsp.readFile(cachePath, 'utf8')).trim()
               if (cached) text = cached
             } catch {
               // 没有缓存就走模型。
@@ -404,7 +443,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
                 },
               )
               text = cleanMarkdown(response.text)
-              if (cachePath && text) writeCacheFile(cachePath, text)
+              if (cachePath && text) await writeCacheFile(cachePath, text)
             } catch (error) {
               // 用户取消必须向上传播：吞掉的话，取消落在最后一页时会把半成品当成功写库。
               if (options.signal?.aborted) throw error

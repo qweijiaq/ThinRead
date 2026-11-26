@@ -1,3 +1,4 @@
+import { isFreshJobError } from '../lib/task-status.js'
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
@@ -27,6 +28,53 @@ import { EMPTY_GENERATION, parseComposeArtifact, versionLabel, type GenerationVi
 import { todayStamp } from '../lib/export.js'
 import { BOOK_GENRE_OPTIONS, bookGenreLabel } from '../lib/genres.js'
 import { Markdown } from './Markdown.js'
+
+/**
+ * 成书合并的展示常量（#224）。
+ *
+ * **真源在 `electron/ai/book-compose.ts`**：`BATCH_CHARS = 12_000`、`outputTarget()` 的
+ * 0.55 / 0.82 比例与 1_500 字下限、历史版本列表的上限。这里全部只用于界面上的「约 N 次请求 /
+ * 约 N 字」预估，取值必须与主进程一致——原来批次上限写死成 `7000`（主进程早已是 12_000），
+ * 界面把请求数高报了近一倍，用户按这个数字判断要不要合并，估多少都会白担心。
+ * 理想做法是由主进程通过 shared 暴露这些参数，`shared/` 不在本轮改动边界内。
+ */
+const COMPOSE_BATCH_CHARS = 12_000
+/** 输出目标比例：`tight` = 精炼版（55%），`full` = 完整版（82%）。 */
+const COMPOSE_OUTPUT_RATIO: Record<BookComposeOptions['length'], number> = { tight: 0.55, full: 0.82 }
+/** 与主进程 `outputTarget()` 的下限对齐：极短的书也至少给到 1500 字。 */
+const COMPOSE_MIN_OUTPUT_CHARS = 1_500
+/** 历史版本下拉一次取多少条（与 `listLabArtifacts` 调用处一致，提出来免得两处漂移）。 */
+const COMPOSE_HISTORY_LIMIT = 40
+
+/**
+ * 合并请求次数估算。
+ *
+ * 口径对齐主进程 `splitBatches()`：章节按顺序装进上限为 `COMPOSE_BATCH_CHARS` 的批次，
+ * 装不下就另起一批；单章本身超限时主进程会切段，这里按长度同样切分。最后再加一次
+ * 汇总精修的请求。只是估算，不参与真正的请求构造。
+ */
+function estimateComposeRequests(chapterChars: number[]): number {
+  let batches = 0
+  let size = 0
+  for (const chars of chapterChars) {
+    let remaining = Math.max(0, chars)
+    do {
+      const part = Math.min(remaining, COMPOSE_BATCH_CHARS)
+      if (batches === 0 || size + part > COMPOSE_BATCH_CHARS) {
+        batches += 1
+        size = 0
+      }
+      size += part
+      remaining -= part
+    } while (remaining > 0)
+  }
+  return Math.max(1, batches + 1)
+}
+
+/** 输出字数目标（与主进程 `outputTarget()` 同一算法：比例 + 1_500 字下限）。 */
+function composeOutputTarget(sourceChars: number, length: BookComposeOptions['length']): number {
+  return Math.max(COMPOSE_MIN_OUTPUT_CHARS, Math.round(sourceChars * COMPOSE_OUTPUT_RATIO[length]))
+}
 
 /**
  * 「用户取消」与「真失败」必须分开：取消要走中性提示，失败才是红色错误。
@@ -157,7 +205,9 @@ export function BookCompose({
   const sourceChars = [...condensedByChapter.values()].reduce((sum, note) => sum + note.content.length, 0)
   const pendingChapters = visible.filter((chapter) => !condensedByChapter.has(chapter.id))
   const pendingChars = pendingChapters.reduce((sum, chapter) => sum + chapter.chars, 0)
-  const mergeBatches = Math.max(1, Math.ceil(sourceChars / 7000) + 1)
+  const mergeRequests = estimateComposeRequests(
+    visible.map((chapter) => condensedByChapter.get(chapter.id)?.content.length ?? 0),
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -183,7 +233,7 @@ export function BookCompose({
     try {
       const [latest, versions] = await Promise.all([
         bridge.getLabArtifact('book-compose', scope),
-        bridge.listLabArtifacts('book-compose', 40),
+        bridge.listLabArtifacts('book-compose', COMPOSE_HISTORY_LIMIT),
       ])
       const scoped = versions.filter((artifact) => artifact.scope === scope)
       setHistory(scoped)
@@ -232,7 +282,7 @@ export function BookCompose({
         }
         return
       }
-      if (job.status === 'error' && job.error && Date.now() - Date.parse(job.updatedAt) < 10 * 60 * 1000) {
+      if (job.status === 'error' && job.error && isFreshJobError(job.updatedAt)) {
         setError(job.error)
       }
     }
@@ -1070,14 +1120,14 @@ export function BookCompose({
           ) : null}
           <p className="compose-estimate">
             {t('预计')} {missing} {t('次章节生成')}
-            {pendingChars > 0 ? ` ${t('（约')} ${pendingChars.toLocaleString()} ${t('字原文）')}` : ''} · {t('合并约')} {mergeBatches} {t('次请求。')} {t('实际 token 和费用取决于模型；长书会按章节串行执行，期间可以取消。')}
+            {pendingChars > 0 ? ` ${t('（约')} ${pendingChars.toLocaleString()} ${t('字原文）')}` : ''} · {t('合并约')} {mergeRequests} {t('次请求。')} {t('实际 token 和费用取决于模型；长书会按章节串行执行，期间可以取消。')}
           </p>
           {sourceChars > 0 ? (
             <p className="compose-target-hint">
               {t('当前读薄稿')} {sourceChars.toLocaleString()} {t('字')} ·{' '}
               {composeOptions.length === 'tight'
-                ? `${t('精炼版目标约')} ${Math.round(sourceChars * 0.55).toLocaleString()} ${t('字')}`
-                : `${t('完整版目标约')} ${Math.round(sourceChars * 0.82).toLocaleString()} ${t('字')}`}
+                ? `${t('精炼版目标约')} ${composeOutputTarget(sourceChars, 'tight').toLocaleString()} ${t('字')}`
+                : `${t('完整版目标约')} ${composeOutputTarget(sourceChars, 'full').toLocaleString()} ${t('字')}`}
             </p>
           ) : null}
 

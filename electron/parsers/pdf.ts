@@ -20,6 +20,7 @@ interface PdfTextItem {
 interface PdfPage {
   getTextContent(): Promise<{ items: PdfTextItem[] }>
   getOperatorList?(): Promise<{ fnArray: number[]; argsArray: unknown[][] }>
+  cleanup?(): void | Promise<void>
 }
 
 interface PdfOutlineNode {
@@ -104,7 +105,10 @@ export async function parsePdf(
     for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
       const page = await doc.getPage(pageNumber)
       const content = await page.getTextContent()
-      if (canRenderFigures && page.getOperatorList) {
+      // `getOperatorList()` 会把整页操作流解析并缓存下来，只为数一下画了多少条路径/几张图。
+      // 只有前 MAX_FIGURE_PAGES 页会被内联成图（`figurePages` 按页码递增），再多扫也没有下游，
+      // 所以凑够就停；`cleanup()` 把这一页的字体/图片缓存还给 pdf.js，几百页不会越滚越大。
+      if (canRenderFigures && page.getOperatorList && figurePages.length < MAX_FIGURE_PAGES) {
         const ops = await page.getOperatorList().catch(() => null)
         if (ops && looksLikeFigurePage(ops, pdfjs.OPS)) figurePages.push(pageNumber)
       }
@@ -115,6 +119,7 @@ export async function parsePdf(
         if (item.hasEOL) text += '\n'
       }
       pages.push({ page: pageNumber, text: normalizePageText(text) })
+      void Promise.resolve(page.cleanup?.()).catch(() => undefined)
     }
 
     const metadata = await doc.getMetadata().catch(() => null)

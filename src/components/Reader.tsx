@@ -516,6 +516,41 @@ export function Reader({
     }
   }
 
+  /**
+   * 复制整章正文（#221）。
+   *
+   * `bridge.copyText` 返回 Promise（主进程写剪贴板会失败：剪贴板不可用、平台限制、
+   * IPC 通道异常）。原来只有 `.then()`，失败时既没有提示、还留下一条 unhandled rejection，
+   * 按钮文案也仍然显示「复制全文」——用户会以为已经复制成功。
+   */
+  async function copyFullText(): Promise<void> {
+    if (!chapter) return
+    try {
+      await bridge.copyText(`${chapter.title}\n\n${chapter.text}`)
+      setFullCopied(true)
+      window.setTimeout(() => setFullCopied(false), 1600)
+    } catch (error) {
+      onNotify?.({ kind: 'error', text: `${t('复制失败：')}${messageOf(error)}` })
+    }
+  }
+
+  /**
+   * 复制章节深链（#221 同源）。
+   *
+   * 原来是 `void bridge.copyText(...)` 之后**无条件** `setLinkCopied(true)`：复制根本没成功
+   * （甚至没 await 完）就先把菜单项改成「已复制链接」，属于假报成功。这里改成 await + catch。
+   */
+  async function copyDeepLink(): Promise<void> {
+    if (!chapter) return
+    try {
+      await bridge.copyText(chapterDeepLink(chapter.bookId, chapter.id))
+      setLinkCopied(true)
+      window.setTimeout(() => setLinkCopied(false), 1600)
+    } catch (error) {
+      onNotify?.({ kind: 'error', text: `${t('复制失败：')}${messageOf(error)}` })
+    }
+  }
+
   async function runCodeAssist(input: { action: 'review' | 'explain' | 'fix'; code: string; language: string }): Promise<void> {
     if (!chapter || codeAssistRef.current) return
     const ownerId = chapter.id
@@ -1374,10 +1409,7 @@ export function Reader({
                         role="menuitem"
                         onClick={() => {
                           setMoreOpen(false)
-                          void bridge.copyText(`${chapter.title}\n\n${chapter.text}`).then(() => {
-                            setFullCopied(true)
-                            window.setTimeout(() => setFullCopied(false), 1600)
-                          })
+                          void copyFullText()
                         }}
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="copy" /></span>
@@ -1388,9 +1420,7 @@ export function Reader({
                         role="menuitem"
                         onClick={() => {
                           setMoreOpen(false)
-                          void bridge.copyText(chapterDeepLink(chapter.bookId, chapter.id))
-                          setLinkCopied(true)
-                          window.setTimeout(() => setLinkCopied(false), 1600)
+                          void copyDeepLink()
                         }}
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="link" /></span>

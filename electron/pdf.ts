@@ -1,4 +1,4 @@
-import fs from 'node:fs'
+import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -66,9 +66,10 @@ export async function renderHtmlToPdf(html: string): Promise<Buffer> {
   let window: BrowserWindow | null = null
   try {
     // mkdtemp 也必须进 try：目录一旦创建，后续任何一步失败都要删掉，否则用户整篇书稿留在临时目录里。
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'thinread-pdf-'))
+    // 全走异步 IO：这份 HTML 内联了样式和 base64 图片，可达数 MB，同步读写会卡住主进程的 IPC 与窗口事件。
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'thinread-pdf-'))
     const file = path.join(dir, 'export.html')
-    fs.writeFileSync(file, html, 'utf8')
+    await fs.writeFile(file, html, 'utf8')
     window = new BrowserWindow({
       show: false,
       width: 900,
@@ -129,7 +130,7 @@ export async function renderHtmlToPdf(html: string): Promise<Buffer> {
     }
     if (dir) {
       try {
-        fs.rmSync(dir, { recursive: true, force: true })
+        await fs.rm(dir, { recursive: true, force: true })
       } catch (error) {
         logWarn('pdf-export', '临时导出目录清理失败，已忽略', {
           dir,

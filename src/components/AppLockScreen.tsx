@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 
 import { bridge } from '../lib/bridge.js'
-import { t, useLocale } from '../lib/i18n.js'
+import { countUnit, t, useLocale } from '../lib/i18n.js'
 
 interface AppLockScreenProps {
   onUnlock(passcode: string): Promise<boolean>
@@ -21,6 +21,39 @@ interface LockError {
   text: string
   /** 冷却提示要在冷却结束时自动消失；密码错误、IPC 失败则保留到下一次提交。 */
   kind: 'cooldown' | 'attempt' | 'io'
+}
+
+/**
+ * 锁屏文案一律写成「整句 + 占位符」（#222 / #223）。
+ *
+ * 原来是「尝试次数过多，请」+ 数字 +「秒后再试。」这样的半句拼接：中文能拼出来，
+ * 但英文语序还原不了（"Too many attempts. Please wait" + "seconds and try again." 只会
+ * 得到 "Please wait 10 seconds and try again." 这种偶然成立、换个数字/语言就崩的结果），
+ * 词典里也只能按碎片收录。句子交给词典，数字只做占位符替换。
+ */
+function cooldownMessage(seconds: number): string {
+  return t('尝试次数过多，请 {seconds} 秒后再试。').replace('{seconds}', String(seconds))
+}
+
+/** 冷却期间的倒计时文案（输入框占位符 / 按钮文案共用，不再各拼一次 `请等待` + `秒`）。 */
+function waitMessage(seconds: number): string {
+  return t('请等待 {seconds} 秒').replace('{seconds}', String(seconds))
+}
+
+/**
+ * 密码错误的提示；剩余次数不足 2 次时追加提示。
+ *
+ * 英文里 "1 attempt" 和 "2 attempts" 不同形，所以按 `countUnit()` 选两条整句模板，
+ * 而不是把「还可以尝试」和「次尝试。」拆开再拼。
+ */
+function attemptMessage(remaining: number): string {
+  if (remaining > 2) return t('密码不对，请再试一次。')
+  const template = countUnit(
+    remaining,
+    t('密码不对，请再试一次。还可以尝试 {count} 次。'),
+    t('密码不对，请再试一次。还剩最后 {count} 次。'),
+  )
+  return template.replace('{count}', String(remaining))
 }
 
 function readLockState(): LockState {
@@ -88,17 +121,11 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
           setCooldownUntil(until)
           setNow(Date.now())
           writeLockState({ failures: 0, cooldownUntil: until })
-          setError({
-            text: `${t('尝试次数过多，请')} ${COOLDOWN_SECONDS} ${t('秒后再试。')}`,
-            kind: 'cooldown',
-          })
+          setError({ text: cooldownMessage(COOLDOWN_SECONDS), kind: 'cooldown' })
         } else {
           setFailures(next)
           writeLockState({ failures: next, cooldownUntil: 0 })
-          setError({
-            text: `${t('密码不对，请再试一次。')}${MAX_ATTEMPTS - next <= 2 ? ` ${t('还可以尝试')} ${MAX_ATTEMPTS - next} ${t('次尝试。')}` : ''}`,
-            kind: 'attempt',
-          })
+          setError({ text: attemptMessage(MAX_ATTEMPTS - next), kind: 'attempt' })
         }
         inputRef.current?.focus()
       } else {
@@ -127,7 +154,7 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
           type="password"
           value={passcode}
           onChange={(event) => setPasscode(event.target.value)}
-          placeholder={cooldown > 0 ? `${t('请等待')} ${cooldown} ${t('秒')}` : t('应用锁密码')}
+          placeholder={cooldown > 0 ? waitMessage(cooldown) : t('应用锁密码')}
           autoFocus
           autoComplete="current-password"
           spellCheck={false}
@@ -135,7 +162,7 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
         />
         {error ? <div className="inline-error" role="alert">{error.text}</div> : null}
         <button type="submit" className="primary-button" disabled={busy || cooldown > 0 || !passcode.trim()}>
-          {busy ? t('解锁中…') : cooldown > 0 ? `${t('请等待')} ${cooldown}s` : t('解锁')}
+          {busy ? t('解锁中…') : cooldown > 0 ? waitMessage(cooldown) : t('解锁')}
         </button>
         <button
           type="button"

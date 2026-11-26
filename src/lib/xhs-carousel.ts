@@ -330,11 +330,37 @@ function stackCardHeight(part: XhsCarouselPart, allowAnnotation: boolean): numbe
   )
 }
 
+interface WrappedCard {
+  headingLines: string[]
+  bodyLines: string[]
+}
+
+/**
+ * 一张卡的换行结果。**与 `perPage` 无关**：`buildPages` 为了把单章压进 18 页会连着试十几个
+ * `perPage`，同一张卡每次都重跑一遍 `wrapLines`——而 Canvas 的 `measureText` 是这条路径上最贵的调用
+ * （几百条知识点的书会放大到七万多次）。缓存由调用方持有，同一次排版里每张卡只测量一次。
+ */
+function wrappedLines(
+  cache: Map<string, WrappedCard>,
+  measure: MeasureContext,
+  card: XhsCarouselCard,
+): WrappedCard {
+  const cached = cache.get(card.id)
+  if (cached) return cached
+  const lines: WrappedCard = {
+    headingLines: wrapLines(measure, card.heading, CARD_TEXT_WIDTH, HEADING_SIZE, SANS, '700'),
+    bodyLines: card.body ? wrapLines(measure, card.body, CARD_TEXT_WIDTH, BODY_SIZE, SANS, '400') : [],
+  }
+  cache.set(card.id, lines)
+  return lines
+}
+
 function packCards(
   cards: XhsCarouselCard[],
   chapterTitle: string | null,
   measure: MeasureContext,
-  perPage = 2,
+  perPage: number,
+  cache: Map<string, WrappedCard>,
 ): XhsCarouselPage[] {
   const pages: XhsCarouselPage[] = []
   let current: XhsCarouselPart[] = []
@@ -348,17 +374,7 @@ function packCards(
 
   for (const card of cards) {
     if (current.length >= perPage) flush()
-    const headingLines = wrapLines(
-      measure,
-      card.heading,
-      CARD_TEXT_WIDTH,
-      HEADING_SIZE,
-      SANS,
-      '700',
-    )
-    const bodyLines = card.body
-      ? wrapLines(measure, card.body, CARD_TEXT_WIDTH, BODY_SIZE, SANS, '400')
-      : []
+    const { headingLines, bodyLines } = wrappedLines(cache, measure, card)
     let cursor = 0
     let first = true
     while (first || cursor < bodyLines.length) {
@@ -461,14 +477,16 @@ function clipHook(text: string, maxLength = 24): string {
 
 function coverHook(cards: XhsCarouselCard[]): string {
   if (cards.length === 0) return ''
+  // `hookScore` 每算一次要跑一串正则：先给每张卡打一次分（顺带满足 `hookScore >= 3` 的门槛），
+  // 再按分数排序，比较器里不再反复评分。`Array#sort` 稳定，同分顺序与逐次评分时一致。
   const ranked = cards
+    .map((card) => ({ card, score: hookScore(card) }))
     .filter(
-      (card) =>
-        /不是|而是|与其|不如|真正|关键|本质|意味着|为什么|[？?！!]/.test(card.heading) &&
-        hookScore(card) >= 3,
+      ({ card, score }) =>
+        score >= 3 && /不是|而是|与其|不如|真正|关键|本质|意味着|为什么|[？?！!]/.test(card.heading),
     )
-    .sort((left, right) => hookScore(right) - hookScore(left))
-  const chosen = ranked[0]
+    .sort((left, right) => right.score - left.score)
+  const chosen = ranked[0]?.card
   if (!chosen) return ''
   let text = flatten(chosen.heading)
     .replace(/^第[一二三四五六七八九十百]+[章节篇][：:、\s]*/, '')
@@ -490,14 +508,19 @@ export function planXhsCarousel(input: PlanInput): XhsCarouselPlan {
     }
   }
   const selectedCards = input.concise ? pickStoryCards(cards, 7) : cards
+  // 「哪张卡属于哪一章」与 `perPage` 无关：只分组一次，组内笔记 id 先做成 `Set`，
+  // 不再对每个 `perPage` 重跑一遍「组数 × 卡数 × 组内笔记数」的三重线性查找。
+  const chapterCards = groups.map((group) => {
+    const ids = new Set(group.notes.map((note) => note.id))
+    return { chapterTitle: group.chapterTitle, cards: selectedCards.filter((card) => ids.has(card.id)) }
+  })
+  // 换行结果同样与 `perPage` 无关，整次排版共用一份缓存（见 `wrappedLines`）。
+  const wrapped = new Map<string, WrappedCard>()
   // 小红书单篇最多 18 张；先按这个上限估算每页几张，保证字号还能看清。
   const buildPages = (perPage: number): XhsCarouselPage[] =>
-    groups.flatMap((group) => {
-      const groupCards = selectedCards.filter((card) =>
-        group.notes.some((note) => note.id === card.id),
-      )
-      return packCards(groupCards, group.chapterTitle, input.measure, perPage)
-    })
+    chapterCards.flatMap((group) =>
+      packCards(group.cards, group.chapterTitle, input.measure, perPage, wrapped),
+    )
   // 单章是发一篇小红书，必须 <= 18 张；全书可以拆成多篇，不压缩。
   let perPage = input.scope === 'book' ? 2 : Math.max(2, Math.ceil(selectedCards.length / 16))
   let contentPages = buildPages(perPage)
