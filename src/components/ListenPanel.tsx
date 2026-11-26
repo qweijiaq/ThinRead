@@ -32,6 +32,18 @@ const RESUME_MAX_AGE = 30 * 24 * 60 * 60 * 1000
  */
 const AUDIO_CACHE_LIMIT = 24
 
+/**
+ * 千问 TTS 的兜底音色与模型 ID（#235）。
+ *
+ * 真值在主进程 `electron/settings.ts` 的 `QWEN_TTS_DEFAULTS`，但渲染层不能 import 主进程模块
+ * （`pnpm check:boundaries`）。这些 ID 原先在本文件里散落 5 处（两个 state 初值、两个显示名兜底、
+ * 一个模型名兜底），改一处漏一处就会出现「下拉框显示龙安欢、实际请求用另一个音色」这类
+ * 只有听出来才能发现的漂移，所以至少在本文件收成一份。
+ */
+const DEFAULT_VOICE_A = 'longanhuan_v3.1'
+const DEFAULT_VOICE_B = 'xunanchuan_v3.1'
+const DEFAULT_TTS_MODEL = 'qwen-audio-3.1-tts-flash'
+
 function readResumeIndex(scope: string | undefined, total: number): number {
   if (!scope || total <= 0) return 0
   try {
@@ -94,8 +106,8 @@ export function ListenPanel({
     initialResume > 0 ? t('已从上次位置继续') : null,
   )
   const [ttsStatus, setTtsStatus] = useState<TtsStatus | null>(null)
-  const [voiceA, setVoiceA] = useState('longanhuan_v3.1')
-  const [voiceB, setVoiceB] = useState('xunanchuan_v3.1')
+  const [voiceA, setVoiceA] = useState(DEFAULT_VOICE_A)
+  const [voiceB, setVoiceB] = useState(DEFAULT_VOICE_B)
   const [voiceEn, setVoiceEn] = useState('')
   const [audioLoading, setAudioLoading] = useState(false)
   const [fullAudioUrl, setFullAudioUrl] = useState<string | null>(null)
@@ -569,10 +581,10 @@ export function ListenPanel({
   const qwenConfigured = Boolean(ttsStatus?.qwen.configured)
   const systemAvailable = Boolean(ttsStatus?.system.available)
   const configured = qwenConfigured || systemAvailable
-  const model = qwenConfigured ? ttsStatus?.qwen.model || 'qwen-audio-3.1-tts-flash' : t('macOS 内置语音')
+  const model = qwenConfigured ? ttsStatus?.qwen.model || DEFAULT_TTS_MODEL : t('macOS 内置语音')
   const systemVoices = ttsStatus?.system.voices ?? []
-  const aName = voiceA || ttsStatus?.qwen.voiceA || systemVoices[0]?.id || 'longanhuan_v3.1'
-  const bName = voiceB || ttsStatus?.qwen.voiceB || systemVoices[1]?.id || 'xunanchuan_v3.1'
+  const aName = voiceA || ttsStatus?.qwen.voiceA || systemVoices[0]?.id || DEFAULT_VOICE_A
+  const bName = voiceB || ttsStatus?.qwen.voiceB || systemVoices[1]?.id || DEFAULT_VOICE_B
   const voiceOptions = [
     ...(qwenConfigured ? ttsStatus?.qwen.voices ?? [] : systemVoices),
     ...(qwenConfigured ? systemVoices : ttsStatus?.qwen.voices ?? []),

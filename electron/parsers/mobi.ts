@@ -56,7 +56,15 @@ async function inlineChapterImages(
   resourceDir: string,
   budget: { used: number },
 ): Promise<void> {
-  const images = $('img').toArray().slice(0, MAX_INLINE_IMAGES)
+  const allImages = $('img').toArray()
+  const images = allImages.slice(0, MAX_INLINE_IMAGES)
+  // 先把「超出内联限额」的那部分按**节点引用**删掉。
+  // 原实现是在循环之后再查一遍 `$('img').slice(MAX_INLINE_IMAGES)`：循环里对前 30 个节点调
+  // `node.remove()`（外链、越界路径、超限、读取失败都会删），删掉 k 个之后重新查询，原来的
+  // 第 31 张整体前移到第 31-k 位，于是又漏进 k 张没被处理也没被删除的图。它们的 src 还是
+  // `images/xxx.jpg` 这样的包内相对路径，而 `resourceDir` 在 parseWith 的 finally 里会被删掉，
+  // 最终落进 SQLite 的就是坏图 + 压缩包内部路径。
+  for (const element of allImages.slice(MAX_INLINE_IMAGES)) $(element).remove()
   for (const element of images) {
     const node = $(element)
     const source = node.attr('src')?.trim() ?? ''
@@ -88,7 +96,23 @@ async function inlineChapterImages(
       continue
     }
     try {
+      // 图片长度由压缩包本身决定（不可信输入）：先 stat 判体积，超限就不读进内存。
+      // 只靠 readFile 之后再看 `data.length`，一张声明为几百 MB 的假图片记录照样会被整段读入。
+      const info = await fs.stat(filePath)
+      if (!info.isFile()) {
+        node.remove()
+        continue
+      }
+      if (
+        info.size === 0 ||
+        info.size > MAX_INLINE_IMAGE_BYTES ||
+        budget.used + info.size > MAX_INLINE_IMAGE_TOTAL
+      ) {
+        node.remove()
+        continue
+      }
       const data = await fs.readFile(filePath)
+      // stat 与 readFile 之间文件仍可能变短/变长，读完再按实际长度复核一次。
       if (data.length === 0 || data.length > MAX_INLINE_IMAGE_BYTES || budget.used + data.length > MAX_INLINE_IMAGE_TOTAL) {
         node.remove()
         continue
@@ -99,7 +123,6 @@ async function inlineChapterImages(
       node.remove()
     }
   }
-  $('img').slice(MAX_INLINE_IMAGES).remove()
 }
 
 function patchKf8Loader(book: MobiBookLike): void {
@@ -156,7 +179,13 @@ async function parseWith(
     const chapters: NewChapter[] = []
     const imageBudget = { used: 0 }
     const spine = book.getSpine()
+    // KF8/MOBI 的 spine 允许同一条记录被引用多次（书头重定向、分卷重复引用）。
+    // 不去重就会把同一章重复写进数据库：目录里出现两条同名章，进度与笔记按 chapterId 定位时
+    // 一半落在「看不见的那一份」上。
+    const seenSpineIds = new Set<string>()
     for (const entry of spine) {
+      if (seenSpineIds.has(entry.id)) continue
+      seenSpineIds.add(entry.id)
       let loaded: { html: string } | undefined
       try {
         loaded = book.loadChapter(entry.id)
@@ -184,8 +213,10 @@ async function parseWith(
       if (coverPath) {
         const extension = path.extname(coverPath).toLowerCase()
         const mime = COVER_MIME[extension]
-        const data = await fs.readFile(coverPath)
-        if (mime && data.length > 0 && data.length <= MAX_COVER_BYTES) {
+        // 同 inlineChapterImages：封面长度也由书本身决定，先 stat 判体积再决定读不读。
+        const info = mime ? await fs.stat(coverPath) : null
+        const data = info?.isFile() && info.size > 0 && info.size <= MAX_COVER_BYTES ? await fs.readFile(coverPath) : null
+        if (mime && data && data.length > 0 && data.length <= MAX_COVER_BYTES) {
           cover = { data: new Uint8Array(data), mime, extension }
         }
       }
@@ -199,7 +230,13 @@ async function parseWith(
       cover,
     }
   } finally {
-    book?.destroy()
+    // destroy 内部会释放解析器的底层缓冲区，坏书名/异常 KF8 记录都可能让它抛错。
+    // 不兜住的话，后面的 fs.rm 根本不执行，os.tmpdir() 下会残留一整本书解出来的图片目录。
+    try {
+      book?.destroy()
+    } catch {
+      // 解析器自己已经坏了，这里再抛只会盖掉真正的解析错误。
+    }
     await fs.rm(resourceDir, { recursive: true, force: true }).catch(() => undefined)
   }
 }

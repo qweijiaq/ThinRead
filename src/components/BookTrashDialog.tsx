@@ -5,18 +5,13 @@ import type { TrashedBook } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { shortDateTime } from './locale-date.js'
 import { SkeletonRows } from './Skeleton.js'
 
 interface BookTrashDialogProps {
   open: boolean
   onClose(): void
   onChanged(): void
-}
-
-function deletedLabel(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
 export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogProps): JSX.Element | null {
@@ -170,7 +165,7 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
                     <span className="kind-badge">{item.format.toUpperCase()}</span>
                   </div>
                   <p className="trash-row-meta">
-                    {item.author || t('未知作者')} · {item.chapterCount} {t('节')} · {item.noteCount} {t('条笔记')} · {t('删除于')} {deletedLabel(item.deletedAt)}
+                    {item.author || t('未知作者')} · {item.chapterCount} {t('节')} · {item.noteCount} {t('条笔记')} · {t('删除于')} {shortDateTime(item.deletedAt)}
                   </p>
                 </div>
                 <div className="trash-row-actions">

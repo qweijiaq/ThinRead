@@ -129,15 +129,25 @@ export function LabReport({
     if (!demo) {
       const settings = await bridge.getSettings().catch(() => null)
       const price = settings ? settings.aiPricing[settings.labModel || settings.model] : null
-      const costHint = price
-        ? `，${t('估算约')} ¥${(
+      // 估算金额按「1.8 万输入 + 6 千输出 token」的典型量级折算，只用于确认前的量级提示。
+      const amount = price
+        ? (
             (18_000 / 1_000_000) * price.inputPerMTokens +
             (6_000 / 1_000_000) * price.outputPerMTokens
-          ).toFixed(3)}`
+          ).toFixed(3)
         : ''
       const confirmed = await confirmDialog({
         title: t('运行工作台任务'),
-        message: `${t('本次会读取当前书/章节/笔记，发起 1 次模型请求；长书输入的上下文可能有 1–2.4 万字符，输出通常更长，可能持续一两分钟')}${costHint}。${t('实际费用以你设置的价格为准；继续？')}`,
+        // 整句 + 占位符，而不是「译文 + `，` + 金额 + `。` + 译文」的拼接（#232）：
+        // 金额出不出现、出现的位置、前面用逗号还是空格、句号落在哪，全部由译文决定，
+        // 否则英文下会拼出 `…one or two minutes,Estimated about ¥0.02.Actual cost…`。
+        message: amount
+          ? t(
+              '本次会读取当前书/章节/笔记，发起 1 次模型请求；长书输入的上下文可能有 1–2.4 万字符，输出通常更长，可能持续一两分钟，本次请求估算约 ¥{amount}。实际费用以你设置的价格为准；继续？',
+            ).replace('{amount}', amount)
+          : t(
+              '本次会读取当前书/章节/笔记，发起 1 次模型请求；长书输入的上下文可能有 1–2.4 万字符，输出通常更长，可能持续一两分钟。实际费用以你设置的价格为准；继续？',
+            ),
         confirmLabel: t('开始生成'),
       })
       if (!confirmed) return

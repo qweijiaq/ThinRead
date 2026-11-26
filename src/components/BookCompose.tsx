@@ -620,7 +620,12 @@ export function BookCompose({
     setDirty(false)
   }
 
-  async function saveArticle(): Promise<void> {
+  /**
+   * 「把编辑器里的正文存成一条新的 book-compose 版本」的唯一实现：
+   * `saveArticle`（保存手改）与 `restoreSelectedVersion`（把旧版本内容恢复成当前版本）
+   * 除了提示文案之外完全同构，各写一份时两边很容易只改到一处。
+   */
+  async function persistArticleVersion(notice: string): Promise<void> {
     if (!result) return
     setBusyAction('save')
     setError(null)
@@ -634,13 +639,20 @@ export function BookCompose({
       })
       setResult(next)
       setDirty(false)
-      setNotice(t('修改已保存为新版本。'))
+      // `dirtyRef` 由 effect 在下一轮渲染同步，而下面的 `loadCompose()` 立刻就要读它：
+      // 不先落盘的话，刚存完会被当成「编辑器里有未保存的修改」，正文与 dirty 都不复位。
+      dirtyRef.current = false
+      setNotice(notice)
       await loadCompose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusyAction(null)
     }
+  }
+
+  async function saveArticle(): Promise<void> {
+    await persistArticleVersion(t('修改已保存为新版本。'))
   }
 
   async function rewriteSelection(): Promise<void> {
@@ -708,24 +720,8 @@ export function BookCompose({
   }
 
   async function restoreSelectedVersion(): Promise<void> {
-    if (!result || !selectedIsHistorical) return
-    setBusyAction('save')
-    setError(null)
-    try {
-      const next = { ...result, markdown: article, outputChars: article.length }
-      await bridge.saveLabArtifact({
-        tool: 'book-compose',
-        scope: `book:${book.id}`,
-        title: next.title,
-        content: JSON.stringify(next),
-      })
-      setNotice(t('已恢复为当前版本。'))
-      await loadCompose()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusyAction(null)
-    }
+    if (!selectedIsHistorical) return
+    await persistArticleVersion(t('已恢复为当前版本。'))
   }
 
   async function copyArticle(): Promise<void> {

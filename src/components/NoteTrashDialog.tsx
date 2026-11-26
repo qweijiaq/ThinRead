@@ -3,6 +3,7 @@ import { useEffect, useState, type JSX } from 'react'
 
 import type { TrashedNote } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
+import { shortDateTime } from './locale-date.js'
 import { SkeletonRows } from './Skeleton.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
@@ -22,12 +23,6 @@ const KIND_LABEL: Record<TrashedNote['kind'], string> = {
   question: '问题',
   thought: '想法',
   highlight: '划线',
-}
-
-function deletedLabel(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
 
 export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogProps): JSX.Element | null {
@@ -165,7 +160,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
                   </div>
                   <p className="trash-row-meta">
                     {item.bookTitle}
-                    {item.chapterTitle ? ` · ${item.chapterTitle}` : ''} · {t('删除于')} {deletedLabel(item.deletedAt)}
+                    {item.chapterTitle ? ` · ${item.chapterTitle}` : ''} · {t('删除于')} {shortDateTime(item.deletedAt)}
                   </p>
                   {item.preview ? <p className="trash-row-preview">{item.preview}</p> : null}
                 </div>

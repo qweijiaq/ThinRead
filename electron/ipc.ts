@@ -937,7 +937,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     renamePart(bookId, partIndex, title)
   })
 
-  ipcMain.handle('books:saveStyle', (_event, bookId: string, style: ReaderStyle) =>
+  ipcMain.handle('books:save-style', (_event, bookId: string, style: ReaderStyle) =>
     saveBookStyle(bookId, style),
   )
 
@@ -1559,7 +1559,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     deleteBackgroundTask(id)
   })
 
-  ipcMain.handle('chapters:resetFormat', (_event, chapterId: string) => {
+  ipcMain.handle('chapters:reset-format', (_event, chapterId: string) => {
     rememberChapterHtml(chapterId)
     return resetChapterFormat(chapterId)
   })

@@ -3,6 +3,7 @@ import type { ModelConfig } from './provider.js'
 import type { ProviderId } from '../../shared/types.js'
 import { listProviderModels } from './models.js'
 import { supportsVision } from './note-images.js'
+import { logWarn } from '../logger.js'
 import { getActiveSettings, getConfiguredProviders, getProviderApiKey } from '../settings.js'
 
 /** 从便宜到贵的视觉模型候选；只使用服务商 /models 里实际存在的型号。 */
@@ -59,16 +60,31 @@ function presetBaseUrl(provider: ProviderId): string {
  * 都走满 15 秒超时。
  */
 const MODEL_LIST_TTL_MS = 60_000
-const modelListCache = new Map<string, { at: number; models: string[] }>()
+const modelListCache = new Map<string, { at: number; models: string[]; error?: string }>()
 
-async function cachedProviderModels(provider: ProviderId, baseUrl: string, apiKey: string): Promise<string[]> {
+/**
+ * `listProviderModels` 不抛异常，而是把失败写进 `error` 字段（Key 无效、网络不通、服务端 5xx）。
+ * 只把 `models` 传出去，调用方就只能看到「空列表」，于是「百炼 Key 填错」和「这个服务商
+ * 确实没有视觉模型」在最终提示里长得一模一样。这里把 `error` 一并带出来，由调用方记录。
+ */
+async function cachedProviderModels(
+  provider: ProviderId,
+  baseUrl: string,
+  apiKey: string,
+): Promise<{ models: string[]; error?: string }> {
   const key = `${provider}|${baseUrl}|${apiKey ? 'keyed' : 'anon'}`
   const cached = modelListCache.get(key)
-  if (cached && Date.now() - cached.at < MODEL_LIST_TTL_MS) return cached.models
+  if (cached && Date.now() - cached.at < MODEL_LIST_TTL_MS) {
+    return { models: cached.models, ...(cached.error ? { error: cached.error } : {}) }
+  }
   const listed = await listProviderModels({ provider, baseUrl, apiKey })
   if (modelListCache.size > 64) modelListCache.clear()
-  modelListCache.set(key, { at: Date.now(), models: listed.models })
-  return listed.models
+  modelListCache.set(key, {
+    at: Date.now(),
+    models: listed.models,
+    ...(listed.error ? { error: listed.error } : {}),
+  })
+  return { models: listed.models, ...(listed.error ? { error: listed.error } : {}) }
 }
 
 /** 服务商模型名大小写不统一（`GPT-4o` / `gpt-4o` / `Qwen3-VL-Plus`），比较一律归一。 */
@@ -129,9 +145,22 @@ export async function resolveVisionModel(exclude?: { provider: ProviderId; model
     planned.map((entry) => cachedProviderModels(entry.provider, entry.baseUrl, entry.apiKey)),
   )
 
+  // 拉不到列表 ≠ 这个服务商没有视觉模型。把每个服务商的失败原因记下来：
+  // 有成功的就照常回退（失败的那几家只留日志），全部失败时把首个原因附进错误文案，
+  // 否则「百炼 Key 填错」会被显示成「没有可用的视觉模型」，用户根本不知道该去改哪一项。
+  const failures: string[] = []
   for (let index = 0; index < planned.length; index++) {
     const entry = planned[index]!
-    const models = listedModels[index] ?? []
+    const result = listedModels[index]
+    if (result?.error) {
+      logWarn('vision', '读取服务商模型列表失败', { provider: entry.provider, error: result.error })
+      failures.push(`${entry.provider}：${result.error}`)
+    }
+  }
+
+  for (let index = 0; index < planned.length; index++) {
+    const entry = planned[index]!
+    const models = listedModels[index]?.models ?? []
     if (models.length === 0) continue
     // 排除项也要大小写归一：排除的正是刚刚报「不支持图片」的那个模型，
     // 比对失败就等于白回退一次；命中的模型 id 以服务商返回的写法为准。
@@ -149,6 +178,8 @@ export async function resolveVisionModel(exclude?: { provider: ProviderId; model
   }
 
   throw new Error(
-    '没有找到可用的视觉模型。请在设置里给至少一个支持图片的服务商配置 Key（例如百炼的 Qwen-VL、OpenAI 的 gpt-4o、Claude），或把「图片理解」改成“总是发送”。',
+    `没有找到可用的视觉模型。请在设置里给至少一个支持图片的服务商配置 Key（例如百炼的 Qwen-VL、OpenAI 的 gpt-4o、Claude），或把「图片理解」改成“总是发送”。${
+      failures.length > 0 ? `\n已检查的服务商里，${failures[0]}${failures.length > 1 ? `（另有 ${failures.length - 1} 个同样失败）` : ''}` : ''
+    }`,
   )
 }

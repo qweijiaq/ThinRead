@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -6,9 +7,18 @@ import { fileURLToPath } from 'node:url'
 import { electronEnv } from './electron-env.mjs'
 
 const KILL_TIMEOUT_MS = 5000
-const VITE_PORT = 5173
+/**
+ * dev server 的 host/port 只有一份来源：`scripts/dev-server.json`（vite.config.ts 与
+ * index.html 的 CSP 片段都从它派生）。以前端口在这里、vite.config.ts、index.html 各写一遍，
+ * 而这里传的 CLI 参数优先级更高、会盖掉配置文件，改 vite.config.ts 完全不生效。
+ * 按脚本自身位置解析，而不是 cwd：从子目录运行时 cwd 不是仓库根。
+ */
+const devServer = JSON.parse(
+  fs.readFileSync(new URL('./dev-server.json', import.meta.url), 'utf8'),
+)
+const VITE_ORIGIN = `http://${devServer.host}:${devServer.port}`
 const VITE_READY_TIMEOUT_MS = 60_000
-/** 单次探活的超时：5173 上若有进程接受连接却不响应，没有超时会把整个重试循环挂死。 */
+/** 单次探活的超时：dev 端口上若有进程接受连接却不响应，没有超时会把整个重试循环挂死。 */
 const VITE_PROBE_TIMEOUT_MS = 1000
 /** Vite 注入进 HTML 的 HMR 客户端入口，用来确认对面确实是本项目的 dev server。 */
 const VITE_MARKER = '/@vite/client'
@@ -24,7 +34,7 @@ let shuttingDown = false
 function killGroup(child, signal) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
   // pnpm exec vite / electron 会再派生真正的进程，只有对「进程组」发信号才不会留下
-  // 占着 5173 的 vite 和未关闭的 Electron 窗口。
+  // 占着 dev 端口的 vite 和未关闭的 Electron 窗口。
   try {
     process.kill(-child.pid, signal)
   } catch {
@@ -82,7 +92,7 @@ const build = spawn(process.execPath, [path.join(scriptDir, 'build-electron.mjs'
 const buildCode = await waitForExit(build, '主进程构建')
 if (buildCode !== 0) process.exit(buildCode ?? 1)
 
-const vite = spawn('pnpm', ['exec', 'vite', '--port', String(VITE_PORT), '--strictPort'], {
+const vite = spawn('pnpm', ['exec', 'vite'], {
   cwd: repoRoot,
   stdio: 'inherit',
   detached: true,
@@ -100,12 +110,12 @@ vite.on('exit', (code, signal) => {
 
 /**
  * 探测 dev server 是否真的就绪。
- * 只看 `response.ok` 会假阳性：5173 上跑着**别的**服务时同样返回 200，
+ * 只看 `response.ok` 会假阳性：dev 端口上跑着**别的**服务时同样返回 200，
  * 随后启动的 Electron 会连到一个错误的 dev server 上。
  * 正文无论如何都要读掉（等价于消费 body），否则长循环里每轮泄漏一个 socket。
  */
 async function probeVite() {
-  const response = await fetch(`http://localhost:${VITE_PORT}`, {
+  const response = await fetch(VITE_ORIGIN, {
     signal: AbortSignal.timeout(VITE_PROBE_TIMEOUT_MS),
   })
   const body = await response.text()
@@ -116,7 +126,7 @@ let ready = false
 const deadline = Date.now() + VITE_READY_TIMEOUT_MS
 while (Date.now() < deadline) {
   if (viteFailure) {
-    console.error(`Vite 没有起来（${viteFailure}）。端口 ${VITE_PORT} 是否已被占用？`)
+    console.error(`Vite 没有起来（${viteFailure}）。${VITE_ORIGIN} 是否已被占用？`)
     await shutdown(1)
   }
   try {
@@ -131,8 +141,8 @@ while (Date.now() < deadline) {
 }
 if (!ready) {
   console.error(
-    `Vite 开发服务器没有在 ${VITE_READY_TIMEOUT_MS / 1000}s 内就绪（端口 ${VITE_PORT}）：` +
-      `请确认 5173 上是本项目的 dev server（响应里应包含 ${VITE_MARKER}）。`,
+    `Vite 开发服务器没有在 ${VITE_READY_TIMEOUT_MS / 1000}s 内就绪（${VITE_ORIGIN}）：` +
+      `请确认该地址上是本项目的 dev server（响应里应包含 ${VITE_MARKER}）。`,
   )
   await shutdown(1)
 }
@@ -141,7 +151,7 @@ const electron = spawn('pnpm', ['exec', 'electron', '.'], {
   cwd: repoRoot,
   stdio: 'inherit',
   detached: true,
-  env: electronEnv({ VITE_DEV_SERVER_URL: `http://localhost:${VITE_PORT}` }),
+  env: electronEnv({ VITE_DEV_SERVER_URL: VITE_ORIGIN }),
 })
 children.add(electron)
 electron.on('exit', (code) => {

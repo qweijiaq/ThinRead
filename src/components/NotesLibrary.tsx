@@ -19,6 +19,14 @@ interface NotesLibraryProps {
 const PAGE_SIZE = 30
 
 /**
+ * 一次最多勾选（并分享/导出）的笔记条数（#237）。
+ * 原先 `12` 字面量在「上限判断 / 全选当前页的 slice / 按钮计数 / 两条提示文案」里各写一遍，
+ * 文案里的 12 更是和逻辑脱钩：调了上限却忘记改文案，用户看到的规则就是错的。
+ * 两处提示改成带 `{count}` 占位符的整句，数字只有这一个出处。
+ */
+const MAX_SELECTION = 12
+
+/**
  * 模块级常量里**不要**调 `t()`：`t()` 在 import 时刻求值，值会永久冻结在那一刻（以后再切
  * 语言不会重算），而渲染处又做一次 `t(...)`，等于把英文串当中文 key 再查一遍必然 miss。
  * 这里只存中文原文，翻译统一发生在渲染处（`useLocale()` 已订阅，切语言会重渲染）。
@@ -103,7 +111,7 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
   }, [bookId, kind, tag, query, auditFilter, sort])
 
   // 列表内容重载（翻页 / 回收站恢复或彻底删除后的 refreshTick）都要清空多选：
-  // 否则 `selected` 里会残留已删除或不在当前列表的 id，「已选 N/12」与实际条数不一致，
+  // 否则 `selected` 里会残留已删除或不在当前列表的 id，「已选 N/上限」与实际条数不一致，
   // 分享按钮可点却直接 return，导出还会把看不见的 id 一并传给主进程（#104）。
   useEffect(() => {
     setSelected(new Set())
@@ -177,17 +185,21 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
       })
       return
     }
-    if (selected.size >= 12) {
-      setNotice(t('一次最多选择 12 条笔记。'))
+    if (selected.size >= MAX_SELECTION) {
+      setNotice(t('一次最多选择 {count} 条笔记。').replace('{count}', String(MAX_SELECTION)))
       return
     }
     setSelected((current) => new Set(current).add(id))
   }
 
   function selectAllVisible(): void {
-    const ids = notes.slice(0, 12).map((note) => note.id)
+    const ids = notes.slice(0, MAX_SELECTION).map((note) => note.id)
     setSelected(new Set(ids))
-    if (notes.length > 12) setNotice(t('已选当前页前 12 条；一次最多 12 条。'))
+    if (notes.length > MAX_SELECTION) {
+      setNotice(
+        t('已选当前页前 {count} 条；一次最多 {count} 条。').replaceAll('{count}', String(MAX_SELECTION)),
+      )
+    }
   }
 
   function scrollTags(direction: 1 | -1): void {
@@ -274,7 +286,7 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
                 onClick={shareSelected}
                 disabled={selected.size < 2}
               >
-                {t('长图')} · {t('已选')} {selected.size}/12
+                {t('长图')} · {t('已选')} {selected.size}/{MAX_SELECTION}
               </button>
               <button
                 type="button"

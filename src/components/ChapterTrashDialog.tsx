@@ -2,9 +2,10 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { TrashedChapter } from '../../shared/types.js'
-import { t } from '../lib/i18n.js'
+import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { shortDateTime } from './locale-date.js'
 
 interface ChapterTrashDialogProps {
   open: boolean
@@ -12,13 +13,9 @@ interface ChapterTrashDialogProps {
   onChanged(): void
 }
 
-function deletedLabel(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
-
 export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDialogProps): JSX.Element | null {
+  // t() 与日期格式都不订阅语言变化：不调 useLocale() 的话，对话框开着切语言不会重渲染。
+  useLocale()
   const [chapters, setChapters] = useState<TrashedChapter[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -170,7 +167,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
                     <strong>{item.title}</strong>
                   </div>
                   <p className="trash-row-meta">
-                    {item.bookTitle} · {item.noteCount} {t('条笔记')} · {t('删除于')} {deletedLabel(item.deletedAt)}
+                    {item.bookTitle} · {item.noteCount} {t('条笔记')} · {t('删除于')} {shortDateTime(item.deletedAt)}
                   </p>
                 </div>
                 <div className="trash-row-actions">

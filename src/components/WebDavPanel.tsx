@@ -3,14 +3,9 @@ import { useEffect, useState, type JSX } from 'react'
 import type { SyncSnapshot, WebDavConfigView, WebDavInspection } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
 import { messageOf } from '../lib/errors.js'
-import { t } from '../lib/i18n.js'
+import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
-
-function formatTime(value: string): string {
-  if (!value) return ''
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false })
-}
+import { fullDateTime } from './locale-date.js'
 
 /**
  * 「远端有比本地更新的快照」的唯一判据：列表首项（最新）严格晚于上次拉取/推送时间。
@@ -24,6 +19,8 @@ function remoteHasNewSnapshot(items: SyncSnapshot[], config: WebDavConfigView | 
 
 /** WebDAV 快照同步：和本地文件夹同步一样是手动快照，不实时改动远端。 */
 export function WebDavPanel(): JSX.Element {
+  // t() 与日期格式都不订阅语言变化：不调 useLocale() 的话，面板开着切语言不会重渲染。
+  useLocale()
   const [config, setConfig] = useState<WebDavConfigView | null>(null)
   const [url, setUrl] = useState('')
   const [username, setUsername] = useState('')
@@ -343,7 +340,7 @@ export function WebDavPanel(): JSX.Element {
         {t('WebDAV 适合 Nextcloud、坚果云、群晖等；推送会把整库打包成一份快照，不会实时同步。恢复前会自动做本地安全备份。')}
       </p>
       {config?.lastPushAt ? (
-        <p className="field-hint">{`${t('上次推送')}：${formatTime(config.lastPushAt)}${config.lastPullAt ? ` · ${t('上次恢复')}：${formatTime(config.lastPullAt)}` : ''}`}</p>
+        <p className="field-hint">{`${t('上次推送')}：${fullDateTime(config.lastPushAt)}${config.lastPullAt ? ` · ${t('上次恢复')}：${fullDateTime(config.lastPullAt)}` : ''}`}</p>
       ) : null}
       {remoteNew ? (
         <div className="inline-notice" role="status" aria-live="polite">
@@ -369,7 +366,7 @@ export function WebDavPanel(): JSX.Element {
           {snapshots.map((item) => (
             <div key={item.name} className="backup-row">
               <div className="backup-row-main">
-                <strong>{formatTime(item.createdAt)}</strong>
+                <strong>{fullDateTime(item.createdAt)}</strong>
                 <span>
                   {item.notesOnly ? t('笔记库 · 只可合并') : t('整库')}
                   {' · '}

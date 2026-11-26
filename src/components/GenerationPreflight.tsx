@@ -21,6 +21,20 @@ function modeLabel(mode: GenerationPreflightProps['mode']): string {
   return mode === 'fast' ? t('快速') : mode === 'deep' ? t('精读') : t('标准')
 }
 
+/**
+ * token 估算的四个系数（#229）。它们只用于「生成前给个量级」：
+ * 中文正文按 1 字 ≈ 1.35 token（含标点与短词切分），每次请求另有约 1.8k token 的
+ * 固定 prompt（系统提示 + 模板 + 指令），单张图片按 900 token 计（视觉模型常见的
+ * 低分辨率图块开销），输出长度经验上取输入的 0.6 倍。
+ *
+ * 抽成具名常量是为了让它们有唯一的出处：换成别的服务商/计费口径时只改这里，
+ * 不用在 JSX 里翻 `1.35` 这种字面量。数字本身仍是估算，宁可高估一些。
+ */
+const TOKEN_PER_CHAR = 1.35
+const PROMPT_TOKEN_OVERHEAD = 1_800
+const IMAGE_TOKEN_COST = 900
+const OUTPUT_TOKEN_RATIO = 0.6
+
 type CostEstimate =
   | { kind: 'unknown' }
   | { kind: 'free' }
@@ -87,8 +101,8 @@ export function GenerationPreflight({
 
   if (!open) return null
 
-  const inputTokens = Math.ceil(chars * 1.35 + 1_800 + images * 900)
-  const outputTokens = Math.ceil(Math.max(1, chars) * 0.6)
+  const inputTokens = Math.ceil(chars * TOKEN_PER_CHAR + PROMPT_TOKEN_OVERHEAD + images * IMAGE_TOKEN_COST)
+  const outputTokens = Math.ceil(Math.max(1, chars) * OUTPUT_TOKEN_RATIO)
   const cost = estimateCost(pricing, inputTokens, outputTokens)
 
   return (

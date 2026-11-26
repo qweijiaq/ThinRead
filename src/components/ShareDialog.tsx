@@ -53,10 +53,46 @@ function preferredTemplate(note: ShareNote): ShareTemplate {
   return 'knowledge'
 }
 
+/**
+ * 分享对象的默认模板（#241）：`useState` 初值与「object 变了重新灌草稿」的 effect
+ * 原来各写一遍同一串嵌套三元（`initialTemplate ?? (note ? … : (notes?.length ?? 0) > 1 ? 'deck' : 'book')`），
+ * 两处一旦不同步，就会出现「初次打开是长图、切换对象后变整本书」的诡异跳变。
+ * 这里用顺序 return 表达三条规则：显式指定 > 单条笔记按内容挑 > 多条笔记排长图。
+ */
+function defaultTemplate(
+  note: ShareNote | null | undefined,
+  notes: ShareNote[] | null | undefined,
+  initialTemplate: ShareTemplate | undefined,
+): ShareTemplate {
+  if (initialTemplate) return initialTemplate
+  if (note) return preferredTemplate(note)
+  return (notes?.length ?? 0) > 1 ? 'deck' : 'book'
+}
+
+/** 标题的默认值，同样被初值与 effect 共用；语义与原来的 `note?.title ?? book?.title ?? …` 完全一致。 */
+function defaultTitle(
+  note: ShareNote | null | undefined,
+  book: ShareBook | null | undefined,
+  notes: ShareNote[] | null | undefined,
+): string {
+  const given = note?.title ?? book?.title
+  if (given !== undefined) return given
+  return (notes?.length ?? 0) > 0 ? t('读书摘录') : ''
+}
+
 function quoteFallback(note: ShareNote): string {
   const text = note.quote?.trim() || note.content.trim()
   return text.length > 260 ? `${text.slice(0, 260).replace(/[，。；、,.;:]?$/, '')}…` : text
 }
+
+/**
+ * 分享偏好用的 localStorage key（#242）。`theme` / `ratio` / `brand` 三个 key 在读写两侧
+ * 各写一遍字面量：拼错一个字符不会报错，只会表现为「设置过但下次打开又变回默认」，
+ * 所以收成常量，读写共用同一份。
+ */
+const THEME_KEY = 'reading-notes-share-theme'
+const RATIO_KEY = 'reading-notes-share-ratio'
+const BRAND_KEY = 'reading-notes-share-brand'
 
 function readPreference<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -70,23 +106,21 @@ function readPreference<T extends string>(key: string, allowed: readonly T[], fa
 
 export function ShareDialog({ note, book, notes, initialTemplate, onClose }: ShareDialogProps): JSX.Element {
   useLocale()
-  const [template, setTemplate] = useState<ShareTemplate>(
-    initialTemplate ?? (note ? preferredTemplate(note) : (notes?.length ?? 0) > 1 ? 'deck' : 'book'),
-  )
+  const [template, setTemplate] = useState<ShareTemplate>(() => defaultTemplate(note, notes, initialTemplate))
   const [theme, setTheme] = useState<ShareTheme>(() =>
-    readPreference<ShareTheme>('reading-notes-share-theme', ['paper', 'ink', 'sage'], 'ink'),
+    readPreference<ShareTheme>(THEME_KEY, ['paper', 'ink', 'sage'], 'ink'),
   )
   const [ratio, setRatio] = useState<ShareRatio>(() =>
-    readPreference<'portrait' | 'square'>('reading-notes-share-ratio', ['portrait', 'square'], 'portrait'),
+    readPreference<'portrait' | 'square'>(RATIO_KEY, ['portrait', 'square'], 'portrait'),
   )
   const [brand, setBrand] = useState(() => {
     try {
-      return localStorage.getItem('reading-notes-share-brand') ?? ''
+      return localStorage.getItem(BRAND_KEY) ?? ''
     } catch {
       return ''
     }
   })
-  const [title, setTitle] = useState(note?.title ?? book?.title ?? ((notes?.length ?? 0) > 0 ? t('读书摘录') : ''))
+  const [title, setTitle] = useState(() => defaultTitle(note, book, notes))
   const [body, setBody] = useState(note?.content ?? '')
   const [quote, setQuote] = useState(note ? quoteFallback(note) : '')
   const [source, setSource] = useState(
@@ -139,9 +173,8 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     const baseline = draftBaselineRef.current
     // 同一个分享对象下用户改过草稿：保留用户的文字；换对象时必须重新灌入。
     if (baseline && baseline.key === draftSubjectKey && current !== baseline.signature) return
-    const nextTemplate =
-      initialTemplate ?? (note ? preferredTemplate(note) : (notes?.length ?? 0) > 1 ? 'deck' : 'book')
-    const nextTitle = note?.title ?? book?.title ?? ((notes?.length ?? 0) > 0 ? t('读书摘录') : '')
+    const nextTemplate = defaultTemplate(note, notes, initialTemplate)
+    const nextTitle = defaultTitle(note, book, notes)
     const nextBody = note?.content ?? ''
     const nextQuote = note ? quoteFallback(note) : ''
     const nextSource = note
@@ -200,9 +233,9 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
 
   useEffect(() => {
     try {
-      localStorage.setItem('reading-notes-share-theme', theme)
-      localStorage.setItem('reading-notes-share-ratio', ratio)
-      localStorage.setItem('reading-notes-share-brand', brand)
+      localStorage.setItem(THEME_KEY, theme)
+      localStorage.setItem(RATIO_KEY, ratio)
+      localStorage.setItem(BRAND_KEY, brand)
     } catch {
       // 忽略存储失败。
     }

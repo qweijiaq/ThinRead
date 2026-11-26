@@ -1,0 +1,24 @@
+/*
+ * 三份工程共享的编译选项（渲染层 / 主进程 / 测试）。
+ *
+ * 以前 tsconfig.json 与 tsconfig.node.json 逐项复制同一批开关，靠人工保持一致：
+ * 新增一条严格项时只要漏改一份，主进程与渲染层的校验标准就会静默分化（IPC、SQLite
+ * 相关的类型错误在一个工程里被拦住、在另一个里被放过）。现在只在这里维护一次，
+ * 各工程文件只保留真正不同的部分：lib / types / jsx / include。
+ */
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true
+  }
+}

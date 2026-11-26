@@ -282,8 +282,10 @@ export function SettingsDialog({
     try {
       const found = await bridge.detectLocalModels()
       if (found.ollama.length > 0) {
+        // 只切 provider，baseUrl 交给 `changeProvider()` 按 PROVIDER_PRESETS 填：
+        // 这里原来另写一份 `http://127.0.0.1:11434/v1`，与预设里的 `localhost` 不一致，
+        // 两处漂移时「检测到本机模型」会用一条预设之外的地址去请求（#239）。
         changeProvider('ollama')
-        setBaseUrl('http://127.0.0.1:11434/v1')
         setModel(found.ollama[0]!)
         setAvailableModels(found.ollama)
         setResult({
@@ -292,7 +294,6 @@ export function SettingsDialog({
         })
       } else if (found.lmstudio.length > 0) {
         changeProvider('lmstudio')
-        setBaseUrl('http://127.0.0.1:1234/v1')
         setModel(found.lmstudio[0]!)
         setAvailableModels(found.lmstudio)
         setResult({
@@ -394,7 +395,9 @@ export function SettingsDialog({
     setSyncBusy(name)
     setSyncNotice(null)
     try {
-      const result = await window.api.mergeSyncSnapshot(name, syncPassphrase.trim() || undefined)
+      // 走 `bridge`（渲染层访问主进程的唯一入口），不再直连 `window.api`：
+      // 后者绕过了以后接 Web / 托管版时的替换点，也让 Storybook 的 api stub 覆盖不到这里（#240）。
+      const result = await bridge.mergeSyncSnapshot(name, syncPassphrase.trim() || undefined)
       const skipped = result.skipped > 0 ? ` · ${t('跳过')} ${result.skipped}` : ''
       setSyncNotice(
         `${t('已合并')} · ${t('书')} ${result.books} · ${t('章节')} ${result.chapters} · ${t('笔记')} ${result.notes} · ${t('标注')} ${result.annotations} · ${t('书签')} ${result.bookmarks} · ${t('位置')} ${result.positions} · ${t('统计')} ${result.stats} · ${t('计划')} ${result.plans} · ${t('复盘')} ${result.reviews}${skipped}。${t('正在重新加载…')}`,

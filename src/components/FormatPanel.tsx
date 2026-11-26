@@ -22,6 +22,30 @@ interface FormatPanelProps {
   onStyleChange(patch: Partial<ReaderStyle>): void
 }
 
+/** 排版面板里 6 个滑杆共用的取值字段（都是 ReaderStyle 里的 number 字段）。 */
+type StyleSliderKey = 'fontSize' | 'lineHeight' | 'letterSpacing' | 'fontWeight' | 'paragraphSpacing' | 'maxWidth'
+
+/**
+ * 滑杆的唯一定义表：标签、区间、步长与读数格式。
+ * 原来 6 段 `style-row` JSX 是逐字复制出来的（#228），改一次默认值要动 6 处、很容易漏。
+ * `label` 存中文原文，渲染处再 `t()`——在模块顶层调 `t()` 会把译文固化在 import 时刻。
+ */
+const STYLE_SLIDERS: {
+  key: StyleSliderKey
+  label: string
+  min: number
+  max: number
+  step: number
+  format(value: number): string
+}[] = [
+  { key: 'fontSize', label: '字号', min: 15, max: 22, step: 0.5, format: (value) => `${value}px` },
+  { key: 'lineHeight', label: '行距', min: 1.5, max: 2.4, step: 0.05, format: (value) => value.toFixed(2) },
+  { key: 'letterSpacing', label: '字距', min: 0, max: 2, step: 0.1, format: (value) => `${value.toFixed(1)}px` },
+  { key: 'fontWeight', label: '字重', min: 300, max: 600, step: 100, format: (value) => `${value}` },
+  { key: 'paragraphSpacing', label: '段距', min: 0.4, max: 1.8, step: 0.1, format: (value) => value.toFixed(1) },
+  { key: 'maxWidth', label: '版心宽度', min: 560, max: 960, step: 20, format: (value) => `${value}px` },
+]
+
 function snippet(text: string, length = 90): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length > length ? `${flat.slice(0, length)}…` : flat
@@ -261,101 +285,23 @@ export function FormatPanel({
           </div>
         </div>
 
-        <div className="style-row">
-          <span className="style-label">{t('字号')}</span>
-          <input
-            type="range"
-            min={15}
-            max={22}
-            step={0.5}
-            value={draft.fontSize}
-            onChange={(event) => previewStyle({ fontSize: Number(event.target.value) })}
-            onPointerUp={flushStyle}
-            onKeyUp={flushStyle}
-            onBlur={flushStyle}
-          />
-          <span className="style-value">{draft.fontSize}px</span>
-        </div>
-
-        <div className="style-row">
-          <span className="style-label">{t('行距')}</span>
-          <input
-            type="range"
-            min={1.5}
-            max={2.4}
-            step={0.05}
-            value={draft.lineHeight}
-            onChange={(event) => previewStyle({ lineHeight: Number(event.target.value) })}
-            onPointerUp={flushStyle}
-            onKeyUp={flushStyle}
-            onBlur={flushStyle}
-          />
-          <span className="style-value">{draft.lineHeight.toFixed(2)}</span>
-        </div>
-
-        <div className="style-row">
-          <span className="style-label">{t('字距')}</span>
-          <input
-            type="range"
-            min={0}
-            max={2}
-            step={0.1}
-            value={draft.letterSpacing}
-            onChange={(event) => previewStyle({ letterSpacing: Number(event.target.value) })}
-            onPointerUp={flushStyle}
-            onKeyUp={flushStyle}
-            onBlur={flushStyle}
-          />
-          <span className="style-value">{draft.letterSpacing.toFixed(1)}px</span>
-        </div>
-
-        <div className="style-row">
-          <span className="style-label">{t('字重')}</span>
-          <input
-            type="range"
-            min={300}
-            max={600}
-            step={100}
-            value={draft.fontWeight}
-            onChange={(event) => previewStyle({ fontWeight: Number(event.target.value) })}
-            onPointerUp={flushStyle}
-            onKeyUp={flushStyle}
-            onBlur={flushStyle}
-          />
-          <span className="style-value">{draft.fontWeight}</span>
-        </div>
-
-        <div className="style-row">
-          <span className="style-label">{t('段距')}</span>
-          <input
-            type="range"
-            min={0.4}
-            max={1.8}
-            step={0.1}
-            value={draft.paragraphSpacing}
-            onChange={(event) => previewStyle({ paragraphSpacing: Number(event.target.value) })}
-            onPointerUp={flushStyle}
-            onKeyUp={flushStyle}
-            onBlur={flushStyle}
-          />
-          <span className="style-value">{draft.paragraphSpacing.toFixed(1)}</span>
-        </div>
-
-        <div className="style-row">
-          <span className="style-label">{t('版心宽度')}</span>
-          <input
-            type="range"
-            min={560}
-            max={960}
-            step={20}
-            value={draft.maxWidth}
-            onChange={(event) => previewStyle({ maxWidth: Number(event.target.value) })}
-            onPointerUp={flushStyle}
-            onKeyUp={flushStyle}
-            onBlur={flushStyle}
-          />
-          <span className="style-value">{draft.maxWidth}px</span>
-        </div>
+        {STYLE_SLIDERS.map((slider) => (
+          <div className="style-row" key={slider.key}>
+            <span className="style-label">{t(slider.label)}</span>
+            <input
+              type="range"
+              min={slider.min}
+              max={slider.max}
+              step={slider.step}
+              value={draft[slider.key]}
+              onChange={(event) => previewStyle({ [slider.key]: Number(event.target.value) })}
+              onPointerUp={flushStyle}
+              onKeyUp={flushStyle}
+              onBlur={flushStyle}
+            />
+            <span className="style-value">{slider.format(draft[slider.key])}</span>
+          </div>
+        ))}
 
         <div className="style-row">
           <span className="style-label">{t('缩进')}</span>

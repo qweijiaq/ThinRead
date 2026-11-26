@@ -11,6 +11,37 @@ import { LabQuiz } from './LabQuiz.js'
 import { LabReport } from './LabReport.js'
 import { Select } from './Select.js'
 
+/**
+ * 每个 pane 顶部「来源」行的文案。
+ *
+ * 原来是五层嵌套三元（`chapter ? … : books === 'multi' ? … : books === 'single' ? …`），
+ * 条件与结果交错在一起，改一个分支就要重读整段（#233）。拆成顺序 return 的分支：
+ * 章节工具 → 多书 → 单书 → 时间线/批注 → 全库。
+ */
+function sourceLabelFor(input: {
+  tool: LabTool
+  chapters: ChapterMeta[]
+  chapterId: string
+  books: BookSummary[]
+  bookId: string
+  /** 多书工具已选中的书名（调用处已把空标题过滤掉）。 */
+  selectedBooks: string[]
+  question: string
+}): string {
+  const asked = input.question.trim()
+  const tail = asked ? ` · ${asked.slice(0, 24)}` : ''
+  if (input.tool.chapter) {
+    const title = input.chapters.find((chapter) => chapter.id === input.chapterId)?.title ?? ''
+    return `${title}${input.tool.id === 'margin-note' ? tail : ''}`
+  }
+  if (input.tool.books === 'multi') {
+    return `${input.selectedBooks.length > 0 ? input.selectedBooks.join('、') : t('全库')}${tail}`
+  }
+  if (input.tool.books === 'single') return input.books.find((book) => book.id === input.bookId)?.title ?? ''
+  if (input.tool.id === 'view-timeline' || input.tool.id === 'margin-note') return asked.slice(0, 32)
+  return t('全库')
+}
+
 interface LabViewProps {
   books: BookSummary[]
   onBack(): void
@@ -235,17 +266,17 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
               const item = labTool(id) ?? tool
               const paneQuestion = questions[id] ?? ''
               const selectedBooks = bookIds
-                .map((idItem) => books.find((book) => book.id === idItem)?.title)
+                .map((chosen) => books.find((book) => book.id === chosen)?.title)
                 .filter((title): title is string => Boolean(title))
-              const sourceLabel = item.chapter
-                ? `${chapters.find((chapter) => chapter.id === chapterId)?.title ?? ''}${item.id === 'margin-note' && paneQuestion.trim() ? ` · ${paneQuestion.trim().slice(0, 24)}` : ''}`
-                : item.books === 'multi'
-                  ? `${selectedBooks.length > 0 ? selectedBooks.join('、') : t('全库')}${paneQuestion.trim() ? ` · ${paneQuestion.trim().slice(0, 24)}` : ''}`
-                  : item.books === 'single'
-                    ? books.find((book) => book.id === bookId)?.title ?? ''
-                    : item.id === 'view-timeline' || item.id === 'margin-note'
-                      ? paneQuestion.trim().slice(0, 32)
-                      : t('全库')
+              const sourceLabel = sourceLabelFor({
+                tool: item,
+                chapters,
+                chapterId,
+                books,
+                bookId,
+                selectedBooks,
+                question: paneQuestion,
+              })
               return (
                 <div key={id} className={`lab-tool-pane${id === toolId ? ' is-active' : ''}`}>
                   {item.kind === 'chat' ? (
@@ -273,11 +304,11 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
                   ) : item.kind === 'quiz' ? (
                     chapterId ? (
                       <LabQuiz
-                      key={chapterId}
-                      chapterId={chapterId}
-                      bookTitle={selectedBook?.title ?? ''}
-                      chapterTitle={chapters.find((item) => item.id === chapterId)?.title ?? ''}
-                    />
+                        key={chapterId}
+                        chapterId={chapterId}
+                        bookTitle={selectedBook?.title ?? ''}
+                        chapterTitle={chapters.find((chapter) => chapter.id === chapterId)?.title ?? ''}
+                      />
                     ) : (
                       <p className="lab-empty">{t('先选择一章，才能出题。')}</p>
                     )

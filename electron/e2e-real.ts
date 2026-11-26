@@ -6,6 +6,7 @@ import { composeBook } from './ai/book-compose.js'
 import { formatChapter } from './ai/format.js'
 import { runLab } from './ai/lab.js'
 import { generateChapterNotes } from './ai/notes.js'
+import { notesCacheKey } from './ai/notes-cache.js'
 import { deleteBook, getChapters, insertBook } from './db.js'
 import { getActiveSettings } from './settings.js'
 import { DEFAULT_READER_STYLE } from '../shared/types.js'
@@ -205,38 +206,41 @@ export async function runRealNotesE2e(): Promise<void> {
   // 缓存目录里有模型原始输出，必须无条件删除：两次生成之间或之后的任一断言抛错都不能跳过清理。
   try {
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+    // 两次调用必须落在**同一份**入参上（缓存 key 由它算出）。写成两份字面量时，任何一次字段
+    // 漂移都会让第二次变成「另一章」，于是断言失败被伪装成缓存 bug。
+    const args = {
+      bookTitle: '真实模型标准档基线',
+      chapterTitle: '专注与环境',
+      chapterText: longer,
+      chapterHtml: '',
+      config,
+      demo: false,
+      mode: 'standard' as const,
+      cacheDir,
+    }
     const startedAt = Date.now()
-    const first = await generateChapterNotes(
-      {
-        bookTitle: '真实模型标准档基线',
-        chapterTitle: '专注与环境',
-        chapterText: longer,
-        chapterHtml: '',
-        config,
-        demo: false,
-        mode: 'standard',
-        usage,
-        cacheDir,
-      },
-      () => undefined,
-      AbortSignal.timeout(300_000),
-    )
+    const first = await generateChapterNotes({ ...args, usage }, () => undefined, AbortSignal.timeout(300_000))
     const firstMs = Date.now() - startedAt
+    // 第二次调用的全部前提是「第一次真的把缓存写到盘上了」。`writeNotesCache` 内部会静默吞掉
+    // 写盘失败，一旦没落盘，第二次就不是命中缓存，而是把整章重新生成一遍：真花 token，
+    // 还会被更短的超时打断，抛出底层 AbortError 而不是下面那句可读文案。先按同一个 key
+    // 断言缓存文件确实存在，把「缓存没写下来」与「缓存 key 不匹配」分开暴露。
+    const cacheFile = path.join(cacheDir, 'notes', `${notesCacheKey(args)}.json`)
+    if (!fs.existsSync(cacheFile)) {
+      throw new Error(
+        `第一次生成没有写出缓存文件（${cacheFile}）：第二次调用会重新花一次真实 token，已中止。请检查缓存目录的权限与磁盘空间。`,
+      )
+    }
     const cachedStartedAt = Date.now()
-    const second = await generateChapterNotes(
-      {
-        bookTitle: '真实模型标准档基线',
-        chapterTitle: '专注与环境',
-        chapterText: longer,
-        chapterHtml: '',
-        config,
-        demo: false,
-        mode: 'standard',
-        cacheDir,
-      },
-      () => undefined,
-      AbortSignal.timeout(30_000),
-    )
+    let second: Awaited<ReturnType<typeof generateChapterNotes>>
+    try {
+      // 命中缓存只需读一次 JSON，30 秒足够；真的发起了请求也要在 30 秒内失败并说清原因，
+      // 而不是让底层超时把「缓存没命中」伪装成网络错误。
+      second = await generateChapterNotes(args, () => undefined, AbortSignal.timeout(30_000))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(`第二次生成本该命中缓存，却真的向模型发了请求（已中止）：${message}`)
+    }
     const cachedMs = Date.now() - cachedStartedAt
 
     if (first.notes.length === 0) throw new Error('真实模型没有返回任何笔记。')

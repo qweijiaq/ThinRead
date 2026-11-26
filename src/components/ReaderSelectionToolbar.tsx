@@ -61,94 +61,51 @@ export function ReaderSelectionToolbar({
       onNotify(t('已复制选中文字。'))
     } catch (err) {
       onNotify(`${t('复制失败：')}${messageOf(err)}`)
-    } finally {
-      close()
     }
   }
 
+  /**
+   * 工具条的动作表（#238）：9 个按钮原本是逐字复制的「onClick → 执行动作 → close()」模板，
+   * 加一个动作要改四五处，且是历史上有过的「有的动作不 close、选区残留」的根因。
+   * 这里只描述动作本身，`close()` 由下面的渲染统一调用；条件动作（清除高亮）
+   * 通过展开运算拼进数组，顺序与改前的 DOM 顺序一致。
+   */
+  const actions: { key: string; label: string; title?: string; run(): void }[] = [
+    { key: 'highlight', label: t('高亮'), run: () => onCreateMark('highlight', selection) },
+    { key: 'underline', label: t('划线'), run: () => onCreateMark('underline', selection) },
+    {
+      key: 'strikethrough',
+      label: t('删除'),
+      title: t('给选中文字加删除线'),
+      run: () => onCreateMark('strikethrough', selection),
+    },
+    ...(selectedMarkIds.length > 0
+      ? [{ key: 'clear', label: t('清除'), run: () => onClearMarks(selectedMarkIds) }]
+      : []),
+    { key: 'ask', label: t('问 AI'), run: () => onAsk(selection) },
+    { key: 'margin-note', label: t('AI 批注'), run: () => onMarginNote(selection) },
+    { key: 'share', label: t('分享'), run: () => onShareQuote(selection) },
+    { key: 'listen', label: t('朗读'), run: () => onListenSelection(selection) },
+    // 复制是唯一异步的动作：`copySelection()` 自己负责 await 与成功/失败提示，
+    // 这里的 close() 仍然先执行（清选区、收工具条），不会等剪贴板写完。
+    { key: 'copy', label: t('复制'), run: () => void copySelection() },
+  ]
+
   return (
     <div className="selection-toolbar" role="toolbar" aria-label={t('选中文本操作')} style={{ left: x, top: y }}>
-      <button
-        type="button"
-        onClick={() => {
-          onCreateMark('highlight', selection)
-          close()
-        }}
-      >
-        {t('高亮')}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onCreateMark('underline', selection)
-          close()
-        }}
-      >
-        {t('划线')}
-      </button>
-      <button
-        type="button"
-        title={t('给选中文字加删除线')}
-        onClick={() => {
-          onCreateMark('strikethrough', selection)
-          close()
-        }}
-      >
-        {t('删除')}
-      </button>
-      {selectedMarkIds.length > 0 ? (
+      {actions.map((action) => (
         <button
+          key={action.key}
           type="button"
+          title={action.title}
           onClick={() => {
-            onClearMarks(selectedMarkIds)
+            action.run()
             close()
           }}
         >
-          {t('清除')}
+          {action.label}
         </button>
-      ) : null}
-      <button
-        type="button"
-        onClick={() => {
-          onAsk(selection)
-          close()
-        }}
-      >
-        {t('问 AI')}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onMarginNote(selection)
-          close()
-        }}
-      >
-        {t('AI 批注')}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onShareQuote(selection)
-          close()
-        }}
-      >
-        {t('分享')}
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          onListenSelection(selection)
-          close()
-        }}
-      >
-        {t('朗读')}
-      </button>
-      <button
-        type="button"
-        onClick={() => void copySelection()}
-      >
-        {t('复制')}
-      </button>
+      ))}
     </div>
   )
 }

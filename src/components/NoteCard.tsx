@@ -51,12 +51,30 @@ interface NoteCardProps {
   demo?: boolean
 }
 
+/**
+ * 四色标签的唯一定义表（#236）：色值与中文标签放在一起。
+ * 原来 `colorHex` / `colorLabel` 各是一条 `red ? … : yellow ? … : green ? … : blue` 的链，
+ * 两张链子必须手动保持一致，加一种颜色/改一个色值要同时改两处。
+ * `label` 存中文原文、渲染处 `t()`——模块顶层调 `t()` 会把译文固化在 import 时刻。
+ */
+const NOTE_COLORS: Record<NonNullable<Note['color']>, { hex: string; label: string }> = {
+  red: { hex: '#d65345', label: '红' },
+  yellow: { hex: '#d8a53a', label: '黄' },
+  green: { hex: '#4f8a63', label: '绿' },
+  blue: { hex: '#4f7fa8', label: '蓝' },
+}
+
+/** 兜底到蓝色：`color` 的联合类型只是编译期承诺，库里可能存着别的值。 */
+function noteColor(color: NonNullable<Note['color']>): { hex: string; label: string } {
+  return NOTE_COLORS[color] ?? NOTE_COLORS.blue
+}
+
 function colorHex(color: NonNullable<Note['color']>): string {
-  return color === 'red' ? '#d65345' : color === 'yellow' ? '#d8a53a' : color === 'green' ? '#4f8a63' : '#4f7fa8'
+  return noteColor(color).hex
 }
 
 function colorLabel(color: NonNullable<Note['color']>): string {
-  return color === 'red' ? t('红') : color === 'yellow' ? t('黄') : color === 'green' ? t('绿') : t('蓝')
+  return t(noteColor(color).label)
 }
 
 function titleFromContent(content: string): string {
