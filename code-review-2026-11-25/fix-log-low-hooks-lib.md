@@ -78,3 +78,44 @@
 > `条带标签笔记一`、`没有匹配的节点` 四个 `t()` 文案，缺英文翻译会让 i18n 用例变红。翻译文件
 > `src/lib/locales/en.json` 在本线边界内，为不留红灯补了这四条英文（单复数按 `countUnit` 约定：
 > `concept` / `cross-book concept` / `tagged note` / `No matching nodes`）。
+
+## 第 3 波（第 47–54 条，收尾）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 47 | `#47 src/lib/share-card.ts:632` | FIXED | `book?.cards.length` → `book?.cards?.length`，与下面 `(book?.cards ?? [])` 的兜底一致。实测把 `cards: undefined` 的书塞进 book 模板：HEAD 抛 `TypeError: Cannot read properties of undefined (reading 'length')`（整卡渲染失败），修后正常出图、知识点数落到 `0`。 |
+| 48 | `#48 src/lib/share-visual.ts:173` | FIXED | `drawTracked` 循环每个字符都累加 `spacing`，返回值因此含尾随字距；改为 `count > 0 ? cursor - x - spacing : 0`，与 `drawTrackedRight` 的 `reduce(..., -spacing)` 用同一个「视觉宽度」定义。实测同一段 tracked 文本：HEAD 返回 98.51，修后 96.31（恒差一个 `spacing = 2.2`）。全仓无调用方消费该返回值，故纯契约修正、渲染不变。 |
+| 49 | `#49 src/lib/share-visual.ts:273` | FIXED | 下划线位置/厚度改由行高推导：`offset = Math.max(2, lineHeight - 9)`、`thickness = Math.min(1.5, Math.max(1, lineHeight * 0.15))`。实测 `lineHeight` 44 / 11 与旧值逐像素相同（下划线 y 35 / 2，厚 1.5），6 / 4 从 -3 / -5（跑到文字上方、落进上一行）回到 2，厚度降到 1。 |
+| 50 | `#50 src/lib/share-visual.ts:308` | FIXED | 新增 `normalizeQuotes`：成对把直双引号归一成 `“…”`，`KEY_PATTERNS` 不用改；单引号不归一（英文撇号 `don't` / `John's` 与单引号无法区分，成对归一会造出 `‘s John’` 假短语，已在注释里写明）。实测 `从"把每件事都做完"转向"先决定什么值得做"。`：HEAD 提取为空串（整条最高优先级引号规则漏掉），修后得到 `“先决定什么值得做”`，与弯引号原文结果一致。 |
+| 51 | `#51 src/lib/share-visual.ts:374` | NEEDS-DECISION | 复核后「首次出现即画错」的前提不成立：`matched` 取的是**最长**可匹配前缀，若行内某处继续匹配短语，那里必然存在更长前缀、循环会先命中它。真正画错的只剩「最长前缀在同一行重复出现」这一种，而行内没有任何信息能判定短语真实起点。我先按报告建议实现了「整短语优先 + 按后续匹配长度打分」，实测与旧实现逐字一致（重复前缀行 `underlineStart` 两版都是 7 / 5），属无效改动，**已回退**。正解要让 `fitBlock`/`drawEmphasizedLines` 传递短语在源文本里的绝对偏移（7 处调用点 + 换行装箱结构），属接口设计决策，留给下一轮。同处相邻缺口一并记录：key 以「知道」这类常用二字开头时，任何含该二字的行都会被标下划线（假前缀），也只能靠源偏移解决。 |
+| 52 | `#52 src/lib/useDialogFocus.ts:33` | FIXED | 新增 `isVisibleElement`：优先 `checkVisibility({ visibilityProperty: true })`（Electron 44 = Chromium 140 原生支持），退回 `getClientRects().length > 0 && visibility !== 'hidden'`。两条误判都修掉——`position: fixed` 的可见元素 `offsetParent` 恒为 null 会被剔出焦点环；`visibility: hidden` 的元素仍被当成可聚焦项、Tab 停在看不见的控件上。不校验 `opacityProperty`：淡入动画（0 → 1）期间会把焦点环判没。 |
+| 53 | `#53 src/lib/useDialogFocus.ts:71` | FIXED | 归还焦点前先判堆叠，沿用 `onKey` 已有的栈顶约定（`[aria-modal]` 在 DOM 里越靠后越顶层）：本对话框不是栈顶、或焦点已落在别的 modal 里时不抢。反例特意保留——ConfirmDialog 关掉、下面那个对话框还在时本对话框就是栈顶，照旧归还，否则焦点掉到 body。按 15 处调用点复核过：多数是 `open=true` 常驻、关闭即卸载，卸载后自身已脱离文档，由 `contains`/`isConnected` 判据覆盖，不会把自己误算成「上层 modal」。无 DOM 测试环境（仓库里没有 jsdom），本条以调用点复核为准。 |
+| 54 | `#54 src/lib/xhs-carousel.ts:676` | FIXED | 分页点间距改由可用宽度推导：`min(14, (CONTENT_WIDTH - 9) / (total - 1))`，低于最小间距 6（约 150 页以上）退化成居中的「当前页 / 总页数」文字。实测 102 页：HEAD 分页点横跨 40..1079（越出内容区 992 的像素 267 个，两端被画布裁掉），修后 88..991、越界像素 0；202 页 HEAD 同样溢出，修后是 `2 / 202` 文本；6 页 / 32 页两版完全一致（间距仍是 14，无行为漂移）。 |
+
+## 第 3 波小结（47–54，收尾）
+
+7 FIXED + 1 NEEDS-DECISION，队列 54 条全部处理完毕。本波覆盖三类：
+
+- **跨边界脏数据/未保护取值**：#47 `book?.cards?.length`（`cards` 缺字段整卡白屏）。
+- **绘制契约与版式鲁棒性**：#48 tracked 文本宽度定义统一、#49 下划线随行高收口（紧凑版式不再跑到
+  文字上方）、#54 分页点按页数自适应并带文字退化。
+- **焦点管理**：#52 可见性判据换 `checkVisibility`、#53 归还焦点前判栈顶。
+- **导入脏数据**：#50 直双引号归一后再提取关键短语。
+- #51 是唯一判定「不能靠最小 diff 修」的一条：报告给的两个做法实测与旧行为等价，正解需传源偏移。
+
+收尾实跑（改完复跑一遍）：`pnpm typecheck` 绿；`pnpm test` 331 用例 / 330 通过 / 0 失败 / 1 跳过
+（与基线一致，跳过的是视觉基线用例，CI 环境下自跳）；`pnpm check:boundaries` PASSED。
+无 scratch 文件残留（临时探针全部建在 `/tmp` 并已删除，`/tmp` 之外未落任何文件）。
+
+### 逐像素中立性验证（本波自证）
+
+本波改了三个绘制函数（#48/#49/#50/#54），因此额外用 `@napi-rs/canvas` 把 `docs/visual-baseline.json`
+的 6 张图重渲了一遍，并与「把本波 4 个文件回退成 HEAD 版」的副本对比：`share-quote` / `share-knowledge` /
+`share-condensed` / `share-book` / `xhs-cover` / `xhs-content` 六张哈希逐张相同 → 本波改动对现有模板
+输出**零像素差**。
+
+> 跨线备注（不是本波引入、也未越界修改）：`docs/visual-baseline.json`（2026-11-13 提交）里的
+> `share-condensed` 期望值与当前渲染不符（期望 `6f3692…`、实际 `08c8b8…`）。用回退到 HEAD 的四个文件
+> 复跑同样得到 `08c8b8…`，说明是 2026-11-26 那几波 medium 修复留下的既有差异；`docs/` 不在本线边界内，
+> 没有动它。该用例在 CI 环境自动跳过，所以 `pnpm test` 仍是绿灯；要收敛请由能改 `docs/` 的线跑一次
+> `UPDATE_VISUAL=1 pnpm test`。

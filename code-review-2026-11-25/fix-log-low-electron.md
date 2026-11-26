@@ -66,3 +66,35 @@ docx 正文取 body 首个子节点、临时文件加 UUID 后缀并清理残片
 以及「失败要留痕」从 console 换到 logWarn。
 收尾由我补跑：tsc -p tsconfig.node.json 通过、331 用例 330 通过 0 失败。
 
+## 第 3 波（41–60）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 41 | electron/e2e-real.ts:109 | FIXED | `getChapters(book.id)[0]!` 改成解构 + 显式校验，空数组时抛「章节没有写进数据库：刚插入的《…》（bookId）查不到任何章节。」，不再退化成 `Cannot read properties of undefined`。 |
+| 42 | electron/image-understanding.ts:74 | FIXED | `nearbyText()` 不再把图注拼进「图片附近正文」：调用处已单独传 `caption`，prompt 里同一句话原来会出现两遍；现在附近正文只含「上一段 + 图片所在段落」。 |
+| 43 | electron/ipc.ts:1814 | FIXED | 新增 `shared/ipc-schemas.ts:readingPositionArgs`（两个 uuid + `scrollRatio` 0–1 + `scrollTop` ≥0 + `page` 1–200000/nullish），handler 走 `parseIpc`，`String()`/`Number()` 的宽松转换与 `== null` 一并删除：`{}` 不会再写成 `"undefined"`，`NaN` 也不会落库。 |
+| 44 | electron/ipc/extras.ts:40 | SKIPPED | 报告声称「负数/NaN/1e9 会让用量按异常时间窗聚合」不成立：`readAiUsage`（usage.ts:187）已做 `Math.min(Math.max(Math.floor(Number(days) \|\| 30), 1), 365)`，NaN 落 30、负数落 1、1e9 落 365。IPC 侧再加 schema 只是重复同一约束，不改行为。 |
+| 45 | electron/knowledge-map.ts:31 | FIXED | 边去重 key 的分隔符由 `\|` 换成 `\u0000`（标签里可含 `\|`，`concept:a\|b`+`concept:c` 与 `concept:a`+`concept:b\|c` 原来撞成同一个 key、后一条边被静默丢弃）；边 id 改为对两端 `encodeURIComponent` 后再拼，保持可读且唯一。 |
+| 46 | electron/logger.ts:27 | FIXED | `clip()` 改按码点截断（`Array.from`），不再切出孤立代理项；`…（已截断）` 标记的长度计入预算，返回值实际长度不再超出 `limit`。 |
+| 47 | electron/logger.ts:153 | FIXED | 滚动改为多代（`.1`→`.2`→`.3`，最老一代删除，`MAX_LOG_GENERATIONS=3`），不再用 `renameSync` 静默覆盖上一份 4MB；滚动后 `utimesSync` 把 `.1` 的 mtime 对齐到当前，避免 `pruneOldLogs` 按旧 mtime 先删掉刚滚出来的日志。`pruneOldLogs`/`readRecentLogs` 共用一个 `LOG_FILE_PATTERN`（`\.\d+`）以覆盖新代数。 |
+| 48 | electron/main.ts:32 | FIXED | `pendingCapture` 单值改为 `pendingCaptures` 队列：启动期多个收录链接不再互相覆盖；新增 `flushPendingCaptures()`，在 `did-stop-loading` 与 `whenReady` 各消费一次，macOS 关窗后 `activate → createWindow()` 重建的窗口也能取到之前入队的请求。 |
+| 49 | electron/note-export.ts:11 | FIXED | `sanitizeFileName` 改按码点截断（`Array.from(...).slice(0,90)`），去掉结尾的点和空格（Windows 非法），并对 `CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9` 加 `_` 前缀（`CON.md` 在 Windows 同样建不出来）。 |
+| 50 | electron/note-export.ts:87 | FIXED | 导出目录改为先 `mkdirSync(directory)` 再循环 `mkdirSync(root)`（无 `recursive`，靠 `EEXIST` 判重）：同一秒内第二次导出会得到 `…-2`，不再复用同一目录覆盖上一批并让 `count` 与内容不符。 |
+| 51 | electron/opds.ts:145 | FIXED | 目录响应不再裸 `response.text()`：`Content-Type` 为 `text/html`/`application/xhtml+xml` 时抛「返回的是网页而不是 OPDS 目录…需要登录/地址填错」；正文改走 `readBodyWithLimit`（新增上限参数）并限 8MB，异常服务端不能再把整站内容读进主进程内存。 |
+| 52 | electron/parsers/docling.ts:290 | FIXED | 子进程上报的 `phase` 先过白名单 `DOCLING_PHASES`（由 `DoclingProgress['phase']` 派生），未知字符串不再 `as` 强转透传给渲染层。 |
+| 53 | electron/parsers/docling.ts:318 | FIXED | `result.json` 的读取与解析各自包 try/catch：缺失抛「没有产出解析结果（找不到 result.json）」，非法 JSON 抛「不是合法 JSON（可能被中断或磁盘已满）」，不再把 ENOENT/SyntaxError 的英文原文透到导入界面。 |
+| 54 | electron/parsers/epub.ts:92 | FIXED | `decode()` 先 `sniffEncoding()`（前 4KB 的 `<?xml encoding=…>` / `<meta charset=…>`，用 latin1 读头）再按声明编码解码，未知编码名回落 UTF-8；解码后若样本里替换字符 ≥20 个，`logWarn` 记一条带 encoding 的日志，GBK/GB18030 正文不再静默变乱码。 |
+| 55 | electron/parsers/epub.ts:452 | FIXED | `oversized` 判定移出 `try`：超限提示不再被 `catch` 二次包装成「无法解压 EPUB：EPUB 解压后体积过大…」。 |
+| 56 | electron/parsers/epub.ts:433 | FIXED | 不再「有 `META-INF/encryption.xml` 就判 DRM」：解析该文件，只有出现 IDPF/Adobe 字体混淆之外的 `<EncryptionMethod Algorithm>`（或一个都认不出）才拒绝导入，带字体混淆的无 DRM 书可以正常阅读。 |
+| 57 | electron/parsers/highlights.ts:143 | FIXED | Kindle 标题行的书名/作者正则改为 `/^(.*)\s*\(([^()]*)\)\s*$/`：作者取最后一组括号，`Sapiens (A Brief History of Humankind) (Yuval Noah Harari)` 的 title/author 不再串味（分组与去重 key 随之正确）。 |
+| 58 | electron/parsers/highlights.ts:196 | SKIPPED | 报告描述的 `seen.has(key) ? return false : seen.add(key)` 已不存在：现为 `mergeDuplicates`，空条目判定 `if (!entry.text && !entry.note) continue` 位于 `seen.set(key, …)` 之前，不可能污染去重集合。属陈旧报告。 |
+| 59 | electron/parsers/pdf-cover.ts:52 | FIXED | 超时用 `timedOut` 标记单独 reject（「渲染超过 60 秒，已停止」）；`close` 回调同时取 `signal`，被信号杀掉时错误文案是「信号 SIGKILL」而不是「退出（null）」。 |
+| 60 | electron/parsers/pdf-ocr.ts:241 | FIXED | 进度 `total` 在 `rangePages <= 0` 时用 `Math.max(pages.length, 1)` 兜底，不再出现 0/0 或负百分比；`fullDocument` 加上 `pageCount > 0` 前置条件，meta 行解析失败（pageCount=0）时不再把「只 OCR 了一段」误判成全文。 |
+
+18 FIXED + 2 SKIPPED（44、58）。主线三类：
+1) 不可信外部输入的边界（OPDS 目录的大小与 content-type、docling 的 phase/result.json、EPUB 的编码声明与字体混淆、
+   OCR 进度与「全文」判定）；
+2) 用户自由输入造成的键/文件名冲突（知识图谱的 `|` 撞 key、导出目录同秒复用、Windows 保留名与代理对截断、
+   日志多代滚动）；
+3) 跨进程/跨事件时机的可靠性（阅读位置走 parseIpc、收录请求改队列并在窗口每次加载完成后 flush、
+   pdf-cover 区分超时与信号终止、e2e 自检给出可定位的错误）。

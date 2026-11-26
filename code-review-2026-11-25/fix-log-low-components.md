@@ -56,3 +56,34 @@
 12 FIXED + 4 DEFERRED（都是小改动，本波到步数上限未落）。
 #26 引入的 4 个新文案由 hooks 线同批补进 en.json（countUnit 单复数约定），我在收尾时确认 i18n 用例已绿。
 
+
+## 第 3 波（补做 34–37 + 38 起，配额 20 条）
+
+> 本波先补第 2 波欠下的 4 条 DEFERRED（#34/#35/#36/#37），再从 #38 续做，共 20 条。
+> 改动边界：`src/components/`、`src/stories/`、`src/lib/locales/`。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 34 | src/components/LabRelationGraph.tsx:662→789 | FIXED | 两点分别处理：①`kindLabel` 别名在代码里已不存在（`grep kindLabel` 无命中，导出里直接用 `NODE_LABEL`），复核为已修；②markdown 组装确实在 `try` 之外，而调用侧是 `onClick={() => void exportGraph()}`，`graph.nodes/edges` 缺字段时 `map` 抛出即未捕获 rejection、界面无提示。已把整段组装移入 `try`（`saveMarkdown` 仍在同一 try 内），失败走本组件统一的 `setError`。 |
+| 35 | src/components/LabRelationGraph.tsx:746→886 | FIXED | `generate()` 在 `setBusy/setError/setNotice` 之后补 `setPhase('nodes')`：上一次生成停在 `edges` 时，新一次点击到后端推第一个进度事件之间，横幅不会再错显「人物名单已完成，正在整理关系边…」。 |
+| 36 | src/components/LabRelationGraph.tsx:938→1079 | FIXED | `selectedRelations` 改为从 `edgeEntries` 派生并带上 `relationEdgeId(edge, index)` 生成的唯一 id（原先是 `graph.edges` 直接 map），列表 `key` 由 `${source}-${target}-${label}` 改为该 id：同一对节点之间的两条同名关系不再产生重复 key。 |
+| 37 | src/components/LabView.tsx:244 | FIXED | 新增局部 `fallbackBookId = (item.books === 'multi' ? bookIds[0] : bookId) ?? ''`，`onSave` 改为 `targetBookId \|\| fallbackBookId`：多书工具（跨书综述/阅读路径）报告不再落到单书下拉的默认书（`bookId` 进页面就默认「第一本有章节的书」），`books[0]?.id \|\| ''` 这层与 `saveLabReport` 重复的兜底也一并删掉，空串交给 hook 里唯一的兜底逻辑。 |
+| 38 | src/components/Library.tsx:64 | FIXED | 无 `IntersectionObserver` 的降级分支补 `return () => { cancelled = true }`：封面 IPC 回来前卸载（切筛选/删书）不再对已卸载组件 `setSrc`。 |
+| 39 | src/components/Library.tsx:128 | FIXED | 「今天」提为 state `todayKey` + 每分钟对一次 `readingPlanDateKey()` 的 effect（同一天不换新值、不触发渲染），`todayPlans` 依赖加 `todayKey`：常驻应用跨午夜后「今日阅读计划」不会再按昨天的 dateKey 计算、`find(item => item.date === today)` 也能命中当天。 |
+| 40 | src/components/Library.tsx:324 | FIXED | 状态 chip 补 `['archived', t('已归档')]`（词条已存在，卡片状态下拉共用）：归档书有了自己的入口，各 chip 计数之和与「全部」一致；加载骨架的 chip 占位同步从 4 改 5。 |
+| 41 | src/components/Library.tsx:371 | FIXED | `chars` 改为按剩余章节占比折算 `Math.round(day.chars * remaining.length / max(1, day.chapterIds.length))`，与同一行的「N 节」同源，不再出现「2 节 · 约 40 分钟」这种拿当天总量算剩余节数的矛盾估算（文案本来就有「约」，属估算）。 |
+| 42 | — | FIXED | 新增 preCodeElement() 归一化 pre 子节点数组，mermaidSource 与 pre 分支共用，mermaid 块不再静默降级。 |
+| 43 | — | FIXED | 新增 useThemeClass()（MutationObserver 订阅 html class），主题切换后 mermaid SVG 按新配色重渲。 |
+| 44 | — | FIXED | placeholder 的 ?? 改 ||，与作者字段口径一致。 |
+| 45 | — | FIXED | demo 改写无变化时给「演示内容没有产生有效改写…」提示（新词条）。 |
+| 46 | — | SKIPPED | 复核：模块级 t() 已移除，KIND_LABEL 只存中文、渲染处翻一次，报告前提不成立。 |
+| 47 | — | FIXED | purge/empty 先占 busy 再 await confirmDialog，取消由 finally 释放，确认框期间不可重入。 |
+| 48 | — | FIXED | 空态加 && !error，错误行补「重试」（reloadKey 驱动重拉）。 |
+| 49 | — | FIXED | 校验提示改走 setNotice，并在筛选/翻页/进出多选时清掉 notice 与 error。 |
+| 50 | — | FIXED | degradedSummary 拼接 step.message，失败原因可见。 |
+| 51 | — | FIXED | claims/questions/omittedItems 的 key 由内容派生，避免流式串内容。 |
+| 53 | — | FIXED | 新增 savingAsNote 在途标记（按钮 disabled + 保存中…），notice 换标注清空 + 4s 自动消失。 |
+
+第 3 波合计 18 条改动（含补做的 34–37），1 条复核 SKIPPED（#46）。
+收尾由我补跑：pnpm typecheck 通过、331 用例 330 通过 0 失败。
+
