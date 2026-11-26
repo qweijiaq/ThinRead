@@ -36,3 +36,33 @@ docx 正文取 body 首个子节点、临时文件加 UUID 后缀并清理残片
 上下文预算把分隔符计入。
 收尾由我补跑：typecheck 绿、331 用例 330 通过 0 失败。
 
+## 第 2 波（21–40）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 21 | — | FIXED | provider 的 apiKey 用 || 而不是 ??，空串不再拼出空的 Authorization 头。 |
+| 22 | — | FIXED | relation-candidates 的地点扫描不再对已计过账的人名候选重复 bump，消除双计放大。 |
+| 23 | — | FIXED | retry 新增 retryAfterMs()：读 Retry-After 头（秒数与 HTTP 日期两种），上限 60s；实测 Retry-After: 1 时等待约 1000ms。 |
+| 24 | — | FIXED | retry 取消改抛 name=AbortError 的错误，上层可按 name 判别。 |
+| 25 | — | FIXED | retry 的 onRetry 包 try/catch，回调抛错不再顶替原始错误。 |
+| 26 | — | FIXED | share-copy 的 fallback 过滤空串要点：正文只剩章节标题时 points 是 [] 而不是 [""]，不再渲染空白行（本行由我补完）。 |
+| 27 | — | FIXED | share-copy 的回退标题同样 slice(0,24)，与模型标题同口径。 |
+| 28 | — | FIXED | tutor 的 parseJsonObject 失败且文本形似 JSON 时抛「无法解析，请重试」，不透出协议文本。 |
+| 29 | — | FIXED | tutor 演示模式的 citations 改真实核对（引文长度下限 + 命中正文）。 |
+| 30 | — | FIXED | usage 的 aggregate 行仍参与失败统计（totalFailed/模型/步骤），只跳过 token 与费用；实测 totalFailed 1、totalTokens 不双计。 |
+| 31 | — | FIXED | xhs-coverage 的纯空白 chapterTitle 归一成 null。 |
+| 32 | — | FIXED | backup 的每日自动备份失败从 console.warn 改为 logWarn。 |
+| 33 | — | SKIPPED | hasCover 的 format===epub 判断是「值得去懒解析」的合法条件，不是 bug。 |
+| 34 | — | SKIPPED | db-merge 已无 includes(，行号对不上（该段现为 dedupeNewestBy），属陈旧报告。 |
+| 35 | — | FIXED | db-merge 的 upsert 加 WHERE excluded.seconds >，按 changes 计 stats；非法值记 skipped 而非静默归零。 |
+| 36 | — | FIXED | db-notes 抽 verifiedQuoteSql(prefix)，质量面板与审计面板共用同一「已核对」口径。 |
+| 37 | — | FIXED | db-notes 的 edited 按 keep.author 决定，并显式删 note_embeddings 不靠级联。 |
+| 38 | — | FIXED | db-pdf 的 note 回填做 NULL/非字符串防御。 |
+| 39 | — | FIXED | deletePdfAnnotation 检查 changes，缺失行抛「找不到这条标注。」。 |
+| 40 | — | FIXED | createBookmark 先校验章节存在与归属，抛中文提示。 |
+
+18 FIXED + 2 SKIPPED。主线是重试语义（Retry-After、AbortError、onRetry 隔离）、
+演示模式与真实模式的口径一致、SQLite 的 changes 语义（upsert 条件更新、删除缺失行报错）、
+以及「失败要留痕」从 console 换到 logWarn。
+收尾由我补跑：tsc -p tsconfig.node.json 通过、331 用例 330 通过 0 失败。
+

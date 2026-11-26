@@ -32,3 +32,27 @@
 - **#16（DeepParseOverlay 进度按 bookId 过滤后半）** 需要 `src/App.tsx` 传 `bookId` prop，超出本线边界：只加 prop 没人传就是半成品，故标 `NEEDS-DECISION`，等 App.tsx 一并调整。
 - 本波判定合计：17 FIXED（含 1 局部）+ 3 SKIPPED（#2/#4/#10 复核后不成立，证据见各行）。
 
+## 第 2 波（21–37）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 21 | — | FIXED | ImportDialog 的 ocrJobs.find 提成变量复用，去掉 5 处非空断言；保留 !=done 谓词（ocr:resume 不按状态过滤，排除 error/cancelled 会删掉真实恢复路径）。 |
+| 22 | — | FIXED | ImportDialog 新增 uniqueOpdsEntries 按 url 去重，三处加载应用；整页重复时保持返回引用不变。 |
+| 23 | — | FIXED | KnowledgeMap 的 bookFilter 不在选项里时重置，不再出现空筛选。 |
+| 24 | — | FIXED | KnowledgeMap 的 dimmed 从互斥早退改写为三个失败条件取或，搜索高亮可与书籍筛选叠加。 |
+| 25 | — | FIXED | KnowledgeMap 的 focusFirstMatch 对空 query 早退并给「没有匹配的节点」提示。 |
+| 26 | — | FIXED | KnowledgeMap 的计数文案改 countUnit(count, 复数, 单数)，覆盖 SVG 标签/头部/提示/详情四处。 |
+| 28 | — | FIXED | LabMergeConcepts 的重新分析按稳定 groupKey 合并 names，不再清掉用户手改的标准名；同时 setDone(null)。 |
+| 29 | — | FIXED | LabPdfPage 切书/切页时清 error，陈旧提示不再常驻。 |
+| 30 | — | FIXED | LabPdfPage 新增 parsePageNumber（Number.isInteger 且 >=1），三处入口共用。 |
+| 31 | — | FIXED | LabQuiz 的占位符替换从 replace 改成 split/join，外部标题里的 $& / $1 不再被当替换串。 |
+| 32 | — | FIXED | LabRelationGraph 的 Esc 处理新增 defaultPrevented 与输入控件判定，避免抢焦点。 |
+| 33 | — | FIXED | LabRelationGraph 的 LCG 种子先收敛到 32 位再乘，避免大数精度丢失导致布局抖动。 |
+| 34 | — | DEFERRED | kindLabel 别名的处理未做（本波到步数上限）。 |
+| 35 | — | DEFERRED | generate() 里的 setPhase(nodes) 复位未做。 |
+| 36 | — | DEFERRED | 边 key 改下标式 id 未做。 |
+| 37 | — | DEFERRED | LabView 的 bookIds[0] 回退未做。 |
+
+12 FIXED + 4 DEFERRED（都是小改动，本波到步数上限未落）。
+#26 引入的 4 个新文案由 hooks 线同批补进 en.json（countUnit 单复数约定），我在收尾时确认 i18n 用例已绿。
+
