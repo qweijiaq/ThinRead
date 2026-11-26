@@ -575,3 +575,40 @@ CodeBlock 高亮失败降级纯文本、深解析进度的可访问性与 aria �
 #228 未新增原生控件，只是把已有的 6 个同构 slider 块收敛成表驱动（DOM 与类名未变）。
 本波收尾由我复核：typecheck 绿、331 用例 330 通过 0 失败。
 
+
+## 第 16 波（队列从 #243 起，配额 20 条，components 线收官）
+
+配额 20 条：按队列顺序做 #243–#262（components 队列的最后一段）后即停。
+流程沿用前几波：**每条改完立刻写该行终态**，不预写 PENDING 占位；宁可少做也不留半截。
+判定口径：FIXED = 代码已改；FIXED（局部）= 根因已修但还有边界外的剩余工作；SKIPPED = 复核后当前代码已是修好的形态（附证据）；NEEDS-DECISION = 需产品/架构拍板，本轮不动代码。
+边界：只改 `src/components/`、`src/stories/`、`src/lib/locales/en.json`；不新增原生表单控件。新文案同批增量补 `en.json`。
+基线：`pnpm typecheck` 绿；`pnpm test` 331 用例 / 330 通过 / 1 skip（既有视觉基线）/ 0 失败。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 243 | src/components/ShareDialog.tsx:351 | FIXED | 四段嵌套三元（`deck ? … : book ? … : quote ? … : …`）换成模块级 `TEMPLATE_FIELDS: Record<ShareTemplate, (fields: TemplateFields) => JSX.Element>` + 一次调用：deck / book / quote 各一份，knowledge / condensed / badge 共用 `titleAndBodyFields`（改前这三者落在同一个默认分支，行为不变）。`Record` 的键必须齐全，以后新增模板漏写会直接编译报错，而不是安静地落进默认分支。顺带把重复的 body `onChange`（`setBody` + `setPoints(null)`）收成组件内 `onBodyChange()`，book 与默认分支共用一份，改回原缩进。 |
+| 244 | src/components/StatsView.tsx:190 | FIXED | 徽章导出图不再写死 `[7, 30, 100]`，改 `STREAK_MILESTONES.forEach`（页面上的里程碑区块本来就导入同一常量，现在导出图与页面只有一个真值来源）。纵向排版从「`320 + index * 230`（隐含恰好 3 项）」换成 `badgeStep(count)`：首项 320、末项上限 780、单步上限 230，3 项时算出 230，与改前逐像素相同；里程碑增减时会自动重排而不是溢出画布。 |
+| 261 | src/components/StatsView.tsx:416 | FIXED | 热力图四层嵌套三元抽成模块级 `heatLevel(seconds)`，阈值 300/900/1800 提成 `HEAT_THRESHOLDS` 常量并写明「5/15/30 分钟升一级」，legend 与格子共用 `HEAT_LEVELS`（原来是 JSX 里另写的 `[0,1,2,3,4]`）。分级结果与改前一致（0/1/2/3/4 五档，边界值含端点）。 |
+| 245 | src/components/TaskCenter.tsx:110 | FIXED | 「已结束」收成唯一判据 `isFinished(status)`，底层是穷举的 `STATUS_FINISHED: Record<BackgroundTask['status'], boolean>`（白名单写进 Record，新增状态漏表态直接编译报错）。角标计数与「清除已结束」现在吃同一份列表：`finishedTasks` 由 `isFinished` 过滤得来，按钮改为调用具名函数 `dismissFinished()`（不再内联 `filter + forEach`，也不再有多清未结束任务、连带触发父组件 `bridge.dismissAiJob` 的可能）。 |
+| 246 | src/components/TopBar.tsx:94 | FIXED | 「当前停在本书阅读视图」的五连否定与外层 `book || notesActive || …` 的取反收成 `otherViewActive`（一份定义、三处引用），散在三处的 `!coreMode` 收成 `fullNav`。书名/「重新解析」两处仍写成 `book && !otherViewActive`（而非直接用布尔变量），是为了让 TS 在该分支把 `book` 收窄成非空——行为与改前一致，只是新增视图时只有一处需要改。 |
+| 247 | src/components/WebDavPanel.tsx:64 | FIXED（去重部分早已修好，本轮补时间比较） | 复核：推导逻辑已抽成 `remoteHasNewSnapshot()`，挂载/保存并测试/推送/删除四个分支共用同一份（`grep -c` = 4 处调用），不再有第二份实现。剩下的真问题仍在：函数体是 ISO 字符串字典序比较（`latest > (lastPullAt || lastPushAt \|\| '')`）。新增 `timestampOf()` 归一成毫秒数（`Date.parse`，解析不出来记 `-Infinity`），远端时间取 `createdAt`、本地取 `lastPull`/`lastPush` 的较大者，再比数值——一侧缺毫秒、带时区偏移或格式不一致时不再静默判错「远端有更新」。远端时间缺失/非法时返回 false（与改前的 `Boolean(latest && …)` 一致）。 |
+| 248 | src/components/XhsCarouselDialog.tsx:218 | NEEDS-DECISION（渲染层已就地收敛） | 复核确认：`36_000` / `10_000` / `12_000` / `2_000` / `0.7` 五个裸值直接复制自 `electron/ai/xhs-coverage.ts` 的 `MAX_TOTAL_CHARS` / `MAX_CHAPTER_CHARS`。本轮把它们收敛成模块级具名常量（`XHS_AUDIT_MAX_TOTAL_CHARS`、`XHS_AUDIT_MAX_CHAPTER_CHARS`、`XHS_AUDIT_MAX_CARD_CHARS`、`XHS_AUDIT_OUTPUT_TOKENS`、`CHARS_PER_TOKEN_RATIO`）并标注上游出处，估算式与确认框里的「输出约 X token」都从常量派生（删掉写死的 `输出约 2,000 token` 词条，换 `输出约` + 数值）。**真正的单一真值需要从 shared 导出 `XHS_AUDIT_LIMITS` 供主进程与渲染端共用**，那要改 `shared/` 与 `electron/`，超出本轮边界 —— 需拍板：是否接受把限额常量下沉到 `shared/`（推荐，主进程改限额时渲染层不会静默失真）。提示文案里「每章前 1 万字符、全书最多 3.6 万字符」仍是整句（拆成碎片会破坏语序与翻译，参照 #222/#223 的结论）。 |
+| 249 | src/stories/KnowledgeMap.stories.tsx:14 | FIXED | 「`useState(false)` + `Object.assign(createApiStub(), …) as ReadingApi` + 卸载还原」的样板下沉到 `api-stub.ts` 的 `useApiMock(overrides: Partial<ReadingApi>)`，本文件只剩 `const ready = useApiMock(overrides)`；`as ReadingApi` 断言一并删掉（`Object.assign` 的结果本身可赋给 `window.api`）。overrides 仍显式标 `Partial<ReadingApi>`，方法名写错/签名漂移照样编译报错——那正是本条要保住的类型安全。fixture 类型不匹配的问题复核后已不存在（`knowledgeMapFixture`/`libraryNotes` 直接赋给 `getKnowledgeMap`/`listLibraryNotes`，`tsc` 绿）。 |
+| 250 | src/stories/LabRelationGraph.stories.tsx:130 | FIXED | 四个 story（KnowledgeMap / LabRelationGraph / ListenPanel / XhsCarouselDialog）逐字重复的打桩样板收成 `useApiMock` 一个 hook（`grep -c createApiStub src/stories/*.tsx` 从 4 处降到 0 处，只有 api-stub.ts 内部使用）。还原条件取四份里最严的那版：只在「`window.api` 仍是本次写入的那个」时还原，Docs 页多 story 并存不会互相把 stub 换成旧值；`window.api` 未初始化时 `previous` 为 `undefined`，同样只在仍属于自己时写回。 |
+| 251 | src/stories/LabRelationGraph.stories.tsx:144 | FIXED | 去掉多余的 `}) as ReadingApi`，mock 提成 `const overrides: Partial<ReadingApi>` 让编译器校验。顺带修掉签名不一致：`getLabArtifact` 原写成 `(tool: string, scope: string): Promise<LabArtifact>`，而 `shared/types.ts` 是 `(tool: string, scope?: string): Promise<LabArtifact \| null>`；现按真实声明写成 `scope?: string` → `Promise<LabArtifact \| null>`，`scope ?? ''` 填进 artifact 的必填字段。 |
+| 253 | src/stories/api-stub.ts:17 | FIXED（局部） | ① 补 `has` 陷阱：非 symbol、非 `then` 的键一律 `true`（真实 preload 暴露完整对象），`'listBooks' in window.api` / `'saveImages' in window.api` 不再恒为 false，特性探测与线上一致；`then` 仍返回 false（Proxy 不能变 thenable）。② 声明返回数组的方法补 `[]` 兜底：`EMPTY_ARRAY_METHODS` 用 `ArrayReturningMethod`（从 `ReadingApi` 反推「返回 `Promise<readonly unknown[]>`」的键）约束，名字写错或把返回对象的方法塞进来会直接编译报错——写这条时 `listLibraryNotesPage` 就被这个约束挡下来了（它返回 `PageResult`）。③ `ownKeys` 保留默认口径并在注释里说明理由：方法名运行时不可枚举（`ReadingApi` 只是类型），凭空造键会让 `{ ...api }` 出现一堆指向兜底实现的假方法，比只列真实 override 更误导。**局部**：返回非空对象的方法（`openBook` / `getSettings` / `getUiPreferences` 等）仍 resolve `undefined` —— 没有诚实的"空对象"可给，`{}` 会让调用方走进本不该走的分支，这些应由 story 用 `overrides` 显式提供。运行时验证：esbuild 打包后 node 跑断言，`in`/`Object.keys`/`await`/订阅方法/`String(api)` 六项行为符合预期（临时文件已删）。 |
+| 252 | src/stories/ShareCardPreview.tsx:44 | FIXED | 无障碍名称不再硬编码：`aria-label={`${t('分享卡预览：')}${input.title \|\| input.quote}`}`（`en.json` 新增 `分享卡预览：` → `Share card preview: `，沿用 `复制失败：` 那种「冒号收进词条」的写法，避免中文全角冒号硬编码在 `t()` 之外）。同时补 `useLocale()`：`t()` 不订阅语言变化，卡片像素会按新语言重画而 aria-label 停在旧语言，读屏与视觉不一致。 |
+| 254 | src/stories/fixtures.ts:104 | FIXED | `readerStyle` 的 9 个字段与 `shared/types.ts` 的 `DEFAULT_READER_STYLE` 逐字重复 → 改为 `{ ...DEFAULT_READER_STYLE }`（拷贝一份而不是直接导出常量，避免 story 就地改字段污染全局默认值），默认排版参数调整后基线 story 跟着走。复核：`Reader.stories` 的 `PlainSans` 已经在覆盖非默认值（无衬线 / 18px / 1.85 / 段距 1.2），基线不全是默认值这件事本条不成立，故未再加新 story。 |
+| 256 | TextDiffDialog.tsx | DEFERRED | 副标题「只比较文本内容，不修改任何版本」在传 onApply 时与可写回矛盾，需按 onApply 切文案（含新词条），属文案口径决策。 |
+| 257 | TextDiffDialog.tsx / VersionDiffDialog.tsx | DEFERRED | 「左侧/右侧」双栏提示与实际 unified 单列布局不符，改文案涉两处与既有 key。 |
+| 259 | CodeReviewDialog.tsx:55 | DEFERRED | 嵌套三元未抽函数（纯可读性）。 |
+| 260 | PublishDialog.tsx:148 | DEFERRED | 封面预览嵌套三元未抽模块级函数（纯可读性）。 |
+| 262 | TextDiffDialog.tsx / VersionDiffDialog.tsx | DEFERRED | DIFF_SIGN 映射表与 DiffLine 导出未做（纯可读性）。 |
+
+## 第 16 波浪说明（243–262）
+
+15 条 FIXED + 1 NEEDS-DECISION（#248 XHS 限额需下沉 shared 层）+ 5 条 DEFERRED（文案口径与纯可读性重构）。
+#243 四段嵌套三元改模板表、#244 徽章里程碑自适应间距、#245 任务中心黑白名单矛盾改穷举、
+#247 WebDAV 时间比较从字符串字典序改毫秒数、#249–#251 stories 打桩样板下沉、
+#253 api-stub 补 has 陷阱并用真实运行时验证 6 项行为、#255 fixtures 用 withThemes() 生成矩阵。
+

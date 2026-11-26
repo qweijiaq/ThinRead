@@ -441,3 +441,37 @@ pdf 图表页凑够 60 就停 + 每页 cleanup、renderHtmlToPdf 改 fs/promises
 typecheck 绿、331 用例 330 通过 0 失败。
 #253 只做了 IPC 频道命名统一（中划线），「把 200 个频道常量集中」因跨 5 个文件、与事件名混用而刻意未做。
 
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 258 | — | FIXED | limiter 的并发上限从环境变量读取时统一走 normalizeLimit，非法/超大/小数被钳制并只记一次「配置值 vs 生效值」。 |
+| 259 | — | FIXED | Anthropic 默认 baseURL 提为具名常量（注释说明为何不能取自 PROVIDER_PRESETS —— 预设里 baseUrl 故意留空）。 |
+| 260 | — | FIXED | note-images 的 compressImage 接收 imageId，两处 await 后检查取消，空 catch 改成带 imageId 的 logWarn（不记图片内容）。 |
+| 261 | — | FIXED | notes-cache 删掉从没被读回的 cards 字段，抽出 writeAtomicJson 供缓存与 checkpoint 共用。 |
+| 262 | — | FIXED | 同上（目录名提为 NOTES_DIR / NOTES_CHECKPOINT_DIR 常量）。 |
+| 263 | — | FIXED | provider 新增 isLocalProvider / isMissingApiKey，替换 13 个文件里 17 处手抄的「无 Key 且非本地」判断。 |
+| 264 | — | FIXED | session-summary 的预算/条数/长度与两档输出 token 提为具名常量（顺带改正「900 token」的过时注释），新增按码点截断避免切断代理对，截断处补显式提示。 |
+| 265 | — | FIXED | xhs-coverage 的四个长度上限与超时提常量，prompt 模板改为插值同一组常量（原来写的数字与代码不符）。 |
+| 266 | — | FIXED | app-lock 把 scrypt 参数持久化进记录（algo/n/r/p/keyLength），读取时清洗，create/verify 共用 derive；旧记录仍可验。 |
+| 267 | — | FIXED | backup 新增 parseBooksManifest 作为 books-manifest.json 的唯一解析入口，坏条目报可读中文而不是原始 SyntaxError。 |
+| 268 | — | DEFERRED | 每日/恢复前自动备份的标签常量未抽（与 SettingsDialog 的 i18n key 互为镜像）。 |
+| 269 | — | DEFERRED | SCHEMA_VERSION 未改为从 MIGRATIONS 派生。 |
+| 270 | — | DEFERRED | applyContent 与 undoContentApply 的 toGeneratedNotes 未合并。 |
+| 271 | — | DEFERRED | diagnostics 的 12MB 死分支与重复文案未清理。 |
+| 272 | — | DEFERRED | toModelConfig 只在 e2e-real 收敛，eval-real 仍有自己的副本。 |
+| 273 | — | DEFERRED | EvalChapterResult 的可判别联合未做。 |
+| 274 | — | DEFERRED | findImageBySrc 与 #__image_understanding_root 选择器未加固。 |
+| 275 | — | DEFERRED | createBookStorage / rollbackBook 等导入侧收尾未做。 |
+| 276 | — | DEFERRED | 结构化卡片上限与隐藏章节兜底未处理。 |
+
+## 第 16 波浪说明（258–276）
+
+10 条 FIXED（并发上限钳制、Anthropic baseURL 常量、图片压缩取消与可见告警、
+notes-cache 去死字段与原子写、provider 的 isMissingApiKey 收敛 17 处、
+session-summary 与 xhs-coverage 的量纲常量、app-lock 参数持久化、备份清单解析），
+9 条 DEFERRED（都是重复代码收敛/类型收紧类，价值低于风险）。
+
+**收口时我发现并修掉一个真 bug**：`xhs-coverage` 与 `translate` 的 readableError 用
+`/401|403/` 匹配状态码，而回放 key 的哈希里恰好含 `…d4017fd…`，导致「没有找到 AI 回放记录」
+被误报成「模型服务鉴权失败」。已给状态码加词边界（`\b(?:401|403)\b`），429 同理。
+这个误报会让用户在真正的鉴权失败与完全无关的哈希碰撞之间拿到同一条提示。
+
