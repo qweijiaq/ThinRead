@@ -723,3 +723,34 @@ typecheck 一度因 src/stories 的他人半成品报红（缺 storybook/test �
 完整记录见 `fix-log-medium-misc-wave13.md`（含真实 Chromium 采样基线、每条「删/合并成什么」的补丁方案、
 5 条 NEEDS-DECISION 的理由）。这些条目仍计入 backlog，下一轮可直接照该文件执行。
 
+
+### 第 14 波（backlog 收尾落地）：20 条全部落盘
+
+第 13 波完成的实测与判定本轮照单执行。改动边界：`src/styles/`、`tests/`。
+门禁：`pnpm build:renderer` 通过（✓ 657ms）、`pnpm typecheck` exit 0、
+`pnpm test` 328 用例 / 327 通过 / 0 失败 / 1 跳过。
+
+| 序号 | 位置 | 判定 | 改前 → 改后（真实 Chromium，1280×900，四主题） |
+| --- | --- | --- | --- |
+| 246 | `src/styles/040-reader.css:283` | SKIPPED（补注释） | 不新增规则：`.chapter-plain h2` 仍是 25.5px / mb 21.165px（该 DOM 不存在），`.chapter-html h2` 21.76px 不变 |
+| 254 | `120-knowledge-map.css:104` | FIXED | `.map-svg` 规则数 2 → 0（`.map-svg`、`.map-stage.is-dragging .map-svg` 均删） |
+| 255 | `120-knowledge-map.css:151` | FIXED | `circle` 通配 10 条 → 0；`.map-node-dot` 四主题逐值不变（folio `rgb(53,96,79)`/`rgb(251,251,250)`/`1.5px`，night `rgb(143,191,168)`） |
+| 256 | `120-knowledge-map.css:294` | FIXED | `.legend-cross` 规则 2 → 1；计算值 8×8 / 50% / `rgb(234,240,244)` / `1px rgb(29,53,72)` 不变 |
+| 257 | `120-knowledge-map.css:515` | FIXED | `.map-usage` 规则 3 → 1；`inline-block` / `ml 4px` / `pl 0` / `border-left 0` / `rgb(43,74,99)` / `10px` 不变 |
+| 258 | `120-knowledge-map.css:521` | FIXED | `.map-hit` 规则 2 → 1、`!important` 2 → 0；fill/stroke 不变；继承残留消失（stroke-width 1.5→1px、transition-property →all） |
+| 259 | `130-ai-lab.css:119` | FIXED | 两条规则删 `select`；`.lab-source-block` 输入 12.5px / `8px 10px` / 8px 圆角不变 |
+| 260 | `130-ai-lab.css:876` | FIXED（略强于计划） | 整块删除（`max-width` 亦已在 150）；trigger 10.5px / `6px 8px` / 6px 不变；包装层 border-radius 7→0（无边框无字，本无像素）、font-size 10.5→13.5（继承兜底） |
+| 262 | `200-manual-onboarding.css:2` | FIXED | 字面量 56px → `var(--topbar-height)`；height 仍 844px |
+| 263 | `230-pdf-inline.css:2` | FIXED | 删重复声明；`.workspace.is-side-collapsed` 仍 `228px 1018px 34px` |
+| 264 | `010-foundation.css:52` + `230` + `240` | FIXED | 新增 6 个 `--pdf-mark-*` token；高亮层/色板/列表左边条九处四主题逐值不变 |
+| 265 | `240-bookshelf.css:174` | FIXED | 只留 display/align/justify/gap；字号、描边、底色、kicker 全部不变 |
+| 266 | `250-visual-upgrade.css:246` | FIXED | 三轨规则删除；`grid-template-columns` 仍 `232px 542px 6px 500px` |
+| 268 | `260-late-polish.css:32` | FIXED | 删 `font-size: 10px`；徽章 10.5px 不变 |
+| 269 | `270-deep-components.css:559` | FIXED | 收成 `margin: 0 auto`；margin 218/218、width 720、padding-top 6 不变 |
+| 270 | `270-deep-components.css:569` | FIXED | 两条规则删除；`grep skeleton-quote src` 0 处 |
+| 271 | `tests/pdf-viewer-smoke.js:91` | FIXED | 放大按钮 aria-label 改 `['放大','Zoom in']`；`node --check` 通过 |
+| 272 | `tests/pdf-viewer-smoke.js:32` | FIXED | `cover: true` 硬编码 → 实测读 `.book-cover-frame img` 得 `image`/`text` |
+| 273 | `tests/ui-smoke.js:150` | FIXED | 46 处内联查找 → `findButton`/`hasButton`（48 调用点），`querySelectorAll('button')].find` 归零 |
+| 274 | `tests/ui-smoke.js:147` | FIXED | 5 个常量集中定义；导入弹窗字段改按 label 定位；顺带修掉「合并按钮」谓词返回 disabled 候选导致空点击的真实缺陷 |
+
+30 个观测点里 **27 个逐值不变、3 个变化全部符合预期**。采样脚本与 before/after JSON 在 `/tmp/probe14/`，未入库。
