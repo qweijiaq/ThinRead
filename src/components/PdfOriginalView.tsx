@@ -36,6 +36,9 @@ interface DraftRect {
 
 const COLOR_ORDER: PdfAnnotationColor[] = ['yellow', 'green', 'blue']
 
+/** 「已存为笔记。」这类成功提示的自动消失时间。 */
+const NOTICE_HIDE_MS = 4000
+
 /** 用 PDF.js 显示原始版式；文字重排和 AI 功能仍走原来的章节视图。 */
 export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose }: PdfOriginalViewProps): JSX.Element {
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
@@ -64,6 +67,8 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   const [noteDraft, setNoteDraft] = useState('')
   const [color, setColor] = useState<PdfAnnotationColor>('yellow')
   const [savingNote, setSavingNote] = useState(false)
+  /** 「存为笔记」的在途标记：它创建的是新笔记，连点会真的建出多条重复笔记。 */
+  const [savingAsNote, setSavingAsNote] = useState(false)
   const [showList, setShowList] = useState(false)
   const [allAnnotations, setAllAnnotations] = useState<PdfAnnotation[]>([])
   const [notice, setNotice] = useState<string | null>(null)
@@ -308,6 +313,17 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     setDraft(null)
   }, [annotating])
 
+  // 「已存为笔记。」只描述刚刚那次点击：换一条标注、或过几秒之后它就不再适用，
+  // 一直挂在编辑器里会让人以为新标注也已经存过了。错误走 `error` 通道，不受这里影响。
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), NOTICE_HIDE_MS)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+  useEffect(() => {
+    setNotice(null)
+  }, [selectedId])
+
   function selectAnnotation(item: PdfAnnotation): void {
     setSelectedId(item.id)
     setNoteDraft(item.note)
@@ -328,8 +344,11 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   }
 
   function saveAsNote(): void {
-    if (!selected) return
+    // 每次调用都会 `createNote` 建一条新笔记：没有在途标记时连点两下会存出两条重复笔记。
+    if (!selected || savingAsNote) return
     const text = noteDraft.trim()
+    setSavingAsNote(true)
+    setNotice(null)
     void bridge
       .createNote({
         bookId,
@@ -345,6 +364,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
         setError(null)
       })
       .catch((err) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setSavingAsNote(false))
   }
 
   function removeAnnotation(): void {
@@ -582,8 +602,8 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
                 {t('删除标注')}
               </button>
               <span />
-              <button type="button" className="ghost-button small" onClick={saveAsNote}>
-                {t('存为笔记')}
+              <button type="button" className="ghost-button small" onClick={saveAsNote} disabled={savingAsNote}>
+                {savingAsNote ? t('保存中…') : t('存为笔记')}
               </button>
               <button type="button" className="ghost-button small" onClick={() => setSelectedId(null)}>
                 {t('取消')}

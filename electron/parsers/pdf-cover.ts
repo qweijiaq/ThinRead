@@ -42,15 +42,22 @@ export async function extractPdfCover(sourcePath: string): Promise<BookCover | n
         stdio: ['ignore', 'ignore', 'ignore'],
         detached: true,
       })
-      const timer = setTimeout(() => killScriptTree(child), TIMEOUT_MS)
+      let timedOut = false
+      const timer = setTimeout(() => {
+        timedOut = true
+        killScriptTree(child)
+      }, TIMEOUT_MS)
       child.on('error', (error) => {
         clearTimeout(timer)
         reject(error)
       })
-      child.on('close', (code) => {
+      // 被信号终止时 `code` 为 null：区分「超时被我们杀掉」和「脚本自己崩了」，
+      // 否则错误里只有一句「退出（null）」，排障时无从下手。
+      child.on('close', (code, signal) => {
         clearTimeout(timer)
-        if (code === 0) resolve()
-        else reject(new Error(`PDF 封面进程退出（${code}）`))
+        if (code === 0) return resolve()
+        if (timedOut) return reject(new Error(`PDF 封面渲染超过 ${TIMEOUT_MS / 1000} 秒，已停止。`))
+        reject(new Error(`PDF 封面进程退出（${code ?? `信号 ${signal ?? '未知'}`}）`))
       })
     })
     // 先看体积再读：swift 异常产出超大 PNG（或临时路径被指向大文件）时，

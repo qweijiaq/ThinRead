@@ -29,14 +29,18 @@ import { parseCaptureLink, parseDeepLink, type CaptureLinkTarget, type DeepLinkT
 
 let mainWindow: BrowserWindow | null = null
 let pendingDeepLink: DeepLinkTarget | null = null
-let pendingCapture: CaptureLinkTarget | null = null
+/**
+ * 启动阶段或 `mainWindow === null`（macOS 关掉所有窗口）时收到的收录请求。
+ * 单值变量会被后来的请求覆盖，前面收到的静默丢失，所以用队列。
+ */
+const pendingCaptures: CaptureLinkTarget[] = []
 const startupAt = Date.now()
 
 // Windows/Linux 冷启动时自定义协议地址在 argv 里；macOS 走 open-url。
 const initialProtocolUrl = process.argv.find((arg) => arg.startsWith('thinread://'))
 if (initialProtocolUrl) {
   const capture = parseCaptureLink(initialProtocolUrl)
-  if (capture) pendingCapture = capture
+  if (capture) pendingCaptures.push(capture)
   else {
     const target = parseDeepLink(initialProtocolUrl)
     if (target) pendingDeepLink = target
@@ -124,12 +128,22 @@ async function deliverCapture(capture: CaptureLinkTarget, window: BrowserWindow 
   }
 }
 
-function queueCapture(capture: CaptureLinkTarget): void {
-  if (app.isReady() && mainWindow) {
-    void deliverCapture(capture)
-    return
+/**
+ * 把排队中的收录请求按顺序投递出去。
+ * 原来只在 `app.whenReady()` 里消费一次：macOS 关掉所有窗口再 `activate → createWindow()`
+ * 之后新入队的请求永远送不出去。现在窗口每次加载完成都会补一次 flush。
+ */
+function flushPendingCaptures(): void {
+  if (!app.isReady() || !mainWindow || mainWindow.isDestroyed()) return
+  while (pendingCaptures.length > 0) {
+    const capture = pendingCaptures.shift()
+    if (capture) void deliverCapture(capture)
   }
-  pendingCapture = capture
+}
+
+function queueCapture(capture: CaptureLinkTarget): void {
+  pendingCaptures.push(capture)
+  flushPendingCaptures()
 }
 
 app.on('open-url', (event, url) => {
@@ -435,6 +449,7 @@ function createWindow(): void {
   // 单页应用之后不再触发 `did-finish-load`，所以这里必须有第二个投递时机。
   window.webContents.on('did-stop-loading', () => {
     if (pendingDeepLink) deliverDeepLink(pendingDeepLink, window)
+    flushPendingCaptures()
   })
 
   window.webContents.on('did-finish-load', () => {
@@ -831,11 +846,7 @@ app.whenReady().then(async () => {
   logInfo('startup', '窗口已创建', { ms: Date.now() - startupAt })
   scheduleStartupMaintenance(dataDir)
   setupAutoUpdater()
-  if (pendingCapture) {
-    const capture = pendingCapture
-    pendingCapture = null
-    void deliverCapture(capture)
-  }
+  flushPendingCaptures()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

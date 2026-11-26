@@ -1,4 +1,14 @@
-import { isValidElement, memo, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import {
+  isValidElement,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactElement,
+  type ReactNode,
+} from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -96,12 +106,27 @@ function nodeText(node: ReactNode): string {
   return ''
 }
 
-/** 从 <pre> 的子节点里识别 mermaid 代码块，返回原始语法。 */
-function mermaidSource(children: ReactNode): string | null {
-  if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) return null
-  const className = children.props.className ?? ''
+type CodeElementProps = { className?: string; children?: ReactNode }
+
+/**
+ * 取 `<pre>` 里包着的 `<code>` 元素。
+ * react-markdown 在 `<pre>` 的子节点里可能给元素、也可能给数组（混进空白文本节点等）；
+ * 只认「单个元素」会让 mermaid 块和语言类名一起失效（退化成没有语言的普通代码块），
+ * 所以这里统一归一化成数组再找第一个元素子节点，`mermaidSource` 与 `pre` 分支共用。
+ */
+function preCodeElement(children: ReactNode): ReactElement<CodeElementProps> | null {
+  for (const child of Array.isArray(children) ? children : [children]) {
+    if (isValidElement<CodeElementProps>(child)) return child
+  }
+  return null
+}
+
+/** 从 `<pre>` 里识别 mermaid 代码块，返回原始语法。 */
+function mermaidSource(code: ReactElement<CodeElementProps> | null): string | null {
+  if (!code) return null
+  const className = code.props.className ?? ''
   if (!className.split(/\s+/).includes('language-mermaid')) return null
-  return nodeText(children.props.children)
+  return nodeText(code.props.children)
 }
 
 /**
@@ -261,6 +286,31 @@ export function sanitizeMermaidSvg(svg: string): Element | null {
 }
 
 /**
+ * 当前的 `<html>` class（主题就是通过它切换的，见 `public/theme-init.js` 与 `useReaderStyle`）。
+ *
+ * 图表的配色来自 `renderMermaidSvg` → `currentThemeVariables()` 读到的 CSS 变量，也就是说
+ * 渲染结果与主题绑定；只依赖 `source` 的话，切到夜间主题后已渲染的 SVG 仍是旧配色
+ * （深色页面上留一块浅色图）。这里把 class 变化也纳入依赖，主题一变就重渲染。
+ */
+function useThemeClass(): string {
+  // 惰性初值（而不是 ''）：首次渲染就拿当前 class，订阅时的 `sync()` 因此是空操作，
+  // 不会在挂载后因为「'' → 真值」多触发一次图表渲染。
+  const [themeClass, setThemeClass] = useState(() =>
+    typeof document === 'undefined' ? '' : document.documentElement.className,
+  )
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+    const root = document.documentElement
+    const sync = (): void => setThemeClass(root.className)
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] })
+    return () => observer.disconnect()
+  }, [])
+  return themeClass
+}
+
+/**
  * 异步加载 mermaid，避免把图表引擎塞进首屏包。
  * 渲染完成前（以及渲染失败时）显示原始代码块，导出的静态 HTML 也复用同一份回退标记。
  */
@@ -269,11 +319,13 @@ function MermaidDiagram({ source }: { source: string }): JSX.Element {
   /** 清洗后拿不到可用 SVG（解析失败、根节点不是 svg）时回退到代码块，而不是留一块空白。 */
   const [unusable, setUnusable] = useState(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const themeClass = useThemeClass()
 
   useEffect(() => {
     let cancelled = false
     setSvg('')
-    // 换了源码就重新给清洗后的结果一次机会，否则上一张图清洗失败会把后面所有图都锁在代码块形态。
+    // 换了源码（或主题）就重新给清洗后的结果一次机会，否则上一张图清洗失败会把后面所有图
+    // 都锁在代码块形态。
     setUnusable(false)
     void import('../lib/mermaid.js')
       .then(({ renderMermaidSvg }) => renderMermaidSvg(source))
@@ -286,7 +338,8 @@ function MermaidDiagram({ source }: { source: string }): JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [source])
+    // themeClass 参与依赖：主题色变了必须重新生成 SVG（`currentThemeVariables()` 读的是 CSS 变量）。
+  }, [source, themeClass])
 
   useEffect(() => {
     const container = containerRef.current
@@ -361,15 +414,15 @@ function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
       h5: ({ children }) => <h5 id={headingSlug(nodeText(children))}>{children}</h5>,
       h6: ({ children }) => <h6 id={headingSlug(nodeText(children))}>{children}</h6>,
       pre: ({ children }) => {
-        const source = mermaidSource(children)
+        const codeElement = preCodeElement(children)
+        const source = mermaidSource(codeElement)
         if (source !== null) return <MermaidDiagram source={source.trimEnd()} />
-        const code = isValidElement<{ className?: string; children?: ReactNode }>(children)
-          ? {
-              text: nodeText(children.props.children),
-              className: children.props.className ?? '',
-            }
-          : { text: nodeText(children), className: '' }
-        return <CodeBlock code={code.text} className={code.className} />
+        return (
+          <CodeBlock
+            code={nodeText(codeElement ? codeElement.props.children : children)}
+            className={codeElement?.props.className ?? ''}
+          />
+        )
       },
     }),
     [onWikiLink],

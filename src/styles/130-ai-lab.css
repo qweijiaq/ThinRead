@@ -115,6 +115,10 @@
 .lab-source-block {
   display: grid;
   gap: 5px;
+  /* 书名/页面标题可以是几百字符的无断点长串：grid/flex item 默认 min-width: auto，
+     实测 300 字符标题把 `.lab-book-chips` 撑到 1777px、`.lab-main` scrollWidth 1803
+     （可视宽 740）。这里一路放行收缩，交给下面 chip 的省略号。 */
+  min-width: 0;
 }
 /* 只有 textarea 与 input 两种控件：LabView 的书/章下拉已经是自绘 Select（`.ui-select`），
  * src 里不再有任何原生 `<select>`（`grep '<select' src/components/*.tsx src/App.tsx` 只剩注释）。 */

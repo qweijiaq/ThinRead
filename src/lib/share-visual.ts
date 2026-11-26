@@ -166,12 +166,18 @@ export function drawTracked(
   ctx.fillStyle = color
   ctx.textAlign = 'left'
   let cursor = x
+  let count = 0
   for (const char of [...text]) {
     ctx.fillText(char, cursor, y)
     cursor += ctx.measureText(char).width + spacing
+    count++
   }
   ctx.restore()
-  return cursor - x
+  // 返回「视觉宽度」：最后一个字符之后的尾随字距不计入。循环里每个字符都累加了一次
+  // spacing，所以这里要减回来，否则返回值比实际画出来的宽一个 spacing，调用方拿它做
+  // 拼接/右对齐换算时会恒定偏移。`drawTrackedRight` 用 `reduce(..., -spacing)` 表达的
+  // 是同一个定义，两处必须一致。
+  return count > 0 ? cursor - x - spacing : 0
 }
 
 export function drawTrackedRight(
@@ -276,7 +282,13 @@ export function drawMarkerLine(
   ctx.save()
   ctx.globalAlpha = 0.75
   ctx.fillStyle = palette.marker
-  ctx.fillRect(x, y + lineHeight - 9, width, 1.5)
+  // 下划线位置与厚度都从 `lineHeight` 推导，而不是写死的 `- 9` / `1.5`：
+  // 紧凑版式（小字号、lineHeight < 9）时 `lineHeight - 9` 会变成负数或 0，下划线跑到文字
+  // 基线上方甚至落进上一行。常规行高（>= 11px）下 `Math.max(2, lineHeight - 9)` 与原值
+  // 完全相同，厚度也仍是 1.5px，输出逐像素不变。
+  const offset = Math.max(2, lineHeight - 9)
+  const thickness = Math.min(1.5, Math.max(1, lineHeight * 0.15))
+  ctx.fillRect(x, y + offset, width, thickness)
   ctx.restore()
 }
 
@@ -288,6 +300,30 @@ const KEY_PATTERNS: RegExp[] = [
   /转向([^，。！？；\n]{2,18})/,
   /“([^”]{2,18})”/,
 ]
+
+/**
+ * 把直双引号按出现顺序归一成弯引号。
+ *
+ * `KEY_PATTERNS` 里的引号规则只认 `“ … ”`，而从 Markdown / 微信读书 / Kindle clippings
+ * 导入的笔记里 `"…"` 很常见（部分客户端导出时反过来把弯引号归一成了直引号），会整条漏掉
+ * 这个优先级最高的提取规则。
+ *
+ * 单引号不做同样处理：英文撇号（`don't`、`John's`）与单引号无法从字符本身区分，成对归一
+ * 会造出 `‘s John’` 这样的假短语，得不偿失。
+ */
+function normalizeQuotes(text: string): string {
+  let open = true
+  let out = ''
+  for (const char of text) {
+    if (char !== '"') {
+      out += char
+      continue
+    }
+    out += open ? '“' : '”'
+    open = !open
+  }
+  return out
+}
 
 const KEY_WORDS = /(不是|而是|真正|关键|核心|本质|意味着|所以|只有|其实|方法|判断|标准)/
 
@@ -313,7 +349,7 @@ function trimPhrase(text: string, maxLength: number): string {
 
 /** 本地提取一个适合高亮的关键短语，不调用模型。 */
 export function findKeyPhrase(text: string, maxLength = 14): string {
-  const normalized = text.replace(/\s+/g, ' ').trim()
+  const normalized = normalizeQuotes(text).replace(/\s+/g, ' ').trim()
   if (!normalized) return ''
   for (const pattern of KEY_PATTERNS) {
     const match = normalized.match(pattern)

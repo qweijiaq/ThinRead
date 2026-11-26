@@ -140,7 +140,9 @@ function parseKindle(text: string, fallbackTitle: string): HighlightEntry[] {
         return location > 0 ? location : 1
       })()
     const meta = lines[metaIndex] ?? ''
-    const titleMatch = titleLine.match(/^(.*?)\s*\((.*?)\)\s*$/)
+    // 前缀贪婪 + 作者只取最后一组括号：标题本身常带括号（`Sapiens (A Brief History…) (作者)`），
+    // 惰性匹配会把中间的括号内容也算进作者，污染分组与去重 key。
+    const titleMatch = titleLine.match(/^(.*)\s*\(([^()]*)\)\s*$/)
     const title = (titleMatch?.[1] ?? titleLine).trim() || fallbackTitle
     const author = titleMatch?.[2]?.trim() ?? ''
     const location = meta.match(/(?:位置|location|page|第)\s*#?\s*([0-9]+(?:[-–][0-9]+)?)/i)?.[1] ?? ''

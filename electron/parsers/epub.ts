@@ -89,8 +89,41 @@ function fallbackHtmlTargets(files: Record<string, Uint8Array>, coverHref: strin
     .slice(0, MAX_DOCUMENTS)
 }
 
+/**
+ * 从前 4KB 里嗅探声明编码。中文 EPUB 里 GBK/GB18030 的正文并不罕见，
+ * 写死 UTF-8 会把整章解成大量 U+FFFD，章节切分与正则随之全废，用户只看到乱码。
+ * 用 latin1 读头（字节到字符一对一），声明里的 ASCII 编码名不会被破坏。
+ */
+function sniffEncoding(bytes: Uint8Array): string {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 4096))
+  const declared = head.match(/<\?xml[^>]*\bencoding\s*=\s*["']([\w.:-]+)["']/i)
+  if (declared?.[1]) return declared[1]
+  const meta = head.match(/<meta[^>]+\bcharset\s*=\s*["']?([\w.:-]+)/i)
+  if (meta?.[1]) return meta[1]
+  return 'utf-8'
+}
+
+let warnedReplacementChars = false
+
 function decode(bytes: Uint8Array): string {
-  return new TextDecoder('utf-8').decode(bytes)
+  const encoding = sniffEncoding(bytes)
+  let text: string
+  try {
+    text = new TextDecoder(encoding).decode(bytes)
+  } catch {
+    // 不认识的编码名（Node 只内置 WHATWG 编码表里的那些）：退回 UTF-8。
+    text = new TextDecoder('utf-8').decode(bytes)
+  }
+  if (!warnedReplacementChars && text.includes('\uFFFD')) {
+    // 声明与实际编码不符时至少留一条可排查的日志，而不是让用户独自面对乱码。
+    const sample = text.slice(0, 20_000)
+    const replacements = (sample.match(/\uFFFD/g) ?? []).length
+    if (replacements >= 20) {
+      warnedReplacementChars = true
+      logWarn('epub', '正文出现大量替换字符，声明编码可能与实际不符', { encoding, replacements })
+    }
+  }
+  return text
 }
 
 function dirnameOf(file: string): string {
@@ -382,11 +415,40 @@ function contentContainer(
   return $body
 }
 
+/**
+ * 字体混淆（IDPF / Adobe）同样写在 encryption.xml 里，但书本身完全可以正常读。
+ * 只认这几种算法的 `<EncryptionMethod>` 视为「无 DRM」。
+ */
+const FONT_OBFUSCATION_ALGORITHMS = new Set([
+  'http://www.idpf.org/2008/embedding',
+  'http://ns.adobe.com/pdf/enc#RC',
+  'http://www.idpf.org/2016/01/encryption',
+])
+
+/**
+ * 只凭 encryption.xml 存在就判 DRM 会误伤大量无 DRM 的书（字体混淆）。
+ * 只有出现字体混淆之外的加密算法（Adobe ADEPT、Apple FairPlay 等）才拒绝导入。
+ */
+function assertNoDrm(encryptionBytes: Uint8Array): void {
+  const drmError = '这本 EPUB 带有 DRM 加密，无法解析。'
+  const $enc = cheerio.load(decode(encryptionBytes), { xmlMode: true })
+  // 不能按标签名选：真实文件里几乎都是带命名空间前缀的 `enc:EncryptionMethod`。
+  // 统一按 `Algorithm` 属性收集，标签名怎么变都能认出来。
+  const algorithms = $enc('*')
+    .toArray()
+    .map((element) => ($enc(element).attr('Algorithm') ?? '').trim())
+    .filter(Boolean)
+  // 认不出任何算法，或存在非字体混淆的算法：保守拒绝，别把加密书当明文解析。
+  if (algorithms.length === 0 || algorithms.some((algorithm) => !FONT_OBFUSCATION_ALGORITHMS.has(algorithm))) {
+    throw new Error(drmError)
+  }
+}
+
 export function parseEpub(buffer: Buffer, sourceName: string): ParsedBook {
   let files: Record<string, Uint8Array>
+  let oversized = false
   try {
     let expandedBytes = 0
-    let oversized = false
     files = unzipSync(new Uint8Array(buffer), {
       filter(file) {
         expandedBytes += file.originalSize
@@ -398,14 +460,17 @@ export function parseEpub(buffer: Buffer, sourceName: string): ParsedBook {
         return file.originalSize <= MAX_EPUB_FILE_BYTES
       },
     })
-    if (oversized) {
-      throw new Error('EPUB 解压后体积过大，暂不支持导入。')
-    }
   } catch (error) {
     throw new Error(`无法解压 EPUB：${error instanceof Error ? error.message : String(error)}`)
   }
-  if (files['META-INF/encryption.xml']) {
-    throw new Error('这本 EPUB 带有 DRM 加密，无法解析。')
+  // 体积超限的提示必须放在 try 之外：放在里面会被上面的 catch 二次包装成
+  // 「无法解压 EPUB：EPUB 解压后体积过大…」，既重复又误导（文件其实能解压，只是太大）。
+  if (oversized) {
+    throw new Error('EPUB 解压后体积过大，暂不支持导入。')
+  }
+  const encryptionBytes = files['META-INF/encryption.xml']
+  if (encryptionBytes) {
+    assertNoDrm(encryptionBytes)
   }
   const containerBytes = files['META-INF/container.xml']
   if (!containerBytes) throw new Error('EPUB 缺少 META-INF/container.xml')

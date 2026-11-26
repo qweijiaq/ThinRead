@@ -107,7 +107,12 @@ export async function runRealE2e(): Promise<void> {
     [{ title: '专注与环境', text: CHAPTER_TEXT, html: null }],
   )
   try {
-    const chapter = getChapters(book.id)[0]!
+    // 非空断言会把「章节没入库」变成 `Cannot read properties of undefined`，
+    // 自检报告里看不出根因；显式校验并带上 bookId。
+    const [chapter] = getChapters(book.id)
+    if (!chapter) {
+      throw new Error(`章节没有写进数据库：刚插入的《${book.title}》（${book.id}）查不到任何章节。`)
+    }
     const podcast = await runLab({
       config: toModelConfig(labSettings),
       demo: false,

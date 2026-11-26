@@ -70,8 +70,12 @@ function BookCover({ book }: { book: BookSummary }): JSX.Element {
         .catch(() => undefined)
     }
     if (!('IntersectionObserver' in window)) {
+      // 降级路径也要交出 cleanup：否则组件在 IPC 回来之前被卸载（切筛选/删书）时，
+      // `cancelled` 永远是 false，回调仍会对已卸载组件 `setSrc`。
       load()
-      return
+      return () => {
+        cancelled = true
+      }
     }
     const observer = new IntersectionObserver(
       (entries) => {
@@ -146,8 +150,25 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
     // `todayPlans` 里的 `bookMap` 兜底（查不到就跳过），不需要重拉计划表。
   }, [planVersion])
 
+  /**
+   * 「今天」必须自己会往前走。
+   *
+   * 桌面端是常驻应用：跨过午夜后 `books`/`plans` 都不会变，把 `readingPlanDateKey()` 放在
+   * `todayPlans` 的 `useMemo` 里会一直按昨天的 dateKey 计算——「今日阅读计划」显示的是
+   * 前一天的内容，`find(item => item.date === today)` 也永远命不中当天。这里每分钟对一次日期键，
+   * 只有真的翻天才换新值（同日不触发渲染）。
+   */
+  const [todayKey, setTodayKey] = useState(() => readingPlanDateKey())
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = readingPlanDateKey()
+      setTodayKey((current) => (current === next ? current : next))
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
   const todayPlans = useMemo(() => {
-    const today = readingPlanDateKey()
+    const today = todayKey
     const bookMap = new Map(books.map((book) => [book.id, book]))
     const items: Array<{
       plan: ReadingPlanRecord
@@ -174,14 +195,17 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
         book,
         chapterIds: remaining,
         firstChapterId: remaining[0] ?? day.chapterIds[0]!,
-        chars: day.chars,
+        // 节数用的是「今天还剩的章节」，字数也必须同源：`day.chars` 是当天全部章节的字数，
+        // 读到当天后半段时会渲染出「2 节 · 约 40 分钟」这种自相矛盾的估算。
+        // 按剩余章节占比折算（各章字数不等，只能是估算，文案里本来就有「约」）。
+        chars: Math.round((day.chars * remaining.length) / Math.max(1, day.chapterIds.length)),
         total,
         done: plan.done.length,
       })
       if (items.length >= 3) break
     }
     return items
-  }, [books, plans])
+  }, [books, plans, todayKey])
 
   /**
    * 头部汇总与状态 chip 计数一次算完。
@@ -236,7 +260,7 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
           <SkeletonBlock className="sk-select" />
         </div>
         <div className="library-shelf-filter">
-          {Array.from({ length: 4 }).map((_, index) => (
+          {Array.from({ length: 5 }).map((_, index) => (
             <SkeletonBlock key={index} className="sk-chip" />
           ))}
         </div>
@@ -363,6 +387,10 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
           ['inbox', t('待读')],
           ['reading', t('在读')],
           ['finished', t('读完')],
+          // 卡片内的状态下拉可以选「已归档」，这里必须给出对应 chip：
+          // 否则归档书只能靠「全部」翻找，而「全部」计数含归档书、各状态计数之和却不含，
+          // 用户会以为有书丢了。
+          ['archived', t('已归档')],
         ] as const).map(([value, label]) => (
           <button
             key={value}

@@ -70,8 +70,13 @@ const STAGE_LABEL: Record<string, string> = {
 function degradedSummary(report: NoteReport): string {
   return (report.degraded ?? [])
     .map((step) => {
+      // `STAGE_LABEL` 存中文原文，这里只翻一次。
       const label = t(STAGE_LABEL[step.stage] ?? step.stage)
-      return step.total && step.total > 1 ? `${label} ${step.failed}/${step.total}` : label
+      const detail = step.total && step.total > 1 ? `${label} ${step.failed}/${step.total}` : label
+      // `DegradedStep.message` 是失败原因：不带出来的话，用户只看到「保真回查」这种阶段名，
+      // 无法判断是不是可重试（超时 vs. 内容超长 vs. 鉴权）。有就拼在阶段名后面。
+      const reason = step.message?.trim()
+      return reason ? `${detail}（${reason}）` : detail
     })
     .join(' · ')
 }
@@ -119,8 +124,10 @@ function StreamingCard({ partial, onCancel }: { partial: GeneratePartial | null;
       {partial?.summary ? <p className="streaming-summary">{partial.summary}</p> : null}
       {partial?.claims && partial.claims.length > 0 ? (
         <ul className="streaming-claims">
+          {/* key 由内容派生（不是纯下标）：claims 是 IPC 增量推送、后续 patch 会覆盖文本，
+              纯下标的 key 会让 React 按位置复用节点，出现「上一句还在显示」的串内容。 */}
           {partial.claims.map((claim, index) => (
-            <li key={index}>
+            <li key={`${index}-${claim.claim ?? ''}-${claim.quote ?? ''}`}>
               {claim.claim ? <strong>{claim.claim}</strong> : <span className="streaming-hint">…</span>}
               {claim.quote ? <em>“{claim.quote}”</em> : null}
             </li>
@@ -130,7 +137,7 @@ function StreamingCard({ partial, onCancel }: { partial: GeneratePartial | null;
       {partial?.questions && partial.questions.length > 0 ? (
         <ul className="streaming-questions">
           {partial.questions.map((question, index) => (
-            <li key={index}>{question}</li>
+            <li key={`${index}-${question}`}>{question}</li>
           ))}
         </ul>
       ) : null}
@@ -609,7 +616,7 @@ function NotesPanelImpl({
               <summary>{t('查看未采纳的')} {report.omittedItems.length} {t('处原文')}</summary>
               <ul>
                 {report.omittedItems.map((item, index) => (
-                  <li key={index}>
+                  <li key={`${index}-${item.text}`}>
                     <span>{item.text}</span>
                     {item.reason ? <em>{item.reason}</em> : null}
                   </li>

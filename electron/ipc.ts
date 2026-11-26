@@ -208,7 +208,6 @@ import type {
   TtsSynthesisRequest,
   ReadingBookmark,
   ReadingBookmarkDraft,
-  ReadingPositionInput,
   XhsCoverageRequest,
   RendererErrorReport,
 } from '../shared/types.js'
@@ -234,6 +233,7 @@ import {
   chapterSaveContentArgs,
   notePatchArgs,
   notesGenerateArgs,
+  readingPositionArgs,
   saveTextArgs,
   saveTextFileArgs,
   settingsPatchArgs,
@@ -1811,15 +1811,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     typeof chapterId === 'string' ? getReadingPosition(chapterId) : null,
   )
 
-  ipcMain.handle('reading:position-save', (_event, input: ReadingPositionInput) => {
-    if (!input || typeof input !== 'object') throw new Error('阅读位置无效。')
-    saveReadingPosition({
-      bookId: String(input.bookId),
-      chapterId: String(input.chapterId),
-      scrollRatio: Number(input.scrollRatio),
-      scrollTop: Number(input.scrollTop),
-      page: input.page == null ? null : Number(input.page),
-    })
+  ipcMain.handle('reading:position-save', (_event, rawInput: unknown) => {
+    // 原来只做 String()/Number() 转换：渲染层传 `{}` 会写成 `bookId: "undefined"`，
+    // 传 NaN 会原样落库并让这条阅读位置永久不可恢复，且不会有任何提示。
+    const [input] = parseIpc('reading:position-save', readingPositionArgs, [rawInput])
+    saveReadingPosition(input)
   })
 
   ipcMain.handle('reading:page-save', (_event, chapterId: string, bookId: string, page: number) => {

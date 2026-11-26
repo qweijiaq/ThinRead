@@ -50,10 +50,22 @@ export function buildKnowledgeMap(): KnowledgeMapData {
   let untaggedNotes = 0
 
   function addEdge(source: string, target: string, kind: KnowledgeMapEdge['kind'], weight: number): void {
-    const key = [source, target].sort().join('|')
+    // 节点 id 里带着用户自由输入的标签文本，标签本身可以含 `|`：
+    // 用 `|` 拼 key 会让 `concept:a|b` + `concept:c` 与 `concept:a` + `concept:b|c` 撞成同一个 key，
+    // 后一条边被当成重复静默丢弃。`\u0000` 不会出现在标签里。
+    const pair = [source, target].sort()
+    const key = pair.join('\u0000')
     if (edgeKeys.has(key)) return
     edgeKeys.add(key)
-    edges.push({ id: `edge:${key}`, source, target, kind, weight: Math.round(weight * 100) / 100, cross: false })
+    edges.push({
+      // id 保持可读：encodeURIComponent 会把 `|` 转义成 %7C，拼回去同样唯一。
+      id: `edge:${pair.map((item) => encodeURIComponent(item)).join('|')}`,
+      source,
+      target,
+      kind,
+      weight: Math.round(weight * 100) / 100,
+      cross: false,
+    })
   }
 
   for (const note of notes) {

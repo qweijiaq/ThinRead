@@ -31,6 +31,8 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  /** 加载失败后的重试计数：变一次就重跑下面的拉取 effect。 */
+  const [reloadKey, setReloadKey] = useState(0)
   // 恢复/彻底删除进行中不允许 Esc 关掉（`useDialogFocus` 每次渲染刷新 closeRef，读到的是最新 busy）。
   const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, 'button')
 
@@ -56,7 +58,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
     return () => {
       cancelled = true
     }
-  }, [open])
+  }, [open, reloadKey])
 
   if (!open) return null
 
@@ -78,16 +80,20 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
 
   async function purge(item: TrashedNote): Promise<void> {
     if (busy) return
-    const confirmed = await confirmDialog({
-      title: t('彻底删除'),
-      message: `${t('彻底删除')}「${item.title}」${t('？删除后无法恢复。')}`,
-      confirmLabel: t('彻底删除'),
-      danger: true,
-    })
-    if (!confirmed) return
+    // 先占住 busy 再等确认：`ConfirmHost` 只用单一 `pending` 存请求，确认框开着的时候
+    // 行按钮/关闭按钮/遮罩都还是可交互的，此时若有第二个 `confirmDialog()` 进来，
+    // 前一个 Promise 就被顶掉且永不 settle —— 这里的 `await` 会永久挂起，
+    // `busy` 也不会再被释放（整个回收站锁死）。确认被取消时由 finally 放开。
     setBusy(item.id)
-    setError(null)
     try {
+      const confirmed = await confirmDialog({
+        title: t('彻底删除'),
+        message: `${t('彻底删除')}「${item.title}」${t('？删除后无法恢复。')}`,
+        confirmLabel: t('彻底删除'),
+        danger: true,
+      })
+      if (!confirmed) return
+      setError(null)
       await bridge.purgeTrashedNote(item.id)
       setNotes((current) => current.filter((entry) => entry.id !== item.id))
     } catch (err) {
@@ -99,16 +105,16 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
 
   async function empty(): Promise<void> {
     if (busy || notes.length === 0) return
-    const confirmed = await confirmDialog({
-      title: t('清空回收站'),
-      message: `${t('彻底删除')} ${notes.length} ${t('条笔记？删除后无法恢复。')}`,
-      confirmLabel: t('清空'),
-      danger: true,
-    })
-    if (!confirmed) return
     setBusy('empty')
-    setError(null)
     try {
+      const confirmed = await confirmDialog({
+        title: t('清空回收站'),
+        message: `${t('彻底删除')} ${notes.length} ${t('条笔记？删除后无法恢复。')}`,
+        confirmLabel: t('清空'),
+        danger: true,
+      })
+      if (!confirmed) return
+      setError(null)
       await bridge.emptyNoteTrash()
       setNotes([])
       onChanged()
@@ -139,14 +145,23 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
           </button>
         </div>
 
-        {error ? <div className="inline-error" role="alert">{error}</div> : null}
+        {error ? (
+          <div className="inline-error" role="alert">
+            {error}{' '}
+            <button type="button" className="text-button" onClick={() => setReloadKey((value) => value + 1)}>
+              {t('重试')}
+            </button>
+          </div>
+        ) : null}
         {loading ? (
           <div className="trash-loading" role="status" aria-busy="true">
             <span className="sr-only">{t('正在加载…')}</span>
             <SkeletonRows rows={3} />
           </div>
         ) : null}
-        {!loading && notes.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
+        {/* 空态必须同时排除 error：拉取失败时 `notes` 也是空数组，两个提示同屏会让人
+            以为回收站真的被清空了（数据可能还在）。失败时只留错误 + 重试。 */}
+        {!loading && !error && notes.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
 
         {/* loading 期间只留骨架屏：即便有残留数据也不渲染旧行。 */}
         {!loading && notes.length > 0 ? (

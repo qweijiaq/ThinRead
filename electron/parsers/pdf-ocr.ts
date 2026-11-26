@@ -236,7 +236,13 @@ export async function parseScannedPdf(
             return
           }
           pages.push({ page: parsed.page, text: parsed.text })
-          onProgress?.({ current: pages.length, total: rangePages, page: parsed.page })
+          // meta 缺失时 rangePages 仍是 0，进度条会出现 0/0 或负百分比：
+          // 至少用已识别页数兜底，保证 total 恒 >= current 且 > 0。
+          onProgress?.({
+            current: pages.length,
+            total: rangePages > 0 ? rangePages : Math.max(pages.length, 1),
+            page: parsed.page,
+          })
         } catch {
           // 忽略 Swift 的调试输出，只解析逐页 JSON。
         }
@@ -286,7 +292,9 @@ export async function parseScannedPdf(
   if (usable.length === 0) throw new Error('扫描版 PDF 没有识别出可阅读的正文，请换一份清晰度更高的文件。')
   const sourceText = usable.map((page) => `[第 ${page.page} 页]\n${page.text}`).join('\n\n').trim()
   const chapters: NewChapter[] = []
-  const fullDocument = rangeStart <= 1 && rangeEnd >= pageCount
+  // meta 行解析失败时 pageCount 仍是 0，`rangeEnd >= pageCount` 会恒真，
+  // 只 OCR 了一段的书会被当成全文（章节页码映射随之错位）。拿不到总页数就不认「全文」。
+  const fullDocument = pageCount > 0 && rangeStart <= 1 && rangeEnd >= pageCount
   const chapterFromOutline = fullDocument ? buildOutlineChapters(usable, outline, pageCount) : []
   if (chapterFromOutline.length > 0) {
     chapters.push(...chapterFromOutline)

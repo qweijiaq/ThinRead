@@ -18,6 +18,28 @@ const OPEN_LISTBOX_TRIGGER = '[aria-haspopup="listbox"][aria-expanded="true"]'
 /** 弹层自身仍作为兜底判据：焦点落在弹层里时，Esc 一定属于这个弹层。 */
 const SELECT_POPOVER = '.ui-select-popover'
 
+/**
+ * 元素是否真的可见（可聚焦）。
+ *
+ * `offsetParent !== null` 不是可靠的可见性判据，两头都会错：
+ * 1. `position: fixed` 的元素（即使完全可见）`offsetParent` 恒为 `null`，会被误剔除出焦点环；
+ * 2. `visibility: hidden` / `opacity: 0` 的元素仍有布局盒，`offsetParent` 非 null，会被当成
+ *    可聚焦项，Tab 停在看不见的控件上。
+ *
+ * `checkVisibility()`（Chromium 105+，本项目跑在 Electron 里）一次覆盖这两种情况；
+ * 老环境退回「有布局盒且未被 visibility 隐藏」的等效判断。不校验 `opacityProperty`：
+ * 淡入动画（0 → 1）期间会把元素判为不可聚焦，焦点环当场消失。
+ */
+function isVisibleElement(element: HTMLElement): boolean {
+  const withCheck = element as HTMLElement & {
+    checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean
+  }
+  if (typeof withCheck.checkVisibility === 'function') {
+    return withCheck.checkVisibility({ visibilityProperty: true })
+  }
+  return element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== 'hidden'
+}
+
 function hasOpenSelectPopover(root: HTMLElement): boolean {
   if (root.querySelector(OPEN_LISTBOX_TRIGGER)) return true
   const active = document.activeElement
@@ -58,7 +80,7 @@ export function useDialogFocus<T extends HTMLElement>(
     }, 30)
 
     function focusable(root: HTMLElement): HTMLElement[] {
-      return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.offsetParent !== null)
+      return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(isVisibleElement)
     }
 
     function onKey(event: KeyboardEvent): void {
@@ -105,7 +127,22 @@ export function useDialogFocus<T extends HTMLElement>(
     return () => {
       window.clearTimeout(timer)
       document.removeEventListener('keydown', onKey, true)
-      if (previous?.isConnected) previous.focus()
+      // 关闭/卸载时不能无条件把焦点还给 `previous`：本对话框之上常常还叠着别的 modal
+      // （ConfirmDialog、Select 弹层等，不少调用方还是 `open=true` 常驻）。判据与 `onKey`
+      // 保持同一套约定——`[aria-modal]` 在 DOM 里越靠后越顶层：
+      // · 本对话框不是栈顶（上面还有别的 modal）→ 不抢；
+      // · 焦点已经落在别的 modal 里 → 不抢。
+      // 反过来，本对话框就是栈顶（例如 ConfirmDialog 关掉、下面那个对话框还在）时照旧归还，
+      // 否则焦点会掉到 body 上。
+      const own = rootRef.current
+      const modals = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')].filter(
+        (dialog) => dialog.isConnected,
+      )
+      const ownIndex = own ? modals.indexOf(own) : -1
+      const stackedAbove = ownIndex >= 0 && ownIndex < modals.length - 1
+      const active = document.activeElement
+      const focusElsewhere = modals.some((dialog) => dialog !== own && dialog.contains(active))
+      if (!stackedAbove && !focusElsewhere && previous?.isConnected) previous.focus()
     }
   }, [open])
 

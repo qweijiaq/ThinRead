@@ -7,6 +7,11 @@ import path from 'node:path'
  */
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024
+/**
+ * 滚动保留几代历史。单日超过 8MB 时，只留一份 `.1` 的旧行为等于「滚一次就覆盖」：
+ * 上一次滚动出来的 4MB（往往正好是出问题那段时间的日志）被静默丢掉。
+ */
+const MAX_LOG_GENERATIONS = 3
 const RETENTION_DAYS = 14
 const MAX_MESSAGE_CHARS = 2000
 const MAX_STACK_CHARS = 6000
@@ -24,8 +29,17 @@ function currentFile(): string | null {
   return path.join(dir, `app-${dateStamp(new Date())}.log`)
 }
 
+/**
+ * 按码点截断：`slice` 以 UTF-16 码元计数，切在代理对中间会留下孤立代理项，写进 JSON
+ * 后变成 `\udXXX` 乱码（导入的书籍标题里 emoji/生僻字很常见）。标记长度计入预算，
+ * 返回值不再超过 `limit`。
+ */
 function clip(value: string, limit: number): string {
-  return value.length > limit ? `${value.slice(0, limit)}…（已截断）` : value
+  if (value.length <= limit) return value
+  const chars = Array.from(value)
+  if (chars.length <= limit) return value
+  const marker = '…（已截断）'
+  return `${chars.slice(0, Math.max(0, limit - marker.length)).join('')}${marker}`
 }
 
 /** 这些键一旦被写进日志就等于泄露凭证：诊断包会被用户分享出去。 */
@@ -118,6 +132,9 @@ function serializeEntry(level: Level, scope: string, message: unknown, extra?: R
   }
 }
 
+/** 主日志与滚动出来的历史文件（`app-YYYYMMDD.log`、`.1` … `.MAX_LOG_GENERATIONS`）。 */
+const LOG_FILE_PATTERN = /^app-\d{8}\.log(\.\d+)?$/
+
 /**
  * 当前日志文件的字节数缓存。
  * 原来每写一行都要 `mkdirSync` + `statSync` + `appendFileSync` 三次同步系统调用，
@@ -133,6 +150,24 @@ function ensureSize(file: string): number {
   return sizeCache.bytes
 }
 
+/**
+ * 多代滚动：`app-YYYYMMDD.log` → `.1`，原 `.1` → `.2`……最老的 `.MAX_LOG_GENERATIONS`
+ * 被丢弃。这样单日写爆时保留的是最近几代而不是覆盖上一代。
+ */
+function roll(file: string): void {
+  fs.rmSync(`${file}.${MAX_LOG_GENERATIONS}`, { force: true })
+  for (let generation = MAX_LOG_GENERATIONS - 1; generation >= 1; generation--) {
+    const from = `${file}.${generation}`
+    if (!fs.existsSync(from)) continue
+    fs.renameSync(from, `${file}.${generation + 1}`)
+  }
+  fs.renameSync(file, `${file}.1`)
+  // rename 保留原 mtime，而 pruneOldLogs 按 mtime 判保留期：备份会比主日志更早被清理，
+  // 跨保留期时恰好丢掉「刚滚出来的那段」。滚完把 mtime 对齐到当前。
+  const now = new Date()
+  fs.utimesSync(`${file}.1`, now, now)
+}
+
 function write(level: Level, scope: string, message: string, extra?: Record<string, unknown>): void {
   const file = currentFile()
   if (!dir || !file) return
@@ -142,7 +177,7 @@ function write(level: Level, scope: string, message: string, extra?: Record<stri
     let current = ensureSize(file)
     if (current + bytes > MAX_FILE_BYTES) {
       // 滚动时机从「已经超过上限才滚」提前到「写完就会超过上限」，单个文件不再越过上限。
-      fs.renameSync(file, `${file}.1`)
+      roll(file)
       current = 0
     }
     try {
@@ -264,7 +299,7 @@ function pruneOldLogs(): void {
   if (!dir) return
   const cutoff = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000
   for (const name of fs.readdirSync(dir)) {
-    if (!/^app-\d{8}\.log(\.1)?$/.test(name)) continue
+    if (!LOG_FILE_PATTERN.test(name)) continue
     const file = path.join(dir, name)
     try {
       if (fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true })
@@ -313,7 +348,7 @@ export function readRecentLogs(maxBytes = 512 * 1024): string {
   try {
     names = fs
       .readdirSync(dir)
-      .filter((name) => /^app-\d{8}\.log(\.1)?$/.test(name))
+      .filter((name) => LOG_FILE_PATTERN.test(name))
       .map((name) => {
         try {
           return { name, mtime: fs.statSync(path.join(dir!, name)).mtimeMs }

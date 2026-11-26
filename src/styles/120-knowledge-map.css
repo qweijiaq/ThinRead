@@ -135,6 +135,11 @@
 .map-node {
   cursor: pointer;
   outline: none;
+  /* `is-dim` 的 opacity 落在这个包裹层上，圆点自己的 0.15s 过渡管不到它：
+     少了这一行，节点变暗/恢复是一帧跳变，而连线（.map-edge）是渐变的。
+     实测改前 computed transition-property 为 `all` / duration `0s`，加类后
+     一帧内 opacity 就到 0.14。 */
+  transition: opacity 0.15s ease;
 }
 /* 只描节点圆点 `.map-node-dot`。节点里还有一枚半径 +8 的透明命中环 `.map-hit`，
  * 用 `circle` 通配会把它一起描上 —— 命中环于是继承了 fill/stroke/stroke-width 与
@@ -299,6 +304,16 @@
   font-size: 13px;
   line-height: 1.7;
   text-align: center;
+}
+/* 关系模式的空态里 `.map-empty` 是 `.map-relation` 的子节点，而这条链上（.app → .map-view
+   → .map-relation）没有任何定位祖先：`inset: 0` 撑满的是整块视口，一块透明的 <p> 于是盖在
+   顶栏、搜索框、返回按钮之上——实测点返回按钮时 elementFromPoint 命中的是 `.map-empty`。
+   改成在流内居中（关系模式是 flex 列，`margin: auto` 吃掉剩余空间）。画布空态那条仍然
+   走上面的绝对定位：`.map-stage` 自己是定位祖先，且此时 React Flow 根本没有渲染。 */
+.map-relation > .map-empty {
+  position: static;
+  margin: auto;
+  padding: 40px 30px;
 }
 
 .book-action-buttons {

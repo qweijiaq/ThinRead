@@ -277,6 +277,13 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
                 selectedBooks,
                 question: paneQuestion,
               })
+              /**
+               * 报告归属的兜底书：多书工具（跨书综述、阅读路径）用户选的是 `bookIds`，
+               * 而 `bookId` 是单书下拉的状态（进页面时默认第一本有章节的书）——拿它兜底会把
+               * 跨书报告写进一本与本次生成无关的书里。单书工具没有 `bookIds`，仍用 `bookId`。
+               * 都不成立时传空串，由 `saveLabReport` 内部统一兜底（`book?.id || books[0]?.id`）。
+               */
+              const fallbackBookId = (item.books === 'multi' ? bookIds[0] : bookId) ?? ''
               return (
                 <div key={id} className={`lab-tool-pane${id === toolId ? ' is-active' : ''}`}>
                   {item.kind === 'chat' ? (
@@ -294,7 +301,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
                       question={paneQuestion}
                       sourceLabel={sourceLabel}
                       onSave={(title, markdown, targetBookId, targetChapterId) =>
-                        onSaveReport(title, markdown, targetBookId || bookId || books[0]?.id || '', targetChapterId)
+                        onSaveReport(title, markdown, targetBookId || fallbackBookId, targetChapterId)
                       }
                       onListen={onListen}
                       demo={demo}

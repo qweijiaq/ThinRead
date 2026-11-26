@@ -2223,5 +2223,6 @@
   "重新加载后仍然打不开的话，点上面的「导出诊断包」，把生成的 zip 发给开发者，里面有本机日志。": "If it still fails after reloading, use “Export diagnostics” above and send the resulting zip to the developer; it contains local logs.",
   "Mermaid 复制失败": "Could not copy the Mermaid source",
   "确认合并，源书的目录会被删除": "Confirm merge — the source book's folder will be deleted",
-  "阅读进度保存失败": "Could not save reading progress"
+  "阅读进度保存失败": "Could not save reading progress",
+  "演示内容没有产生有效改写，配置真实模型后再试。": "Demo content produced no usable rewrite. Configure a real model and try again."
 }

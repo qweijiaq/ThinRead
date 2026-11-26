@@ -673,18 +673,21 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
   )
 
   const selectedRelations = useMemo(() => {
-    if (!graph || !selectedId) return []
-    return graph.edges
-      .filter((edge) => edge.source === selectedId || edge.target === selectedId)
-      .map((edge) => {
+    if (!selectedId) return []
+    // 从 `edgeEntries` 取（`relationEdgeId()` 拼了 index），同一对节点之间的两条同名关系
+    // 也各有唯一 id，可以直接当 React key。
+    return edgeEntries
+      .filter(({ edge }) => edge.source === selectedId || edge.target === selectedId)
+      .map(({ edge, id }) => {
         const outgoing = edge.source === selectedId
         return {
+          id,
           edge,
           label: outgoing ? edge.label : edge.reverseLabel || edge.label,
           other: nodeById.get(outgoing ? edge.target : edge.source),
         }
       })
-  }, [graph, nodeById, selectedId])
+  }, [edgeEntries, nodeById, selectedId])
 
   const selectedEdgeSource = selectedEdge ? nodeById.get(selectedEdge.source) ?? null : null
   const selectedEdgeTarget = selectedEdge ? nodeById.get(selectedEdge.target) ?? null : null
@@ -789,40 +792,43 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
   async function exportGraph(): Promise<void> {
     if (!graph) return
     setError(null)
-    const markdown = [
-      `# ${graph.title}`,
-      graph.genre ? `${t('体裁：')}${graph.genre}` : '',
-      graph.summary ? `\n${graph.summary}` : '',
-      // 旧写法把「换行 + Markdown 标题 + 换行」整串当作翻译 key，后面还多拼了一个字面量 n，
-      // 于是导出文件里会凭空出现一行 "n"，而带换行的 key 在词典里永远命不中（英文用户导出仍是
-      // 中文标题，等于一次无效查表）。现在 `##` 属于 Markdown 语法、不参与翻译，换行由这里
-      // 显式拼接，标题只翻正文。
-      graph.plot ? `\n## ${t('情节梗概（含剧透）')}\n\n${graph.plot}` : '',
-      `\n## ${t('关系图')}\n`,
-      mermaidFence(mermaidSource),
-      `\n## ${t('节点')}\n`,
-      ...graph.nodes.map((node) => {
-        const facts = [node.identity, node.rank, node.affiliation].filter(Boolean).join(' / ')
-        const role =
-          node.kind === 'person' && node.role !== 'other' ? ` · ${t(ROLE_LABEL[node.role])}` : ''
-        const chapters = node.chapters?.length ? `${t(' · 出处：')}${node.chapters.join('、')}` : ''
-        return `- **${node.label}**（${t(NODE_LABEL[node.kind])}${role}${facts ? ` · ${facts}` : ''}）${node.description ? `：${node.description}` : ''}${chapters}`
-      }),
-      `\n## ${t('关系')}\n`,
-      ...graph.edges.map((edge) => {
-        const source = nodeById.get(edge.source)?.label ?? edge.source
-        const target = nodeById.get(edge.target)?.label ?? edge.target
-        const chapters = edge.chapters?.length ? `${t('（出处：')}${edge.chapters.join('、')}）` : ''
-        const reverse =
-          edge.reverseLabel && edge.reverseLabel !== edge.label
-            ? `${t(' · 反向：')}${target} — ${edge.reverseLabel} — ${source}`
-            : ''
-        return `- ${source} — ${edge.label} — ${target}${edge.description ? `：${edge.description}` : ''}${chapters}${reverse}`
-      }),
-    ]
-      .filter(Boolean)
-      .join('\n')
+    // 整段组装都在 `try` 里：`graph.nodes` / `graph.edges` 来自存档的 AI 输出，缺字段时
+    // `map` 里就会抛，而调用方是 `onClick={() => void exportGraph()}`——组装放在 try 外
+    // 就变成未捕获的 Promise rejection，用户点「导出 Markdown」后什么提示都没有。
     try {
+      const markdown = [
+        `# ${graph.title}`,
+        graph.genre ? `${t('体裁：')}${graph.genre}` : '',
+        graph.summary ? `\n${graph.summary}` : '',
+        // 旧写法把「换行 + Markdown 标题 + 换行」整串当作翻译 key，后面还多拼了一个字面量 n，
+        // 于是导出文件里会凭空出现一行 "n"，而带换行的 key 在词典里永远命不中（英文用户导出仍是
+        // 中文标题，等于一次无效查表）。现在 `##` 属于 Markdown 语法、不参与翻译，换行由这里
+        // 显式拼接，标题只翻正文。
+        graph.plot ? `\n## ${t('情节梗概（含剧透）')}\n\n${graph.plot}` : '',
+        `\n## ${t('关系图')}\n`,
+        mermaidFence(mermaidSource),
+        `\n## ${t('节点')}\n`,
+        ...graph.nodes.map((node) => {
+          const facts = [node.identity, node.rank, node.affiliation].filter(Boolean).join(' / ')
+          const role =
+            node.kind === 'person' && node.role !== 'other' ? ` · ${t(ROLE_LABEL[node.role])}` : ''
+          const chapters = node.chapters?.length ? `${t(' · 出处：')}${node.chapters.join('、')}` : ''
+          return `- **${node.label}**（${t(NODE_LABEL[node.kind])}${role}${facts ? ` · ${facts}` : ''}）${node.description ? `：${node.description}` : ''}${chapters}`
+        }),
+        `\n## ${t('关系')}\n`,
+        ...graph.edges.map((edge) => {
+          const source = nodeById.get(edge.source)?.label ?? edge.source
+          const target = nodeById.get(edge.target)?.label ?? edge.target
+          const chapters = edge.chapters?.length ? `${t('（出处：')}${edge.chapters.join('、')}）` : ''
+          const reverse =
+            edge.reverseLabel && edge.reverseLabel !== edge.label
+              ? `${t(' · 反向：')}${target} — ${edge.reverseLabel} — ${source}`
+              : ''
+          return `- ${source} — ${edge.label} — ${target}${edge.description ? `：${edge.description}` : ''}${chapters}${reverse}`
+        }),
+      ]
+        .filter(Boolean)
+        .join('\n')
       const filename = `${graph.title.replace(/[\\/:*?"<>|#%{}]/g, ' ').replace(/\s+/g, ' ').trim() || t('关系图')}.md`
       await bridge.saveMarkdown(filename, markdown)
     } catch (err) {
@@ -879,6 +885,9 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
     setBusy(true)
     setError(null)
     setNotice(null)
+    // `phase` 只在 `onRelationGraphProgress` 回调里被推着走；上一次生成若停在 `edges`，
+    // 新一次点击（后端还没推第一个事件）会先显示「人物名单已完成…」，误导用户。
+    setPhase('nodes')
     try {
       const next = await bridge.generateRelationGraph(bookId)
       setGraph(next)
@@ -1066,9 +1075,9 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
                   <div className="relation-relations">
                     <span>{t('关系')}</span>
                     {selectedRelations.length === 0 ? <p className="muted">{t('还没有连接到其他节点。')}</p> : null}
-                    {selectedRelations.map(({ edge, label, other }) => (
+                    {selectedRelations.map(({ id, edge, label, other }) => (
                       <button
-                        key={`${edge.source}-${edge.target}-${edge.label}`}
+                        key={id}
                         type="button"
                         onClick={() => other && selectAndFocus(other.id)}
                       >

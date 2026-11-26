@@ -25,6 +25,16 @@ export interface DoclingProgress {
   total?: number
 }
 
+/** 进度阶段的白名单：`DoclingProgress['phase']` 的唯一来源。 */
+const DOCLING_PHASES: ReadonlySet<string> = new Set<DoclingProgress['phase']>([
+  'initialize',
+  'build',
+  'assemble',
+  'enrich',
+  'pages',
+  'done',
+])
+
 export interface DoclingParseResult {
   title: string
   author: string
@@ -286,7 +296,8 @@ export async function parsePdfWithDocling(args: {
     const result = await runProcess(status.python, commandArgs, PARSE_TIMEOUT_MS, (line) => {
       try {
         const event = JSON.parse(line) as { type?: unknown; phase?: unknown; done?: unknown; total?: unknown }
-        if (event.type === 'phase' && typeof event.phase === 'string') {
+        // 子进程输出是不可信输入：白名单外的 phase 会被渲染层当成合法阶段静默失效。
+        if (event.type === 'phase' && typeof event.phase === 'string' && DOCLING_PHASES.has(event.phase)) {
           args.onProgress?.({ phase: event.phase as DoclingProgress['phase'] })
         } else if (event.type === 'pages') {
           args.onProgress?.({
@@ -304,11 +315,19 @@ export async function parsePdfWithDocling(args: {
       const detail = (result.stderr || result.stdout).trim().slice(-1200)
       throw new Error(`Docling 深度解析失败${detail ? `：${detail}` : '。'}`)
     }
-    const parsed = JSON.parse(await fsp.readFile(outputPath, 'utf8')) as {
-      title?: unknown
-      author?: unknown
-      pageCount?: unknown
-      chapters?: unknown
+    // 退出码 0 但 result.json 缺失/被截断/不是 JSON（磁盘满、脚本被外部中断）时，
+    // 原来会把 ENOENT/SyntaxError 这些英文原始错误直接透到导入界面。
+    let raw: string
+    try {
+      raw = await fsp.readFile(outputPath, 'utf8')
+    } catch {
+      throw new Error('Docling 没有产出解析结果（找不到 result.json），请重试或换一份文件。')
+    }
+    let parsed: { title?: unknown; author?: unknown; pageCount?: unknown; chapters?: unknown }
+    try {
+      parsed = JSON.parse(raw) as { title?: unknown; author?: unknown; pageCount?: unknown; chapters?: unknown }
+    } catch {
+      throw new Error('Docling 返回的解析结果不是合法 JSON（可能被中断或磁盘已满），请重试。')
     }
     if (!Array.isArray(parsed.chapters)) throw new Error('Docling 返回结果格式异常。')
     const chapters: NewChapter[] = []

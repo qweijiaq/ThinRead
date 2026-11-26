@@ -9,6 +9,8 @@ import { importBookFile } from './import.js'
 
 const MAX_ENTRIES = 100
 const MAX_BYTES = 250 * 1024 * 1024
+/** 目录 XML 的上限：只有条目清单，正常远小于 1MB，留 8MB 足够宽松。 */
+const MAX_CATALOG_BYTES = 8 * 1024 * 1024
 
 function assertHttp(url: string): URL {
   const parsed = new URL(url)
@@ -104,11 +106,15 @@ function oversizeMessage(): string {
  * `content-length` 是服务端自报的（可能缺失、为 0 或非数字），不能只靠它；也不能先 arrayBuffer()
  * 把整个响应读进内存再判断——异常服务端可以轻松把主进程撑爆。
  */
-async function readBodyWithLimit(response: Response): Promise<Buffer> {
+async function readBodyWithLimit(
+  response: Response,
+  maxBytes = MAX_BYTES,
+  oversize: () => string = oversizeMessage,
+): Promise<Buffer> {
   const reader = response.body?.getReader()
   if (!reader) {
     const buffer = Buffer.from(await response.arrayBuffer())
-    if (buffer.byteLength > MAX_BYTES) throw new Error(oversizeMessage())
+    if (buffer.byteLength > maxBytes) throw new Error(oversize())
     return buffer
   }
   const chunks: Uint8Array[] = []
@@ -119,7 +125,7 @@ async function readBodyWithLimit(response: Response): Promise<Buffer> {
       if (done) break
       if (!value) continue
       total += value.byteLength
-      if (total > MAX_BYTES) throw new Error(oversizeMessage())
+      if (total > maxBytes) throw new Error(oversize())
       chunks.push(value)
     }
   } catch (error) {
@@ -137,7 +143,22 @@ export async function listOpds(url: string, auth?: OpdsAuth): Promise<OpdsPage> 
     signal: AbortSignal.timeout(30_000),
   })
   if (!response.ok) throw new Error(`读取 OPDS 失败：HTTP ${response.status}`)
-  const xml = await response.text()
+  const contentType = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+  // 需要登录的站点会返回 200 + HTML 登录页：原样交给 cheerio 只会得到「空目录」，
+  // 用户看到的是「没有书」而不是「需要登录/地址不对」。
+  if (contentType === 'text/html' || contentType === 'application/xhtml+xml') {
+    throw new Error(
+      `这个地址返回的是网页而不是 OPDS 目录（Content-Type：${contentType}）。可能是需要登录、地址填错，或服务端把目录页面当成了网页，请检查地址后重试。`,
+    )
+  }
+  // 目录响应同样要有上限：异常服务端/超大目录会把整个响应读进主进程内存再交给 cheerio。
+  const xml = (
+    await readBodyWithLimit(
+      response,
+      MAX_CATALOG_BYTES,
+      () => `这个 OPDS 目录返回的内容超过 ${Math.floor(MAX_CATALOG_BYTES / (1024 * 1024))}MB，无法解析。`,
+    )
+  ).toString('utf8')
   const $ = cheerio.load(xml, { xmlMode: true })
   const entries: OpdsEntry[] = []
   $('entry').each((_, element) => {

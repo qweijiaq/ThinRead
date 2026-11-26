@@ -363,7 +363,12 @@ function NoteCardImpl({
         start: selection.start,
         end: selection.end,
       })
-      if (rewritten.demo && rewritten.text.trim() === selection.text.trim()) return
+      if (rewritten.demo && rewritten.text.trim() === selection.text.trim()) {
+        // 演示模式的改写结果是固定示例，和原文相同时直接返回会让用户以为按钮坏了（除了闪一下
+        // 没有任何反馈）。这里必须给一句话说明，并顺带指出怎么才能拿到真实改写。
+        setSaveError(t('演示内容没有产生有效改写，配置真实模型后再试。'))
+        return
+      }
       setSectionRewrite({
         start: selection.start,
         end: selection.end,

@@ -780,6 +780,11 @@ function drawTopBar(
   drawTrackedRight(ctx, rightText, PAGE_WIDTH - RIGHT, 62, `700 20px ${SANS}`, color, 1.4)
 }
 
+/** 分页点：常规间距 14、最小 6（再密就看不清是一颗颗点了）、点宽 9。 */
+const DOT_GAP = 14
+const DOT_MIN_GAP = 6
+const DOT_WIDTH = 9
+
 function drawDots(
   ctx: CanvasRenderingContext2D,
   palette: XhsPalette,
@@ -787,11 +792,24 @@ function drawDots(
   total: number,
   onColor = false,
 ): void {
-  const gap = 14
-  const width = 9
+  const width = DOT_WIDTH
+  const y = PAGE_HEIGHT - 108
+  // 间距原来是写死 14：`totalWidth = (total - 1) * 14 + 9`，页数超过 78 就比画布还宽，
+  // 两端的点被直接裁到画布外（全书方案允许页数远超 18 张，一定会触发）。这里按可用宽度
+  // 收紧间距；收到最小间距仍放不下（约 150 页以上）就退化成「当前页 / 总页数」文字。
+  const gap = total > 1 ? Math.min(DOT_GAP, (CONTENT_WIDTH - width) / (total - 1)) : DOT_GAP
+  if (gap < DOT_MIN_GAP) {
+    ctx.save()
+    ctx.fillStyle = onColor ? '#fff8ef' : palette.muted
+    ctx.font = `600 22px ${SANS}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(`${pageIndex + 1} / ${total}`, PAGE_WIDTH / 2, y + 2.5)
+    ctx.restore()
+    return
+  }
   const totalWidth = Math.max(0, total - 1) * gap + width
   let x = (PAGE_WIDTH - totalWidth) / 2
-  const y = PAGE_HEIGHT - 108
   for (let index = 0; index < total; index++) {
     const color = index <= pageIndex
       ? onColor

@@ -72,15 +72,15 @@ function imageAnchor(image: cheerio.Cheerio<any>): cheerio.Cheerio<any> {
 }
 
 function nearbyText(image: cheerio.Cheerio<any>): string {
-  const figure = image.closest('figure')
-  const caption = figure.find('figcaption').first().text().trim()
   const anchor = imageAnchor(image)
   const before = anchor.prevAll('p, blockquote, li, div, h1, h2, h3, h4, h5, h6').first().text().trim()
   // 图片直接嵌在正文段落里（没有 <figure> 包裹）时，所在段落自身的文字同样是「附近正文」。
   const ownBlock = anchor.is('figure') ? null : anchor.clone()
   ownBlock?.find('img').remove()
   const own = ownBlock?.text().trim().slice(0, 300) ?? ''
-  return [caption, before, own].filter(Boolean).join('\n').slice(0, 800)
+  // 图注不作为「附近正文」返回：调用处已经单独传 `caption`，
+  // 两处都放会让 prompt 里同一句话出现两遍（浪费 token，也诱导模型复述图注）。
+  return [before, own].filter(Boolean).join('\n').slice(0, 800)
 }
 
 async function describeImage(args: {

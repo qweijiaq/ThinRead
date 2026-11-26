@@ -71,6 +71,21 @@ export const bookShelfStatusArgs = z.tuple([idSchema, z.enum(BOOK_SHELF_STATUSES
 
 export const chapterIdArgs = z.tuple([idSchema])
 
+/**
+ * 阅读位置在滚动时高频写库（渲染层去抖 350ms）：缺字段原来会被 `String(undefined)`
+ * 写成 `"undefined"`，`NaN` 会原样进 SQLite，那条阅读位置之后再也恢复不了。
+ * 边界上按 `saveReadingPosition` 的实际契约收敛取值（比例钳在 0–1，页码为正整数）。
+ */
+export const readingPositionArgs = z.tuple([
+  z.object({
+    bookId: idSchema,
+    chapterId: idSchema,
+    scrollRatio: z.number().finite().min(0).max(1),
+    scrollTop: z.number().finite().min(0),
+    page: z.number().int().min(1).max(200_000).nullish(),
+  }),
+])
+
 export const chapterIdsArgs = z.tuple([
   z.array(idSchema).min(1, '至少选择一章').max(2_000, '一次最多处理 2000 章'),
 ])

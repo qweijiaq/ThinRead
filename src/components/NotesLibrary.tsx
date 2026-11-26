@@ -174,6 +174,17 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
     }
   }, [bookId, kind, tag, query, page, auditFilter, sort, refreshTick])
 
+  /**
+   * `notice`/`error` 只描述「刚才那一次操作」：换筛选、翻页、进出多选之后它们就不再适用。
+   * 原来这两个 state 只写不清，「已导出 /path」「没有可导出的笔记」会长期挂在界面上，
+   * `role="status"`/`role="alert"` 还会让读屏反复播报，用户以为当前操作也失败了。
+   * 列表拉取失败时下面的 effect 会重新写入 error，所以这里放宽地一起清掉。
+   */
+  useEffect(() => {
+    setNotice(null)
+    setError(null)
+  }, [auditFilter, bookId, kind, page, query, selectMode, sort, tag])
+
   function toggleSelected(id: string): void {
     // 上限判断放在事件处理里，updater 保持纯函数：StrictMode/并发渲染会重放 updater，
     // 在里面调度 notice（还会漏 clearTimeout）会重复触发副作用（#105）。
@@ -220,7 +231,9 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
   async function exportMarkdown(): Promise<void> {
     if (exporting) return
     if (selectMode && selected.size === 0) {
-      setError(t('先选择要导出的笔记。'))
+      // 校验提示走 notice（与 `toggleSelected`/`selectAllVisible` 的「一次最多 N 条」一致）：
+      // 放到 `role="alert"` 的 error 通道里会读屏播报成「操作失败」，语义不对。
+      setNotice(t('先选择要导出的笔记。'))
       return
     }
     setExporting(true)

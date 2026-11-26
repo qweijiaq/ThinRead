@@ -178,7 +178,10 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
         <div className="merge-fields">
           <label className="import-field">
             {t('合并后的书名')}
-            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={chosen[0]?.title ?? t('默认使用第一本书的书名')} />
+            {/* 用 `||` 而不是 `??`：导入数据缺标题时 `chosen[0].title` 是空串（不是 undefined），
+                `??` 会把它当有效值，placeholder 变空、说明文案永远不显示，用户不知道实际会用什么
+                标题合并。下一个字段（作者）本来就是 `||`，两处口径现在一致。 */}
+            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={chosen[0]?.title || t('默认使用第一本书的书名')} />
           </label>
           <label className="import-field">
             {t('作者')}

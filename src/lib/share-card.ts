@@ -676,7 +676,9 @@ function drawBook(
     palette,
     left + 380,
     statY,
-    String(book?.pointCount ?? book?.cards.length ?? 0),
+    // `cards` 同样跨 IPC 过来，缺字段时 `book?.cards.length` 会抛 TypeError 让整卡渲染失败；
+    // 与下面 `(book?.cards ?? [])` 的兜底保持一致。
+    String(book?.pointCount ?? book?.cards?.length ?? 0),
     t('知识点'),
   )
   y = statY + 92

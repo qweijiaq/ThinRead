@@ -8,6 +8,9 @@ function yamlString(value: string): string {
   return JSON.stringify(value)
 }
 
+/** Windows 保留设备名：即使带上 `.md` 后缀，`CON.md` 依然无法创建。 */
+const RESERVED_FILE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
 function sanitizeFileName(value: string): string {
   const cleaned = value
     // 控制字符（含 \u0000）不可见、会让 writeFile 直接抛 EINVAL：先替换成空格再归一空白。
@@ -15,8 +18,12 @@ function sanitizeFileName(value: string): string {
     .replace(/[\\/:*?"<>|#%{}]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 90)
-  return cleaned || '未命名笔记'
+    // 结尾的点和空格在 Windows 上非法（资源管理器也建不出来），跨平台导入会直接失败。
+    .replace(/[. ]+$/, '')
+  // 按码点截断：slice 以 UTF-16 码元计数，切在代理对中间会写出孤立代理项，落盘即 U+FFFD。
+  const trimmed = Array.from(cleaned).slice(0, 90).join('')
+  if (!trimmed) return '未命名笔记'
+  return RESERVED_FILE_NAME.test(trimmed.split('.')[0] ?? '') ? `_${trimmed}` : trimmed
 }
 
 function stamp(date = new Date()): string {
@@ -77,8 +84,22 @@ export function exportNotesMarkdown(directory: string, filter: LibraryFilter = {
   if (notes.length === 0) {
     return { saved: false, path: null, count: 0 }
   }
-  const root = path.join(directory, `ThinRead-notes-${stamp()}`)
-  fs.mkdirSync(root, { recursive: true })
+  // 目录名精确到秒，同一秒内连续导出两次会复用同一个目录，而 `used` 去重集合是从零开始的：
+  // 新一批同名文件会直接覆盖上一批（旧导出丢失），返回的 count 也和目录内容不符。
+  fs.mkdirSync(directory, { recursive: true })
+  const base = `ThinRead-notes-${stamp()}`
+  let root = path.join(directory, base)
+  let rootSuffix = 2
+  while (true) {
+    try {
+      // 不用 `recursive: true`：目录已存在时它不会报错，正好丢掉「已存在」这个信号。
+      fs.mkdirSync(root)
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      root = path.join(directory, `${base}-${rootSuffix++}`)
+    }
+  }
   const authors = new Map<string, string>()
   // `index.md` 在循环之后无条件写出；先把名字占住，否则书名叫「index」的笔记会被静默覆盖
   // （macOS 默认 APFS 大小写不敏感，`Index.md` 同样会撞上）。
