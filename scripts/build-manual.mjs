@@ -289,16 +289,22 @@ const chromeTimeoutMs = (() => {
   }
   return Math.floor(parsed)
 })()
+/**
+ * `--no-sandbox` 会移除渲染进程的沙箱隔离，而手册 HTML 由 marked 渲染且**不做任何 sanitization**
+ * （markdown 里的原始 HTML 会原样进产物）。macOS 上 headless Chrome 打印本地文件并不需要它，
+ * 所以默认不加；只有确实跑不起来的容器/CI 用 `CHROME_NO_SANDBOX=1` 显式打开。
+ */
+const chromeArgs = [
+  '--headless=new',
+  ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
+  '--disable-gpu',
+  '--no-pdf-header-footer',
+  `--print-to-pdf=${pdfPath}`,
+  pathToFileURL(path.join(process.cwd(), 'docs/user-manual.html')).href,
+]
 const pdf = spawnSync(
   chrome,
-  [
-    '--headless=new',
-    '--no-sandbox',
-    '--disable-gpu',
-    '--no-pdf-header-footer',
-    `--print-to-pdf=${pdfPath}`,
-    pathToFileURL(path.join(process.cwd(), 'docs/user-manual.html')).href,
-  ],
+  chromeArgs,
   { stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', timeout: chromeTimeoutMs, killSignal: 'SIGKILL' },
 )
 const after = statOf(pdfPath)
@@ -318,5 +324,6 @@ if (written) {
   if (pdf.stderr?.trim()) console.error(pdf.stderr.trim())
   if (pdf.signal) console.error(`  Chrome 被信号 ${pdf.signal} 终止`)
   console.error('  可用 CHROME=/path/to/chrome 指定浏览器；HTML 已写出，PDF 需要手动打印。')
+  console.error('  容器/CI 里如果报沙箱相关错误，可加 CHROME_NO_SANDBOX=1（会关闭 Chrome 的进程隔离）。')
   process.exitCode = 1
 }

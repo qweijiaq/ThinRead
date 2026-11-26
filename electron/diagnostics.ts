@@ -43,6 +43,17 @@ export function redactUrl(raw: string): string {
   }
 }
 
+/**
+ * 诊断包是要发给别人看的：绝对路径里的家目录名就是真实姓名（macOS 上 `/Users/<姓名>`），
+ * 虽然不是 API Key，也属于个人标识。折叠成 `~` 开头即可保留排障信息。
+ */
+function redactPath(value: string | null): string | null {
+  if (!value) return value
+  const home = os.homedir()
+  if (!home || !value.startsWith(home)) return value
+  return `~${value.slice(home.length)}`
+}
+
 function fileSize(file: string): number | null {
   try {
     return fs.statSync(file).size
@@ -120,11 +131,11 @@ export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
       osRelease: os.release(),
     },
     data: {
-      dir: dataDir,
+      dir: redactPath(dataDir),
       dbBytes: fileSize(dbFile),
       schemaVersion: schemaResult.ok ? schemaResult.value : null,
       ...(schemaResult.ok ? {} : { schemaError: schemaResult.error }),
-      logDir: logDir(),
+      logDir: redactPath(logDir()),
       ...(healthResult.ok ? healthResult.value : { healthError: healthResult.error }),
     },
     library: booksResult.ok
@@ -159,6 +170,7 @@ export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
         '',
         '包含：系统与版本信息（system.json）、脱敏后的模型设置、数据规模、最近日志和 AI trace 元数据。',
         '不包含：书籍正文、笔记内容、提示词、API Key。',
+        '数据目录/日志目录的路径已折叠为 `~` 开头，不含你的用户名。',
         '日志里可能包含书名和章节标题（用于定位问题），如果介意请自行检查后再分享。',
         '',
       ].join('\n'),

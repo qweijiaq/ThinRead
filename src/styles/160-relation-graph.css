@@ -579,7 +579,13 @@
   left: 50%;
   transform: translate(-50%, -50%);
 }
+/* 焦点只能靠描边传达：`.react-flow__node` 自己 `box-shadow: none`（特异性 0,2,0 盖掉全局
+   `:where(...):focus-visible` 的焦点环）再加下面的 `outline: none`，所以只加粗到 3px 时，
+   kind-place / kind-concept 的描边色 --line-strong(#d5cfc2) 压在纸色 #f7f5f0 上对比度只有
+   1.42:1，键盘用户看不出焦点落在哪个节点（WCAG 1.4.11 要求非文本指示 ≥3:1）。
+   与 190-map-flow.css 的 .map-node 焦点态一致：同时换强调色（--accent-dark 在纸色主题下 7.7:1）。 */
 .relation-canvas .react-flow__node:focus-visible .relation-node-dot {
+  stroke: var(--accent-dark);
   stroke-width: 3;
 }
 .relation-canvas .react-flow__node:focus-visible {

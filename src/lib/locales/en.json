@@ -98,6 +98,8 @@
   "整理": "Organize",
   "书签": "bookmarks",
   "删除书签": "Delete bookmark",
+  "显示全部书签": "Show all bookmarks",
+  "收起书签": "Collapse bookmarks",
   "重命名分篇": "Rename part",
   "管理": "Manage",
   "篇首": "Part start",
@@ -1510,6 +1512,7 @@
   "信息只保存在本次导出里，不会写回书籍。": "This information is only used for this export and is not written back to the book.",
   "已复制引用": "Citation copied",
   "复制失败": "Copy failed",
+  "复制失败，请重试。": "Copy failed. Try again.",
   "逐句专注": "Sentence focus",
   "退出逐句": "Exit sentence focus",
   "今日 AI 用量": "AI usage today",
@@ -1805,7 +1808,7 @@
   "条笔记的标签。": "notes’ tags.",
   "全书翻译有": "Whole-book translation:",
   "章失败，可在任务中心继续重试。": "chapters failed; retry from the task center.",
-  " 整本读书笔记.md": " whole-book notes.md",
+  " 整本读书笔记": " whole-book notes",
   "重命名 ": "Rename ",
   "约 ¥": "about ¥",
   "体裁：": "Genre: ",
@@ -2138,6 +2141,7 @@
   "对话保存失败": "Could not save the conversation",
   "已取消导出": "Export cancelled",
   "导出失败": "Export failed",
+  "导出失败，请重试。": "Export failed. Try again.",
   "价格未填全，无法估算": "Price is only partly filled in, so the cost cannot be estimated",
   "本地模型，不产生 token 费用": "Local model: no token charges",
   "取消解析失败": "Could not cancel parsing",
@@ -2213,5 +2217,6 @@
   "导出诊断包失败，请重试。": "Could not export the diagnostics bundle. Please try again.",
   "重新加载后仍然打不开的话，点上面的「导出诊断包」，把生成的 zip 发给开发者，里面有本机日志。": "If it still fails after reloading, use “Export diagnostics” above and send the resulting zip to the developer; it contains local logs.",
   "Mermaid 复制失败": "Could not copy the Mermaid source",
-  "确认合并，源书的目录会被删除": "Confirm merge — the source book's folder will be deleted"
+  "确认合并，源书的目录会被删除": "Confirm merge — the source book's folder will be deleted",
+  "阅读进度保存失败": "Could not save reading progress"
 }

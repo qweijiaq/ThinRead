@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import { Markdown } from '../components/Markdown.js'
+import { escapeHtml } from './escape-html.js'
 import { safeFileBase } from './export.js'
 import { getLocale, t } from './i18n.js'
 import { renderMermaidInHtml } from './mermaid-html.js'
@@ -15,14 +16,6 @@ export interface BookBlogArgs {
   description?: string
   /** 发布包内用 cover.png；单独导出时可以直接传 data URL。 */
   coverSrc?: string
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 /** 发布页封面 data URL 的上限：超过这个体积说明调用方传错了东西，宁可不放封面。 */

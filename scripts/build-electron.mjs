@@ -1,10 +1,21 @@
+import fs from 'node:fs'
+
 import { build } from 'esbuild'
+
+/**
+ * sourcemap 与打包配置必须一致：`package.json` 的 `build.files` 用排除规则把地图文件
+ * 挡在安装包外。原来无条件 `sourcemap: true`，正式包里于是留下指向不存在文件的
+ * `//# sourceMappingURL=`——崩溃堆栈看着能还原、实际还原不了，排障时容易误判。
+ * 现在默认不产出，只在本地调试主进程时用 `ELECTRON_SOURCEMAP=1` 显式打开
+ * （`pnpm dev` 会自动带上，见 scripts/dev.mjs）。
+ */
+const SOURCEMAP = process.env.ELECTRON_SOURCEMAP === '1'
 
 const shared = {
   bundle: true,
   platform: 'node',
   target: 'node22',
-  sourcemap: true,
+  sourcemap: SOURCEMAP,
   logLevel: 'info',
   external: ['electron', 'pdfjs-dist', 'pdfjs-dist/*', '@huggingface/transformers', 'onnxruntime-node', '@napi-rs/canvas'],
 }
@@ -30,6 +41,13 @@ async function bundle(target, options) {
     process.exit(1)
   }
 }
+
+/**
+ * 构建前清空 dist-electron：产物目录不在 git 里、也没人清理，旧文件（改名后的入口、
+ * 上一版留下的 .map）会被 `build.files` 里 dist-electron 的整目录规则原样打进安装包。
+ * 失败时也只是少了旧产物，不会带着半成品继续打包。
+ */
+fs.rmSync('dist-electron', { recursive: true, force: true })
 
 await bundle('主进程（electron/main.ts）', {
   entryPoints: ['electron/main.ts'],

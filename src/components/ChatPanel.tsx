@@ -29,6 +29,27 @@ interface Turn {
 const ANSWER_SUGGESTIONS = ['这一章最重要的三个观点是什么？', '作者反对了什么？', '这些结论在什么条件下会失效？']
 const SOCRATIC_SUGGESTIONS = ['我觉得这一章主要在讲……', '这一章最容易被误解的地方是什么？', '作者最反对哪种做法？']
 
+/**
+ * 存档里的一条 turn 是否可渲染。
+ *
+ * `content` 直接喂给 `<Markdown text={...}>`、`citations[].quote/verified` 直接参与渲染，
+ * 字段缺失或类型不对会在渲染期抛错（白屏），而读取路径上的 `try` 只包住 `JSON.parse`。
+ * 这里逐条筛掉非法条目，旧存档/被污染的 artifact 最多少显示几行，不会毁掉整个面板。
+ */
+function isValidTurn(value: unknown): value is Turn {
+  if (!value || typeof value !== 'object') return false
+  const turn = value as { role?: unknown; content?: unknown; citations?: unknown }
+  if (turn.role !== 'user' && turn.role !== 'assistant') return false
+  if (typeof turn.content !== 'string') return false
+  if (turn.citations === undefined) return true
+  if (!Array.isArray(turn.citations)) return false
+  return turn.citations.every((citation: unknown) => {
+    if (!citation || typeof citation !== 'object') return false
+    const item = citation as { quote?: unknown; verified?: unknown }
+    return typeof item.quote === 'string' && typeof item.verified === 'boolean'
+  })
+}
+
 export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: ChatPanelProps): JSX.Element {
   useLocale()
   const [mode, setMode] = useState<ChatMode>('answer')
@@ -60,8 +81,12 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     void bridge.getLabArtifact('chapter-chat', chapter.id).then((artifact) => {
       if (cancelled || !artifact) return
       try {
-        const parsed = JSON.parse(artifact.content) as { turns?: Turn[]; mode?: ChatMode }
-        if (Array.isArray(parsed.turns)) setTurns(parsed.turns)
+        const parsed = JSON.parse(artifact.content) as { turns?: unknown; mode?: ChatMode }
+        // 存档可能是旧版本写的、或被外部导入污染：只做 `Array.isArray` 不够，
+        // 渲染阶段（`turn.citations.map` / `<Markdown text={turn.content}>`）会直接抛错白屏，
+        // 而下面这个 try 只包住 JSON.parse。逐条校验后再落进 state。
+        const turns = Array.isArray(parsed.turns) ? parsed.turns.filter(isValidTurn) : []
+        if (turns.length > 0) setTurns(turns)
         if (parsed.mode === 'answer' || parsed.mode === 'socratic') setMode(parsed.mode)
         setArtifactId(artifact.id)
       } catch {
@@ -102,7 +127,9 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
   useEffect(() => {
     const node = scrollRef.current
     if (node) node.scrollTop = node.scrollHeight
-  }, [turns, busy])
+    // `streamingAnswer` 必须在依赖里：流式输出时消息高度一直在长，只跟着 `turns`/`busy` 滚
+    // 会停留在开头几行，用户得手动拖滚动条（这是本组件最主要的交互路径）。
+  }, [turns, busy, streamingAnswer])
 
   async function switchMode(next: ChatMode): Promise<void> {
     if (next === mode || busy) return

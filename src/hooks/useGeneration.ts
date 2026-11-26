@@ -41,15 +41,27 @@ export function useGeneration(options: GenerationOptions): GenerationState {
   const [error, setError] = useState<string | null>(null)
   const [attachKey, setAttachKey] = useState(0)
 
+  /**
+   * 「取消已发出、任务还没真正停下」的标记。
+   *
+   * `notes:cancel` 只是通知主进程 abort，provider 请求在真正停下之前仍会广播几条 partial；
+   * 这些事件命中同一个 `chapterId` 后会把 `generating` 又置回 true、把进度条恢复，用户看到
+   * 的是「取消后仍在生成」。取消时置位、`offPartial` 直接丢弃；发起新生成 / 收到终态 /
+   * 重置 / 切章时复位。
+   */
+  const cancelRequestedRef = useRef(false)
+
   // 切章后旧的生成仍在后台跑，但新章节可以独立发起：同步护栏必须跟着章节走，
   // 否则 A 章那一轮还没 resolve 时 B 章的「生成」会被挡住。
   useEffect(() => {
     generatingRef.current = false
+    cancelRequestedRef.current = false
   }, [chapterId])
 
   const resetGeneration = useCallback(() => {
     // 只重置当前界面状态；后台任务继续跑，切回章节时再重新接上。
     generatingRef.current = false
+    cancelRequestedRef.current = false
     setGenerating(false)
     setPartial(null)
     setError(null)
@@ -128,12 +140,15 @@ export function useGeneration(options: GenerationOptions): GenerationState {
   useEffect(() => {
     const offPartial = bridge.onGenerationPartial((event) => {
       if (event.chapterId !== chapterId) return
+      // 取消在途：主进程停下前补发的 partial 不能把界面重新点亮成「生成中」。
+      if (cancelRequestedRef.current) return
       setGenerating(true)
       setPartial(event.partial)
       setError(null)
     })
     const offDone = bridge.onGenerationDone((event) => {
       if (event.chapterId === chapterId) {
+        cancelRequestedRef.current = false
         setGenerating(false)
         setPartial(null)
         setNotes(event.notes)
@@ -147,6 +162,7 @@ export function useGeneration(options: GenerationOptions): GenerationState {
     })
     const offError = bridge.onGenerationError((event) => {
       if (event.chapterId !== chapterId) return
+      cancelRequestedRef.current = false
       setGenerating(false)
       setPartial(null)
       setError(event.message)
@@ -202,6 +218,8 @@ export function useGeneration(options: GenerationOptions): GenerationState {
     async (fresh = false) => {
       if (!chapterId || generatingRef.current) return
       generatingRef.current = true
+      // 新一轮开始：上一次取消的标记不能继续压着这一轮的 partial。
+      cancelRequestedRef.current = false
       setError(null)
       setGenerating(true)
       setPartial(null)
@@ -219,10 +237,14 @@ export function useGeneration(options: GenerationOptions): GenerationState {
   )
 
   const cancelGeneration = useCallback(async () => {
+    // 先置位再发 IPC：主进程开始 abort 到真正停下之间补发的 partial 都要被丢弃。
+    cancelRequestedRef.current = true
     try {
       if (chapterId) await bridge.cancelGeneration({ chapterId })
     } catch (err) {
       // 取消失败也要放开界面，否则用户会卡在“生成中”且再也点不了取消。
+      // 同时撤掉「取消在途」标记：abort 没送到主进程，任务还在跑，后续 partial 必须照常显示。
+      cancelRequestedRef.current = false
       setError(messageOf(err))
     } finally {
       setGenerating(false)

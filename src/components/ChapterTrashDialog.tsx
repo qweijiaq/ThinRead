@@ -158,7 +158,10 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
         {loading ? <p className="trash-empty">{t('正在加载…')}</p> : null}
         {!loading && chapters.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
 
-        {chapters.length > 0 ? (
+        {/* 列表只在加载完成后渲染：重新打开对话框时 `chapters` 里还是上一轮的数据，
+            不过滤的话「正在加载…」/错误提示会和过期章节行同屏，点这些行会对已被别处
+            恢复或彻底删除的 id 发起 IPC 调用。 */}
+        {!loading && chapters.length > 0 ? (
           <div className="trash-list">
             {chapters.map((item) => (
               <article key={item.id} className="trash-row">
@@ -184,8 +187,14 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
         ) : null}
 
         <div className="trash-foot">
-          <span className="muted">{chapters.length > 0 ? `${chapters.length} ${t('个章节')}` : ''}</span>
-          <button type="button" className="ghost-button small" onClick={() => void empty()} disabled={chapters.length === 0 || Boolean(busy)}>
+          {/* 底部计数与「清空」同样不能读上一轮的 `chapters`：加载期间显示过期数量会让用户按错。 */}
+          <span className="muted">{!loading && chapters.length > 0 ? `${chapters.length} ${t('个章节')}` : ''}</span>
+          <button
+            type="button"
+            className="ghost-button small"
+            onClick={() => void empty()}
+            disabled={loading || chapters.length === 0 || Boolean(busy)}
+          >
             {busy === 'empty' ? t('清理中…') : t('清空回收站')}
           </button>
         </div>

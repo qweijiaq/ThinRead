@@ -141,7 +141,10 @@ export function chaptersFromHtml(
   options: ChapterSplitOptions = {},
 ): NewChapter[] {
   const $ = cheerio.load(`<div id="__reading-content">${html}</div>`)
-  const root = $('#__reading-content')
+  // 不能用 `$('#__reading-content')` 取回包裹容器：导入的网页/EPUB 正文本身也可能带同名 id，
+  // CSS 选择器会把两个节点都选中，`contents()` / `html()` 于是跨容器取内容（章节错乱甚至串书）。
+  // 包裹用的 div 是 body 的唯一子节点，直接取它即可。
+  const root = $('body').children().first()
   // `root` 是 Cheerio 包装对象（类数组），而 `node.parent` 是 domhandler 的原始节点，
   // 两者永远不相等 —— 上面循环的终止条件形同虚设。这里存下真实节点用来比较。
   const rootNode = root.get(0)

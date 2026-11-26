@@ -65,11 +65,19 @@ function normalize(value: string): string {
   return value.trim().toLowerCase().replace(/^language-/, '').replace(/^lang-/, '')
 }
 
+/**
+ * `ALIASES` 是对象字面量，带 `Object.prototype`：`ALIASES['constructor']` / `['toString']` /
+ * `['__proto__']` 会命中原型上的函数或对象（真值），被当成「语言标签」返回并渲染到 UI 上，
+ * 同时绕过后面的启发式判断。类名来自 EPUB/网页的 `class`，是用户可控输入，必须做自有属性检查。
+ */
+function aliasOf(key: string): string | null {
+  return Object.prototype.hasOwnProperty.call(ALIASES, key) ? ALIASES[key]! : null
+}
+
 export function languageFromClassName(className?: string | null): string | null {
   if (!className) return null
   for (const token of className.split(/\s+/)) {
-    const key = normalize(token)
-    const label = ALIASES[key]
+    const label = aliasOf(normalize(token))
     if (label) return label
   }
   return null
@@ -146,10 +154,24 @@ function looksLikeJavaScript(code: string): boolean {
     /^\s*(const|let|var)\s+[\w{[]/m.test(code) ||
     /^\s*(export\s+)?(async\s+)?function\s+\w+/m.test(code) ||
     /^\s*(export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+\w+/m.test(code) ||
-    /^\s*export\s+(const|let|var|class|interface|type)\s+/m.test(code) ||
+    /^\s*export\s+(const|let|var|class)\s+/m.test(code) ||
     /=>/.test(code) ||
-    /^\s*(import|export)\s+.*\bfrom\b/m.test(code) ||
-    /^\s*(interface|type)\s+\w+/m.test(code)
+    /^\s*(import|export)\s+.*\bfrom\b/m.test(code)
+  )
+}
+
+/**
+ * TypeScript 专有声明。`interface` / `type` 不属于 JavaScript，之前混在 JS 判据里，
+ * 于是没有 className 的 TS 代码块标签永远是「JavaScript」。
+ *
+ * 只认声明式语法：`export function sum(a: number, b: number)` 这类「带类型标注的 JS 风格片段」
+ * 仍由 JS 分支处理（tests/code-language.test.ts 固化了这个口径），把 `:` 标注也当 TS 特征会
+ * 把大量普通 JS 片段判成 TypeScript，且需要同步改那条断言。
+ */
+function looksLikeTypeScript(code: string): boolean {
+  return (
+    /^\s*(?:export\s+)?interface\s+[A-Za-z_$][\w$]*/m.test(code) ||
+    /^\s*(?:export\s+)?type\s+[A-Za-z_$][\w$]*\s*(?:<[^>]*>)?\s*=/m.test(code)
   )
 }
 
@@ -221,6 +243,8 @@ export function detectCodeLanguage(code: string, className?: string | null): str
   if (looksLikeSwift(trimmed)) return 'Swift'
   if (looksLikeJvm(trimmed)) return 'Java'
   if (looksLikeShell(trimmed)) return 'Shell'
+  // TS 判据排在 JS 之前：`interface Foo {` 也不会命中 JVM 分支（那里要求 public/static/void 等修饰符）。
+  if (looksLikeTypeScript(trimmed)) return 'TypeScript'
   if (looksLikeJavaScript(trimmed)) return 'JavaScript'
   return null
 }

@@ -93,7 +93,23 @@ def normalized_title(value: str) -> str:
 def is_page_number(value: str) -> bool:
     import re
 
-    return bool(re.fullmatch(r"[0-9ivxlcdm]{1,5}", value.strip(), re.IGNORECASE))
+    # 只认「纯数字」或「合法罗马数字」。原来的 `[0-9ivxlcdm]{1,5}` 把任何由这几个字母组成的
+    # 短英文单词都当页码：civil / civic / mill / mild / ill / lid / did / id / vim 全部命中，
+    # 命中后 is_noise_text 判为噪声、主循环直接丢弃该条目 → 独立成段的短标题/图注/索引词丢失。
+    # 罗马数字用严格模式匹配（M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})），
+    # 这些单词都不满足该结构；长度上限只是兜住 "MMMDCCCLXXXVIII" 这类超长串。
+    text = value.strip()
+    if not text or len(text) > 12:
+        return False
+    if text.isdigit():
+        return len(text) <= 5
+    return bool(
+        re.fullmatch(
+            r"(?=[ivxlcdm]+$)m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})",
+            text,
+            re.IGNORECASE,
+        )
+    )
 
 
 def clean_inline_symbols(value: str) -> str:
@@ -284,6 +300,14 @@ def main() -> int:
         )
         return 3
     pdf_doc = pdfium.PdfDocument(str(pdf))
+    # `--pages 1-20` 做局部解析时 `doc.pages` 只有被转换的那一段，`len(doc.pages)` 会得到子集
+    # 页数（如 20），而正文 page-marker 与图片 alt 用的是 `item_page()` 给出的全书绝对页码。
+    # 主进程把这个值当 pageCount 存进书籍元信息，总页数/阅读进度会和正文页码标注对不上。
+    # 以整份 PDF 的页数为准（pdfium 打不开时再退回子集页数）。
+    try:
+        total_pages = len(pdf_doc)
+    except Exception:
+        total_pages = len(doc.pages)
 
     starts: list[dict] = []
     if outline:
@@ -432,7 +456,7 @@ def main() -> int:
     output = {
         "title": args.title or pdf.stem,
         "author": args.author,
-        "pageCount": len(doc.pages),
+        "pageCount": total_pages,
         "chapters": [
             {
                 "title": chapter["title"],

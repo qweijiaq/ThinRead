@@ -107,10 +107,16 @@ export function publishAiJob(sender: JobSender | null, job: AiJobSnapshot): void
   }
 }
 
-export function patchAiJob(sender: JobSender | null, id: string, patch: Partial<AiJobSnapshot>): void {
+export function patchAiJob(
+  sender: JobSender | null,
+  id: string,
+  patch: Partial<Omit<AiJobSnapshot, 'id'>>,
+): void {
   const current = aiJobs.get(id)
   if (!current) return
-  publishAiJob(sender, { ...current, ...patch, updatedAt: new Date().toISOString() })
+  // id 以快照为准：一旦被 patch 改写，map 的 key 与快照 id 就分叉——
+  // `pruneAiJobs` 按 `job.id` 删除会删不到真实 key（条目永久泄漏），`getAiJob(job.id)` 也查不到。
+  publishAiJob(sender, { ...current, ...patch, id: current.id, updatedAt: new Date().toISOString() })
 }
 
 export function getAiJob(id: string): AiJobSnapshot | undefined {

@@ -9,6 +9,11 @@ import { BOOK_SHELF_STATUSES, NOTE_KINDS, PDF_ANNOTATION_COLORS } from './types.
  * 枚举取值一律从 `shared/types.ts` 的常量数组派生（不在本文件重抄一遍）：手抄的联合一旦
  * 与类型漂移，表现是主进程用「参数无效」拒绝合法操作（切书架状态、保存标注直接报错），
  * 而且没有任何编译期提示。
+ *
+ * **可选对象参数一律用 `.nullish()`（不用 `.optional()`）**：渲染层把重试队列 / 持久化状态里
+ * 的 `options ?? null` 直接透传是很自然的写法，而 `z.object(...).optional()` 会拒绝 `null`，
+ * 通道表现为「参数无效」而不是「按默认值执行」——跨进程契约里最难定位的一类失败。
+ * 主进程侧对应地用 `options?.field` 取值。
  */
 
 export const idSchema = z.string().uuid('需要合法的 UUID')
@@ -73,7 +78,7 @@ export const chapterIdsArgs = z.tuple([
 export const chapterFormatArgs = z.tuple([
   idSchema,
   z.string().max(4_000).optional(),
-  z.object({ skipReferences: z.boolean().optional(), deepPdf: z.boolean().optional() }).optional(),
+  z.object({ skipReferences: z.boolean().optional(), deepPdf: z.boolean().optional() }).nullish(),
 ])
 
 export const bookFormatArgs = z.tuple([
@@ -84,12 +89,12 @@ export const bookFormatArgs = z.tuple([
       chapterIds: z.array(idSchema).min(1, '至少选择一章').max(2_000, '一次最多处理 2000 章').optional(),
       skipReferences: z.boolean().optional(),
     })
-    .optional(),
+    .nullish(),
 ])
 
 export const notesGenerateArgs = z.tuple([
   idSchema,
-  z.object({ fresh: z.boolean().optional() }).optional(),
+  z.object({ fresh: z.boolean().optional() }).nullish(),
 ])
 
 export const bookGenerateArgs = z.tuple([
@@ -99,7 +104,7 @@ export const bookGenerateArgs = z.tuple([
       onlyMissing: z.boolean().optional(),
       chapterIds: z.array(idSchema).min(1, '至少选择一章').max(2_000, '一次最多处理 2000 章').optional(),
     })
-    .optional(),
+    .nullish(),
 ])
 
 export const bookTranslateArgs = z.tuple([
@@ -110,7 +115,7 @@ export const bookTranslateArgs = z.tuple([
       onlyMissing: z.boolean().optional(),
       chapterIds: z.array(idSchema).min(1, '至少选择一章').max(2_000, '一次最多处理 2000 章').optional(),
     })
-    .optional(),
+    .nullish(),
 ])
 
 export const bookComposeArgs = z.tuple([
@@ -120,7 +125,7 @@ export const bookComposeArgs = z.tuple([
       length: z.enum(['tight', 'full']).optional(),
       voice: z.enum(['calm', 'personal', 'sharp']).optional(),
     })
-    .optional(),
+    .nullish(),
 ])
 
 export const noteIdArgs = z.tuple([idSchema])
@@ -154,7 +159,7 @@ export const chapterSaveContentArgs = z.tuple([idSchema, z.string().min(1).max(5
 
 export const bookReparseArgs = z.tuple([
   idSchema,
-  z.object({ skipReferences: z.boolean().optional(), deepPdf: z.boolean().optional() }).optional(),
+  z.object({ skipReferences: z.boolean().optional(), deepPdf: z.boolean().optional() }).nullish(),
 ])
 
 export const mergeBooksArgs = z.tuple([
@@ -209,13 +214,41 @@ export const labArtifactArgs = z.tuple([
   }),
 ])
 
+/** `lab:artifact-update` 只允许改标题/正文/元数据，长度上限与 save 保持一致。 */
+export const labArtifactUpdateArgs = z.tuple([
+  idSchema,
+  z.object({
+    title: z.string().max(MAX_TITLE).optional(),
+    content: z.string().max(MAX_ARTIFACT_CONTENT, '生成内容超过 500 万字上限').optional(),
+    meta: z.string().max(MAX_ARTIFACT_CONTENT).nullish(),
+  }),
+])
+
+/**
+ * 建议文件名：会原样进入 `dialog.showSaveDialog` 的 `defaultPath`。
+ *
+ * 各个 handler 目前各自用 `path.basename()` 兜底，但那是每个通道都要记得写一遍的约定：
+ * 以后新增通道漏掉，用户输入就会直接拼进路径。边界上先净化一次，schema 层就是唯一入口：
+ * 1. 路径分隔符（`/`、`\`）换空格——`path.basename()` 只认当前平台的写法，`..\\` 在
+ *    POSIX 上不是分隔符，靠它兜不住；
+ * 2. 控制字符（含 `\u0000`、`\n`）换空格：NUL 会让 `showSaveDialog` / `fs.writeFile`
+ *    直接抛 `ERR_INVALID_ARG_VALUE`，用户只看到「导出失败」；
+ * 3. 折叠空白并 trim，净化后为空则拒绝——空串原本靠 handler 的默认名兜底，现在显式化为
+ *    边界报错（渲染层所有调用点都传非空名，不会命中）。
+ */
+const suggestedFileNameSchema = z
+  .string()
+  .max(MAX_TITLE)
+  .transform((value) => value.replace(/[\u0000-\u001f\u007f\\/]/g, ' ').replace(/\s+/g, ' ').trim())
+  .refine((value) => value.length > 0, '文件名不能为空')
+
 export const saveTextArgs = z.tuple([
-  z.string().max(MAX_TITLE),
+  suggestedFileNameSchema,
   z.string().max(MAX_SAVE_CONTENT, '导出内容超过 2000 万字上限'),
 ])
 
 export const saveTextFileArgs = z.tuple([
-  z.string().max(MAX_TITLE),
+  suggestedFileNameSchema,
   z.string().max(MAX_SAVE_CONTENT, '导出内容超过 2000 万字上限'),
   z.enum(['bib', 'ris', 'txt']),
 ])

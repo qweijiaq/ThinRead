@@ -26,6 +26,12 @@ interface FormatPanelProps {
 type StyleSliderKey = 'fontSize' | 'lineHeight' | 'letterSpacing' | 'fontWeight' | 'paragraphSpacing' | 'maxWidth'
 
 /**
+ * 指令列表「自动跟随到底部」的容差（px）。
+ * 用户往上翻看历史时，只要离底部超过这个距离就不再把视口拉回去。
+ */
+const MESSAGES_STICK_THRESHOLD_PX = 80
+
+/**
  * 滑杆的唯一定义表：标签、区间、步长与读数格式。
  * 原来 6 段 `style-row` JSX 是逐字复制出来的（#228），改一次默认值要动 6 处、很容易漏。
  * `label` 存中文原文，渲染处再 `t()`——在模块顶层调 `t()` 会把译文固化在 import 时刻。
@@ -101,7 +107,11 @@ export function FormatPanel({
   // 只记录真正改动过的字段；整份快照回写会把 120ms 内别处的修改一起覆盖掉。
   const pendingPatch = useRef<Partial<ReaderStyle>>({})
   const onStyleChangeRef = useRef(onStyleChange)
-  onStyleChangeRef.current = onStyleChange
+  // 渲染期写 ref 是渲染副作用（并发模式下渲染可能被中断重放）：放到 effect 里刷新，
+  // 防抖提交与卸载清理都发生在 effect 之后，读到的仍是最新回调。
+  useEffect(() => {
+    onStyleChangeRef.current = onStyleChange
+  })
 
   useEffect(() => {
     // 外部 style 变化要吸收进来，但保留正在防抖中、尚未提交的字段。
@@ -151,7 +161,11 @@ export function FormatPanel({
 
   useEffect(() => {
     const node = messagesRef.current
-    if (node) node.scrollTop = node.scrollHeight
+    if (!node) return
+    // 只在用户本来就贴着底部时才跟随滚动：无条件滚到底会在流式过程中、或用户向上翻看
+    // 历史指令时把视口强行拉回去。80px 是「接近底部」的容差。
+    const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < MESSAGES_STICK_THRESHOLD_PX
+    if (atBottom) node.scrollTop = node.scrollHeight
   }, [messages, note])
 
   if (!chapter) {

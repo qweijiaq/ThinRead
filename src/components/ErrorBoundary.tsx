@@ -21,6 +21,9 @@ interface ErrorBoundaryState {
   exportFailed: boolean
 }
 
+/** 「已复制」的一次性反馈时长：按钮不能长期停在成功态，否则第二次复制（可能失败）看不出来。 */
+const COPIED_FEEDBACK_MS = 2000
+
 /**
  * 兜住整棵子树的渲染错误。没有它时，任何一个组件抛错或 lazy chunk 加载失败
  * 都会让整页变白，用户只能杀进程。
@@ -45,6 +48,33 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     reportRendererError(this.props.scope ?? 'app', error, { componentStack: info.componentStack })
   }
 
+  /** 「已复制」复位用的定时器；卸载时必须清掉，否则会对已卸载组件 setState。 */
+  private copiedTimer: number | null = null
+
+  componentWillUnmount(): void {
+    if (this.copiedTimer !== null) {
+      window.clearTimeout(this.copiedTimer)
+      this.copiedTimer = null
+    }
+  }
+
+  /**
+   * 复制结果只做一次性反馈：成功后 `COPIED_FEEDBACK_MS` 复位，再点一次会重新走真实结果。
+   * 原来 `copied` 置 true 后永不复位，用户之后连点（或第二次实际失败）都还显示「已复制」。
+   */
+  private setCopyResult = (copied: boolean, copyFailed: boolean): void => {
+    if (this.copiedTimer !== null) {
+      window.clearTimeout(this.copiedTimer)
+      this.copiedTimer = null
+    }
+    this.setState({ copied, copyFailed })
+    if (!copied) return
+    this.copiedTimer = window.setTimeout(() => {
+      this.copiedTimer = null
+      this.setState({ copied: false })
+    }, COPIED_FEEDBACK_MS)
+  }
+
   private reload = (): void => {
     window.location.reload()
   }
@@ -52,9 +82,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   private copy = (): void => {
     const { error, componentStack } = this.state
     const text = [error?.name, error?.message, error?.stack, componentStack].filter(Boolean).join('\n\n')
-    const done = (): void => this.setState({ copied: true, copyFailed: false })
+    const done = (): void => this.setCopyResult(true, false)
     // 复制是本页唯一的诊断出口，静默失败等于诊断链断裂：失败要如实显示出来。
-    const failed = (): void => this.setState({ copied: false, copyFailed: true })
+    const failed = (): void => this.setCopyResult(false, true)
     const fallback = (): void => {
       try {
         const api = bridge as { copyText?: (value: string) => Promise<void> } | undefined

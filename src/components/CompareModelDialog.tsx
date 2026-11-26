@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type JSX } from 'react'
 
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
@@ -23,6 +23,13 @@ export function CompareModelDialog({
   // 初始焦点只能给输入框：`input, button` 按文档顺序命中的是标题栏的「×」，
   // 打开后直接按 Enter 会关掉弹窗，而不是提交对比。autoFocus 与 hook 二选一，保留 hook。
   const dialogRef = useDialogFocus<HTMLFormElement>(true, onClose, 'input')
+  /**
+   * 输入框、标签、`datalist` 的 id 都用 `useId()` 生成：`<label>` 与 `<input>` 原本是兄弟节点、
+   * 既没有 `htmlFor`/`id` 也没有包裹关系，点标签不会聚焦、读屏读不出字段名；
+   * 而 `datalist` 的 id 原来是硬编码常量，同页出现第二个同类弹窗就会撞 DOM id。
+   */
+  const fieldId = useId()
+  const datalistId = useId()
   const [model, setModel] = useState(suggestions[0] ?? '')
   const [availableModels, setAvailableModels] = useState<string[]>(suggestions)
   /**
@@ -98,15 +105,16 @@ export function CompareModelDialog({
         </div>
 
         <div className="form-row">
-          <label>{t('对比模型 ID')}</label>
+          <label htmlFor={fieldId}>{t('对比模型 ID')}</label>
           <input
+            id={fieldId}
             value={model}
             onChange={(event) => setModel(event.target.value)}
-            list="compare-model-options"
+            list={datalistId}
             placeholder={t('例如 deepseek-chat')}
             spellCheck={false}
           />
-          <datalist id="compare-model-options">
+          <datalist id={datalistId}>
             {availableModels.map((id) => (
               <option key={id} value={id} />
             ))}

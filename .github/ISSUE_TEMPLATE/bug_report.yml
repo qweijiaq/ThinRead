@@ -69,7 +69,18 @@ body:
     id: logs
     attributes:
       label: 日志或截图
-      description: 请先脱敏；不要粘贴完整书籍正文或 Key。
+      description: |
+        请先脱敏再粘贴：
+        - 截图请裁到出错的控件本身，不要整屏——阅读器、草稿、概念卡的截图必然带出书籍正文；
+        - 日志里的绝对路径（含 macOS 用户名、外接卷名）请替换成 `~/…`；
+        - 请求头（`Authorization`、`x-api-key`、自定义 Base URL）请替换成 `<REDACTED>`；
+        - 日志请贴文本而不是截图，下面的「纯文本」渲染会保留缩进和符号，便于复现。
+      render: text
+      placeholder: |
+        ```
+        [2025-01-01T12:00:00.000Z] 错误信息…
+        ```
+        截图可以直接拖到这栏里。
   - type: checkboxes
     id: privacy
     attributes:

@@ -121,6 +121,11 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
   const [total, setTotal] = useState(0)
   const [undoToken, setUndoToken] = useState<string | null>(null)
   const [diffVersions, setDiffVersions] = useState<ContentItem[] | null>(null)
+  /**
+   * 「对比版本」的请求序号：只接受最新一次请求的结果。
+   * 请求在飞的时候用户可以改选中条目，先发的旧请求后回来会把弹窗内容换成上一条的版本集。
+   */
+  const diffRequestRef = useRef(0)
   /** 深链补条目的 effect 只依赖 initialItemId，筛选值用 ref 取最新的，避免闭包读到旧的筛选项。 */
   const filtersRef = useRef<ListFilters>({ query, kind, bookId, status, favoriteOnly })
   filtersRef.current = { query, kind, bookId, status, favoriteOnly }
@@ -350,17 +355,25 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 复制/导出/对比与其它动作共用同一个 `busy`：IPC 往返期间按钮禁用，避免连点。 */
   async function copy(item: ContentItem): Promise<void> {
+    if (busy !== null) return
+    setBusy(`copy:${item.id}`)
     setError(null)
     try {
       await bridge.copyText(contentToMarkdown(item))
       setNotice(t('内容已复制。'))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(null)
     }
   }
 
   async function exportItem(item: ContentItem): Promise<void> {
+    // 系统保存面板是模态但非阻塞渲染进程的：连点会串行弹出多个面板、重复覆盖同一个文件。
+    if (busy !== null) return
+    setBusy(`export:${item.id}`)
     setError(null)
     try {
       const name = `${item.title}.md`.replace(/[\\/:*?"<>|#%{}]/g, ' ').replace(/\s+/g, ' ').trim()
@@ -368,21 +381,29 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
       if (saved.saved) setNotice(`${t('已导出到')} ${saved.path}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(null)
     }
   }
 
   async function openVersionDiff(item: ContentItem): Promise<void> {
+    if (busy !== null) return
+    const request = ++diffRequestRef.current
+    setBusy(`diff:${item.id}`)
     setError(null)
     setNotice(null)
     try {
       const versions = await bridge.getContentVersions(item.tool, item.scope)
+      if (request !== diffRequestRef.current) return
       if (versions.filter((version) => version.id !== item.id).length === 0) {
         setNotice(t('没有其他版本可以对比。'))
         return
       }
       setDiffVersions(versions)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (request === diffRequestRef.current) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (request === diffRequestRef.current) setBusy(null)
     }
   }
 
@@ -576,14 +597,29 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                     {t('撤销上次应用')}
                   </button>
                 ) : null}
-                <button type="button" className="ghost-button small" onClick={() => void copy(selected)}>
-                  {t('复制全文')}
+                <button
+                  type="button"
+                  className="ghost-button small"
+                  onClick={() => void copy(selected)}
+                  disabled={busy !== null}
+                >
+                  {busy === `copy:${selected.id}` ? t('复制中…') : t('复制全文')}
                 </button>
-                <button type="button" className="ghost-button small" onClick={() => void exportItem(selected)}>
-                  {t('导出 .md')}
+                <button
+                  type="button"
+                  className="ghost-button small"
+                  onClick={() => void exportItem(selected)}
+                  disabled={busy !== null}
+                >
+                  {busy === `export:${selected.id}` ? t('导出中…') : t('导出 .md')}
                 </button>
-                <button type="button" className="ghost-button small" onClick={() => void openVersionDiff(selected)}>
-                  {t('对比版本')}
+                <button
+                  type="button"
+                  className="ghost-button small"
+                  onClick={() => void openVersionDiff(selected)}
+                  disabled={busy !== null}
+                >
+                  {busy === `diff:${selected.id}` ? t('读取中…') : t('对比版本')}
                 </button>
                 {selected.bookId ? (
                   <button

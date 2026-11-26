@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { streamText } from 'ai'
 
 import type {
+  BookSummary,
   ChatTurn,
   LabAnswerCheck,
   LabChatAnswer,
@@ -275,7 +276,10 @@ export async function marginNote(args: {
       abortSignal: labTimeout(args.signal, 60_000),
     },
   )
-  return { title: 'AI 边注', markdown: response.text.trim() }
+  // 与 runLab / labChat / generateQuiz 一致：模型偶尔返回纯空白，不能生成一条空边注写进历史。
+  const markdown = response.text.trim()
+  if (!markdown) throw new Error('模型没有返回内容，请重试。')
+  return { title: 'AI 边注', markdown }
 }
 
 function anchorChapterName(text: string, chapterName: string): string {
@@ -609,9 +613,11 @@ function chatHistoryDigest(history: ChatTurn[]): string[] {
 function buildContext(request: LabRequest): LabContext {
   if (request.chapterId) return buildChapterContext(request.chapterId, request.question)
   if (request.bookIds && request.bookIds.length > 0) {
-    const books = request.bookIds.map((id) => getBookSummary(id)).filter((book) => Boolean(book))
-    const text = books.map((book) => bookDigest(book!.id)).join('\n\n---\n\n').slice(0, 24_000)
-    return { label: books.map((book) => `《${book!.title}》`).join('、'), text, bookTitle: '', chapterTitle: '' }
+    const books = request.bookIds
+      .map((id) => getBookSummary(id))
+      .filter((book): book is BookSummary => Boolean(book))
+    const text = books.map((book) => bookDigest(book)).join('\n\n---\n\n').slice(0, 24_000)
+    return { label: books.map((book) => `《${book.title}》`).join('、'), text, bookTitle: '', chapterTitle: '' }
   }
   if (request.tool === 'knowledge-gaps') {
     const map = buildKnowledgeMap()
@@ -694,12 +700,15 @@ function buildChapterContext(chapterId: string, query?: string): LabContext {
   }
 }
 
-function bookDigest(bookId: string): string {
-  const book = getBookSummary(bookId)
-  const chapters = getChapters(bookId)
+/** 调用方通常刚查过书目信息：复用传入的 summary，避免对同一 id 再查一次。 */
+function bookDigest(book: BookSummary): string {
+  const bookId = book.id
+  // 隐藏章节（封面、目录、版权页、广告）不参与综述：与 relationContext 等其它上下文的过滤口径一致，
+  // 否则模型会把「目录」「版权页」当成正文结构来引用。
+  const chapters = getChapters(bookId).filter((chapter) => !chapter.hidden)
   const notes = listNotes(bookId)
   return [
-    `书名《${book?.title ?? ''}》，作者 ${book?.author ?? '未知'}。`,
+    `书名《${book.title}》，作者 ${book.author || '未知'}。`,
     `章节：${chapters.map((chapter) => chapter.title).join('；')}`,
     notesDigest(notes).slice(0, 16_000),
   ].join('\n\n')

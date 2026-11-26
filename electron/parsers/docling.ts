@@ -273,15 +273,13 @@ export async function parsePdfWithDocling(args: {
     if (args.outline && args.outline.length > 0) {
       await fsp.writeFile(outlinePath, JSON.stringify(args.outline), 'utf8')
     }
-    const commandArgs = [
-      script,
-      args.sourcePath,
-      outputPath,
-      '--title',
-      args.title ?? '',
-      '--author',
-      args.author ?? '',
-    ]
+    const commandArgs = [script, args.sourcePath, outputPath]
+    // 只在有值时才传：脚本自身的 default 是空串，无条件传 `--title ''` 会盖掉它从 PDF 元数据
+    // 提取标题的能力；用 `--title=<值>` 形式，值以 `-` 开头时也不会被 argparse 当成新的选项。
+    const title = (args.title ?? '').trim()
+    if (title) commandArgs.push(`--title=${title}`)
+    const author = (args.author ?? '').trim()
+    if (author) commandArgs.push(`--author=${author}`)
     if (args.outline && args.outline.length > 0) {
       commandArgs.push('--outline', outlinePath)
     }

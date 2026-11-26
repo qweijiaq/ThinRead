@@ -69,7 +69,10 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
       await bridge.copyText(preview)
       setStatus(t('已复制引用'))
     } catch (error) {
-      setStatus(`${t('复制失败')}：${messageOf(error)}`)
+      // IPC 抛上来的原始文案常带绝对路径、`EPERM`/`ENOENT` 这类英文错误码：既帮不上用户、
+      // 又把本地文件系统结构亮在界面上。原始错误只进日志，界面给一句本地化整句。
+      console.error('[citation] 复制引用失败', messageOf(error))
+      setStatus(t('复制失败，请重试。'))
     } finally {
       setBusy(false)
     }
@@ -89,7 +92,9 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
       // 否则界面上残留「已复制引用 / 已导出到 …」，会被当成这次也成功了。
       setStatus(result.saved ? `${t('已导出到')} ${result.path ?? ''}` : t('已取消导出'))
     } catch (error) {
-      setStatus(`${t('导出失败')}：${messageOf(error)}`)
+      // 保存失败的错误同样来自主进程（含真实路径），只进日志。
+      console.error('[citation] 导出引用失败', messageOf(error))
+      setStatus(t('导出失败，请重试。'))
     } finally {
       setBusy(false)
     }
@@ -130,9 +135,13 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
             <span>{t('年份')}</span>
             <input
               value={meta.year}
-              onChange={(event) => patch('year', event.target.value)}
+              // 年份会被原样写进 BibTeX 的 `PY  - ` 与 RIS 的 `PY`：只设 `inputMode` 仍能输入任意
+              // 字符串（甚至粘贴 1 万个字符），导出文件就不合法、`}` 和换行还会破坏 BibTeX 结构。
+              // 这里只保留数字并限制长度，粘贴非法内容也不会落进去。
+              onChange={(event) => patch('year', event.target.value.replace(/\D/g, '').slice(0, 4))}
               placeholder="2024"
               inputMode="numeric"
+              maxLength={4}
             />
           </label>
           <label>

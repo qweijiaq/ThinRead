@@ -33,8 +33,16 @@ guard args.count >= 3, let pageNumber = Int(args[2]), pageNumber > 0 else {
     fail("usage: pdf-page.swift <pdf> <page> [output.png]", code: 2)
 }
 let url = URL(fileURLWithPath: args[1])
-guard let document = PDFDocument(url: url), let page = document.page(at: pageNumber - 1) else {
-    fail("cannot open pdf page \(args[2]) of \(args[1])", code: 1)
+// 三种失败必须分开报：调用方（electron/ai/lab.ts）把 stderr 前 120 字直接拼进用户提示，
+// 合并成一句「cannot open pdf page」时，「文件损坏/加密」与「页码越界」看起来一模一样。
+guard let document = PDFDocument(url: url) else {
+    fail("cannot open pdf (文件损坏或不是 PDF): \(args[1])", code: 1)
+}
+if document.isLocked {
+    fail("pdf is encrypted (需要先解锁): \(args[1])", code: 1)
+}
+guard let page = document.page(at: pageNumber - 1) else {
+    fail("page \(pageNumber) out of range (总页数 \(document.pageCount)): \(args[1])", code: 3)
 }
 let bounds = page.bounds(for: .mediaBox)
 let scale: CGFloat = 2

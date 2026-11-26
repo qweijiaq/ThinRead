@@ -41,6 +41,11 @@ export function scoreText(text: string, terms: string[]): number {
   return score
 }
 
+/** 段落之间的连接符也占预算：不计入时返回值会比调用方给的 budget 长出 2×(n-1) 个字符。 */
+const PASSAGE_SEPARATOR = '\n\n'
+/** 填到这个比例就停手，剩下的零头留给「前后各带一段」和分隔符。 */
+const FILL_RATIO = 0.9
+
 /** 从长文本里挑出和查询最相关的段落，保持原文顺序；没有命中时退回开头。 */
 export function retrievePassages(text: string, query: string, budget: number): string {
   // 预算是外部传进来的数字，必须规整成有限非负整数：`NaN` 会让下面所有比较恒为 false，
@@ -62,26 +67,29 @@ export function retrievePassages(text: string, query: string, budget: number): s
   if (scored.every((row) => row.score === 0)) return text.slice(0, limit)
   const picked = new Set<number>()
   let used = 0
+  /** 追加一段后的总长度：段落本身 + 与已有段落之间的连接符。 */
+  const costOf = (length: number): number => length + (picked.size > 0 ? PASSAGE_SEPARATOR.length : 0)
   for (const row of [...scored].sort((a, b) => b.score - a.score || a.index - b.index)) {
     if (row.score === 0 && picked.size > 0) break
-    if (used + row.paragraph.length > limit) continue
+    const cost = costOf(row.paragraph.length)
+    if (used + cost > limit) continue
     picked.add(row.index)
-    used += row.paragraph.length
-    if (used >= limit * 0.9) break
+    used += cost
+    if (used >= limit * FILL_RATIO) break
   }
   if (picked.size === 0) return text.slice(0, limit)
   // 命中段落前后各带一段，避免抽出的句子失去上下文。
   for (const index of [...picked]) {
     for (const neighbor of [index - 1, index + 1]) {
       if (neighbor < 0 || neighbor >= paragraphs.length || picked.has(neighbor)) continue
-      const length = paragraphs[neighbor]!.length
-      if (used + length > limit) continue
+      const cost = costOf(paragraphs[neighbor]!.length)
+      if (used + cost > limit) continue
       picked.add(neighbor)
-      used += length
+      used += cost
     }
   }
   return [...picked]
     .sort((a, b) => a - b)
     .map((index) => paragraphs[index])
-    .join('\n\n')
+    .join(PASSAGE_SEPARATOR)
 }

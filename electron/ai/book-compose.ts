@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile, mkdir, rename, rm, writeFile, readdir, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -16,7 +16,12 @@ import { tracedGenerateText } from './trace.js'
 
 const COMPOSE_PROMPT_VERSION = 'compose-v5'
 const COMPOSE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
+/** 长文框架（标题/导语/结尾）的分段标记：容忍空格、重复尖括号与全角尖括号。 */
+const END_MARKER = /\s*[<＜]{2,}\s*END\s*[>＞]{2,}\s*/
 const COMPOSE_CACHE_MAX_FILES = 200
+/** 临时文件的存活上限：正常写入是毫秒级的，超过这个时间的 `*.tmp` 一定是进程被强杀留下的残片。 */
+const COMPOSE_CACHE_TMP_TTL_MS = 60 * 60 * 1000
 
 const BATCH_CHARS = 12_000
 const SINGLE_PASS_CHARS = 24_000
@@ -115,22 +120,38 @@ function isUsableCacheValue(value: unknown): boolean {
 
 async function writeComposeCache(dir: string | undefined, key: string, value: unknown): Promise<void> {
   if (!dir) return
+  const folder = path.join(dir, 'compose')
+  const file = path.join(folder, `${key}.json`)
+  // 同进程内对同一 key 并发写会互相覆盖同一个临时文件名，加随机后缀区分。
+  const temp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
   try {
-    const folder = path.join(dir, 'compose')
     await mkdir(folder, { recursive: true })
-    const file = path.join(folder, `${key}.json`)
-    const temp = `${file}.${process.pid}.tmp`
     await writeFile(temp, JSON.stringify({ createdAt: new Date().toISOString(), value }), 'utf8')
     await rename(temp, file)
     void pruneComposeCache(folder)
   } catch {
-    // 缓存失败不影响生成。
+    // 缓存失败不影响生成；但临时文件必须清掉，否则它不在 prune 的 `*.json` 过滤范围内，会永久堆积。
+    await rm(temp, { force: true }).catch(() => undefined)
   }
 }
 
 async function pruneComposeCache(folder: string): Promise<void> {
   try {
-    const names = (await readdir(folder)).filter((name) => name.endsWith('.json'))
+    const all = await readdir(folder)
+    // 进程被强杀时 `*.tmp` 会留在缓存目录里，而下面的名额统计只看 `*.json`，它们永远不会被回收。
+    for (const name of all) {
+      if (!name.endsWith('.tmp')) continue
+      const tempFile = path.join(folder, name)
+      try {
+        // 只清理明显过期的（正常写入的临时文件存活时间以毫秒计）。
+        if (Date.now() - (await stat(tempFile)).mtimeMs > COMPOSE_CACHE_TMP_TTL_MS) {
+          await unlink(tempFile).catch(() => undefined)
+        }
+      } catch {
+        // 并发写入时文件可能已消失。
+      }
+    }
+    const names = all.filter((name) => name.endsWith('.json'))
     if (names.length <= COMPOSE_CACHE_MAX_FILES) return
     const rows = await Promise.all(
       names.map(async (name) => {
@@ -410,11 +431,13 @@ async function rewriteBatch(
     DE_AI_RULES,
   ].join('\n')
 
-  const controller = linkedController(args.signal, REQUEST_TIMEOUT_MS)
   const providerOptions = nonThinkingProviderOptions(args.config)
-  try {
-    let prompt = basePrompt
-    for (let attempt = 0; attempt < 2; attempt++) {
+  let prompt = basePrompt
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // 每次尝试各自一个超时预算。共用同一个 controller 时，第一次慢到接近 180 秒会让第二次
+    // 请求拿到已经 abort 的 signal，立刻落进外层 catch ——「再压一轮」实际从未执行。
+    const controller = linkedController(args.signal, REQUEST_TIMEOUT_MS)
+    try {
       const response = await tracedGenerateText(
         {
           step: 'compose-batch',
@@ -441,11 +464,11 @@ async function rewriteBatch(
         return section
       }
       prompt = `${basePrompt}\n\n上一次输出了 ${section.length.toLocaleString()} 字，仍然太长。请再压一轮：保留全部关键判断和必要例子，删除重复、铺垫、解释性从句和次要案例，把正文控制在 ${target.toLocaleString()} 字以内。`
+    } finally {
+      controller.dispose()
     }
-    return ''
-  } finally {
-    controller.dispose()
   }
+  return ''
 }
 
 
@@ -593,7 +616,9 @@ async function frameLongBook(
     )
     recordUsage(args.usage, response.usage)
     const raw = cleanArticle(response.text)
-    const [head, tail = ''] = raw.split('<<<END>>>')
+    // 模型常把分隔符写成 `<<< END >>>`、`<<END>>` 或全角尖括号；写错就只 split 出一段，
+    // 结尾段落会静默消失（prompt 明确要求「结尾 2–3 段」）。这里放宽匹配。
+    const [head, tail = ''] = raw.split(END_MARKER)
     const title = extractTitle(head ?? '', args.bookTitle)
     const result = {
       title,

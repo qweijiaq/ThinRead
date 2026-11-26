@@ -224,6 +224,7 @@ import {
   chapterIdArgs,
   chapterIdsArgs,
   labArtifactArgs,
+  labArtifactUpdateArgs,
   mergeBooksArgs,
   noteDraftArgs,
   noteIdArgs,
@@ -1114,7 +1115,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       patchAiJob(sender, jobId, { detail: `${baseDetail} · 已用 ${seconds} 秒` })
     }, 15_000)
     try {
-      const result = await formatChapterToDb(chapterId, instruction, controller.signal, options)
+      const result = await formatChapterToDb(chapterId, instruction, controller.signal, options ?? undefined)
       const current = activeChapterFormats.get(chapterId) === controller
       if (current) {
         if (!sender.isDestroyed()) sender.send('chapter:formatted', result)
@@ -1457,7 +1458,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       if (!sender.isDestroyed()) sender.send(channel, payload)
     }
     const taskId = `translate:${bookId}`
-    const targets = selectTranslatableChapters(bookId, options).map((chapter) => ({
+    const targets = selectTranslatableChapters(bookId, options ?? undefined).map((chapter) => ({
       id: chapter.id,
       title: chapter.title,
     }))
@@ -1487,7 +1488,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       try {
         const result = await runBookTranslation({
           bookId,
-          options,
+          options: options ?? undefined,
           signal: controller.signal,
           onProgress: (progress) => {
             if (activeBookTranslations.get(bookId) !== controller) return
@@ -2308,8 +2309,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return saveLabArtifact(input)
   })
 
-  ipcMain.handle('lab:artifact-update', (_event, id: string, patch) => {
-    if (typeof id !== 'string' || !patch || typeof patch !== 'object') throw new Error('生成内容参数无效。')
+  ipcMain.handle('lab:artifact-update', (_event, rawId: unknown, rawPatch: unknown) => {
+    // 与 lab:artifact-save 走同一条校验路径：patch 是渲染进程构造的，长度/类型必须在这里挡住。
+    const [id, patch] = parseIpc('lab:artifact-update', labArtifactUpdateArgs, [rawId, rawPatch])
     return updateLabArtifact(id, patch)
   })
 

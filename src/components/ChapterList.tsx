@@ -29,6 +29,12 @@ type Block =
   | { type: 'chapter'; entry: ChapterEntry }
   | { type: 'group'; key: string; title: string; chapters: ChapterEntry[] }
 
+/**
+ * 侧栏书签区默认只列前几条：这里曾是无注释的魔法数 `slice(0, 8)`，而头部展示的是书签总数，
+ * 看起来像书签丢了。现在抽成具名常量，并在列表末尾给出「显示全部书签」入口。
+ */
+const BOOKMARK_PREVIEW_LIMIT = 8
+
 function partKey(chapter: ChapterMeta): string {
   return `${chapter.partIndex ?? 0}:${chapter.partTitle ?? ''}`
 }
@@ -78,6 +84,11 @@ export function ChapterList({
 }: ChapterListProps): JSX.Element {
   useLocale()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [showAllBookmarks, setShowAllBookmarks] = useState(false)
+  // `book.progress` 来自本地 SQLite/同步合并链路：NaN 会让 `width: NaN%` 被浏览器丢弃（进度条整条空白），
+  // 越界值会画出超过轨道的色块。这里先钳到 [0, 100]，再交给样式。
+  const progressPercent = Number.isFinite(progress) ? Math.min(100, Math.max(0, Math.round(progress * 100))) : 0
+  const shownBookmarks = showAllBookmarks ? bookmarks : bookmarks.slice(0, BOOKMARK_PREVIEW_LIMIT)
   // `progress={book.progress}` 随阅读滚动持续变化，父组件的回调又都是内联箭头函数，
   // 所以侧栏每滚一下就重渲染一次。不缓存的话 `filter` + 全量分组（`buildBlocks`）会跟着重跑，
   // 千章级别的 EPUB/PDF 是明显的重复开销；`chapters` 引用不变时这两个结果也一定不变。
@@ -191,7 +202,7 @@ export function ChapterList({
         {hiddenCount > 0 ? <span>{t('已隐藏')} {hiddenCount} {t('节')}</span> : null}
       </div>
       <div className="progress-track sidebar-progress">
-        <div className="progress-fill" style={{ width: `${Math.round(progress * 100)}%` }} />
+        <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
       </div>
       {bookmarks.length > 0 ? (
         <div className="sidebar-bookmarks">
@@ -199,7 +210,7 @@ export function ChapterList({
             <span>{t('书签')}</span>
             <span>{bookmarks.length}</span>
           </div>
-          {bookmarks.slice(0, 8).map((bookmark) => (
+          {shownBookmarks.map((bookmark) => (
             <div key={bookmark.id} className="sidebar-bookmark-row">
               <button type="button" className="sidebar-bookmark" onClick={() => onOpenBookmark(bookmark)} title={bookmark.label}>
                 <span>{bookmark.label}</span>
@@ -215,6 +226,16 @@ export function ChapterList({
               </button>
             </div>
           ))}
+          {bookmarks.length > BOOKMARK_PREVIEW_LIMIT ? (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setShowAllBookmarks((current) => !current)}
+              aria-expanded={showAllBookmarks}
+            >
+              {showAllBookmarks ? t('收起书签') : t('显示全部书签')}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <nav className="chapter-list">

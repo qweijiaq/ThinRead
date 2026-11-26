@@ -298,6 +298,20 @@ export function ImportDialog({
     }
   }
 
+  /**
+   * 取消深度/视觉解析。
+   * 不能直接 `void bridge.cancelBookImport()`：IPC reject 时既会产生未处理的 Promise rejection，
+   * 用户也看不到任何反馈——界面仍停在「正在解析…」，他会以为已经取消了。
+   */
+  async function cancelDeepParse(): Promise<void> {
+    setError(null)
+    try {
+      await bridge.cancelBookImport()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   async function loadMoreOpds(): Promise<void> {
     if (!opdsNext || importing) return
     setOpdsBusy('more')
@@ -485,7 +499,7 @@ export function ImportDialog({
               <button
                 type="button"
                 className="text-button danger"
-                onClick={() => void bridge.cancelBookImport()}
+                onClick={() => void cancelDeepParse()}
               >
                 {visionPdf ? t('取消视觉解析') : t('取消深度解析')}
               </button>

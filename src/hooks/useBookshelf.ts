@@ -95,9 +95,16 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
         setChapter(content)
         setReaderMarks(marks)
         // 笔记列表和阅读进度互不依赖，并行取，章节切换少一次等待。
+        //
+        // `refreshNotes` 内部自己吞异常（只上报，见 useNoteStore），所以这里唯一会 reject 的
+        // 是 `setProgress`。它失败时正文和标记其实已经渲染成功：不能让异常落进下面的 catch
+        // 被报成「打开章节失败」，也不能因此跳过本地的 currentChapterId / progress 更新
+        // （那会让侧栏位置停在上一章）。单独提示，然后继续。
         await Promise.all([
           helpers.refreshNotes(bookId, meta.id),
-          bridge.setProgress(bookId, meta.id),
+          bridge.setProgress(bookId, meta.id).catch((err: unknown) => {
+            helpers.notify({ kind: 'error', text: `${t('阅读进度保存失败')}：${messageOf(err)}` })
+          }),
         ])
         if (seq !== chapterSeq.current) return false
         const visible = chapterList.filter((item) => !item.hidden)
@@ -202,8 +209,19 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           helpers.resetNotes()
           return
         }
-        if (target.id !== chapter?.id) await openChapter(bookId, target, opened.chapters)
-        else await helpers.refreshNotes(bookId, target.id)
+        if (target.id !== chapter?.id) {
+          await openChapter(bookId, target, opened.chapters)
+        } else {
+          // 章节没变：`refreshBook` 的典型触发路径（应用整理标记、删除章节、回收站恢复）
+          // 可能已经改动了这一章的标记。只刷新笔记会让面板继续显示已删除的划线，直到下次切章。
+          const seq = chapterSeq.current
+          const [marks] = await Promise.all([
+            bridge.listChapterMarks(target.id),
+            helpers.refreshNotes(bookId, target.id),
+          ])
+          // 期间用户可能已经切章：旧章节的标记不能盖掉新的。
+          if (seq === chapterSeq.current) setReaderMarks(marks)
+        }
       } catch (err) {
         // 回收站恢复、整理应用等调用方大多丢弃返回值，这里必须自己提示，
         // 否则 openBook 失败只会变成一个 unhandled rejection，用户看不到任何反馈。
@@ -225,6 +243,13 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
         if (book?.id === bookId) {
           clearBook()
           helpers.resetNotes()
+          // 删除当前打开的书要清理完整：`clearBook` 只管本 hook 自己的状态，
+          // 生成/排版面板（resetChapterView）、整理视图与目录视图状态（resetBookView）
+          // 和书签面板否则都还挂着这本书的上下文。书签用 `refreshBookmarks` 触发重查
+          // （书签行已随书级联删除，重查结果就是空列表），与 openBookCore 的路径对称。
+          helpers.resetChapterView()
+          helpers.resetBookView()
+          helpers.refreshBookmarks(bookId)
         }
         helpers.notify({ kind: 'info', text: t('已移入书籍回收站，30 天内可在书架「最近删除」恢复。') })
       } catch (err) {

@@ -743,7 +743,9 @@ export function BookCompose({
     setBusyAction('markdown')
     setError(null)
     try {
-      const name = `${book.title}${t(' 整本读书笔记.md')}`.replace(/[\\/:*?"<>|#%{}]/g, ' ').replace(/\s+/g, ' ').trim()
+      // 扩展名留在 `t()` 外面：词条一旦被译成「.MD」「md」或带全角字符，导出的文件类型就错了；
+      // 词典里也只有可翻译的文案，不会出现「句子 + 扩展名」这种无法校对的 key。
+      const name = `${book.title}${t(' 整本读书笔记')}.md`.replace(/[\\/:*?"<>|#%{}]/g, ' ').replace(/\s+/g, ' ').trim()
       const saved = await bridge.saveMarkdown(name, article)
       if (saved.saved) setNotice(`${t('已导出到')} ${saved.path}`)
     } catch (err) {

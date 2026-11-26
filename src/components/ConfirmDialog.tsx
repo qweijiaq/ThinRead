@@ -136,8 +136,15 @@ export function ConfirmHost(): JSX.Element | null {
 
   if (!pending) return null
   const request = pending.request
+  // 遮罩关闭只认主键：`mousedown` 对左/中/右键都会派发，在遮罩上右键或中键会把确认框
+  // 直接关掉（等于替用户点了「取消」），破坏性操作的勾选值也会一起丢掉。
   return createPortal(
-    <div className="modal-backdrop confirm-backdrop" onMouseDown={() => finish(false)}>
+    <div
+      className="modal-backdrop confirm-backdrop"
+      onMouseDown={(event) => {
+        if (event.button === 0) finish(false)
+      }}
+    >
       <div
         ref={dialogRef}
         className="confirm-dialog"

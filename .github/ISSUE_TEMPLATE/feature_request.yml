@@ -2,6 +2,12 @@ name: Feature request
 description: 提出一个使用场景或功能建议
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        请不要在这里粘贴真实 API Key、书籍正文、笔记导出或备份文件（下面三个描述框都适用）。
+        提交前请先在现有 issue / discussions 里搜一下，避免重复。
+        安全问题请按 SECURITY.md 私下报告。
   - type: textarea
     id: problem
     attributes:
@@ -40,5 +46,5 @@ body:
     attributes:
       label: 隐私确认
       options:
-        - label: 我没有在描述里粘贴真实 API Key 或受版权保护的整本书正文
+        - label: 我没有在描述里粘贴真实 API Key、受版权保护的整本书正文、私人笔记或备份文件
           required: true

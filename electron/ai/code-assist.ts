@@ -28,12 +28,23 @@ function codeKey(code: string): string {
   return createHash('sha256').update(normalizeCode(code)).digest('hex').slice(0, 16)
 }
 
+const MARK_TRUNCATED = '（输出达到长度上限，结论可能不完整；建议缩短代码或分段检查。）'
+
 function cleanModelText(value: string, limit = 8_000): string {
-  return value
-    .replace(/^```(?:markdown|md)?\s*/i, '')
+  const text = value
+    // 语言标记不限于 markdown/md：只认这两个会把 ```json / ```text 的语言名留成正文首行。
+    .replace(/^```[a-z0-9+#.-]*\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim()
-    .slice(0, limit)
+  // 静默截断会让用户在句子中间断开却没有任何提示（调用方只在 finishReason === 'length' 时加标记，
+  // 而服务商偶尔会把被截断的输出报成 'stop'）。
+  return text.length > limit ? `${text.slice(0, limit)}\n\n${MARK_TRUNCATED}` : text
+}
+
+/** 截断标记只加一次：`cleanModelText` 在本地裁剪时已经加过。 */
+function withTruncationMark(text: string, finishReason: string | undefined): string {
+  if (finishReason !== 'length' || text.endsWith(MARK_TRUNCATED)) return text
+  return `${text}\n\n${MARK_TRUNCATED}`
 }
 
 /**
@@ -108,7 +119,6 @@ export function parseFixedCode(value: string): string {
 /** `$('#id')` 的选择集类型；不同 cheerio 版本导出的 Element 别名不一样，用推导更稳。 */
 type Selection = ReturnType<cheerio.CheerioAPI>
 
-const MARK_TRUNCATED = '（输出达到长度上限，结论可能不完整；建议缩短代码或分段检查。）'
 /** 与 `chapters:code-assist` 外层 AbortSignal.timeout(120_000) 对齐的整次修复预算。 */
 const CODE_FIX_TOTAL_BUDGET_MS = 120_000
 /** 单请求上限；仍受剩余预算约束。 */
@@ -247,7 +257,7 @@ async function askCode(args: {
       },
     )
     const review = cleanModelText(response.text)
-    return response.finishReason === 'length' ? `${review}\n\n${MARK_TRUNCATED}` : review
+    return withTruncationMark(review, response.finishReason)
   }
 
   const response = await tracedGenerateText(
@@ -276,7 +286,7 @@ async function askCode(args: {
     },
   )
   const explanation = cleanModelText(response.text)
-  return response.finishReason === 'length' ? `${explanation}\n\n${MARK_TRUNCATED}` : explanation
+  return withTruncationMark(explanation, response.finishReason)
 }
 
 type CodeAssistArgs = Omit<Parameters<typeof askCode>[0], 'mode'>

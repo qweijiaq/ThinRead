@@ -98,7 +98,9 @@ export function useBookTranslation(
       void refresh()
       if (event.error) {
         notify({ kind: 'error', text: event.error })
-      } else if (!event.cancelled && event.failed.length > 0) {
+      } else if (!event.cancelled && Array.isArray(event.failed) && event.failed.length > 0) {
+        // `failed` 在类型上是必填数组，但这是跨进程载荷：旧版本主进程或异常分支缺字段时，
+        // 直接读 `.length` 会抛 TypeError，把「有章节失败」的提示连同后面的逻辑一起吞掉。
         notify({
           kind: 'error',
           text: `${t('全书翻译有')} ${event.failed.length} ${t('章失败，可在任务中心继续重试。')}`,

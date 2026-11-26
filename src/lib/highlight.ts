@@ -1,5 +1,7 @@
 import type { HLJSApi } from 'highlight.js'
 
+import { escapeHtml } from './escape-html.js'
+
 export interface HighlightedCode {
   html: string
   language: string | null
@@ -78,14 +80,6 @@ function loadHighlighter(): Promise<HLJSApi> {
       })
   }
   return hljsPromise
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 /**

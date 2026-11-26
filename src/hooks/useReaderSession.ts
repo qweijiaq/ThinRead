@@ -67,12 +67,40 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
   const [sideTab, setSideTab] = useState<SideTab>('notes')
   const [chatSeed, setChatSeed] = useState<{ text: string; key: number } | null>(null)
 
+  /**
+   * `pendingNoteId` 上下文：记下它是「在哪个书/章节下」被发起的。
+   *
+   * `pendingNoteId` 只在命中时才会被消费。目标笔记被删除、属于另一本书或章节加载失败时，
+   * 它会长期残留，等之后某次 notes 变化（切章刷新的典型场景）突然触发一次用户没预期的
+   * 「幽灵聚焦」。书/章节一变，目标就不可能再出现在当前上下文里，直接丢弃。
+   *
+   * 合法的跨章跳转不受影响：`openChapter` 内部的 `setChapter` / `refreshNotes` 与随后的
+   * `setPendingNoteId` 在同一批更新里，消费 effect（声明在前）会先在这一批渲染里命中并清空。
+   */
+  const pendingContext = useRef<{ noteId: string; bookId: string | null; chapterId: string | null } | null>(null)
+
+  useEffect(() => {
+    if (!pendingNoteId) {
+      pendingContext.current = null
+      return
+    }
+    if (pendingContext.current?.noteId !== pendingNoteId) {
+      pendingContext.current = { noteId: pendingNoteId, bookId: book?.id ?? null, chapterId: chapter?.id ?? null }
+      return
+    }
+    if (pendingContext.current.bookId === (book?.id ?? null) && pendingContext.current.chapterId === (chapter?.id ?? null)) {
+      return
+    }
+    pendingContext.current = null
+    setPendingNoteId(null)
+  }, [book?.id, chapter?.id, pendingNoteId, setPendingNoteId])
+
   useEffect(() => {
     if (!pendingNoteId) return
     if (!notes.some((note) => note.id === pendingNoteId)) return
     setFocusNote({ id: pendingNoteId, key: Date.now() })
     setPendingNoteId(null)
-  }, [notes, pendingNoteId])
+  }, [notes, pendingNoteId, setFocusNote, setPendingNoteId])
 
   // 书签查询的请求序号：快速切书时先发起的查询可能后返回，旧书签不能覆盖新书签。
   const bookmarkSeq = useRef(0)

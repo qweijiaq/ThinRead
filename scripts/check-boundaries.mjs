@@ -73,7 +73,14 @@ function collectSpecifiers(sourceFile) {
 }
 
 function walk(dir) {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  let entries
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch (error) {
+    errors.push(`${toRelative(dir)} 目录读取失败：${errorMessage(error)}`)
+    return
+  }
+  for (const entry of entries) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
@@ -86,12 +93,23 @@ function walk(dir) {
 }
 
 const toPosix = (value) => value.split(path.sep).join('/')
+const toRelative = (target) => path.relative(root, target) || target
+const errorMessage = (error) => (error instanceof Error ? error.message : String(error))
 /** 用「等于目录，或以 `目录/` 开头」判断归属，避免 `<root>/src-legacy` 被当成 `<root>/src`。 */
 const isUnder = (dir, target) => target === dir || target.startsWith(`${dir}/`)
 
 function checkFile(file) {
-  const relative = path.relative(root, file)
-  const text = fs.readFileSync(file, 'utf8')
+  const relative = toRelative(file)
+  // 单文件读取失败（权限、被截断的软链接、不可读的挂载卷）不能抛成未捕获异常：
+  // 那样进程以原始堆栈退出，既没有 `[check:boundaries]` 前缀说明是哪个文件，
+  // 也会让同一次运行里其它文件的问题全部不再被报告。
+  let text
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    errors.push(`${relative} 读取失败：${errorMessage(error)}`)
+    return
+  }
   const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKindOf(file))
   const srcDirNormalized = toPosix(srcDir)
   const sharedDirNormalized = toPosix(path.join(root, 'shared'))

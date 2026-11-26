@@ -68,6 +68,18 @@ export function useNavigation(options: NavigationOptions): NavigationActions {
   } = options
 
   const requestSeq = useRef(0)
+  /**
+   * 强制重触发的 key 用自增计数，不用 `Date.now()`。
+   *
+   * 消费方（`Reader` / 笔记面板）把它放在 `useEffect` 依赖里比较变化：同一毫秒内连续定位
+   * 同一个目标（双击、重复深链、Cmd+R 后再点同一条）会拿到相同的 `Date.now()`，依赖比较不到
+   * 变化，聚焦/滚动静默失效。计数器单调递增，永远不会撞。
+   */
+  const navKeyRef = useRef(0)
+  const nextNavKey = useCallback((): number => {
+    navKeyRef.current += 1
+    return navKeyRef.current
+  }, [])
 
   /** 统一兜异常：导航失败不能让用户「点了没反应」，也不能变成 unhandled rejection。 */
   const runSafely = useCallback(
@@ -100,7 +112,7 @@ export function useNavigation(options: NavigationOptions): NavigationActions {
             setPendingNoteId(related.id)
             return
           }
-          setFocusNote({ id: related.id, key: Date.now() })
+          setFocusNote({ id: related.id, key: nextNavKey() })
           return
         }
         const target = await openBookAt(related.bookId, related.chapterId)
@@ -112,7 +124,7 @@ export function useNavigation(options: NavigationOptions): NavigationActions {
         }
         setPendingNoteId(related.id)
       }),
-    [book, chapter?.id, chapters, notify, openBookAt, openChapter, runSafely, setFocusNote, setPendingNoteId],
+    [book, chapter?.id, chapters, nextNavKey, notify, openBookAt, openChapter, runSafely, setFocusNote, setPendingNoteId],
   )
 
   const openSearchResult = useCallback(
@@ -209,10 +221,10 @@ export function useNavigation(options: NavigationOptions): NavigationActions {
   // 深链监听只订阅一次：`openSearchResult` 依赖 book/chapters，每次切章都会换引用，
   // 之前把 effect 挂在它上面会在「卸载旧监听 → 注册新监听」的间隙丢掉 `app:deep-link`
   // 事件（macOS 点外链正是低频但要求可靠送达的场景）。最新动作放 ref 里读。
-  const latest = useRef({ openBook, openSearchResult, setMainView, setScrollTarget, notify })
+  const latest = useRef({ openBook, openSearchResult, setMainView, setScrollTarget, notify, nextNavKey })
   useEffect(() => {
-    latest.current = { openBook, openSearchResult, setMainView, setScrollTarget, notify }
-  }, [notify, openBook, openSearchResult, setMainView, setScrollTarget])
+    latest.current = { openBook, openSearchResult, setMainView, setScrollTarget, notify, nextNavKey }
+  }, [nextNavKey, notify, openBook, openSearchResult, setMainView, setScrollTarget])
 
   useEffect(() => {
     const unsubscribe = bridge.onDeepLink((target) => {
@@ -235,7 +247,7 @@ export function useNavigation(options: NavigationOptions): NavigationActions {
           } else {
             await actions.openBook(target.bookId)
           }
-          if (target.quote) actions.setScrollTarget({ quote: target.quote, key: Date.now() })
+          if (target.quote) actions.setScrollTarget({ quote: target.quote, key: actions.nextNavKey() })
         } catch (err) {
           actions.notify({ kind: 'error', text: messageOf(err) })
         }

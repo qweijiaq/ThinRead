@@ -47,7 +47,9 @@ async function comparePng(baselineFile, currentFile) {
     loadImage(await fsp.readFile(currentFile)),
   ])
   if (baseline.width !== current.width || baseline.height !== current.height) {
-    return { ratio: 1, maxDelta: 255, sizeChanged: true }
+    // 尺寸不同就没有「像素差比例」可言：返回 ratio/maxDelta 会让日志打印「100.00% 像素不同，
+    // 最大色差 255」，看起来像整页换色，其实是画布尺寸变了。用 sizeChanged 让调用方分开提示。
+    return { ratio: null, maxDelta: null, sizeChanged: true }
   }
   const draw = (image) => {
     const canvas = createCanvas(image.width, image.height)
@@ -59,10 +61,13 @@ async function comparePng(baselineFile, currentFile) {
   const after = draw(current)
   let maxDelta = 0
   for (let index = 0; index < before.length; index += 4) {
+    // alpha 必须一起比：一个全透明像素和一个同色不透明像素的 RGB 完全相同，只看 RGB 会把
+    // 它们报成「最大色差 0」，而 pixelmatch 会把差异算进去，日志与判定互相矛盾。
     const delta = Math.max(
       Math.abs(before[index] - after[index]),
       Math.abs(before[index + 1] - after[index + 1]),
       Math.abs(before[index + 2] - after[index + 2]),
+      Math.abs(before[index + 3] - after[index + 3]),
     )
     if (delta > maxDelta) maxDelta = delta
   }
@@ -146,10 +151,17 @@ const server = http.createServer(async (request, response) => {
 })
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const address = server.address()
-const port = typeof address === 'object' && address ? address.port : 0
-const url = `http://127.0.0.1:${port}`
+// `address` 为 null（listen 已失败/已关闭）时不能退化成端口 0：`http://127.0.0.1:0` 会让
+// Electron 连不上，表现成「所有截图都是空白/加载失败」，排查成本极高。这里直接报错退出。
+if (typeof address !== 'object' || address === null) {
+  console.error('[storybook-capture] 静态服务器没有拿到监听地址（listen 失败或已被关闭）。')
+  process.exit(1)
+}
+const url = `http://127.0.0.1:${address.port}`
 
-const outputDir = CHECK ? CURRENT : OUT
+/** 更新基线时的暂存目录：子进程全部成功后才会替换 OUT，避免留下「一半新一半旧」的基线集合。 */
+const STAGE = path.join(ROOT, 'storybook-screenshots-next')
+const outputDir = CHECK ? CURRENT : STAGE
 if (CHECK) {
   const missing = STORIES.filter((story) => !fs.existsSync(path.join(OUT, `${story}.png`)))
   if (missing.length > 0) {
@@ -158,6 +170,10 @@ if (CHECK) {
     process.exit(1)
   }
   await fsp.rm(CURRENT, { recursive: true, force: true })
+} else {
+  // 更新基线也先写暂存目录：中途崩溃/单条渲染失败时 OUT 仍是上一次完整的一套基线，
+  // 不会变成「一部分新、一部分旧」——那种集合会让后续 --check 的结果既不可信又难发现。
+  await fsp.rm(STAGE, { recursive: true, force: true })
 }
 
 const child = spawn(electronPath, ['--force-device-scale-factor=1', path.join(ROOT, 'scripts', 'storybook-capture-main.cjs')], {
@@ -177,8 +193,20 @@ const code = await new Promise((resolve) => {
     resolve(exitCode ?? 1)
   })
 })
-server.close()
-if (code !== 0) process.exit(code)
+/**
+ * `server.close()` 只停止监听，不销毁已建立的 keep-alive 连接：Electron 渲染进程留下的
+ * 空闲连接会让事件循环继续存活（最长 keepAliveTimeout），`--check` 通过的路径上又没有
+ * `process.exit`，脚本可能延迟退出甚至挂住。先 closeAllConnections 再等 close 回调。
+ */
+await new Promise((resolve) => {
+  server.close(() => resolve())
+  server.closeAllConnections?.()
+})
+
+if (code !== 0) {
+  if (!CHECK) console.error(`[storybook-capture] 更新基线失败，基线目录未改动；本次结果留在 ${STAGE}`)
+  process.exit(code)
+}
 
 if (CHECK) {
   let changed = 0
@@ -188,7 +216,10 @@ if (CHECK) {
     // 至少要知道是哪一张出问题。
     try {
       const result = await comparePng(path.join(OUT, `${story}.png`), path.join(CURRENT, `${story}.png`))
-      if (result.sizeChanged || result.ratio > MAX_DIFF_RATIO) {
+      if (result.sizeChanged) {
+        console.error(`[storybook-capture] changed: ${story} (尺寸变化：画布大小与基线不同，无法逐像素比对)`)
+        changed++
+      } else if (result.ratio > MAX_DIFF_RATIO) {
         console.error(
           `[storybook-capture] changed: ${story} (${(result.ratio * 100).toFixed(2)}% 像素不同，最大色差 ${result.maxDelta})`,
         )
@@ -207,6 +238,9 @@ if (CHECK) {
   await fsp.rm(CURRENT, { recursive: true, force: true })
   console.log(`[storybook-capture] ${STORIES.length} 张截图与基线一致`)
 } else {
+  // 子进程全部成功（返回 0）才替换基线：先删旧目录再原子改名，避免中途出现新旧混排。
+  await fsp.rm(OUT, { recursive: true, force: true })
+  await fsp.rename(STAGE, OUT)
   console.log(`[storybook-capture] screenshots written to ${OUT}`)
 }
 

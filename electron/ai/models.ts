@@ -1,6 +1,7 @@
 import { PROVIDER_PRESETS } from '../../shared/types.js'
 import type { AiModelListInput, AiModelListResult, ProviderId } from '../../shared/types.js'
 import { clientRequestHeaders } from './client-identity.js'
+import { isMissingApiKey } from './provider.js'
 
 function trimBase(value: string): string {
   return value.trim().replace(/\/+$/, '')
@@ -110,6 +111,11 @@ export async function listProviderModels(input: AiModelListInput): Promise<AiMod
   if (!baseUrl && provider !== 'anthropic') return { models: [], error: '还没有填写 Base URL。' }
 
   const apiKey = input.apiKey?.trim() || ''
+  // 与 `provider.ts:isMissingApiKey` 同口径的前置校验：Key 为空时直接给出可操作提示，
+  // 而不是发一次注定 401 的请求、再把上游原始英文 body 拼进错误文案。
+  if (isMissingApiKey({ provider, apiKey })) {
+    return { models: [], error: '还没有配置 API Key。' }
+  }
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...clientRequestHeaders(provider),
@@ -140,7 +146,18 @@ export async function listProviderModels(input: AiModelListInput): Promise<AiMod
         error: `读取模型列表失败：HTTP ${response.status}${detail ? ` ${detail}` : ''}`,
       }
     }
-    const payload = (await response.json().catch(() => null)) as unknown
+    // 不能 `response.json().catch(() => null)`：网关/代理返回 200 + HTML 登录页时会被当成
+    // 「空列表」，用户看不出真实原因（不是合法 JSON）。解析失败与列表为空要分开报。
+    const raw = await response.text().catch(() => '')
+    let payload: unknown
+    try {
+      payload = JSON.parse(raw) as unknown
+    } catch {
+      return {
+        models: [],
+        error: '服务返回的不是合法的模型列表 JSON（可能被网关代理或登录页拦截），请检查 Base URL 与 API Key。',
+      }
+    }
     const models = [...new Set(extractModels(payload).map((id) => id.trim()).filter(Boolean))].sort((a, b) =>
       a.localeCompare(b, 'en'),
     )

@@ -88,6 +88,9 @@ function waitForExit(child, label) {
 const build = spawn(process.execPath, [path.join(scriptDir, 'build-electron.mjs')], {
   cwd: repoRoot,
   stdio: 'inherit',
+  // 主进程 sourcemap 默认关闭（安装包里不含 .map，见 build-electron.mjs）：开发时显式打开，
+  // 这样 devtools 里的主进程堆栈仍然指回 TS 源码。
+  env: { ...process.env, ELECTRON_SOURCEMAP: '1' },
 })
 const buildCode = await waitForExit(build, '主进程构建')
 if (buildCode !== 0) process.exit(buildCode ?? 1)

@@ -71,14 +71,13 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
   const dialogRef = useDialogFocus<HTMLDivElement>(open, () => undefined, 'button')
 
   useEffect(() => {
-    if (!open) {
-      setNow(Date.now())
-      return
-    }
+    if (!open) return
     setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [open])
+    // `startedAt` 也要在依赖里：连续对两本书发起深度解析时 `open` 一直是 true、只有 `startedAt`
+    // 变了，计时器必须重新对齐到新起点，否则首帧仍拿上一轮的 `now` 去算 elapsed。
+  }, [open, startedAt])
 
   /**
    * 取消态必须能复位：`startedAt` 变化说明换了一个新任务（连续对两本书发起深度解析，
@@ -128,9 +127,11 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
 
   if (!open) return null
 
+  // 上下限都要钳：只做 `Math.min(100, …)` 时，上游把 `done` 报成负数会得到 `width: -5%`
+  // （非法值被浏览器丢弃，进度条整条空白，看起来像卡在起点）。
   const percent =
     progress?.phase === 'pages' && progress.total && progress.total > 0
-      ? Math.min(100, Math.round(((progress.done ?? 0) / progress.total) * 100))
+      ? Math.min(100, Math.max(0, Math.round(((progress.done ?? 0) / progress.total) * 100)))
       : null
 
   return (
