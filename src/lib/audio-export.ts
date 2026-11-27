@@ -92,7 +92,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function toMono(buffer: AudioBuffer): Float32Array {
+function toMono(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
   const length = buffer.length
   const mono = new Float32Array(length)
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
@@ -102,13 +102,19 @@ function toMono(buffer: AudioBuffer): Float32Array {
   return mono
 }
 
-async function resampleMono(mono: Float32Array, sourceRate: number, targetRate: number): Promise<Float32Array> {
+async function resampleMono(
+  mono: Float32Array<ArrayBuffer>,
+  sourceRate: number,
+  targetRate: number,
+): Promise<Float32Array<ArrayBuffer>> {
   if (sourceRate === targetRate) return mono
   const context = new OfflineAudioContext(1, Math.max(1, Math.ceil((mono.length / sourceRate) * targetRate)), targetRate)
   const buffer = context.createBuffer(1, mono.length, sourceRate)
-  const copy = new Float32Array(mono.length)
-  copy.set(mono)
-  buffer.copyToChannel(copy, 0)
+  // `copyToChannel` 按值拷贝，不会持有传入数组的引用；`mono` 又是 `toMono()` 刚建出来的、
+  // 没有任何外部共享的数组（调用点就是 `resampleMono(toMono(decoded), ...)`）。所以这里原来
+  // 那份「先 new 一个同尺寸 Float32Array 再 set」纯属多余：长章节每个分段都会多分配一份
+  // 数 MB 的临时缓冲，还需要额外 memcpy。
+  buffer.copyToChannel(mono, 0)
   const source = context.createBufferSource()
   source.buffer = buffer
   source.connect(context.destination)

@@ -76,6 +76,54 @@ function describeFetchError(error: unknown): string {
   return error.message
 }
 
+/**
+ * 响应体读取上限。
+ *
+ * `response.text()` 会先把整个响应体缓冲进内存才轮到我们 `slice(0, 160)`：正常的
+ * `/models` 响应只有几十 KB，但异常端点（或被网关/代理换成了别的东西）可能是几十 MB，
+ * 这份缓冲全落在主进程里。这里改成流式读取 + 硬上限，超限立刻 cancel 掉连接。
+ */
+const MAX_MODELS_BODY_BYTES = 1024 * 1024
+const MAX_ERROR_DETAIL_BYTES = 4 * 1024
+/**
+ * 列表上限。上游返回上千条模型时，真正有用的是「能选到目标模型」，
+ * 而整份列表要经 IPC 结构化克隆到渲染进程再渲染成下拉框。
+ */
+const MAX_MODELS_LISTED = 500
+
+async function readBodyCapped(response: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
+  const decoder = new TextDecoder()
+  if (!response.body) {
+    const text = await response.text().catch(() => '')
+    return { text: text.slice(0, maxBytes), truncated: text.length > maxBytes }
+  }
+  const reader = response.body.getReader()
+  const chunks: string[] = []
+  let total = 0
+  let truncated = false
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      const room = maxBytes - total
+      if (value.byteLength > room) {
+        chunks.push(decoder.decode(value.subarray(0, room), { stream: true }))
+        total = maxBytes
+        truncated = true
+        await reader.cancel().catch(() => undefined)
+        break
+      }
+      chunks.push(decoder.decode(value, { stream: true }))
+      total += value.byteLength
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  chunks.push(decoder.decode())
+  return { text: chunks.join(''), truncated }
+}
+
 function extractModels(payload: unknown): string[] {
   if (Array.isArray(payload)) {
     return payload
@@ -140,7 +188,8 @@ export async function listProviderModels(input: AiModelListInput): Promise<AiMod
       }
     }
     if (!response.ok) {
-      const detail = (await response.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)
+      // 错误详情只用于提示，读 4KB 就够（原实现会把整个响应体读进内存再截 160 字符）。
+      const detail = (await readBodyCapped(response, MAX_ERROR_DETAIL_BYTES)).text.replace(/\s+/g, ' ').slice(0, 160)
       return {
         models: [],
         error: `读取模型列表失败：HTTP ${response.status}${detail ? ` ${detail}` : ''}`,
@@ -148,20 +197,29 @@ export async function listProviderModels(input: AiModelListInput): Promise<AiMod
     }
     // 不能 `response.json().catch(() => null)`：网关/代理返回 200 + HTML 登录页时会被当成
     // 「空列表」，用户看不出真实原因（不是合法 JSON）。解析失败与列表为空要分开报。
-    const raw = await response.text().catch(() => '')
+    const raw = await readBodyCapped(response, MAX_MODELS_BODY_BYTES).catch(() => ({ text: '', truncated: false }))
+    if (raw.truncated) {
+      return {
+        models: [],
+        error: `模型列表响应超过 ${Math.round(MAX_MODELS_BODY_BYTES / 1024)}KB，已停止读取。请确认 Base URL 指向的是模型接口。`,
+      }
+    }
     let payload: unknown
     try {
-      payload = JSON.parse(raw) as unknown
+      payload = JSON.parse(raw.text) as unknown
     } catch {
       return {
         models: [],
         error: '服务返回的不是合法的模型列表 JSON（可能被网关代理或登录页拦截），请检查 Base URL 与 API Key。',
       }
     }
-    const models = [...new Set(extractModels(payload).map((id) => id.trim()).filter(Boolean))].sort((a, b) =>
+    const all = [...new Set(extractModels(payload).map((id) => id.trim()).filter(Boolean))].sort((a, b) =>
       a.localeCompare(b, 'en'),
     )
-    return models.length > 0 ? { models } : { models: [], error: '服务返回了空的模型列表。' }
+    if (all.length === 0) return { models: [], error: '服务返回了空的模型列表。' }
+    return all.length > MAX_MODELS_LISTED
+      ? { models: all.slice(0, MAX_MODELS_LISTED), error: `共 ${all.length} 个模型，只列出前 ${MAX_MODELS_LISTED} 个。` }
+      : { models: all }
   } catch (error) {
     return {
       models: [],

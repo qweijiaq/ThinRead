@@ -5,7 +5,8 @@ export interface LayoutBox {
   height: number
 }
 
-interface LayoutPoint {
+/** 平面坐标。布局模块里到处在用同一个形状，集中一份，调用方也能直接标注自己的点表。 */
+export interface Point {
   x: number
   y: number
 }
@@ -18,26 +19,33 @@ interface LayoutPoint {
  */
 const COLLINEAR_EPS = 0.5
 
-function orientation(a: LayoutPoint, b: LayoutPoint, c: LayoutPoint): number {
+function orientation(a: Point, b: Point, c: Point): number {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
 
-function distance(from: LayoutPoint, to: LayoutPoint): number {
+function distance(from: Point, to: Point): number {
   return Math.hypot(to.x - from.x, to.y - from.y)
 }
 
-/** 点 c 到直线 ab 的垂直距离；a、b 重合时退化成点距。 */
-function distanceToLine(a: LayoutPoint, b: LayoutPoint, c: LayoutPoint): number {
-  const base = distance(a, b)
-  if (base === 0) return distance(a, c)
-  return Math.abs(orientation(a, b, c)) / base
+/**
+ * 点 c 到直线 ab 的垂直距离 ≤ `COLLINEAR_EPS` 时算共线，否则给出一侧（1 / -1）。
+ *
+ * 把「叉积」与「线段长度」分开：`segmentsCross` 里同一对 (a, b) 要对 c、d 各判一次，
+ * 原来每次都要重新算一遍 `Math.hypot(a, b)` 和 `orientation`（叉积），等于白算一半。
+ * `base` 由调用方复用，`distanceToLine` 那层间接调用也一并去掉（公式完全一致）。
+ */
+function sideOf(a: Point, b: Point, base: number, c: Point): -1 | 0 | 1 {
+  const cross = orientation(a, b, c)
+  const perpendicular = base === 0 ? distance(a, c) : Math.abs(cross) / base
+  if (perpendicular <= COLLINEAR_EPS) return 0
+  return cross > 0 ? 1 : -1
 }
 
-function isFinitePoint(point: LayoutPoint | undefined): point is LayoutPoint {
+function isFinitePoint(point: Point | undefined): point is Point {
   return point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y)
 }
 
-function onSegment(a: LayoutPoint, b: LayoutPoint, c: LayoutPoint): boolean {
+function onSegment(a: Point, b: Point, c: Point): boolean {
   return (
     Math.min(a.x, b.x) - COLLINEAR_EPS <= c.x &&
     c.x <= Math.max(a.x, b.x) + COLLINEAR_EPS &&
@@ -46,18 +54,15 @@ function onSegment(a: LayoutPoint, b: LayoutPoint, c: LayoutPoint): boolean {
   )
 }
 
-/** 点 c 相对直线 ab 的位置：1 一侧，-1 另一侧，0 共线（按像素容差）。 */
-function side(a: LayoutPoint, b: LayoutPoint, c: LayoutPoint): -1 | 0 | 1 {
-  if (distanceToLine(a, b, c) <= COLLINEAR_EPS) return 0
-  return orientation(a, b, c) > 0 ? 1 : -1
-}
-
 /** 判断两条线段是否真正相交；共享端点的边不算交叉（由调用方过滤）。 */
-export function segmentsCross(a: LayoutPoint, b: LayoutPoint, c: LayoutPoint, d: LayoutPoint): boolean {
-  const s1 = side(a, b, c)
-  const s2 = side(a, b, d)
-  const s3 = side(c, d, a)
-  const s4 = side(c, d, b)
+export function segmentsCross(a: Point, b: Point, c: Point, d: Point): boolean {
+  // 两条线段的长度各算一次，四个方向判定复用（原来 4 次 side() 各算一遍 hypot + 叉积）。
+  const abBase = distance(a, b)
+  const cdBase = distance(c, d)
+  const s1 = sideOf(a, b, abBase, c)
+  const s2 = sideOf(a, b, abBase, d)
+  const s3 = sideOf(c, d, cdBase, a)
+  const s4 = sideOf(c, d, cdBase, b)
   if (s1 === 0 && onSegment(a, b, c)) return true
   if (s2 === 0 && onSegment(a, b, d)) return true
   if (s3 === 0 && onSegment(c, d, a)) return true
@@ -93,20 +98,55 @@ export function relationLabelWidth(label: string, circleSize: number): number {
   return Math.ceil(Math.max(circleSize, Math.min(LABEL_WIDTH_MAX, labelPixelWidth(label) + LABEL_PADDING)))
 }
 
+/** 一条边解析后的形态：两端坐标 + 包围盒 + 端点 id（用于「共享端点不算交叉」的过滤）。 */
+interface EdgeSpan {
+  source: string
+  target: string
+  a: Point
+  b: Point
+  /** AABB 按 `COLLINEAR_EPS` 外扩：共线容差内的「贴合」也算交叉，不能提前排除。 */
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+}
+
+/**
+ * 交叉数：`LabRelationGraph` 的每轮 attempt 都会调（并在 280 次 tick 之后），边数上百时是 O(E²)。
+ *
+ * 两处优化，都在「不改判定口径」的前提下：
+ * 1) 端点坐标按边**预取一次**（原来内层循环每条边都要重新 `points.get` 两次）；
+ * 2) 先做 AABB 相交粗筛再算 orientation——只有包围盒重叠的边才可能相交，绝大多数远隔的边对
+ *    直接跳过，避免了 4 次叉积 + 距离计算。
+ */
 export function countCrossings(
-  points: Map<string, { x: number; y: number }>,
-  edges: Array<{ source: string; target: string }>,
+  points: Map<string, Point>,
+  edges: ReadonlyArray<{ source: string; target: string }>,
 ): number {
-  let crossings = 0
-  for (let index = 0; index < edges.length; index++) {
-    const left = edges[index]!
-    const a = points.get(left.source)
-    const b = points.get(left.target)
+  const spans: EdgeSpan[] = []
+  for (const edge of edges) {
+    const a = points.get(edge.source)
+    const b = points.get(edge.target)
     // `?? 600` 只能挡住 null/undefined，拦不住力导向仿真产出的 NaN：坐标一旦是 NaN，
     // 下面所有比较都为 false，交叉数被静默算成 0，这一轮会拿到「虚假最优分」被选成最终布局。
     if (!isFinitePoint(a) || !isFinitePoint(b)) continue
-    for (let other = index + 1; other < edges.length; other++) {
-      const right = edges[other]!
+    spans.push({
+      source: edge.source,
+      target: edge.target,
+      a,
+      b,
+      minX: Math.min(a.x, b.x) - COLLINEAR_EPS,
+      maxX: Math.max(a.x, b.x) + COLLINEAR_EPS,
+      minY: Math.min(a.y, b.y) - COLLINEAR_EPS,
+      maxY: Math.max(a.y, b.y) + COLLINEAR_EPS,
+    })
+  }
+
+  let crossings = 0
+  for (let index = 0; index < spans.length; index++) {
+    const left = spans[index]!
+    for (let other = index + 1; other < spans.length; other++) {
+      const right = spans[other]!
       if (
         left.source === right.source ||
         left.source === right.target ||
@@ -115,10 +155,10 @@ export function countCrossings(
       ) {
         continue
       }
-      const c = points.get(right.source)
-      const d = points.get(right.target)
-      if (!isFinitePoint(c) || !isFinitePoint(d)) continue
-      if (segmentsCross(a, b, c, d)) crossings++
+      // AABB 粗筛：任何一个轴分离就不可能相交。
+      if (left.maxX < right.minX || right.maxX < left.minX) continue
+      if (left.maxY < right.minY || right.maxY < left.minY) continue
+      if (segmentsCross(left.a, left.b, right.a, right.b)) crossings++
     }
   }
   return crossings

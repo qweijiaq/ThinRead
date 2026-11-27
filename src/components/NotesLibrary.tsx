@@ -27,6 +27,16 @@ const PAGE_SIZE = 30
 const MAX_SELECTION = 12
 
 /**
+ * 筛选条件（尤其是逐字符输入的搜索词）到真正发 IPC 之间的去抖间隔。
+ *
+ * 列表请求一直有这个去抖，但上面的审计聚合（`getLibraryNoteAudit`：两次全表 `COUNT`/`SUM`
+ * 加一次 `chapters LEFT JOIN notes`）原来是**每次按键立刻发一次**——搜索是「标题或内容」的
+ * 包含匹配，聚合成本随笔记量线性涨，连续输入 10 个字符就是 10 次全量统计压在主进程与
+ * SQLite 上。两处共用同一个常量，避免「列表延后 180ms、统计立刻发」的错位。
+ */
+const FILTER_DEBOUNCE_MS = 180
+
+/**
  * 模块级常量里**不要**调 `t()`：`t()` 在 import 时刻求值，值会永久冻结在那一刻（以后再切
  * 语言不会重算），而渲染处又做一次 `t(...)`，等于把英文串当中文 key 再查一遍必然 miss。
  * 这里只存中文原文，翻译统一发生在渲染处（`useLocale()` 已订阅，切语言会重渲染）。
@@ -87,21 +97,25 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
 
   useEffect(() => {
     let cancelled = false
-    void bridge
-      .getLibraryNoteAudit({
-        bookId: bookId || null,
-        kind: kind || null,
-        tag,
-        query: query.trim() || undefined,
-      })
-      .then((result) => {
-        if (!cancelled) setAudit(result)
-      })
-      .catch(() => {
-        if (!cancelled) setAudit(null)
-      })
+    // 与下面的列表请求共用同一个去抖：审计是两次全量 COUNT/SUM，按键级并发对它最贵。
+    const timer = window.setTimeout(() => {
+      void bridge
+        .getLibraryNoteAudit({
+          bookId: bookId || null,
+          kind: kind || null,
+          tag,
+          query: query.trim() || undefined,
+        })
+        .then((result) => {
+          if (!cancelled) setAudit(result)
+        })
+        .catch(() => {
+          if (!cancelled) setAudit(null)
+        })
+    }, FILTER_DEBOUNCE_MS)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [bookId, kind, tag, query, refreshTick])
 
@@ -167,7 +181,7 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
         .finally(() => {
           if (!cancelled) setLoading(false)
         })
-    }, 180)
+    }, FILTER_DEBOUNCE_MS)
     return () => {
       cancelled = true
       window.clearTimeout(timer)

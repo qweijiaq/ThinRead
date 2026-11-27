@@ -190,6 +190,15 @@ async function compressImage(
   }
 }
 
+/**
+ * 同时进行的图片压缩数。
+ *
+ * 逐张串行时每张都要等原生模块加载 + 解码 + 编码，整章 8 张就是 8 段串行等待；
+ * 但也不能把 8 张一次性全铺开：一张 4000×3000 的图解码后是几十 MB，
+ * 上限 3 路既能吃掉大部分等待，又把瞬时位图内存钉在可控范围。
+ */
+const PARALLEL_IMAGE_JOBS = 3
+
 /** 压缩章节图片；超出数量或无法处理的图片只保留图注/alt，不发给模型。 */
 export async function prepareNoteImages(
   images: NoteImage[],
@@ -199,25 +208,50 @@ export async function prepareNoteImages(
   max = MAX_IMAGES,
 ): Promise<NoteImage[]> {
   const useVision = shouldUseVision(config, mode)
-  const result: NoteImage[] = []
+  const result: NoteImage[] = images.map((image) => ({ ...image }))
+  if (!useVision || max <= 0) {
+    // raw data URL 不再需要，释放内存；signature 已经保留。
+    for (const image of result) image.dataUrl = ''
+    return result
+  }
+
+  // `max` 是**跨章节共享后剩下的配额**：调用方（notes.ts）按整章传同一个值，
+  // 而 `used` 只统计本章真正压好的张数——压缩失败/太小/超预算的图不占配额，
+  // 后面的图仍能补上，所以候选名单不能按 max 预切。
+  const jobs: Array<Promise<{ data: string; mediaType: string } | null>> = []
+  let started = 0
+  const startJobs = (target: number): void => {
+    while (jobs.length < target && started < result.length) {
+      const image = result[started]!
+      jobs.push(compressImage(image.dataUrl, signal, image.id))
+      started++
+    }
+  }
+  startJobs(PARALLEL_IMAGE_JOBS)
+
   let used = 0
   let totalBytes = 0
-  for (const image of images) {
-    const next: NoteImage = { ...image }
-    if (useVision && used < max) {
-      const compressed = await compressImage(image.dataUrl, signal, image.id)
-      const bytes = compressed ? Math.floor((compressed.data.length * 3) / 4) : 0
-      if (compressed && totalBytes + bytes <= MAX_TOTAL_IMAGE_BYTES) {
-        next.data = compressed.data
-        next.mediaType = compressed.mediaType
-        totalBytes += bytes
-        used++
-      }
+  for (let index = 0; index < result.length; index++) {
+    // 取消后不再等剩下的图片：已经发出去的压缩任务会自己看 signal 提前返回。
+    if (signal.aborted) break
+    // 配额已满就不再起新任务，后面的图保持「只有图注」，不再进模型。
+    if (used >= max) break
+    const job = jobs[index]
+    if (!job) break
+    const compressed = await job
+    const next = result[index]!
+    const bytes = compressed ? Math.floor((compressed.data.length * 3) / 4) : 0
+    if (compressed && totalBytes + bytes <= MAX_TOTAL_IMAGE_BYTES) {
+      next.data = compressed.data
+      next.mediaType = compressed.mediaType
+      totalBytes += bytes
+      used++
+      // 一张用完就补一张：始终维持 PARALLEL_IMAGE_JOBS 个在飞，最后一个图省不掉串行尾巴。
+      startJobs(index + 1 + PARALLEL_IMAGE_JOBS)
     }
-    // raw data URL 不再需要，释放内存；signature 已经保留。
     next.dataUrl = ''
-    result.push(next)
   }
+  for (const image of result) image.dataUrl = ''
   return result
 }
 

@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+  # ready_for_review 不在 pull_request 的默认事件里：草稿 PR 的 ui-smoke 被下面的 `if`
+  # 跳过后，必须在「转为可评审」时重新触发整条流水线，否则草稿期提交的代码永远没有
+  # 过一次 macOS 冒烟就被合并。
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 # 默认最小权限：PR 里的不可信代码只能读代码库。artifact 的读写按 job 单独提权。
 permissions:
@@ -64,6 +68,12 @@ jobs:
 
   ui-smoke:
     needs: check
+    # macOS runner 的计费额度约是 Linux 的 10x，而这个 job 只做「装依赖 + 起 Electron +
+    # 截 20 张 Storybook 图」。草稿 PR 还在改代码、不打算评审，没必要每次都占满一台
+    # macOS 机器；转 ready_for_review 时（见文件头的事件列表）会重新跑一遍完整流水线。
+    # 不用 paths-ignore 一刀切跳过：那样会让文档类 PR 上的必需检查永远没有结论，PR 卡在
+    # pending 上无法合并。
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     timeout-minutes: 20
     permissions:
@@ -82,8 +92,14 @@ jobs:
         with:
           path: |
             ~/Library/Caches/electron
-            ~/.cache/electron
           key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          # key 里带 lockfile 哈希：任何一次依赖 bump 都会 miss 掉整条缓存。没有
+          # restore-keys 时 Electron 的 125MB zip（darwin-arm64）要在最贵的 macOS runner 上
+          # 重新下载，直接吃掉 timeout-minutes: 20 的余量。加了前缀回退后，miss 的只是
+          # key 的精确匹配，缓存内容照样恢复。`~/.cache/electron` 已去掉：那是 Linux 上
+          # electron 下载器的缓存位置，macOS runner 用 ~/Library/Caches/electron。
+          restore-keys: |
+            electron-${{ runner.os }}-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       # 构建产物与平台无关（Vite 渲染层 + esbuild 主进程），复用 check 的结果，避免重复构建。

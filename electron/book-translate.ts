@@ -165,7 +165,9 @@ export async function runBookTranslation(args: {
             config,
             signal: args.signal,
           })
-          if (args.signal.aborted) return
+          // 取消时**仍然落库**：`translateChapter` 已经把整章译完、费用也付了，
+          // 这里 `return` 换来的只是「用户点继续后本章从头再翻一遍」——双倍成本。
+          // 落库不会让状态错乱：`translated++` 之后立刻 return，不再 emit 进度。
           const { translatedAt } = saveChapterTranslation(chapter.id, result.html, result.text)
           translated++
           saved = {
@@ -175,6 +177,7 @@ export async function runBookTranslation(args: {
             html: result.html,
             translatedAt,
           }
+          if (args.signal.aborted) return
         } catch (error) {
           if (args.signal.aborted) return
           failed.push({

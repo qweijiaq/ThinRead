@@ -54,19 +54,32 @@ let pixelLimit: CGFloat = 6000
 var rendered = 0
 var failed = 0
 
-for pageNumber in pages {
+/// 渲染单页，成功返回 true。
+///
+/// 抽成函数是为了能整页套一层 `autoreleasepool`：每页都会创建位图、`NSGraphicsContext`、
+/// `CGContext` 和 JPEG 数据，这些都是 autoreleased 对象。原来整段循环没有 pool，对象只能
+/// 跟着进程级 pool 走到最后才释放——调用方一次传入整本书的插图页（数百页）时，峰值内存
+/// 随页数线性增长，也放大了 `NSBitmapImageRep` 分配失败的概率。
+///
+/// 注意 pool 闭包里不能 `continue`（闭包不是循环），所以失败分支统一 `return false`，
+/// 计数与退出码判定留在循环里，行为与拆分前一致。
+func renderPage(
+    _ pageNumber: Int,
+    scale: CGFloat,
+    quality: Double,
+    pixelLimit: CGFloat,
+    outputDir: URL
+) -> Bool {
     guard let page = document.page(at: pageNumber - 1) else {
         warn("page \(pageNumber) 超出范围（共 \(document.pageCount) 页）")
-        failed += 1
-        continue
+        return false
     }
     let bounds = page.bounds(for: .mediaBox)
-    let rawWidth = bounds.width * CGFloat(scale)
-    let rawHeight = bounds.height * CGFloat(scale)
+    let rawWidth = bounds.width * scale
+    let rawHeight = bounds.height * scale
     guard rawWidth.isFinite, rawHeight.isFinite, rawWidth >= 1, rawHeight >= 1 else {
         warn("page \(pageNumber) 尺寸非法：\(bounds.width)x\(bounds.height)")
-        failed += 1
-        continue
+        return false
     }
     let width = Int(min(rawWidth, pixelLimit).rounded())
     let height = Int(min(rawHeight, pixelLimit).rounded())
@@ -83,37 +96,50 @@ for pageNumber in pages {
         bitsPerPixel: 0
     ) else {
         warn("page \(pageNumber) 无法分配 \(width)x\(height) 位图")
-        failed += 1
-        continue
+        return false
     }
     // 上下文建不起来时，下面的 fill/draw 全是静默空操作（旧代码的 `current!` 则会直接崩溃）。
     guard let context = NSGraphicsContext(bitmapImageRep: rep) else {
         warn("page \(pageNumber) 无法创建绘图上下文")
-        failed += 1
-        continue
+        return false
     }
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = context
     NSColor.white.setFill()
     NSRect(x: 0, y: 0, width: width, height: height).fill()
-    context.cgContext.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    context.cgContext.scaleBy(x: scale, y: scale)
     page.draw(with: .mediaBox, to: context.cgContext)
     NSGraphicsContext.restoreGraphicsState()
     guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]) else {
         warn("page \(pageNumber) JPEG 编码失败")
-        failed += 1
-        continue
+        return false
     }
     let file = outputDir.appendingPathComponent("page-\(pageNumber).jpg")
     do {
         try data.write(to: file)
     } catch {
         warn("page \(pageNumber) 写盘失败 \(file.path)：\(error.localizedDescription)")
-        failed += 1
-        continue
+        return false
     }
-    rendered += 1
     print(file.path)
+    return true
+}
+
+for pageNumber in pages {
+    let ok = autoreleasepool {
+        renderPage(
+            pageNumber,
+            scale: CGFloat(scale),
+            quality: quality,
+            pixelLimit: pixelLimit,
+            outputDir: outputDir
+        )
+    }
+    if ok {
+        rendered += 1
+    } else {
+        failed += 1
+    }
 }
 
 if failed > 0 {

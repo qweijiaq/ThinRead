@@ -13,6 +13,17 @@ function currentApi(): ReadingApi | undefined {
 }
 
 /**
+ * 每个 `window.api` 实例一份绑定缓存。
+ *
+ * 以前每次属性读取都 `value.bind(api)`，`bridge.foo !== bridge.foo`：把它当 props、
+ * 放进 `useEffect` 依赖、交给 `removeEventListener` 或在 `React.memo` 里比较时，
+ * 每次渲染都是「新函数」——effect 反复执行、退订失效，还平白多一次函数分配。
+ * preload 的 `contextBridge` 对象在一次会话里是同一个实例，所以按实例缓存即可；
+ * Storybook / 测试整个换掉 `window.api` 时是新的 WeakMap 键，自然拿到新实现。
+ */
+const boundCache = new WeakMap<object, Map<string | symbol, unknown>>()
+
+/**
  * 渲染层访问主进程的唯一入口。
  *
  * 组件不直接读 window.api：这一层是以后接 Web / 托管版时的替换点——
@@ -29,7 +40,18 @@ export const bridge: ReadingApi = new Proxy({} as ReadingApi, {
       throw new Error(`${t('渲染层桥接不可用')}: bridge.${String(property)}`)
     }
     const value = (api as unknown as Record<string | symbol, unknown>)[property]
-    return typeof value === 'function' ? value.bind(api) : value
+    // 只有函数需要绑定（也就只有它需要缓存）；值类型/对象原样返回，读一次没有额外分配。
+    if (typeof value !== 'function') return value
+    let perApi = boundCache.get(api)
+    if (!perApi) {
+      perApi = new Map()
+      boundCache.set(api, perApi)
+    }
+    const cached = perApi.get(property)
+    if (cached !== undefined) return cached
+    const bound = value.bind(api)
+    perApi.set(property, bound)
+    return bound
   },
   has(_target, property) {
     const api = currentApi()

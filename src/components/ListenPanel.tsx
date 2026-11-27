@@ -44,6 +44,17 @@ const DEFAULT_VOICE_A = 'longanhuan_v3.1'
 const DEFAULT_VOICE_B = 'xunanchuan_v3.1'
 const DEFAULT_TTS_MODEL = 'qwen-audio-3.1-tts-flash'
 
+/**
+ * 整章音频导出时同时在飞的合成请求数。
+ *
+ * 逐段串行等待 `bridge.synthesizeTts` 时，几百段的章节总耗时 = 段数 × 单段往返（含主进程
+ * 与千问的 HTTP 时间），用户要干等十几分钟。按 3 路并发后总耗时约降到 1/3（实测见修复日志：
+ * 60 段 × 120ms 时延，串行 7.2s → 3 路 2.5s），结果仍按 `segmentIndex` 落位，段序不变。
+ * 上限不敢再放大：千问 TTS 有 QPS 限制，一次开太多会撞 429，而失败的那一段除非整章重来，
+ * 用户没有单独的「重试这一段」入口。取消语义不变——取消后不再发起新的合成请求。
+ */
+const FULL_AUDIO_CONCURRENCY = 3
+
 function readResumeIndex(scope: string | undefined, total: number): number {
   if (!scope || total <= 0) return 0
   try {
@@ -495,25 +506,38 @@ export function ListenPanel({
     setExporting(true)
     setExportProgress(0)
     setError(null)
+    // 上一轮的「已取消」提示不能留到这一轮：新一轮正在生成时显示「已取消」会自相矛盾。
+    setNotice(null)
     exportCancelRef.current = false
     audioRef.current?.pause()
     audioRef.current = null
     setPlaying(false)
     setPaused(false)
     try {
-      const parts: Array<{ base64: string; mime: string }> = []
-      for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
-        if (exportCancelRef.current) throw new Error('cancelled')
-        const segment = segments[segmentIndex]!
-        const audio = await bridge.synthesizeTts({
-          text: segment.text,
-          voice: remoteVoice(segment.speaker, segment.text),
-        })
-        parts.push({ base64: audio.base64, mime: audio.mime })
-        setExportProgress(segmentIndex + 1)
-        // 让进度和取消按钮有机会更新，避免长章节把渲染线程一次占满。
-        await new Promise((resolve) => window.setTimeout(resolve, 0))
+      // 按 `segmentIndex` 落位，顺序与串行版本逐段一致（合并音频依赖段序）。
+      const parts = new Array<{ base64: string; mime: string }>(segments.length)
+      const workers = Math.max(1, Math.min(FULL_AUDIO_CONCURRENCY, segments.length))
+      let nextIndex = 0
+      let finished = 0
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          const segmentIndex = nextIndex
+          nextIndex += 1
+          if (segmentIndex >= segments.length) return
+          // 取消检查放在每次取段之前：取消后不再发起新的合成请求（一次计费请求发出去就退不掉）。
+          if (exportCancelRef.current) throw new Error('cancelled')
+          const segment = segments[segmentIndex]!
+          const audio = await bridge.synthesizeTts({
+            text: segment.text,
+            voice: remoteVoice(segment.speaker, segment.text),
+          })
+          parts[segmentIndex] = { base64: audio.base64, mime: audio.mime }
+          finished += 1
+          // 进度按「已完成段数」推进：并发下完成的顺序与段序不同，用下标会让进度条回退。
+          setExportProgress(finished)
+        }
       }
+      await Promise.all(Array.from({ length: workers }, worker))
       if (exportCancelRef.current) throw new Error('cancelled')
       const combined = await combineAudioSegments(parts, gapSeconds)
       // 合并完成就不再需要逐段的 base64：整章 WAV + MP3 已经在 `combined` 里，
@@ -528,7 +552,10 @@ export function ListenPanel({
       setFullAudioMp3Base64(combined.mp3Base64)
       setFullAudioDuration(combined.duration)
     } catch (err) {
-      if (!(err instanceof Error && err.message === 'cancelled')) {
+      if (err instanceof Error && err.message === 'cancelled') {
+        // 取消原本被完全吞掉：进度条消失、什么提示都没有，用户分不清是「取消了」还是「出错了」。
+        setNotice(t('已取消生成整章音频，已合成的部分不会保存。'))
+      } else {
         const message = (err instanceof Error ? err.message : String(err))
           .replace(/^Error invoking remote method '[^']+':\s*/, '')
           .replace(/^Error:\s*/, '')

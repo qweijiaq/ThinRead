@@ -94,6 +94,52 @@ body = body.replace(/<h([2-4])>(.*?)<\/h\1>/g, (_match, depth, text) => {
   return `<h${depth} id="${uniqueHeadingId(plain)}">${text}</h${depth}>`
 })
 
+/**
+ * 正文截图：惰性加载 + 预留占位尺寸。
+ *
+ * 手册是单页长文档，内嵌 12 张全宽截图（CSS 里 `img { width: 100% }`），合计约 2.9MB。
+ * 原来这些 `<img>` 没有任何加载与尺寸提示：
+ * 1) 首屏会把 12 张图全部拉下来，即使读者可能只读第一节；
+ * 2) 没有 `width`/`height`，图片解码前高度按 0 参与布局，每张图到位都会把下方正文推一次
+ *    （长文档上就是累积的 CLS，滚动位置也会跳）。
+ *
+ * 现在统一补 `loading="lazy"` + `decoding="async"`，并按 PNG IHDR 里的真实像素尺寸写
+ * `width`/`height`——CSS 已经是 `width:100%; height:auto`，这两个属性只用于**预留长宽比**，
+ * 不改变渲染尺寸。非 PNG（以及外链图）只补加载属性：读不到本地尺寸时宁可不写，也不猜一个
+ * 会引入错误占位的数字。
+ */
+function pngSize(file) {
+  try {
+    const fd = fs.openSync(file, 'r')
+    try {
+      const header = Buffer.alloc(24)
+      if (fs.readSync(fd, header, 0, 24, 0) < 24) return null
+      // PNG 签名（8 字节）+ IHDR 长度/类型（8 字节）之后就是宽高两个大端 u32。
+      if (header.readUInt32BE(0) !== 0x89504e47) return null
+      return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) }
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    // 图片缺失已经在后面的「引用了不存在的截图」检查里报错，这里不重复打扰。
+    return null
+  }
+}
+
+body = body.replace(/<img\b([^>]*)>/g, (match, attributes) => {
+  const src = /\bsrc="([^"]*)"/.exec(attributes)?.[1] ?? ''
+  const local = src && !/^(?:[a-z]+:)?\/\//i.test(src)
+  const size = local && /\.png$/i.test(src) ? pngSize(path.join('docs', src)) : null
+  const extra = [
+    size ? `width="${size.width}"` : '',
+    size ? `height="${size.height}"` : '',
+    /\bloading=/.test(attributes) ? '' : 'loading="lazy"',
+    /\bdecoding=/.test(attributes) ? '' : 'decoding="async"',
+  ].filter(Boolean)
+  if (extra.length === 0) return match
+  return `<img${attributes.trimEnd()} ${extra.join(' ')}>`
+})
+
 // `docs/user-manual.html` 会提交进仓库，手改会在下次生成时被静默覆盖，所以产出自带来源声明。
 // 注意必须放在 <html> 之后：注释若出现在 `<!doctype html>` 之前，浏览器会进入 quirks 模式。
 const html = `<!doctype html>

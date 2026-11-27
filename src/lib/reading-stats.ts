@@ -25,10 +25,13 @@ function emptyStats(): StoredStats {
 /** 统计里所有日期键都必须是 `YYYY-MM-DD`（本文件自己写、主进程也按这个形态存）。 */
 const DAY_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 
+/** `YYYY-MM` 月键。日期键、月度/年度统计的键拼写只有这一处，避免三处各写一遍 padStart 漂移。 */
+function monthKey(year: number, month: number): string {
+  return `${year}-${String(month).padStart(2, '0')}`
+}
+
 function dateKey(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${date.getFullYear()}-${month}-${day}`
+  return `${monthKey(date.getFullYear(), date.getMonth() + 1)}-${String(date.getDate()).padStart(2, '0')}`
 }
 
 function pickDays(value: unknown): Record<string, number> {
@@ -55,6 +58,18 @@ function pickBooks(value: unknown): Record<string, number> {
 }
 
 /**
+ * 解析结果缓存，按**原始字符串**命中失效。
+ *
+ * `load()` 每次都是一份完整 `JSON.parse` + 逐字段校验，而 `StatsView` 一次渲染就要调
+ * `getReadingSummary` / `getReadingHeatmap` / `getReadingMonth` / `getReadingYear`×2，
+ * 也就是同一份缓存被解析 5 遍，years/days 越多越慢，而且发生在渲染路径上。
+ * 所以按 `localStorage.getItem` 取到的字符串做键：内容一变（本进程写、别的标签页写）就失效，
+ * 比的是字符串而不是 `JSON.parse` 的结果，代价小一个量级；写路径（`save`）成功后同步刷新。
+ */
+let cachedRaw: string | null = null
+let cachedStats: StoredStats | null = null
+
+/**
  * 读取本地缓存，并区分「没有数据」和「数据坏了」。
  * 坏数据仍然按空统计展示（只读展示不受影响），但写路径必须看 `corrupted` 决定是否跳过覆盖。
  */
@@ -65,6 +80,7 @@ function readStored(): LoadResult {
   } catch {
     return { stats: emptyStats(), corrupted: false, raw: null }
   }
+  if (cachedStats !== null && raw === cachedRaw) return { stats: cachedStats, corrupted: false, raw }
   if (raw === null || !raw.trim()) return { stats: emptyStats(), corrupted: false, raw }
   let parsed: unknown
   try {
@@ -80,15 +96,17 @@ function readStored(): LoadResult {
     (record.total !== undefined && typeof record.total !== 'number') ||
     (record.days !== undefined && (!record.days || typeof record.days !== 'object' || Array.isArray(record.days))) ||
     (record.books !== undefined && (!record.books || typeof record.books !== 'object' || Array.isArray(record.books)))
-  return {
-    stats: {
-      total: typeof record.total === 'number' && record.total > 0 ? record.total : 0,
-      days: pickDays(record.days),
-      books: pickBooks(record.books),
-    },
-    corrupted,
-    raw,
+  const stats: StoredStats = {
+    total: typeof record.total === 'number' && record.total > 0 ? record.total : 0,
+    days: pickDays(record.days),
+    books: pickBooks(record.books),
   }
+  // 坏数据不进缓存：它只用于展示 + 备份，写路径必须每次都看到 `corrupted`。
+  if (!corrupted) {
+    cachedRaw = raw
+    cachedStats = stats
+  }
+  return { stats, corrupted, raw }
 }
 
 function load(): StoredStats {
@@ -107,9 +125,16 @@ function backupCorrupted(result: LoadResult): void {
 
 function save(stats: StoredStats): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(stats))
+    const raw = JSON.stringify(stats)
+    localStorage.setItem(STORAGE_KEY, raw)
+    // 写成功后同步缓存键：下一次 `readStored()` 直接命中，不必把自己刚写的 JSON 再解析回来。
+    cachedRaw = raw
+    cachedStats = stats
   } catch {
-    // 本地统计只是辅助信息，写入失败不影响阅读。
+    // 本地统计只是辅助信息，写入失败不影响阅读。但必须作废缓存：`addReadingSeconds` 是就地
+    // 累加缓存的，写失败时内存里已经带着「没落盘的那一笔」，不清掉会把它当成已保存的值继续读。
+    cachedRaw = null
+    cachedStats = null
   }
 }
 
@@ -285,7 +310,7 @@ export function getReadingSummary(): ReadingSummary {
   const stats = load()
   const today = new Date()
   const todayKey = dateKey(today)
-  const monthPrefix = todayKey.slice(0, 7)
+  const monthPrefix = monthKey(today.getFullYear(), today.getMonth() + 1)
   let week = 0
   const days: ReadingDay[] = []
   for (let offset = RECENT_DAYS - 1; offset >= 0; offset--) {
@@ -345,15 +370,16 @@ export function getReadingMonth(offset = 0): ReadingMonth {
   const year = base.getFullYear()
   const month = base.getMonth()
   const count = new Date(year, month + 1, 0).getDate()
+  const label = monthKey(year, month + 1)
   const days: ReadingDay[] = []
   let seconds = 0
   for (let day = 1; day <= count; day++) {
-    const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    const key = `${label}-${String(day).padStart(2, '0')}`
     const value = stats.days[key] ?? 0
     seconds += value
     days.push({ date: key, seconds: value })
   }
-  return { label: `${year}-${String(month + 1).padStart(2, '0')}`, seconds, days }
+  return { label, seconds, days }
 }
 
 export interface ReadingYear {
@@ -368,18 +394,20 @@ export interface ReadingYear {
 export function getReadingYear(offset = 0): ReadingYear {
   const stats = load()
   const year = new Date().getFullYear() + offset
-  const months = Array.from({ length: 12 }, (_, index) => {
-    const prefix = `${year}-${String(index + 1).padStart(2, '0')}`
-    let seconds = 0
-    for (const [key, value] of Object.entries(stats.days)) {
-      if (key.startsWith(prefix)) seconds += value
-    }
-    return { month: prefix, seconds }
-  })
+  // 单次遍历同时完成「按月归桶」和 `activeDays`：原来是 12 次 `Object.entries(stats.days)`
+  // （每次都重建一份 N 条的临时数组，O(12×N)），之后又为 activeDays 第三次遍历同一份数据。
+  const buckets = new Array<number>(12).fill(0)
+  let activeDays = 0
   const prefix = `${year}-`
-  const activeDays = Object.entries(stats.days).filter(
-    ([key, seconds]) => key.startsWith(prefix) && seconds > 0,
-  ).length
+  for (const [key, seconds] of Object.entries(stats.days)) {
+    if (!key.startsWith(prefix)) continue
+    const month = Number(key.slice(prefix.length, prefix.length + 2))
+    // 键形态由 `pickDays` 的 `DAY_KEY_PATTERN` 保证；月份越界时按「哪个月都不是」丢掉，
+    // 与原实现的逐月前缀匹配保持一致（`2026-13` 永远不会命中原有的任何一个月）。
+    if (month >= 1 && month <= 12) buckets[month - 1]! += seconds
+    if (seconds > 0) activeDays++
+  }
+  const months = buckets.map((seconds, index) => ({ month: monthKey(year, index + 1), seconds }))
   const bestMonth =
     months.reduce<{ month: string; seconds: number } | null>(
       (best, item) => (item.seconds > 0 && (!best || item.seconds > best.seconds) ? item : best),

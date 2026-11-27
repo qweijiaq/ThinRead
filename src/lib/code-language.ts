@@ -83,11 +83,12 @@ export function languageFromClassName(className?: string | null): string | null 
   return null
 }
 
+// 入参已经是 `detectCodeLanguage` trim 过的采样串，这里不再各自 `code.trim()`：
+// 对几十上百 KB 的代码块重复 trim 会多建若干份等长拷贝，而结果完全一样。
 function looksLikeJson(code: string): boolean {
-  const trimmed = code.trim()
-  if (!(trimmed.startsWith('{') || trimmed.startsWith('['))) return false
+  if (!(code.startsWith('{') || code.startsWith('['))) return false
   try {
-    JSON.parse(trimmed)
+    JSON.parse(code)
     return true
   } catch {
     return false
@@ -95,27 +96,21 @@ function looksLikeJson(code: string): boolean {
 }
 
 function looksLikeHtml(code: string): boolean {
-  const trimmed = code.trim()
-  if (/^<!doctype\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) return true
-  const tags = trimmed.match(/<\/?[a-z][\w:-]*(?:\s[^>]*)?>/gi) ?? []
-  return tags.length >= 3 && /<\/(div|p|span|body|head|section|article|ul|table|a)>/i.test(trimmed)
+  if (/^<!doctype\s+html/i.test(code) || /^<html[\s>]/i.test(code)) return true
+  const tags = code.match(/<\/?[a-z][\w:-]*(?:\s[^>]*)?>/gi) ?? []
+  return tags.length >= 3 && /<\/(div|p|span|body|head|section|article|ul|table|a)>/i.test(code)
 }
 
 function looksLikeCss(code: string): boolean {
-  const trimmed = code.trim()
-  if (!/[{}]/.test(trimmed)) return false
+  if (!/[{}]/.test(code)) return false
   // 拆成独立分支：`=>` 和 `class Foo {` 两侧都是非单词字符，原先共用的 `\b(...)\b`
   // 让这两个分支永远匹配不到（`x => y`、`class Foo {\n`），带箭头函数/类的片段仍会被判成 CSS。
-  if (
-    /\b(function|const|let|var)\b/.test(trimmed) ||
-    /=>/.test(trimmed) ||
-    /\bclass\s+\w+\s*\{/.test(trimmed)
-  ) {
+  if (/\b(function|const|let|var)\b/.test(code) || /=>/.test(code) || /\bclass\s+\w+\s*\{/.test(code)) {
     return false
   }
   return (
-    /(^|\n)\s*[.#]?[a-z][\w-]*(?:\s+[.#]?[a-z][\w-]*)*\s*[{,]/.test(trimmed) &&
-    /[a-z-]+\s*:\s*[^;{\n]+;/.test(trimmed)
+    /(^|\n)\s*[.#]?[a-z][\w-]*(?:\s+[.#]?[a-z][\w-]*)*\s*[{,]/.test(code) &&
+    /[a-z-]+\s*:\s*[^;{\n]+;/.test(code)
   )
 }
 
@@ -221,35 +216,80 @@ function looksLikeDocker(code: string): boolean {
   return /^\s*(FROM|RUN|COPY|WORKDIR|ENV|CMD|ENTRYPOINT)\s+/m.test(code)
 }
 
+/**
+ * 启发式只在**前面这一段**上跑：语言特征（`<!doctype`、`function`、`SELECT … FROM`、`a: b;`）
+ * 几乎都出现在开头，而 `looksLikeHtml` 的 `match(/…/g)` 会把全文所有标签都物化成数组、
+ * 其余分支也是对整段做无锚点正则扫描。导入网页/长章节产生的大代码块，每次重渲染都要扫一遍全文。
+ *
+ * 代价：签名只出现在 4KB 之后的代码块会识别不出语言（标签回落到空，不影响渲染与高亮降级路径），
+ * 这是「标签只是显示用的」前提下可以接受的取舍。
+ */
+const SAMPLE_LIMIT = 4096
+
+/**
+ * 结果缓存：`CodeBlock` 在渲染函数体里同步调用本函数且没有 memo（`src/components/`，
+ * 不在本次改动范围内），同一段代码每次重渲染都会重新识别。键是原始字符串，V8 会缓存字符串的
+ * 哈希，所以重复命中几乎是 O(1)；条目上限 32，避免长会话里把大字符串一直拖着不放。
+ */
+const CACHE_LIMIT = 32
+/** `class` 来自 EPUB/网页导入，是用户可控输入；按 className 分桶时桶数也要有上限。 */
+const SCOPE_LIMIT = 8
+const cache = new Map<string, Map<string, string | null>>()
+
 export function detectCodeLanguage(code: string, className?: string | null): string | null {
   const explicit = languageFromClassName(className)
   if (explicit) return explicit
+
+  const scope = className ?? ''
+  let cached = cache.get(scope)?.get(code)
+  if (cached !== undefined) return cached
+  cached = detect(code)
+  let bucket = cache.get(scope)
+  if (!bucket) {
+    if (cache.size >= SCOPE_LIMIT) {
+      const oldestScope = cache.keys().next().value
+      if (oldestScope !== undefined) cache.delete(oldestScope)
+    }
+    bucket = new Map<string, string | null>()
+  }
+  if (bucket.size >= CACHE_LIMIT) {
+    const oldest = bucket.keys().next().value
+    if (oldest !== undefined) bucket.delete(oldest)
+  }
+  bucket.set(code, cached)
+  cache.set(scope, bucket)
+  return cached
+}
+
+function detect(code: string): string | null {
   const trimmed = code.trim()
   if (trimmed.length < 12) return null
-
+  // JSON 必须用完整文本：截断后的 JSON 必然解析失败，会把真 JSON 块判成「无法识别」。
   if (looksLikeJson(trimmed)) return 'JSON'
-  if (looksLikeDiff(trimmed)) return 'Diff'
-  if (looksLikeDocker(trimmed)) return 'Dockerfile'
+
+  const sample = trimmed.length > SAMPLE_LIMIT ? trimmed.slice(0, SAMPLE_LIMIT) : trimmed
+  if (looksLikeDiff(sample)) return 'Diff'
+  if (looksLikeDocker(sample)) return 'Dockerfile'
   // SVG 必须在 `looksLikeHtml` 之前单独判断：`ALIASES` 把 svg 映射成 'SVG'，而原实现把
   // `^<svg` 归到 HTML 分支里返回 'XML'，标签与别名表不一致；而且 SVG 片段通常没有
   // `</div>`/`</p>` 之类的闭合标签，`looksLikeHtml` 的前置条件基本匹配不到，这个分支几乎不可达。
-  if (/^<svg[\s>]/i.test(trimmed)) return 'SVG'
-  if (looksLikeHtml(trimmed)) {
-    return /^<\?xml/i.test(trimmed) ? 'XML' : 'HTML'
+  if (/^<svg[\s>]/i.test(sample)) return 'SVG'
+  if (looksLikeHtml(sample)) {
+    return /^<\?xml/i.test(sample) ? 'XML' : 'HTML'
   }
-  if (looksLikeSql(trimmed)) return 'SQL'
-  if (looksLikeCss(trimmed)) return 'CSS'
-  if (looksLikeYaml(trimmed)) return 'YAML'
-  if (looksLikePython(trimmed)) return 'Python'
-  if (looksLikeGo(trimmed)) return 'Go'
-  if (looksLikeRust(trimmed)) return 'Rust'
-  if (looksLikeKotlin(trimmed)) return 'Kotlin'
-  if (looksLikeSwift(trimmed)) return 'Swift'
-  if (looksLikeJvm(trimmed)) return 'Java'
-  if (looksLikeShell(trimmed)) return 'Shell'
+  if (looksLikeSql(sample)) return 'SQL'
+  if (looksLikeCss(sample)) return 'CSS'
+  if (looksLikeYaml(sample)) return 'YAML'
+  if (looksLikePython(sample)) return 'Python'
+  if (looksLikeGo(sample)) return 'Go'
+  if (looksLikeRust(sample)) return 'Rust'
+  if (looksLikeKotlin(sample)) return 'Kotlin'
+  if (looksLikeSwift(sample)) return 'Swift'
+  if (looksLikeJvm(sample)) return 'Java'
+  if (looksLikeShell(sample)) return 'Shell'
   // TS 判据排在 JS 之前：`interface Foo {` 也不会命中 JVM 分支（那里要求 public/static/void 等修饰符）。
-  if (looksLikeTypeScript(trimmed)) return 'TypeScript'
-  if (looksLikeJavaScript(trimmed)) return 'JavaScript'
+  if (looksLikeTypeScript(sample)) return 'TypeScript'
+  if (looksLikeJavaScript(sample)) return 'JavaScript'
   return null
 }
 

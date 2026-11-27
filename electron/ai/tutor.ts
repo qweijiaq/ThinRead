@@ -26,6 +26,41 @@ function isStructuredStreamUnsupported(error: unknown): boolean {
   )
 }
 
+/**
+ * 把「外部取消」与「内部超时」合成一个 signal：任一触发都停。
+ *
+ * 旧实现只给 SDK 一个内部 `AbortSignal.timeout(90_000)`，调用方（IPC 层）传不进自己的
+ * AbortSignal：用户在 ChatPanel 里点「重新生成」或切换章节后，被顶掉的请求仍会跑完，
+ * 持续向主进程计费，还继续往已经失效的 requestId 上发 delta。
+ */
+function requestSignal(signal: AbortSignal | undefined, budgetMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(budgetMs)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+
+/**
+ * 「同一作用域只保留最后一次请求」的取消槽：`begin()` 会中止上一个同 key 的请求。
+ * key 由调用方决定（IPC 层用 `senderId:chapterId:kind`），这样换章/重发都能收敛到一次在飞。
+ */
+export function createRequestSlot(): {
+  begin: (key: string) => AbortSignal
+  finish: (key: string, signal: AbortSignal) => void
+} {
+  const active = new Map<string, AbortController>()
+  return {
+    begin: (key: string): AbortSignal => {
+      active.get(key)?.abort()
+      const controller = new AbortController()
+      active.set(key, controller)
+      return controller.signal
+    },
+    finish: (key: string, signal: AbortSignal): void => {
+      // 只清理自己那一条：后来者可能已经用新 controller 覆盖了同一个 key。
+      if (active.get(key)?.signal === signal) active.delete(key)
+    },
+  }
+}
+
 export interface TutorContext {
   bookTitle: string
   chapterTitle: string
@@ -66,6 +101,8 @@ export async function askChapter(
     question: string
     history: ChatTurn[]
     mode: ChatMode
+    /** 调用方的取消信号；与内部超时同时生效（任一触发都中止）。 */
+    signal?: AbortSignal
   },
   onDelta?: (text: string) => void,
 ): Promise<ChatAnswer> {
@@ -110,7 +147,7 @@ export async function askChapter(
         temperature: args.mode === 'socratic' ? 0.7 : 0.3,
         maxOutputTokens: MAX_ANSWER_TOKENS,
         maxRetries: 1,
-        abortSignal: AbortSignal.timeout(remainingMs),
+        abortSignal: requestSignal(args.signal, remainingMs),
         output: Output.object({ schema: chatOutputSchema }),
       })
       let last = ''
@@ -140,7 +177,7 @@ export async function askChapter(
     temperature: args.mode === 'socratic' ? 0.7 : 0.3,
     maxOutputTokens: MAX_ANSWER_TOKENS,
     maxRetries: 1,
-    abortSignal: AbortSignal.timeout(remainingMs),
+    abortSignal: requestSignal(args.signal, remainingMs),
   })
   const parsed = parseJsonObject(response.text)
   // 解析失败时不能把 `{"answer": …}` 这类协议内容原样塞进聊天窗：协议文本对读者没有意义。
@@ -160,6 +197,8 @@ export async function evaluateExplanation(
     demo: boolean
     context: TutorContext
     explanation: string
+    /** 调用方的取消信号；与内部超时同时生效（任一触发都中止）。 */
+    signal?: AbortSignal
   },
   onDelta?: (text: string) => void,
 ): Promise<FeynmanResult> {
@@ -198,7 +237,7 @@ export async function evaluateExplanation(
         temperature: 0.2,
         maxOutputTokens: MAX_ANSWER_TOKENS,
         maxRetries: 1,
-        abortSignal: AbortSignal.timeout(remainingMs),
+        abortSignal: requestSignal(args.signal, remainingMs),
         output: Output.object({ schema: feynmanResultSchema }),
       })
       let last = ''
@@ -228,7 +267,7 @@ export async function evaluateExplanation(
     temperature: 0.2,
     maxOutputTokens: MAX_ANSWER_TOKENS,
     maxRetries: 1,
-    abortSignal: AbortSignal.timeout(remainingMs),
+    abortSignal: requestSignal(args.signal, remainingMs),
   })
   const parsed = parseJsonObject(response.text)
   if (!parsed) throw new Error('模型返回的理解检查无法解析，请重试。')

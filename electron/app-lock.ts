@@ -48,8 +48,24 @@ function scryptParamsOf(record: AppLockRecord): AppLockScryptParams {
     : DEFAULT_SCRYPT_PARAMS
 }
 
+/**
+ * 同步派生只留给纯函数式的测试与「必须有返回值」的场景。
+ *
+ * N=16384/r=8/p=1 一次约 20ms 且全程占满事件循环：IPC handler 直接调它会让解锁期间
+ * 所有窗口 IPC/生命周期事件排队（实测 5 次 scryptSync 期间心跳最长停顿 108ms）。
+ * 主进程的真实链路（解锁、设置口令）一律走下面的 `deriveAsync`，它跑在 libuv 线程池里。
+ */
 function derive(passcode: string, salt: string, params: AppLockScryptParams): Buffer {
   return crypto.scryptSync(passcode, salt, params.keyLength, { N: params.n, r: params.r, p: params.p })
+}
+
+function deriveAsync(passcode: string, salt: string, params: AppLockScryptParams): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(passcode, salt, params.keyLength, { N: params.n, r: params.r, p: params.p }, (error, key) => {
+      if (error) reject(error)
+      else resolve(key)
+    })
+  })
 }
 
 /**
@@ -84,6 +100,32 @@ export function verifyAppLock(passcode: unknown, record: AppLockRecord | null | 
   }
 }
 
+/** 主进程链路用的异步版本：阻塞时间归零，其余语义与 `verifyAppLock` 完全一致。 */
+export async function verifyAppLockAsync(
+  passcode: unknown,
+  record: AppLockRecord | null | undefined,
+): Promise<boolean> {
+  if (!record?.salt || !record.hash) return false
+  const normalized = normalizePasscode(passcode)
+  if (!normalized) return false
+  try {
+    const actual = await deriveAsync(normalized, record.salt, scryptParamsOf(record))
+    const expected = Buffer.from(record.hash, 'hex')
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+  } catch {
+    return false
+  }
+}
+
+/** 主进程链路用的异步版本：口令派发不再卡住事件循环。 */
+export async function createAppLockAsync(passcode: string): Promise<AppLockRecord> {
+  const normalized = normalizePasscode(passcode)
+  if (!isUsablePasscode(normalized)) throw new Error('应用锁密码至少 4 个字符。')
+  const salt = crypto.randomBytes(SALT_BYTES).toString('hex')
+  const hash = (await deriveAsync(normalized, salt, DEFAULT_SCRYPT_PARAMS)).toString('hex')
+  return { salt, hash, params: DEFAULT_SCRYPT_PARAMS }
+}
+
 export function isUsablePasscode(passcode: string): boolean {
   return passcode.trim().length >= 4 && passcode.trim().length <= 128
 }
@@ -113,6 +155,23 @@ export function appLockThrottleState(): { failures: number; blockedUntil: number
   return { failures: lockFailures, blockedUntil: lockBlockedUntil }
 }
 
+function assertNotBlocked(now: number): void {
+  if (now < lockBlockedUntil) {
+    throw new Error(`尝试次数过多，请 ${Math.ceil((lockBlockedUntil - now) / 1000)} 秒后再试。`)
+  }
+}
+
+function recordFailure(now: number): void {
+  lockFailures += 1
+  if (lockFailures >= THROTTLE_AFTER_FAILURES) {
+    const delay = Math.min(
+      THROTTLE_MAX_DELAY_MS,
+      THROTTLE_BASE_DELAY_MS * 2 ** (lockFailures - THROTTLE_AFTER_FAILURES),
+    )
+    lockBlockedUntil = now + delay
+  }
+}
+
 /**
  * 带退避的应用锁校验。冷却期内直接抛错（渲染层会把 message 原样显示给用户），
  * `passcode` 来自渲染进程，非字符串按一次失败计。
@@ -123,22 +182,33 @@ export function verifyAppLockGuarded(
   now = Date.now(),
 ): boolean {
   if (!record?.salt || !record.hash) return false
-  if (now < lockBlockedUntil) {
-    throw new Error(`尝试次数过多，请 ${Math.ceil((lockBlockedUntil - now) / 1000)} 秒后再试。`)
-  }
+  assertNotBlocked(now)
   if (typeof passcode === 'string' && verifyAppLock(passcode, record)) {
-    lockFailures = 0
-    lockBlockedUntil = 0
+    resetAppLockThrottle()
     return true
   }
-  lockFailures += 1
-  if (lockFailures >= THROTTLE_AFTER_FAILURES) {
-    const delay = Math.min(
-      THROTTLE_MAX_DELAY_MS,
-      THROTTLE_BASE_DELAY_MS * 2 ** (lockFailures - THROTTLE_AFTER_FAILURES),
-    )
-    lockBlockedUntil = now + delay
+  recordFailure(now)
+  return false
+}
+
+/**
+ * `verifyAppLockGuarded` 的异步版本，供 IPC handler 直接使用。
+ *
+ * 退避状态的读-改-写仍然在 `await` 之后同步完成：两个并发失败各自派发一次 scrypt，
+ * 但计数与冷却只会在主线程上串行累加，不会因为并发而漏计。
+ */
+export async function verifyAppLockGuardedAsync(
+  passcode: unknown,
+  record: AppLockRecord | null | undefined,
+  now = Date.now(),
+): Promise<boolean> {
+  if (!record?.salt || !record.hash) return false
+  assertNotBlocked(now)
+  if (typeof passcode === 'string' && (await verifyAppLockAsync(passcode, record))) {
+    resetAppLockThrottle()
+    return true
   }
+  recordFailure(now)
   return false
 }
 

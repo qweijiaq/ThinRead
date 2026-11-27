@@ -36,8 +36,11 @@ jobs:
         with:
           path: |
             ~/Library/Caches/electron
-            ~/.cache/electron
           key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          # 发版 tag 上的 lockfile 几乎必然与上一次 tag 不同（版本号 bump 就在 lockfile 里），
+          # 没有前缀回退就等于每次发版都全量重下 125MB 的 Electron zip。
+          restore-keys: |
+            electron-${{ runner.os }}-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Verify tag matches package.json
@@ -81,6 +84,19 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # 缓存不跨 job 共享（verify 存的是它自己那台机器的缓存），所以这里必须单独声明：
+      # electron-builder 每次都要用 dmgbuild / winCodeSign 等工具链，不缓存就每次重下
+      # （本地实测 ~/Library/Caches/electron-builder 已积累 142MB）。key 与 verify 保持一致，
+      # 同一个 tag 上两个 job 命中同一份 Electron 缓存。
+      - name: Cache Electron and electron-builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            electron-${{ runner.os }}-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Download verified build

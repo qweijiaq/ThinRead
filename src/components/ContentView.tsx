@@ -54,6 +54,15 @@ const KIND_OPTIONS: Array<{ value: ContentKind | ''; label: string }> = [
 
 const PAGE_SIZE = 30
 
+/**
+ * 总页数（至少 1）的唯一出处。
+ * 原来 `Math.ceil(total / PAGE_SIZE)` 在本文件里写了 4 遍（分页判断、页码显示、下一页禁用、
+ * 拉取结果的末页修正），改分页规则时漏掉一处就会出现「能翻到不存在的页」这类不一致。
+ */
+function pageCountOf(total: number): number {
+  return Math.max(1, Math.ceil(total / PAGE_SIZE))
+}
+
 const STATUS_LABEL: Record<ContentStatus, string> = {
   draft: '草稿',
   adopted: '已采用',
@@ -134,6 +143,14 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     () => items.find((item) => item.id === selectedId) ?? items[0] ?? null,
     [items, selectedId],
   )
+  const pageCount = pageCountOf(total)
+  /**
+   * 预览正文的转换结果按选中项缓存。
+   * `contentToMarkdown` 要把整篇 `content` 解析/拼接一遍（整本成稿这类几百 KB 的条目实测约
+   * 0.5ms，并产出一份同长度的新字符串）：不缓存的话，输入搜索词、点收藏、`busy` 状态变化
+   * 引起的每一次父组件重渲染都会重算一遍。
+   */
+  const previewText = useMemo(() => (selected ? contentToMarkdown(selected) : ''), [selected])
 
   useEffect(() => {
     setPage(0)
@@ -158,7 +175,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
           setItems(result.items)
           setTotal(result.total)
           setError(null)
-          const lastPage = Math.max(0, Math.ceil(result.total / PAGE_SIZE) - 1)
+          const lastPage = pageCountOf(result.total) - 1
           if (page > lastPage) setPage(lastPage)
           setSelectedId((current) => {
             // initialItemId 指向的条目可能不在当前这一页（或被筛选排除），此时不要抢掉它的选中态。
@@ -520,17 +537,17 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
               <span className="content-row-snippet">{contentSnippet(item)}</span>
             </button>
           ))}
-          {Math.ceil(total / PAGE_SIZE) > 1 ? (
+          {pageCount > 1 ? (
             <div className="content-pager">
               <button type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>
                 {t('上一页')}
               </button>
               <span>
-                {page + 1} / {Math.ceil(total / PAGE_SIZE)}
+                {page + 1} / {pageCount}
               </span>
               <button
                 type="button"
-                disabled={page + 1 >= Math.ceil(total / PAGE_SIZE)}
+                disabled={page + 1 >= pageCount}
                 onClick={() => setPage((current) => current + 1)}
               >
                 {t('下一页')}
@@ -671,7 +688,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
               </div>
 
               <div className="content-preview">
-                <Markdown text={contentToMarkdown(selected)} />
+                <Markdown text={previewText} />
               </div>
             </>
           ) : (

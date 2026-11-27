@@ -36,6 +36,7 @@ import { NOTES_SYSTEM, condensePrompt, detectSourceLanguage, languageDirective, 
 export { detectSourceLanguage, languageDirective, looksLikeList, condensePrompt }
 import {
   chunkCacheKey,
+  createCoalescedWriter,
   notesCacheKey,
   NOTES_PROMPT_VERSION,
   readNotesCache,
@@ -354,12 +355,8 @@ async function generateChapterNotesInner(
   const sections = await prepareSectionsImages(rawSections, args, signal)
   const chunks = splitSections(sections)
   const checkpoint = await readNotesCheckpoint(args)
-  let checkpointWrite: Promise<void> = Promise.resolve()
-  const persistCheckpoint = (): void => {
-    checkpointWrite = checkpointWrite
-      .then(() => writeNotesCheckpoint(args, checkpoint))
-      .catch(() => undefined)
-  }
+  const checkpointWriter = createCoalescedWriter(() => writeNotesCheckpoint(args, checkpoint))
+  const persistCheckpoint = (): void => checkpointWriter.request()
 
   // 记录失败步骤：只要 reduced 里有内容，这次结果就是降级的，不能当成完整生成展示。
   const degraded: DegradedStep[] = []
@@ -455,7 +452,8 @@ async function generateChapterNotesInner(
   await Promise.all(
     Array.from({ length: Math.min(concurrency, chunks.length) }, condenseWorker),
   )
-  await checkpointWrite
+  // 合并写盘还剩最后一次补写，这里等它落完再往下走。
+  await checkpointWriter.flush()
 
   // 全部小节都失败时，继续写库只会把原文伪装成“读薄稿”，用户还以为成功了。
   if (condenseFailed >= chunks.length) {

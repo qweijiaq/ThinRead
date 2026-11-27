@@ -142,7 +142,7 @@ import { rewriteComposeSection } from './ai/section-rewrite.js'
 import { expandPoint, generateChapterNotes } from './ai/notes.js'
 import { createLanguageModel, isMissingApiKey } from './ai/provider.js'
 import type { ModelConfig } from './ai/provider.js'
-import { askChapter, evaluateExplanation } from './ai/tutor.js'
+import { askChapter, createRequestSlot, evaluateExplanation } from './ai/tutor.js'
 import { generateSessionSummary } from './ai/session-summary.js'
 import { traceAsync, tracedGenerateText } from './ai/trace.js'
 import { getPdfPageCount } from './parsers/pdf.js'
@@ -291,6 +291,11 @@ let activeSummary: AbortController | null = null
 let activeSection: AbortController | null = null
 let activeCompare: AbortController | null = null
 let activeComposeCompare: AbortController | null = null
+/**
+ * 追问/费曼评测的取消槽，按 `senderId:chapterId:kind` 收敛：
+ * 同一章重发时把上一轮真正停掉（与上面那批单例 controller 不同，这里按章节并发）。
+ */
+const tutorRequests = createRequestSlot()
 
 const notesRuns = new Map<string, ActiveNotesRun>()
 
@@ -2034,21 +2039,29 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         if (!event.sender.isDestroyed()) event.sender.send('tutor:ask-delta', { id: requestId, text })
       }
       const config = getActiveSettings()
-      return traceAsync(
-        { step: 'tutor-ask', scope: chapterId, model: config.model, promptVersion: 'tutor-v1' },
-        () =>
-          askChapter(
-            {
-              config,
-              demo: isDemoMode(),
-              context: tutorContextFor(chapterId),
-              question,
-              history: Array.isArray(history) ? history : [],
-              mode: mode === 'socratic' ? 'socratic' : 'answer',
-            },
-            send,
-          ),
-      )
+      // 同一章只保留最后一次追问：切章/重新生成会把上一轮真正停掉，而不是继续跑完计费。
+      const slotKey = `${event.sender.id}:${chapterId}:ask`
+      const signal = tutorRequests.begin(slotKey)
+      try {
+        return await traceAsync(
+          { step: 'tutor-ask', scope: chapterId, model: config.model, promptVersion: 'tutor-v1' },
+          () =>
+            askChapter(
+              {
+                config,
+                demo: isDemoMode(),
+                context: tutorContextFor(chapterId),
+                question,
+                history: Array.isArray(history) ? history : [],
+                mode: mode === 'socratic' ? 'socratic' : 'answer',
+                signal,
+              },
+              send,
+            ),
+        )
+      } finally {
+        tutorRequests.finish(slotKey, signal)
+      }
     },
   )
 
@@ -2059,19 +2072,26 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       if (!event.sender.isDestroyed()) event.sender.send('tutor:feynman-delta', { id: requestId, text })
     }
     const config = getActiveSettings()
-    return traceAsync(
-      { step: 'tutor-feynman', scope: chapterId, model: config.model, promptVersion: 'tutor-v1' },
-      () =>
-        evaluateExplanation(
-          {
-            config,
-            demo: isDemoMode(),
-            context: tutorContextFor(chapterId),
-            explanation,
-          },
-          send,
-        ),
-    )
+    const slotKey = `${event.sender.id}:${chapterId}:feynman`
+    const signal = tutorRequests.begin(slotKey)
+    try {
+      return await traceAsync(
+        { step: 'tutor-feynman', scope: chapterId, model: config.model, promptVersion: 'tutor-v1' },
+        () =>
+          evaluateExplanation(
+            {
+              config,
+              demo: isDemoMode(),
+              context: tutorContextFor(chapterId),
+              explanation,
+              signal,
+            },
+            send,
+          ),
+      )
+    } finally {
+      tutorRequests.finish(slotKey, signal)
+    }
   })
 
   ipcMain.handle('reader:summary', async (_event, input: SessionSummaryInput) => {

@@ -528,10 +528,19 @@
   contain-intrinsic-size: auto 34px;
 }
 
-.listen-sentence {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 48px;
-}
+/**
+ * 注意：`.listen-sentence` 故意**不在**上面这组里启用 content-visibility。
+ *
+ * 它和上面几个列表项不同：单句高度由 `font-size: 15px` + `line-height: 1.9` + 上下 `padding: 6px`
+ * 决定，一行就 40.5px，两句换行 69px、三句 97.5px，`contain-intrinsic-size` 给 48px 时占位高度
+ * 必然是错的。实测（200 句、`auto` 关键字会让浏览器记住已渲染过的真实高度）用 48px 占位时
+ * `.listen-body` 的 scrollHeight 首帧比稳定值高 1580px（11585 → 10005），逐屏滚动过程中
+ * 单次跳变最大 90px；改 72px/110px 只是把跳变换个方向放大（306px / 648px）。朗读面板靠
+ * `currentRef.scrollIntoView` 跟随当前句，这种高度漂移会让定位偏移，滚动条也在抖。
+ *
+ * 去掉之后滚动过程 scrollHeight 全程等于 10005，跳变 0。章节朗读列表本来就只有几十句、
+ * 且都在同一个滚动容器里，content-visibility 省下的渲染量远小于它带来的定位问题。
+ */
 
 .book-card {
   content-visibility: auto;

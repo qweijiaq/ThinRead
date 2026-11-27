@@ -193,34 +193,90 @@ export async function writeNotesCheckpoint(
 }
 
 
-/** 启动时清理过期的读薄缓存和检查点，避免 userData 长期膨胀。 */
+/**
+ * 把「每次变更都全量写盘」合并成「最多一次在飞 + 写完后补一次」。
+ *
+ * 检查点每成功一个分块就 `persistCheckpoint()` 一次，而每次都要把整个 checkpoint
+ * 序列化 + 原子 rename；长章几十个分块、内容还在变长，总写量是 O(n²)（几十次
+ * 几十~几百 KB 的写 + 结尾还要排队等排空）。写合并后，同一波并发进度只落 2 次盘。
+ *
+ * `flush()` 等的是「最终状态已经落盘」：补写循环走完才 resolve。
+ */
+export function createCoalescedWriter(write: () => Promise<void>): {
+  request: () => void
+  flush: () => Promise<void>
+} {
+  let writing: Promise<void> | null = null
+  let pending = false
+  const drain = async (): Promise<void> => {
+    try {
+      // 补写循环：写入期间来的请求只置 pending，由这里一次性补掉。
+      while (pending) {
+        pending = false
+        await write()
+      }
+    } catch {
+      // 写盘失败不影响本次生成（与原来的 `.catch(() => undefined)` 同口径）。
+    } finally {
+      writing = null
+    }
+  }
+  return {
+    request: (): void => {
+      pending = true
+      if (!writing) writing = drain()
+    },
+    flush: async (): Promise<void> => {
+      // 没有在飞的写入时，drain 会立刻把 pending 落完再返回。
+      if (!writing && pending) writing = drain()
+      await writing
+    },
+  }
+}
+
+/**
+ * 启动时清理过期的读薄缓存和检查点，避免 userData 长期膨胀。
+ *
+ * `*.tmp` 也要一起扫：`writeAtomically` 的临时文件在写入中途崩溃/被 kill 时会留下来，
+ * 只筛 `*.json` 的话这些残片永远删不掉——正好长成本函数想避免的那种膨胀。
+ * 残片没有「过期」概念（它本来就不是有效条目），只要 mtime 早于 `TMP_TTL_MS` 就清。
+ */
+const PRUNE_TMP_TTL_MS = 60 * 60 * 1000
+
 export async function pruneNotesCache(
   cacheDir: string,
   maxAgeMs = NOTES_CACHE_TTL_MS,
 ): Promise<number> {
   let removed = 0
-  for (const folder of ['notes', 'notes-checkpoint']) {
+  for (const folder of [NOTES_DIR, NOTES_CHECKPOINT_DIR]) {
     const dir = path.join(cacheDir, folder)
     let names: string[] = []
     try {
-      names = (await readdir(dir)).filter((name) => name.endsWith('.json'))
+      names = (await readdir(dir)).filter((name) => /\.(?:json|tmp)$/i.test(name))
     } catch {
       continue
     }
     const rows = await Promise.all(
       names.map(async (name) => {
         const file = path.join(dir, name)
+        // 残片用更短的 TTL：它可能是「刚刚正在写」的那一个。
+        const ttl = name.toLowerCase().endsWith('.tmp') ? Math.min(maxAgeMs, PRUNE_TMP_TTL_MS) : maxAgeMs
         try {
-          return { file, mtime: (await stat(file)).mtimeMs }
+          return { file, mtime: (await stat(file)).mtimeMs, ttl }
         } catch {
           return null
         }
       }),
     )
     for (const row of rows) {
-      if (!row || Date.now() - row.mtime <= maxAgeMs) continue
-      await unlink(row.file).catch(() => undefined)
-      removed += 1
+      if (!row || Date.now() - row.mtime <= row.ttl) continue
+      // 只有真的删掉了才计数：原来 unlink 失败也 +1，返回值虚高，调用方无法判断真实释放量。
+      try {
+        await unlink(row.file)
+        removed += 1
+      } catch {
+        // 已被别的进程删掉、或权限不足：跳过，不计数。
+      }
     }
   }
   return removed

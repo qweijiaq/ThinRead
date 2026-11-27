@@ -20,14 +20,17 @@ export function buildNoteIndex(notes: Note[]): NoteIndex {
   for (const note of notes) {
     // 解析口径来自 shared/wiki-link.ts：与渲染侧的 `[[标题|别名]]` 规则共用一份实现，
     // 别名/锚点只用于跳转，索引键只保留标题部分（以前整串当 key，永远匹配不上 `note.title`）。
+    //
+    // 同篇去重放在**这一篇**的引用标题集合里：原来是对整张 backlinks 列表做线性 `some`，
+    // 一篇笔记里反复引用同一个标题、或一张「枢纽型概念卡」被上千篇笔记引用时，退化成近似
+    // O(链接数 × 已有反链数)；换成 `Set` 后每个 (笔记, 标题) 只比较一次，天然完成同篇去重。
+    const titles = new Set<string>()
     for (const link of parseWikiLinks(note.content)) {
-      if (!link.title) continue
+      if (!link.title || titles.has(link.title)) continue
+      titles.add(link.title)
       const list = collected.get(link.title)
-      if (!list) {
-        collected.set(link.title, [note])
-        continue
-      }
-      if (!list.some((item) => item.id === note.id)) list.push(note)
+      if (!list) collected.set(link.title, [note])
+      else list.push(note)
     }
   }
 

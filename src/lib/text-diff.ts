@@ -9,8 +9,12 @@ export interface DiffLine {
  * LCS 表单元格上限，按「内存预算」而非「循环次数」定义：4M 个 `Uint16Array` 元素 = 8MB，
  * 这是本函数允许占用的一次性内存峰值。超过就退化成「整段删除 + 整段新增」。
  *
- * 顺带一个推论：LCS 长度 ≤ min(L, R) ≤ √(L·R) ≤ √4M ≈ 2000，所以表里每个格子只要 16 位
+ * 顺带一个推论：中间段行数 min(L, R) ≤ √(L·R) < 2000，所以表里每个格子只要 16 位
  * （原来用 `Uint32Array`，同样的表白占一倍内存，且分配本身也要多花一次清零）。
+ *
+ * 阈值必须和**实际分配**的单元格数 `(L + 1) × (R + 1)` 对齐：原来写的是 `L × R`，
+ * 对非对称输入（1 行 vs 4,000,000 行）判断刚好不超限，实际却分配了 8,000,002 个格子（16MB），
+ * 是预算的两倍，且这种「一行改整篇」的降级本来是最该走退化路径的场景。
  */
 const MAX_LCS_CELLS = 4_000_000
 
@@ -49,7 +53,7 @@ export function diffText(before: string, after: string): DiffLine[] {
     for (const text of rightMid) result.push({ kind: 'add', text })
   } else if (rightMid.length === 0) {
     for (const text of leftMid) result.push({ kind: 'remove', text })
-  } else if (leftMid.length * rightMid.length > MAX_LCS_CELLS) {
+  } else if ((leftMid.length + 1) * (rightMid.length + 1) > MAX_LCS_CELLS) {
     for (const text of leftMid) result.push({ kind: 'remove', text })
     for (const text of rightMid) result.push({ kind: 'add', text })
   } else {

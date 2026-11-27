@@ -149,6 +149,27 @@ function jitter(id: string, seed: number, axis: number): number {
   return (hashString(`${id}:${seed}:${axis}`) % 2001) / 1000 - 1
 }
 
+/**
+ * d3-force 的同步迭代次数上限。
+ *
+ * 这些 tick 全在渲染进程主线程上跑，节点越多越贵（实测 128 / 420 / 840 个节点的图，
+ * 220 次迭代分别是 46ms / 195ms / 451ms，期间界面不掉帧才怪）。原先是写死的 220，
+ * 且末尾还多一次 `simulation.stop()`——simulation 创建时就 `.stop()` 过，手动 `tick()`
+ * 不会启动计时器，那次调用是空操作。
+ *
+ * 取 120 的依据是「再迭代下去布局已经不再改善」：同一组初始坐标下，120 次迭代出来的
+ * 节点位置与 220 次相比，中心位移平均 4.8 / 9.1 / 15.4px（最大 11 / 23 / 33px，
+ * 而整张图铺开在约 1200×900 的范围内，属于 1~2%），互相重叠的节点对数量两档都是 0
+ * （collide 力早已把节点推开），最小中心距 44px → 42~44px。继续跑到 194 次才满足
+ * d3 自己的收敛判据（`alpha <= alphaMin = 0.001`，`0.965^194 ≈ 0.001`），但那是给
+ * 「每帧 tick 一次」的自动模式准备的，这里只关心最终位置，代价不值得。
+ *
+ * 注意别动 `alphaDecay`：把它调大（0.05 / 0.06）虽然把迭代数降到 135 / 112 次，
+ * 但节点位移会跳到平均 185~548px —— 那才是真的换了一张图。要做成完全无阻塞只能
+ * 把布局挪进 Web Worker，那需要改 `vite` 打包入口与「先画后补坐标」的异步流程。
+ */
+const SIMULATION_MAX_TICKS = 120
+
 function shortLabel(label: string): string {
   return label.length > 12 ? `${label.slice(0, 12)}…` : label
 }
@@ -503,8 +524,8 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
       .force('collide', forceCollide<SimNode>().radius((node) => node.radius + 6))
       .alpha(1)
       .alphaDecay(0.035)
-    for (let tick = 0; tick < 220; tick++) simulation.tick()
-    simulation.stop()
+    // 同步 tick 是主线程上的阻塞开销，次数按「布局质量已经不再改善」定（见 SIMULATION_MAX_TICKS）。
+    for (let tick = 0; tick < SIMULATION_MAX_TICKS; tick++) simulation.tick()
 
     const centers = new Map<string, { x: number; y: number }>()
     const savedPositions = readMapPositions()

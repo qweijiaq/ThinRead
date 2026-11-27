@@ -36,6 +36,16 @@ function parsePageNumber(value: string): number | null {
   return Number.isInteger(page) && page >= 1 ? page : null
 }
 
+/**
+ * 页码输入 → 读按页缓存的去抖间隔。
+ *
+ * 原来 effect 直接依赖原始字符串 `page`，输入「120」会依次查询 `pdf:book:1`、
+ * `pdf:book:12`、`pdf:book:120`：三次 IPC、三份日志，中间态若没有缓存还会把 `result`
+ * 置空一次（内容闪一下再回来）。页码是逐字符输入的，等用户停手再查即可；换书是一次
+ * 离散操作，仍然立刻查（下面 `bookChanged` 的分支）。
+ */
+const PAGE_LOOKUP_DEBOUNCE_MS = 300
+
 interface LabPdfPageProps {
   books: BookSummary[]
 }
@@ -59,6 +69,13 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
   /** 当前选择的最新值：`analyze()` await 期间用户可能改了书/页，返回后要据此丢弃过期结果。 */
   const currentRef = useRef({ bookId, page })
   currentRef.current = { bookId, page }
+  /**
+   * 解析后的页码既是「读缓存」effect 的依赖，也是「要不要去抖」的判据：
+   * 依赖原始字符串 `page` 时，输入框里每敲一个字符都会查一次（`1`→`12`→`120` 三次 IPC）。
+   */
+  const pageNumber = useMemo(() => parsePageNumber(page), [page])
+  /** 上一次读缓存用的书：换书立刻查、改页码等去抖。 */
+  const lastBookIdRef = useRef('')
 
   useEffect(() => {
     let cancelled = false
@@ -92,50 +109,57 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
   }, [pdfs, bookId])
 
   useEffect(() => {
-    if (!bookId) return
-    const pageNumber = parsePageNumber(page)
-    if (pageNumber === null) return
-    // 换书/换页后先把上一条错误收掉：否则某次「加载这一页失败」会以 `role="alert"` 常驻，
-    // 之后正常切页也一直显示这条陈旧错误（屏幕阅读器还会反复播报）。
-    setError(null)
+    if (!bookId || pageNumber === null) return
+    // 换书是离散的一次动作，立刻查；页码是逐字符输入的，等用户停手再查。
+    const bookChanged = lastBookIdRef.current !== bookId
+    lastBookIdRef.current = bookId
     let cancelled = false
-    const wanted = pageScope(bookId, pageNumber)
-    void bridge
-      .getLabArtifact('lab-pdf-page', wanted)
-      .then((artifact) => {
-        if (cancelled) return
-        if (!artifact) {
-          setResult(null)
-          return
-        }
-        // 主进程 `getLabArtifact(tool, scope)` 在该 scope 没有记录时会**回退到该工具最新的
-        // 任意 scope 记录**（旧数据兼容）。不核对归属的话，没缓存的页会显示别的书/别的页的
-        // 结果。以 scope 或 payload 里的 {bookId, page} 为准，不匹配就当没有缓存。
-        let belongs = artifact.scope === wanted
-        try {
-          const parsed = JSON.parse(artifact.content) as { bookId?: unknown; page?: unknown; result?: unknown }
-          if (!belongs && parsed.bookId === bookId && parsed.page === pageNumber) belongs = true
-          if (!belongs) {
-            setResult(null)
-            return
-          }
-          const restored = parsed.result as LabReport | undefined
-          setResult(
-            restored && typeof restored === 'object' && typeof restored.markdown === 'string'
-              ? restored
-              : { title: artifact.title, markdown: artifact.content },
-          )
-        } catch {
-          setResult(belongs ? { title: artifact.title, markdown: artifact.content } : null)
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(`${t('加载这一页的分析失败')}：${err instanceof Error ? err.message : String(err)}`)
-      })
+    const timer = window.setTimeout(
+      () => {
+        const wanted = pageScope(bookId, pageNumber)
+        // 换书/换页后先把上一条错误收掉：否则某次「加载这一页失败」会以 `role="alert"` 常驻，
+        // 之后正常切页也一直显示这条陈旧错误（屏幕阅读器还会反复播报）。
+        setError(null)
+        void bridge
+          .getLabArtifact('lab-pdf-page', wanted)
+          .then((artifact) => {
+            if (cancelled) return
+            if (!artifact) {
+              setResult(null)
+              return
+            }
+            // 主进程 `getLabArtifact(tool, scope)` 在该 scope 没有记录时会**回退到该工具最新的
+            // 任意 scope 记录**（旧数据兼容）。不核对归属的话，没缓存的页会显示别的书/别的页的
+            // 结果。以 scope 或 payload 里的 {bookId, page} 为准，不匹配就当没有缓存。
+            let belongs = artifact.scope === wanted
+            try {
+              const parsed = JSON.parse(artifact.content) as { bookId?: unknown; page?: unknown; result?: unknown }
+              if (!belongs && parsed.bookId === bookId && parsed.page === pageNumber) belongs = true
+              if (!belongs) {
+                setResult(null)
+                return
+              }
+              const restored = parsed.result as LabReport | undefined
+              setResult(
+                restored && typeof restored === 'object' && typeof restored.markdown === 'string'
+                  ? restored
+                  : { title: artifact.title, markdown: artifact.content },
+              )
+            } catch {
+              setResult(belongs ? { title: artifact.title, markdown: artifact.content } : null)
+            }
+          })
+          .catch((err: unknown) => {
+            if (!cancelled) setError(`${t('加载这一页的分析失败')}：${err instanceof Error ? err.message : String(err)}`)
+          })
+      },
+      bookChanged ? 0 : PAGE_LOOKUP_DEBOUNCE_MS,
+    )
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
-  }, [bookId, page])
+  }, [bookId, pageNumber])
 
   async function analyze(): Promise<void> {
     const pageNumber = parsePageNumber(page)

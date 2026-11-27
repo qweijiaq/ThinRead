@@ -20,8 +20,29 @@ export interface SourceLanguage {
 const MIN_SAMPLE_CHARS = 60
 const MIN_SCRIPT_CHARS = 30
 
+/**
+ * 语言判定的 memo。
+ *
+ * `condensePrompt` 每个分块都会经 `languageDirective` 判一次原文语言，而同一章的分块
+ * 共用同一份 `chapterText`，结果必然相同——一次生成里几十个分块就是几十次 12k 采样 +
+ * 5 次全局正则（每次都分配完整匹配数组）。
+ *
+ * 只缓存「最后一次」的入参：命中时 `text === lastText` 对同一引用是 O(1)（不同字符串
+ * 先比长度，也不会做整串扫描），同时最多只多驻留一章的正文引用（几万字）。
+ */
+let lastText = ''
+let lastLanguage: SourceLanguage | null = null
+
 /** 粗判原文语言：只用来决定默认输出中文还是跟随原文，不做严格语种识别。 */
 export function detectSourceLanguage(text: string): SourceLanguage {
+  if (lastLanguage && text === lastText) return lastLanguage
+  const result = detectSourceLanguageUncached(text)
+  lastText = text
+  lastLanguage = result
+  return result
+}
+
+function detectSourceLanguageUncached(text: string): SourceLanguage {
   const sample = text.slice(0, 12_000)
   const cjk = (sample.match(/[\u3400-\u9fff]/g) ?? []).length
   const kana = (sample.match(/[\u3040-\u30ff]/g) ?? []).length

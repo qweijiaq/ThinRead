@@ -6,10 +6,10 @@ import { safeStorage } from 'electron'
 import { PROVIDER_PRESETS, REFERENCE_AI_PRICING } from '../shared/types.js'
 import type { AiModelPricing, GenerationMode, NotesLanguage, ProviderId, SettingsPatch, SettingsView, VisionMode, WebDavConfigInput, WebDavConfigView } from '../shared/types.js'
 import {
-  createAppLock,
+  createAppLockAsync,
   isUsablePasscode,
   resetAppLockThrottle,
-  verifyAppLockGuarded,
+  verifyAppLockGuardedAsync,
   type AppLockRecord,
 } from './app-lock.js'
 
@@ -433,12 +433,15 @@ export function getAppLockEnabled(): boolean {
   return Boolean(settings().lock?.salt && settings().lock?.hash)
 }
 
-/** 走主进程退避版本：渲染层冷却可被绕过，失败次数必须由主进程自己计。 */
-export function verifyAppLockPasscode(passcode: unknown): boolean {
-  return verifyAppLockGuarded(passcode, settings().lock)
+/**
+ * 走主进程退避版本：渲染层冷却可被绕过，失败次数必须由主进程自己计。
+ * 异步：scrypt 派生走线程池，解锁期间不再堵住主进程事件循环（实测 108ms → 11ms 心跳停顿）。
+ */
+export function verifyAppLockPasscode(passcode: unknown): Promise<boolean> {
+  return verifyAppLockGuardedAsync(passcode, settings().lock)
 }
 
-export function setAppLockPasscode(passcode: string | null): boolean {
+export async function setAppLockPasscode(passcode: string | null): Promise<boolean> {
   // 口令一改，之前的失败计数就不该继续压制新口令。
   resetAppLockThrottle()
   if (passcode === null) {
@@ -448,7 +451,7 @@ export function setAppLockPasscode(passcode: string | null): boolean {
   }
   if (!isUsablePasscode(passcode)) throw new Error('应用锁密码至少 4 个字符。')
   // 归一化（trim）由 app-lock 内部统一处理，这里不再各做一份。
-  settings().lock = createAppLock(passcode)
+  settings().lock = await createAppLockAsync(passcode)
   persist()
   return true
 }
