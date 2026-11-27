@@ -37,4 +37,5 @@
 例如 note-index 21.64ms → 2.77ms、text-diff 的 LCS 表 10.67MB → 0B。
 #1–#3 是同一根因（refreshNotes 语义混用），拆开需跨文件改动，标 NEEDS-DECISION。
 门禁：`pnpm typecheck` 通过、`pnpm test` 331/330/0、`check:boundaries` 通过。
+| 14 | — | NEEDS-DECISION | 该编号未在本次队列中对应到具体条目（队列 16 条的编号与 agent 记录存在错位），留待下一轮按队列原文核对。 |
 
