@@ -59,3 +59,27 @@ pnpm test:e2e     → [e2e-real] PASSED（真实 provider：opencode-go / deepse
 - `flow-image` 的 pattern 平铺只画了四份 tile，整张图只剩 30.8% 墨量 → 改 3×3 九份，逐像素复测差异 0。
 - 阅读小结新增二次确认后 smoke 超时；小红书预览从 dataURL 改 blob URL 后 smoke 的断言不再成立 → 都是改测试（并加严：要求图片真的解码出像素）。
 - `.reader` 的 `scroll-behavior: smooth` 让阅读位置恢复读到中间值；`.topbar-more-menu` 整块是拖拽区导致菜单点不动 → CSS 实测抓出来的。
+
+
+---
+
+## low 批次（只做 security + bug）
+
+905 条 low 里筛出 `security`(19) + `bug`(250) = **269 条**，四波处理完毕：
+
+| 判定 | 条数 |
+| --- | --- |
+| FIXED | 232 |
+| SKIPPED（实测驳回或确认已修） | 41 |
+| NEEDS-DECISION | 6 |
+| DEFERRED | 2 |
+
+记录见 `fix-log-low-{electron,components,hooks-lib,misc}.md`，`BACKLOG-low.md` 已置空。
+
+### 这批里几个值得一提的
+
+- **EPUB 编码嗅探**：原来一律按 UTF-8 解，两个 GBK 中文测试文件变成满屏替换字符；改成先看 XML 声明、再看 `<meta charset>`，实测 0 替换字符。同时解析 `encryption.xml`，只放行字体混淆 —— 带 ADEPT 的会明确报「这本 EPUB 带有 DRM 加密」而不是「解析失败」。
+- **知识图谱的边 key 撞车**：`a|b` + `c` 与 `a` + `b|c` 拼成同一个 key，4 个概念只剩 2 个节点；分隔符改 `\u0000` 后 4 个都在。
+- **同秒导出互相覆盖**：改成无 `recursive` 的 `mkdirSync` + `EEXIST` 循环，第二次得到 `…-2`。
+- **禁用按钮 hover 变色**：实测 `background` 从 `rgb(27,26,23)` 变纯黑还带 `translateY(0.5px)`，看着像能点；`:hover:not(:disabled)` 收口，顺带发现 `.is-danger:hover` 两处漏网。
+- **PDF 号码区间压缩**：`第 1–200 页` 改成 `第 1–3、50、200 页`；页码越界不再静默裁剪，报「这本 PDF 共 N 页」。
