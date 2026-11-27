@@ -1,7 +1,10 @@
 /* ─── code blocks ────────────────────────────────────────── */
 /* 浅色主题下用纸面代码块；系统切到深色时自动换成暗色代码块。 */
 .code-block {
-  --code-bg: color-mix(in srgb, var(--paper-2) 91%, var(--ink) 3%);
+  /* 百分比必须和为 100%：原来写 91% + 3%，两边同时给出时规范会归一化成 96.8%/3.2%
+     （剩余 6% 不会保留成「未混合」部分），实际色比作者预期更靠近 --paper-2；相邻的
+     --code-head-bg 用的是单百分比（自动补余量），两种写法混在一起很容易误导维护者。 */
+  --code-bg: color-mix(in srgb, var(--paper-2) 97%, var(--ink) 3%);
   --code-head-bg: color-mix(in srgb, var(--paper-3) 82%, var(--paper-2));
   --code-fg: var(--ink-soft);
   --code-muted: var(--muted);

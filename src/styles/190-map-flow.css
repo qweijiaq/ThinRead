@@ -127,6 +127,13 @@
   bottom: 34px;
   right: 12px;
 }
+/* 窄舞台里边缘详情面板几乎铺满整行（见 `.map-edge-detail` 的 max-width），图例只会被压在
+   面板下面露出半截 —— 直接收起来，面板的可读性优先。760px ≈ 520px 面板 + 两侧各 120px。 */
+@container (max-width: 760px) {
+  .map-stage .map-legend {
+    display: none;
+  }
+}
 .map-stage .map-legend,
 .map-stage .map-tooltip,
 .map-stage .map-detail,
@@ -141,7 +148,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: min(520px, calc(100% - 220px));
+  /* 原来是 `min(520px, calc(100% - 220px))`：220px 是给右下角 `.map-legend` 预留的宽度，
+     但舞台窄于 220px 时 `calc()` 变负、max-width 被钳到 0，整块面板塌成一条（实测 200px
+     舞台下面板只剩 23px，文字不可读）。窄舞台先保证可读，只留 24px 边距；宽舞台仍由 520px
+     封顶，居中后离右边缘远大于 legend 宽度，不会重叠（legend 宽约 90–160px）。 */
+  max-width: min(520px, calc(100% - 24px));
   padding: 7px 9px 7px 12px;
   border: 1px solid var(--line-strong);
   border-radius: 9px;
@@ -473,7 +484,11 @@
   overflow: auto;
   padding: 12px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--paper) 70%, #000 4%);
+  /* `color-mix(in srgb, var(--paper) 70%, #000 4%)` 的百分比之和只有 74%，规范会归一化
+     （≈94.6% paper + 5.4% 纯黑），结果几乎等于 --paper，看不出「比正文底略深」；而且混入
+     固定 #000 在夜间主题（--paper 已接近纯黑）下完全拉不开层次。写成和为 100% 且混 theme
+     的 --ink：浅色主题略深、夜间主题略浅，两边都有层次。 */
+  background: color-mix(in srgb, var(--paper) 94%, var(--ink) 6%);
   color: var(--ink-soft);
   font-size: 11.5px;
   line-height: 1.6;

@@ -132,13 +132,61 @@ function bestEvidence(sentence: PreparedText, notes: PreparedNote[]): EvidenceMa
   return best
 }
 
+/** 围栏代码块的起止行（``` 或 ~~~，允许缩进与语言标记）。 */
+const FENCE_PATTERN = /^\s*(?:```|~~~)/
+/** 列表项前缀：`- `、`* `、`+ `、`1. `、`1) `。 */
+const LIST_MARKER_PATTERN = /^\s*(?:[-*+]|\d{1,3}[.)])\s+/
+/** 引用前缀（`> `，支持 `>>` 逐层叠加）。 */
+const QUOTE_MARKER_PATTERN = /^\s*(?:>\s*)+/
+/** 表格行（含表头分隔行）：`| a | b |`。 */
+const TABLE_ROW_PATTERN = /^\s*\|.*\|\s*$/
+/** 分隔线 / 空结构行（`---`、`***`、`___`），没有可核对的语义。 */
+const THEMATIC_BREAK_PATTERN = /^\s*(?:[-*_]\s*){3,}$/
+/** ATX 标题。 */
+const HEADING_PATTERN = /^#{1,6}\s+/
+
+/**
+ * 去掉行内的 Markdown 标记（#66）。
+ *
+ * 原来只剥了行首的 `#`：`**重点**`、`` `code` ``、`[文字](链接)` 会连同标记符号一起出现在
+ * 「逐句核对」里，既让读者看到源码，又把 `*`/`` ` `` 带进与原文摘录的相似度计算（分句按中英文
+ * 标点切，标记符号本身也会影响切分）。刻意不处理 `_斜体_`：笔记里 `snake_case` 的下划线比
+ * 下划线斜体常见得多，开了反而会把标识符吃掉。
+ */
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`{1,3}([^`]*)`{1,3}/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/\*(.+?)\*/g, '$1')
+    .replace(/~~(.+?)~~/g, '$1')
+    .trim()
+}
+
+/**
+ * 把读薄稿切成「句子 + 标题」两类行。
+ *
+ * 结构行先被归一化：围栏代码块整块跳过（里面的每一行都不是句子，缩进和符号还会拉低相似度），
+ * 表格行与分隔线同样跳过，列表项/引用只去掉标记而保留内容（#66）。
+ */
 function splitSentences(content: string): Array<{ text: string; heading: boolean }> {
   const rows: Array<{ text: string; heading: boolean }> = []
-  for (const line of content.split(/\n+/)) {
-    const trimmed = line.trim()
+  let inFence = false
+  for (const rawLine of content.split(/\n/)) {
+    if (FENCE_PATTERN.test(rawLine)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    if (TABLE_ROW_PATTERN.test(rawLine) || THEMATIC_BREAK_PATTERN.test(rawLine)) continue
+    const trimmed = rawLine.replace(QUOTE_MARKER_PATTERN, '').trim()
     if (!trimmed) continue
-    const heading = /^#{1,6}\s+/.test(trimmed)
-    const text = heading ? trimmed.replace(/^#{1,6}\s+/, '') : trimmed
+    const heading = HEADING_PATTERN.test(trimmed)
+    const text = stripInlineMarkdown(
+      heading ? trimmed.replace(HEADING_PATTERN, '') : trimmed.replace(LIST_MARKER_PATTERN, ''),
+    )
+    if (!text) continue
     if (heading) {
       rows.push({ text, heading: true })
       continue

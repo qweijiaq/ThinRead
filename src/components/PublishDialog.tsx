@@ -1,5 +1,5 @@
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
@@ -62,7 +62,10 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const date = useMemo(() => todayStamp(), [open])
+  // 导出日期是普通 state，只在「打开」时重新取样（见下面的 reset effect）。
+  // 原来写的是 `useMemo(() => todayStamp(), [open])`：工厂函数根本没用 `open`，
+  // 等于拿依赖数组当「变化时重算」用，既误导读者也是 exhaustive-deps 违规（见 #54）。
+  const [date, setDate] = useState(() => todayStamp())
   // 当前输入对应的封面指纹。和 coverFingerprints（已生成那张图的指纹）不一致，
   // 说明用户刚改过标题/摘要/样式，或封面还没生成完：此时预览与导出都不可信。
   const currentCoverKey = coverFingerprint({
@@ -84,6 +87,8 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
     if (open && !prevOpenRef.current) {
       setDisplayTitle(title || book.title)
       setDescription(summaryOf(markdown, 140))
+      // 跨零点长时间停在对话框里时，导出日期与封面上的日期要跟着变成当天。
+      setDate(todayStamp())
       setIncludeCover(true)
       setIncludeMarkdown(true)
       setCoverStyle('paper')
@@ -167,7 +172,16 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
         coverStyle,
       })
       const saved = await bridge.saveBinary(pkg.fileName, bytesToBase64(pkg.archive))
-      if (saved.saved) setNotice(`${t('发布包已导出到')} ${saved.path}`)
+      // `SaveFileResult.path` 是可空的（`{ saved: boolean; path: string | null }`）：
+      // 只看 `saved` 会拼出「发布包已导出到 null」；用户在保存面板里取消时则什么都不说，
+      // 界面停在被按钮闪一下的状态（见 #55）。
+      if (!saved.saved) {
+        setNotice(t('已取消导出'))
+      } else if (saved.path) {
+        setNotice(`${t('发布包已导出到')} ${saved.path}`)
+      } else {
+        setNotice(t('发布包已导出，请在下载目录查看。'))
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {

@@ -48,6 +48,11 @@
   overflow-wrap: anywhere;
 }
 .modal {
+  /* 保持 100vw：`body { overflow: hidden }`（010-foundation）让文档永远不会出现经典滚动条，
+     所以 100vw 恒等于布局视口宽（实测 innerWidth - clientWidth = 0）。改成 100% 在这个
+     grid + auto 轨道（`.modal-backdrop` 是 place-items: center 的 grid）里反而不会夹到
+     容器宽——实测同一弹窗放进 400px 宽的 backdrop，562px → 528px 只是把「自身宽度 - 32」，
+     横向溢出仍剩 128px，达不到「左右各 16px」的意图。 */
   max-width: calc(100vw - 32px);
   scrollbar-gutter: stable;
 }
@@ -107,8 +112,15 @@
   gap: 14px;
 }
 .import-head > div,
-.share-head > div {
+.share-head > div,
+.xhs-head > div {
   min-width: 0;
+}
+/* `.xhs-head` 是不换行的 space-between flex（180-pdf-xhs.css）：只给 h2 加 overflow-wrap
+   只能让标题折行，标题块本身仍按内容宽度撑开（flex item 的 min-width: auto），右侧关闭
+   按钮于是被压缩变形。标题块放行收缩、关闭按钮固定不缩。 */
+.xhs-head > button {
+  flex: 0 0 auto;
 }
 .import-head h2,
 .share-head h2,

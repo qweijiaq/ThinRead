@@ -160,14 +160,23 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
 }
 .lab-book-chips button {
+  /* 书名来自导入的 EPUB/网页/微信读书，可以是几百字符的无断点长串。chip 是 flex item，
+     `min-width: auto` 会让它按内容宽度撑开父容器 —— 300 字符标题实测把 `.lab-book-chips`
+     撑到 1777px（父级 `.lab-main` 可视宽只有 740）。`overflow: hidden` 让 flex item 的
+     自动最小尺寸回到 0，配合 max-width/ellipsis 收在容器内。 */
+  max-width: 100%;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--white);
   color: var(--ink-soft);
   font-size: 11px;
   padding: 4px 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .lab-book-chips button.is-active {
   border-color: var(--accent);

@@ -289,7 +289,11 @@
 /* ─── PDF 原版标注 ─────────────────────────────────────────── */
 .pdf-page-stage {
   position: relative;
+  /* `.pdf-canvas-wrap` 是 flex 容器，而标注层用 `inset: 0` + 百分比坐标去对齐 canvas 像素：
+     stage 一旦被压缩（默认 flex-shrink: 1，且 `min-width: auto` 只是恰好挡住了收缩）就会
+     与 JS 按实际宽度渲染的 canvas 错位。显式声明不参与伸缩。 */
   display: inline-block;
+  flex: 0 0 auto;
   line-height: 0;
 }
 
@@ -302,6 +306,13 @@
 .pdf-annotation-layer.is-annotating {
   pointer-events: auto;
   cursor: crosshair;
+}
+
+/* 绘制新框时，已有标注必须让位：`.pdf-annotation` 自己也是 pointer-events: auto 且带
+   onClick → selectAnnotation()，从旧框上按下并拖出新框时，抬手会先触发旧框的 click，
+   选中项被改回旧标注，刚画好的框看起来「丢了」。 */
+.pdf-annotation-layer.is-annotating .pdf-annotation {
+  pointer-events: none;
 }
 
 /* 三色取自 010-foundation 的 --pdf-mark-*（与色板圆点、标注列表左边条同源）：

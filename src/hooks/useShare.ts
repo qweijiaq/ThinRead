@@ -18,6 +18,24 @@ const MAX_BOOK_CARDS = 3
 /** 卡片标题 / 正文的截断长度，与分享卡版式的字号、行高强相关，改动需同步预览。 */
 const CARD_TITLE_LIMIT = 60
 const CARD_BODY_LIMIT = 120
+/** 知识卡组（deck 模板）最少条目数：只有一条时会排出一张空白长图，入口处兜底。 */
+const MIN_DECK_NOTES = 2
+
+/** `shareQuote` 的合成 id 序号（`crypto.randomUUID` 不可用时兜底，只保证会话内唯一）。 */
+let syntheticNoteSeq = 0
+
+/**
+ * `shareQuote` 的临时笔记 id。
+ *
+ * 不能用 `Date.now()`：同一毫秒内连续触发（双击、脚本化调用）会撞出同一个 id，而
+ * `ShareDialog` 的重置 effect 依赖 `note?.id`，撞车等于模板/主题等编辑状态不被重置。
+ * 优先用 `crypto.randomUUID`（Electron 渲染层是安全上下文）；取不到时回退到递增序号。
+ */
+function newSyntheticNoteId(): string {
+  syntheticNoteSeq += 1
+  const uuid = typeof crypto === 'undefined' ? undefined : crypto.randomUUID?.()
+  return uuid ? `quote:${uuid}` : `quote:${Date.now().toString(36)}-${syntheticNoteSeq}`
+}
 
 function flatten(value: string): string {
   return value.replace(/\s+/g, ' ').trim()
@@ -132,19 +150,29 @@ export function useShare(options: ShareOptions): ShareState {
     setShareTarget({ note: libraryNoteToShareNote(note) })
   }, [])
 
-  const shareDeck = useCallback((notes: LibraryNote[]) => {
-    setShareTarget({
-      notes: notes.map(libraryNoteToShareNote),
-      initialTemplate: 'deck',
-    })
-  }, [])
+  const shareDeck = useCallback(
+    (notes: LibraryNote[]) => {
+      // 入口自校验，不只依赖 `NotesLibrary.shareSelected()` 里的 `chosen.length < 2`：
+      // deck 模板在 `notes.length <= 1` 时本应被禁用，任何漏守卫的新调用方都会带着空数组
+      // 强制 `initialTemplate: 'deck'`，最终排出一张空白长图。
+      if (notes.length < MIN_DECK_NOTES) {
+        notify({ kind: 'error', text: t('至少选择两条笔记才能生成长图。') })
+        return
+      }
+      setShareTarget({
+        notes: notes.map(libraryNoteToShareNote),
+        initialTemplate: 'deck',
+      })
+    },
+    [notify],
+  )
 
   const shareQuote = useCallback(
     (text: string) => {
       if (!book || !chapter) return
       setShareTarget({
         note: {
-          id: `quote:${Date.now()}`,
+          id: newSyntheticNoteId(),
           title: t('原文摘录'),
           content: text,
           quote: text,

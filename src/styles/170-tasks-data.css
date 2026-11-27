@@ -62,10 +62,14 @@
 }
 .task-row {
   padding: 9px 0;
-  border-top: 1px solid var(--line);
 }
-.task-row:first-of-type {
-  border-top: 0;
+/* 原来写的是 `.task-row { border-top }` + `.task-row:first-of-type { border-top: 0 }`：
+   `:first-of-type` 按「同标签的第一个兄弟」匹配，而 `.task-center-panel` 的第一个 div
+   是 `.task-center-head`（有用量时还有 `.task-usage`），所以没有任何 `.task-row` 能命中，
+   首行上方一直多一条线和 head 的 margin 叠成双线（实测匹配数 0）。相邻兄弟选择器与
+   DOM 顺序无关，只在「两条任务之间」画线。 */
+.task-row + .task-row {
+  border-top: 1px solid var(--line);
 }
 .task-row-head {
   display: flex;

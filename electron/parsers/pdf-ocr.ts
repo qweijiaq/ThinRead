@@ -138,6 +138,32 @@ export function findPdfScript(): string {
   return found
 }
 
+/**
+ * 把脚本的英文 stderr 标记翻成可行动的说明。
+ *
+ * `scripts/pdf-ocr.swift` 的根因全走 stderr（`cannot open pdf`、`invalid page range`、
+ * `N page(s) failed: 3,7`…），直接把原文拼进提示等于让用户读内部实现细节，
+ * 而且真正该做的那一步（换文件 / 缩小页码范围 / 重试失败页）完全没写出来。
+ * 这里是唯一展示这些标记的地方，未识别的部分保留原文，避免把线索也丢掉。
+ */
+function describeOcrFailure(stderr: string): string {
+  const text = stderr.trim()
+  if (!text) return '未知错误'
+  const failedPages = /(\d+)\s*page\(s\) failed:\s*([\d,\s]+)/i.exec(text)
+  if (failedPages) {
+    const pages = failedPages[2]!.replace(/\s/g, '')
+    return `有 ${failedPages[1]} 页没能识别（第 ${pages} 页），请缩小页码范围后重试。`
+  }
+  if (/cannot open pdf/i.test(text)) return '这个 PDF 打不开（文件可能已损坏、被加密或没有访问权限）。'
+  if (/page range exceeds limit/i.test(text)) {
+    return `页码范围超过 ${MAX_OCR_PAGES} 页上限，请缩小页码范围后再导入。`
+  }
+  if (/invalid page range/i.test(text)) return '页码范围无效，请检查起始页和结束页。'
+  if (/cannot allocate bitmap/i.test(text)) return '页面渲染失败（内存不足），请缩小页码范围后重试。'
+  if (/cannot serialize result/i.test(text)) return '识别结果写不出来（可能磁盘已满或内存不足），请重试。'
+  return text.slice(0, 200)
+}
+
 /** 逐页渲染 PDF 并用 macOS Vision OCR；脚本每完成一页输出一行 JSON。 */
 export async function parseScannedPdf(
   sourcePath: string,
@@ -263,7 +289,7 @@ export async function parseScannedPdf(
             ),
           )
         } else if (code === 0) resolve()
-        else reject(new Error(`OCR 进程退出（${code}）：${stderr.trim().slice(0, 200) || '未知错误'}`))
+        else reject(new Error(`OCR 进程退出（${code}）：${describeOcrFailure(stderr)}`))
       })
     })
   } finally {
@@ -274,7 +300,11 @@ export async function parseScannedPdf(
     if (child.exitCode === null && !child.killed) killScriptTree(child)
   }
 
-  if (pages.length === 0) throw new Error('没有从扫描版 PDF 中识别出页面。')
+  if (pages.length === 0) {
+    // 退出码为 0 却没有任何页面：stderr 里的失败页清单一并带出，否则用户只能看到一句结论。
+    const detail = stderr.trim() ? `（${describeOcrFailure(stderr)}）` : ''
+    throw new Error(`没有从扫描版 PDF 中识别出页面。${detail}`)
+  }
   pages.sort((a, b) => a.page - b.page)
   const usable: Array<{ page: number; text: string }> = []
   const droppedPages: number[] = []

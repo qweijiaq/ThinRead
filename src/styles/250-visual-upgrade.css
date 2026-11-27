@@ -146,10 +146,13 @@
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out),
     opacity var(--dur-fast) linear;
 }
-.primary-button:hover {
+/* Chromium 对 `button:disabled` 仍会匹配 `:hover` / `:active`：不加 `:not(:disabled)`
+   的话，禁用按钮被指针经过时背景会变成硬编码的 `#000`（--primary-hover）并微微下沉，
+   给出「可点击」的错误反馈。 */
+.primary-button:hover:not(:disabled) {
   background: var(--primary-hover);
 }
-.primary-button:active {
+.primary-button:active:not(:disabled) {
   transform: translateY(0.5px);
 }
 .primary-button.small {
@@ -164,12 +167,13 @@
 .primary-button:disabled {
   opacity: 0.45;
   box-shadow: none;
+  cursor: not-allowed;
 }
 .primary-button.is-danger {
   background: var(--danger);
   color: var(--danger-ink);
 }
-.primary-button.is-danger:hover {
+.primary-button.is-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 86%, #000);
 }
 .ghost-button {
@@ -451,8 +455,8 @@
 .note-card {
   margin-bottom: 9px;
   padding: 15px 16px;
+  /* `border` 简写已经覆盖左边，再写一条 `border-left` 是冗余（原来两条都在）。 */
   border: 1px solid var(--line);
-  border-left: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--white);
   box-shadow: none;
@@ -462,11 +466,17 @@
   border-color: var(--line-strong);
   box-shadow: var(--shadow-sm);
 }
+/* 清单必须覆盖 050-notes-panel.css 里所有给 note-card 上彩色左边条的 kind，否则那些
+   卡片在阅读区仍留着黛蓝/赭红边条，与本文件「不靠彩色边条建立层级」的目标冲突。
+   kind-point / kind-condensed 之前漏了（050 里两者都是 `border-left-color: var(--accent)`），
+   和下方已经包含它们的 `.library-note` 清单也不一致。 */
 .note-card.kind-summary,
 .note-card.kind-claim,
 .note-card.kind-question,
 .note-card.kind-highlight,
-.note-card.kind-thought {
+.note-card.kind-thought,
+.note-card.kind-point,
+.note-card.kind-condensed {
   border-left-color: var(--line);
 }
 .note-title {

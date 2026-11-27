@@ -80,7 +80,12 @@
   const canvas = viewer.querySelector('canvas')
   if (!canvas) throw new Error('PDF 查看器里没有 canvas 节点')
   const pageInput = viewer.querySelector('input[type="number"]')
-  if (!pageInput || pageInput.value !== '1') throw new Error('PDF 页码没有从第一章开始')
+  // 这里校验的是 PDF 的页码初值（不是章节），失败信息要带上实际值，否则只看到「没从 1 开始」
+  // 无从判断是空值、还是上个会话把页码存进了 localStorage。
+  if (!pageInput) throw new Error('原版查看器里找不到页码输入框（input[type="number"]）')
+  if (pageInput.value !== '1') {
+    throw new Error(`PDF 页码初值不是 1，实际是 ${JSON.stringify(pageInput.value)}`)
+  }
   // 基线在「画布已真正绘制」之后才采集（painted 保证了这一点），所以 style.width 不是空串，
   // 后续的宽度变化只可能来自点击放大。谓词里重新查询节点，避免持有已被 React 卸载的旧引用。
   const beforeWidth = canvas.style.width

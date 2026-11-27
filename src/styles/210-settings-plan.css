@@ -70,6 +70,10 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 抽屉自己的滚动容器：滚到顶/底时不再把滚动链传给背后的阅读区（macOS 上还会橡皮筋
+     回弹，视觉上像抽屉在跑位）。仓库在 `.ui-select-popover`、`.echo-current`、
+     `.chapter-list` 等处已统一用 contain。 */
+  overscroll-behavior: contain;
   padding: 18px 24px 10px;
 }
 .settings-body:focus {
@@ -248,6 +252,7 @@
   margin-top: 16px;
   padding-right: 4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .reading-plan-day {
   padding: 11px 13px 9px;

@@ -29,6 +29,9 @@ function isCancellation(err: unknown): boolean {
  */
 let liveSummaryDialogs = 0
 
+/** 「已复制」徽标的停留时长（#61）。 */
+const COPIED_FEEDBACK_MS = 1600
+
 interface ReadingSummaryDialogProps {
   chapterId: string
   bookTitle: string
@@ -61,6 +64,17 @@ export function ReadingSummaryDialog({
   // 不能用「只跑一次」的布尔守卫，否则界面既没有小结也没有错误。
   const loadedKeyRef = useRef<string | null>(null)
   const cancelTimerRef = useRef<number | null>(null)
+  // 「已复制」反馈的复位定时器（#61）：原来 id 既没存也没清，组件卸载后照样 setState，
+  // 连点两次复制时旧定时器还会提前把新的一次徽标重置掉。
+  const copiedTimerRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = null
+    },
+    [],
+  )
 
   // 计数 effect 必须排在取消 effect 之前：卸载时它先跑，取消回调读到的是「已减一」的计数。
   useEffect(() => {
@@ -75,6 +89,9 @@ export function ReadingSummaryDialog({
     setLoading(true)
     setError(null)
     setSaved(false)
+    // 重新生成时必须先把上一份小结从界面上撤下来：`loading` 期间旧内容还挂在正文区，
+    // 新一次生成失败时用户很容易把旧小结当成新结果，直接点「存为笔记」存错（见 #62）。
+    setSummary(null)
     pendingRef.current = true
     try {
       const next = await bridge.generateSessionSummary({ chapterId, minutes })
@@ -162,7 +179,11 @@ export function ReadingSummaryDialog({
     try {
       await bridge.copyText(summary.markdown)
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null
+        setCopied(false)
+      }, COPIED_FEEDBACK_MS)
     } catch (err) {
       setError(messageOf(err))
     }

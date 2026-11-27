@@ -86,6 +86,15 @@
   font-size: 11px;
   text-align: center;
 }
+/* 页码输入框是 `type="number"`：Chromium 默认在右侧塞一对上下调节箭头，48px 宽 + 居中的
+   内容盒被它挤掉一半，数字被推到偏左（实测数字中心比输入框中心偏左 15.5 DPR px）。全项目
+   没有别处需要 spinner，这里直接隐藏，宽度保持不变。 */
+.pdf-toolbar-controls input::-webkit-outer-spin-button,
+.pdf-toolbar-controls input::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
 .pdf-page-total {
   min-width: 30px;
 }
@@ -100,7 +109,9 @@
   text-align: center;
 }
 .pdf-canvas-wrap {
-  position: relative;
+  /* 这里**不能**是定位祖先：`position: absolute` 的徽标若以滚动容器为包含块，就会跟着
+     内容一起滚走（放大后向右/向下滚动，「渲染中」和状态提示都跑出可视区）。改挂到不参与
+     滚动的 `.pdf-viewer`（自己 position: relative）上，两个徽标都显式给全坐标。 */
   display: flex;
   flex: 1;
   align-items: flex-start;
@@ -121,14 +132,17 @@
 }
 .pdf-status {
   position: absolute;
-  top: 30%;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   color: var(--muted);
   font-size: 12px;
 }
 .pdf-rendering {
+  /* 右下角：既不跟内容滚，也不会盖住工具栏右侧的翻页/缩放控件。 */
   position: absolute;
-  top: 10px;
   right: 16px;
+  bottom: 14px;
   padding: 3px 7px;
   border-radius: 999px;
   background: var(--paper-2);
@@ -315,6 +329,8 @@
 }
 
 .xhs-warnings {
+  display: grid;
+  gap: 6px;
   margin: 0 0 16px;
   padding: 10px 12px;
   /* 原来底色写死暖红 rgba(168,74,43,0.06)、文字取 --accent：夜间实测底色对纸面
@@ -324,6 +340,8 @@
   background: color-mix(in srgb, var(--warn) 16%, transparent);
 }
 
+/* `plan.warnings.map()` 会渲染多条 <p>，而下面把 margin 归零，容器原先既不是 flex/grid
+   也没有 gap —— 多条警告之间零间隔，读起来是一整段连续文本。间距交给容器的 grid gap。 */
 .xhs-warnings p {
   margin: 0;
   color: var(--warn);

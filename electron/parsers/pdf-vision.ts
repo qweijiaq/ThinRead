@@ -195,9 +195,14 @@ export function parsePageSelection(spec: string | undefined, total: number): num
   for (const part of raw.split(/[,，\s]+/).filter(Boolean)) {
     const range = /^(\d+)\s*[-–~]\s*(\d+)$/.exec(part)
     if (range) {
-      const start = Math.max(1, Number(range[1]))
-      const end = Math.min(total, Number(range[2]))
-      if (start > end) throw new Error(`页码范围无效：${part}`)
+      const start = Number(range[1])
+      const end = Number(range[2])
+      // 不再用 Math.max/Math.min 静默裁剪：单页越界会报「页码无效」，区间越界却悄悄改成
+      // 1–total，用户输入 `200-300`（共 150 页）只看到「页码范围无效：200-300」而不知道该填什么。
+      if (start < 1 || start > total || end < 1 || end > total) {
+        throw new Error(`页码范围无效：${part}（这本 PDF 共 ${total} 页）`)
+      }
+      if (start > end) throw new Error(`页码范围无效：${part}（起始页大于结束页）`)
       for (let page = start; page <= end; page += 1) pages.add(page)
       continue
     }
@@ -210,6 +215,22 @@ export function parsePageSelection(spec: string | undefined, total: number): num
   const selected = [...pages].sort((a, b) => a - b)
   if (selected.length === 0) throw new Error('没有选择要解析的页码。')
   return selected
+}
+
+/**
+ * 把升序页码压成「1–3、50、200」这样的区间列表。
+ *
+ * 一律写成「第 1–200 页」会让离散选页（`1,50,200`）的用户以为中间页也解析过了，
+ * 于是不再补导剩下的页；这是静默的内容丢失，而不是单纯的文案不精确。
+ */
+export function formatPageRanges(pages: number[]): string {
+  const ranges: Array<[number, number]> = []
+  for (const page of pages) {
+    const current = ranges[ranges.length - 1]
+    if (current && page === current[1] + 1) current[1] = page
+    else ranges.push([page, page])
+  }
+  return ranges.map(([start, end]) => (start === end ? `${start}` : `${start}–${end}`)).join('、')
 }
 
 function cleanMarkdown(text: string): string {
@@ -514,7 +535,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
       if (pageNumbers.length < doc.numPages) {
         chapters.push({
           title: '未解析的页面',
-          text: `这本 PDF 共 ${doc.numPages} 页，本次视觉解析了 ${pageNumbers.length} 页（${pageNumbers[0]}–${pageNumbers[pageNumbers.length - 1]}）。需要其余页面时，请按页码区间再次导入同一份 PDF，再在书架里用「合并书籍」合成一本。`,
+          text: `这本 PDF 共 ${doc.numPages} 页，本次视觉解析了 ${pageNumbers.length} 页（第 ${formatPageRanges(pageNumbers)} 页）。需要其余页面时，请按页码区间再次导入同一份 PDF，再在书架里用「合并书籍」合成一本。`,
           html: null,
         })
       }

@@ -22,7 +22,8 @@ export interface RenameState {
   setRenameTarget: React.Dispatch<React.SetStateAction<RenameTarget | null>>
   startRenameBook(target: BookSummary): void
   startRenameChapter(target: ChapterMeta): void
-  startRenamePart(partIndex: number, title: string): void
+  /** 返回是否真的打开了对话框：`false` 表示当前没有打开的书（分篇不可重命名）。 */
+  startRenamePart(partIndex: number, title: string): boolean
   saveRename(value: string, secondary?: string): Promise<void>
 }
 
@@ -49,10 +50,23 @@ export function useRename(options: RenameOptions): RenameState {
     setRenameTarget({ kind: 'chapter', chapterId: target.id, value: target.title })
   }, [])
 
+  /**
+   * 分篇重命名入口。
+   *
+   * 原来是 `if (!bookId) return` 的静默失败：调用方拿不到任何信号，用户点了「重命名分篇」
+   * 却既没有对话框也没有提示，看起来像按钮失灵。现在返回 `false` 并留一条 warn，
+   * 与 `startRenameBook`/`startRenameChapter`（从不静默失败）的行为对齐。
+   * 现有唯一调用点 `ChapterList` 只在 `book` 非空时渲染，而 `bookId` 由同一个 `book` 推导，
+   * 所以这个分支目前不可达——留着是为了将来新增调用方时不至于再次静默。
+   */
   const startRenamePart = useCallback(
-    (partIndex: number, title: string) => {
-      if (!bookId) return
+    (partIndex: number, title: string): boolean => {
+      if (!bookId) {
+        console.warn('[rename] 没有打开的书，无法重命名分篇')
+        return false
+      }
       setRenameTarget({ kind: 'part', bookId, partIndex, value: title })
+      return true
     },
     [bookId],
   )

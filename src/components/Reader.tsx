@@ -34,6 +34,33 @@ function chapterDeepLink(bookId: string, chapterId: string): string {
   return `thinread://book/${encodeURIComponent(bookId)}/chapter/${encodeURIComponent(chapterId)}`
 }
 
+/**
+ * 选词浮栏的定位常量（#58）：浮栏最多 9 个按钮，实际宽度约 400~470px。
+ * `TOOLBAR_HALF_WIDTH` 是「中心点到浮栏边缘」的最大预留，`TOOLBAR_EDGE_PADDING`
+ * 保证再窄的窗口也不会贴边，`TOOLBAR_TOP_PADDING` 是视口顶部的安全距离。
+ */
+const TOOLBAR_HALF_WIDTH = 260
+const TOOLBAR_EDGE_PADDING = 8
+const TOOLBAR_TOP_PADDING = 60
+
+/**
+ * 译文 HTML 的纯文本字数（#56）。
+ * 主进程的 `chapter.chars` 就是 `htmlToText(html).length`，即去掉 script/style 后的
+ * textContent 长度；渲染进程没有 cheerio，用 DOMParser 取同一口径的近似值，
+ * 差异只落在「约 N 字 / 预计 N 分钟」这种估算上。
+ */
+function htmlCharCount(html: string): number {
+  try {
+    const doc = new DOMParser().parseFromString(`<div id="__count">${html}</div>`, 'text/html')
+    const root = doc.getElementById('__count')
+    if (!root) return html.replace(/<[^>]*>/g, '').length
+    root.querySelectorAll('script, style').forEach((node) => node.remove())
+    return (root.textContent ?? '').replace(/\s+/g, ' ').trim().length
+  } catch {
+    return html.replace(/<[^>]*>/g, '').length
+  }
+}
+
 interface ReaderProps {
   chapter: ChapterContent | null
   loading: boolean
@@ -646,10 +673,15 @@ export function Reader({
   } as CSSProperties
 
   // 译文和原文长度不同，切换视图时字数与预计时间要跟着当前显示的内容走。
-  const displayChars =
-    showTranslation && (translatedHtml || translatedText)
-      ? (translatedText?.length ?? chapter?.chars ?? 0)
-      : (chapter?.chars ?? 0)
+  // 渲染用的是 `translatedHtml ?? translatedText`，所以字数必须按同一顺序取值：只看
+  // `translatedText` 时，有格式化译文（`translatedHtml`）而纯文本为空的情况下会回落到
+  // 原文 `chapter.chars`，头部字数/预计时间与正文对不上（见 #56）。
+  const displayChars = useMemo(() => {
+    if (!showTranslation) return chapter?.chars ?? 0
+    if (translatedHtml) return htmlCharCount(translatedHtml)
+    if (translatedText) return translatedText.replace(/\s+/g, ' ').trim().length
+    return chapter?.chars ?? 0
+  }, [showTranslation, translatedHtml, translatedText, chapter?.chars])
 
   const selectedMarks = useMemo(() => {
     const selected = selection.replace(/\s+/g, '')
@@ -911,7 +943,19 @@ export function Reader({
     const HighlightCtor = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
     if (!root || !css.highlights || !HighlightCtor) return
     const names = ['reader-mark-highlight', 'reader-mark-underline', 'reader-mark-strikethrough']
-    names.forEach((name) => css.highlights!.delete(name))
+    // `HighlightRegistry` 在规范里是 maplike（delete 不存在的名字返回 false），但实现间有差异，
+    // 而这里首次进入时三个名字都还没注册；delete 一旦抛错，整个 effect 中断、标注高亮全失效
+    // （见 #57）。注册前清理与卸载清理共用同一个函数，也顺手去掉重复代码。
+    const unregister = (): void => {
+      for (const name of names) {
+        try {
+          css.highlights!.delete(name)
+        } catch {
+          // 名字本来就不在 registry 里：忽略。
+        }
+      }
+    }
+    unregister()
     const groups = new Map<ReaderMarkStyle, Range[]>()
     // 索引建一次、查找复用：原先是每条标注都 TreeWalker 遍历整章 + 逐字符 push，
     // 复杂度 O(标注数 × 章节字符数)，几十条标注的长章节在该 effect 每次重跑时都会卡主线程。
@@ -940,9 +984,7 @@ export function Reader({
       if (ranges.length === 0) continue
       css.highlights.set(`reader-mark-${style}`, new HighlightCtor(...ranges))
     }
-    return () => {
-      names.forEach((name) => css.highlights!.delete(name))
-    }
+    return unregister
   }, [marks, html, chapter?.id, loading, sentenceFocus, showTranslation])
 
   useEffect(() => {
@@ -1096,9 +1138,15 @@ export function Reader({
     if (!containerRef.current?.contains(range.commonAncestorContainer)) return
     const rect = range.getBoundingClientRect()
     setSelection(text)
+    // 浮栏是 `position: fixed` + `translate(-50%, -100%)`，`x` 是「中心点」。
+    // 原来的 `Math.min(innerWidth - 500, Math.max(500, center))` 在窗口窄于 1000px 时
+    // 上限比下限还小，会返回负数、把浮栏推出屏幕（分屏阅读必现）；这里先按
+    // 「可用的最大半宽」收敛，再用 min/max 夹住中心点（见 #58）。
+    const halfWidth = Math.min(TOOLBAR_HALF_WIDTH, Math.max(0, window.innerWidth / 2 - TOOLBAR_EDGE_PADDING))
+    const center = rect.left + rect.width / 2
     setToolbar({
-      x: Math.min(window.innerWidth - 500, Math.max(500, rect.left + rect.width / 2)),
-      y: Math.max(60, rect.top - 10),
+      x: Math.min(Math.max(center, halfWidth), Math.max(halfWidth, window.innerWidth - halfWidth)),
+      y: Math.max(TOOLBAR_TOP_PADDING, rect.top - 10),
     })
   }
 

@@ -153,8 +153,16 @@ function subscribeStream(channel: string, id: string, onDelta: (text: string) =>
   return () => ipcRenderer.removeListener(channel, listener)
 }
 
+/**
+ * 流 ID 只需进程内唯一，但 `Date.now()` 在同一毫秒内并发创建（章节问答 + 费曼评测同时发起）
+ * 时严重依赖 `Math.random()` 的碰撞概率；一旦撞车，两条流的分片会互相串台渲染到同一会话。
+ * 递增序号把同毫秒的情况变成确定性唯一，随机后缀再兜住窗口重载后与旧监听器重名。
+ */
+let streamSeq = 0
+
 function streamId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  streamSeq += 1
+  return `${Date.now().toString(36)}-${streamSeq}-${Math.random().toString(36).slice(2, 8)}`
 }
 
 /**

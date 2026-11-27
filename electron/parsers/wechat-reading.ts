@@ -6,8 +6,19 @@ const TITLE_WITH_AUTHOR = /^《(.+?)》\s*(?:作者|author)\s*[:：]\s*(.+)$/i
 const TITLE_BRACKETS = /^《(.+?)》$/
 const TITLE_LINE = /^(?:书名|title)\s*[:：]\s*(.+)$/i
 const AUTHOR_LINE = /^(?:作者|著者|author)\s*[:：]\s*(.+)$/i
-const NOTE_LINE = /^(?:想法|笔记|点评|评论|批注|note|thoughts?)\s*[:：]\s*(.*)$/i
-const HIGHLIGHT_PREFIX = /^(?:原文|划线|摘录|高亮|highlight|quote)\s*[:：]\s*/i
+// 微信读书的复制/导出既有「想法：…」也有「【想法】…」两种前缀写法。
+// 只认冒号形式时，`【想法】这段是我的评论` 会被当成划线原文写进 text，
+// 而 `【原文】句子` 会把 `【原文】` 留在正文里：text/note 字段直接错位。
+const NOTE_LABELS = '想法|笔记|点评|评论|批注'
+const HIGHLIGHT_LABELS = '原文|划线|摘录|高亮'
+const NOTE_LINE = new RegExp(
+  `^(?:【\\s*(?:${NOTE_LABELS})\\s*】|(?:${NOTE_LABELS}|note|thoughts?)\\s*[:：])\\s*(.*)$`,
+  'i',
+)
+const HIGHLIGHT_PREFIX = new RegExp(
+  `^(?:【\\s*(?:${HIGHLIGHT_LABELS})\\s*】|(?:${HIGHLIGHT_LABELS}|highlight|quote)\\s*[:：])\\s*`,
+  'i',
+)
 const MD_HEADING = /^#{1,6}\s+(.+)$/
 const MARKER_HEADING = /^[◆◇]\s*(.+)$/
 const BRACKET_HEADING = /^【(.+?)】$/
@@ -22,7 +33,13 @@ const SPECIAL_HEADING = /^(?:序言?|自序|前言|引言|导言|后记|尾声|�
 const EN_CHAPTER =
   /^(?:[Cc]hapter|[Pp]art|[Ss]ection)\s+(?:\d{1,4}|[IVXLCDM]{1,7})\b(?:\s|[:：.、·—–-]|$)/
 const UI_LINE = /^(?:微信读书(?:笔记|摘录)?|导出时间|阅读时间|阅读时长|阅读进度|笔记数|书评数)/
-const DATE_ONLY = /^[\d\s年月日:：/\-.,，]+$/
+/**
+ * 只把「确实带年月日/时间结构」的整行当元信息。
+ * 旧的 `^[\d\s年月日:：/\-.,，]+$` 会把任何纯数字/数字标点行（`2024`、`3.14`、表格里的数字行）
+ * 一并 continue 掉：既不进 textLines 也不触发 flush，用户的划线就这样被无痕删除。
+ */
+const DATE_ONLY =
+  /^(?:\d{4}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{1,2})?|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?)?|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{1,2}:\d{2}(?::\d{2})?)(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/
 const HTML_HINT = /<(?:!doctype|html|body|head|p|div|span|h[1-6]|br|section|article|li|blockquote|table|tr|td)\b/i
 
 const BLOCK_END =
@@ -218,11 +235,18 @@ export function parseWechatReadingNotes(input: string, fallbackTitle = DEFAULT_T
   if (title) for (const entry of entries) entry.title = title
   if (author) for (const entry of entries) if (!entry.author) entry.author = author
 
-  const seen = new Set<string>()
-  return entries.filter((entry) => {
-    const key = `${entry.title}\u0000${entry.author}\u0000${entry.text}\u0000${entry.note}\u0000${entry.location}`
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
+  // 只折叠**连续**重复的条目（导出里同一个块被原样重复粘贴时才会出现）。
+  // 全局去重会删掉合法的重复划线：同一句话在不同阅读轮次被划线，微信读书的「笔记数」里算两次，
+  // 这里无声合并后导入条数就对不上了，用户也无从察觉。
+  return entries.filter((entry, index) => {
+    const previous = entries[index - 1]
+    if (!previous) return true
+    return !(
+      previous.title === entry.title &&
+      previous.author === entry.author &&
+      previous.text === entry.text &&
+      previous.note === entry.note &&
+      previous.location === entry.location
+    )
   })
 }

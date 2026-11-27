@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { TASK_STATUSES as TASK_STATUS_VALUES } from '../../shared/types.js'
 import type { AiJobSnapshot, BackgroundTaskRecord, BookComposeOptions, FormatChapterOptions } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
+import { reportRendererError } from '../lib/report-error.js'
 import { shouldRestoreTask } from '../lib/task-status.js'
 import type { BackgroundTask, TaskFailure, TaskRetry } from '../components/TaskCenter.js'
 
@@ -423,6 +424,8 @@ export function useTasks(options: {
   // 每个任务已知的最新 updatedAt（毫秒）。listAiJobs 是异步快照，可能晚于实时事件返回，
   // 用它做单调守卫，避免把已经 done/error 的任务重新写回 running 并永久卡在「进行中」。
   const jobUpdatedRef = useRef(new Map<string, number>())
+  /** 任务列表读取失败提示是否已经弹过（避免重复刷新把同一条提示刷屏）。 */
+  const refreshErrorShownRef = useRef(false)
   const visibilityRef = useRef(options.isJobVisible)
   visibilityRef.current = options.isJobVisible
 
@@ -468,12 +471,32 @@ export function useTasks(options: {
     })
   }, [])
 
+  /**
+   * 任务表/任务快照读取失败时不再静默。
+   *
+   * 这两条刷新在启动、整本任务完成等路径上都会被调用：IPC 抛错时任务中心会一直停在过期
+   * 状态，用户既看不到进度也不知道要重试。这里落一条可诊断日志，并弹一次提示；
+   * 用 `refreshErrorShownRef` 去重，避免连续调用把提示刷屏，任何一次成功后复位。
+   */
+  const reportRefreshFailure = useCallback(
+    (scope: string, err: unknown) => {
+      reportRendererError(scope, err)
+      if (refreshErrorShownRef.current) return
+      refreshErrorShownRef.current = true
+      notify({ kind: 'error', text: t('任务列表加载失败，请稍后重试。') })
+    },
+    [notify],
+  )
+
   const refreshDurableTasks = useCallback(() => {
     void bridge
       .listBackgroundTasks()
-      .then(mergeDurableTasks)
-      .catch(() => undefined)
-  }, [mergeDurableTasks])
+      .then((records) => {
+        refreshErrorShownRef.current = false
+        mergeDurableTasks(records)
+      })
+      .catch((err: unknown) => reportRefreshFailure('tasks-refresh-bulk', err))
+  }, [mergeDurableTasks, reportRefreshFailure])
 
   const mergeAiJobs = useCallback((jobs: AiJobSnapshot[]) => {
     setTasks((current) => {
@@ -495,9 +518,12 @@ export function useTasks(options: {
   const refreshAiJobs = useCallback(() => {
     void bridge
       .listAiJobs()
-      .then(mergeAiJobs)
-      .catch(() => undefined)
-  }, [mergeAiJobs])
+      .then((jobs) => {
+        refreshErrorShownRef.current = false
+        mergeAiJobs(jobs)
+      })
+      .catch((err: unknown) => reportRefreshFailure('tasks-refresh-ai', err))
+  }, [mergeAiJobs, reportRefreshFailure])
 
   useEffect(() => {
     refreshDurableTasks()

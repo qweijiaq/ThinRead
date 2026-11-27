@@ -28,9 +28,29 @@ function formatCost(value: number): string {
   return `¥${value < 0.01 ? value.toFixed(4) : value.toFixed(2)}`
 }
 
+/**
+ * token 数来自 `bridge.getAiUsage`（IPC → DB），字段缺失时会拿到 `undefined`/`NaN`：
+ * `Math.round(NaN)` 仍是 `NaN`，`toLocaleString()` 会把它渲染成字面量 “NaN”（#72）。
+ * 口径与同文件的 `formatCost` 一致：非有限值直接显示占位符。
+ */
 function formatTokens(value: number): string {
+  if (!Number.isFinite(value)) return '—'
   return Math.max(0, Math.round(value)).toLocaleString()
 }
+
+/**
+ * 热力图时间范围（#73）。
+ *
+ * 原先写成 `[[90, t('90 天')], …]` 这样的混合元组数组，TS 推断成 `(string | number)[][]`，
+ * 取值时不得不写 `days as number` 断言 —— 元素顺序被调换也发现不了。用具名对象后
+ * `days` 天然是 number，断言可以删掉。`label` 存中文原文、渲染处才 `t()`：在模块作用域调用
+ * `t()` 会把 import 那一刻的语言固化，运行期切语言后按钮文案不再变化。
+ */
+const HEATMAP_RANGES: ReadonlyArray<{ days: number; label: string }> = [
+  { days: 90, label: '90 天' },
+  { days: 180, label: '半年' },
+  { days: 365, label: '一年' },
+]
 
 /**
  * 热力图分级阈值的**唯一**定义（#261）：读满 5 分钟 / 15 分钟 / 30 分钟各升一级，
@@ -506,18 +526,14 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         <div className="stats-section-head">
           <h2>{t('阅读热力图')}</h2>
           <div className="heatmap-range">
-            {[
-              [90, t('90 天')],
-              [180, t('半年')],
-              [365, t('一年')],
-            ].map(([days, label]) => (
+            {HEATMAP_RANGES.map((range) => (
               <button
-                key={days}
+                key={range.days}
                 type="button"
-                className={heatmapDays === days ? 'active' : ''}
-                onClick={() => setHeatmapDays(days as number)}
+                className={heatmapDays === range.days ? 'active' : ''}
+                onClick={() => setHeatmapDays(range.days)}
               >
-                {label}
+                {t(range.label)}
               </button>
             ))}
           </div>

@@ -99,15 +99,27 @@ function readerTags(value: unknown): string[] {
     .filter(Boolean)
 }
 
+/**
+ * Reader 的 `html_content`/`summary` 是排过版的正文，段落之间是 `<p>`/`<br>`。
+ *
+ * 旧实现先把 `<br>` 换成 `\n`，紧接着 `\s+ → ' '` 又把换行压回空格，
+ * 于是第一次替换完全是死逻辑，段落边界（以及笔记里的分段）永远留不下来。
+ * 现在按块级标签切行、只折叠行内空白，最后把 3 个以上连续换行压成 2 个。
+ */
 function plainText(value: unknown): string {
   return stringValue(value)
     .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|section|article|blockquote|li|ul|ol|h[1-6]|tr|table)\s*>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
-    .replace(/\s+/g, ' ')
+    .split('\n')
+    // 已经按行切开，这一层只会折叠行内空白（含 \r、制表符），换行本身留着。
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
 

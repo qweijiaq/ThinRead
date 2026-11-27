@@ -104,6 +104,20 @@ function isFinished(status: BackgroundTask['status']): boolean {
   return STATUS_FINISHED[status] ?? false
 }
 
+/** 进度条的最小可见宽度（%）：1/300 这种极低进度也要能看出「在跑」。 */
+const MIN_PROGRESS_PERCENT = 4
+
+/**
+ * 进度百分比限幅（#75）。
+ *
+ * `percent` 是 `done / total` 算出来的，上游统计异常时（重试把总数改小、`done` 被累加过头、
+ * 旧存档里字段为 NaN）会得到 >100 的值，`width: 130%` 会直接突破 `.progress-track` 造成溢出。
+ */
+function clampProgressPercent(percent: number): number {
+  if (!Number.isFinite(percent)) return MIN_PROGRESS_PERCENT
+  return Math.min(100, Math.max(MIN_PROGRESS_PERCENT, percent))
+}
+
 export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }: TaskCenterProps): JSX.Element | null {
   useLocale()
   const [open, setOpen] = useState(false)
@@ -203,8 +217,11 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                 {task.detail ? <p>{task.detail}</p> : null}
                 {task.failures && task.failures.length > 0 ? (
                   <ul className="task-failures">
-                    {task.failures.map((failure) => (
-                      <li key={failure.chapterId}>
+                    {/* key 用「章节 + 下标」（#74）：`failures` 是按章节累积的，重试后同一章节
+                        再次失败会被追加入列表，单用 `chapterId` 会产生重复 key，React 复用错行、
+                        移除时留下渲染残留。 */}
+                    {task.failures.map((failure, index) => (
+                      <li key={`${failure.chapterId}-${index}`}>
                         <strong>{failure.title}</strong>
                         <span>{failure.message}</span>
                       </li>
@@ -213,7 +230,7 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                 ) : null}
                 {task.status === 'running' && task.total > 0 ? (
                   <div className="progress-track">
-                    <div className="progress-fill" style={{ width: `${Math.max(4, percent)}%` }} />
+                    <div className="progress-fill" style={{ width: `${clampProgressPercent(percent)}%` }} />
                   </div>
                 ) : null}
                 <div className="task-row-actions">

@@ -96,7 +96,10 @@ export function OnboardingDialog({
       if (!aliveRef.current) return
       if (bookId) onOpenSample(bookId)
     } catch (err) {
-      if (aliveRef.current) setError(messageOf(err))
+      // 界面只给本地化整句：导入要经过 IPC → SQLite，原始报错里常带库文件的绝对路径与
+      // `SQLITE_*` 错误码，既没有译文也泄漏本地目录结构（见 #52）。
+      console.error('[onboarding] 导入示例书失败', messageOf(err))
+      if (aliveRef.current) setError(t('示例书导入失败，请重试。'))
     } finally {
       busyRef.current = false
       if (aliveRef.current) setBusy(false)

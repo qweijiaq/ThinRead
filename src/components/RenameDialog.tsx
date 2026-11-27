@@ -1,5 +1,5 @@
 import { t } from '../lib/i18n.js'
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
@@ -26,9 +26,25 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
   const openRef = useRef(open)
   openRef.current = open
   const closingRef = useRef(false)
+  // `<label>` 必须和输入框真正关联（#64）：原来两者是兄弟节点且没有 htmlFor/id，
+  // 点标签无法聚焦，读屏也读不到字段名，只能靠重复写一遍的 `aria-label` 兜底。
+  const fieldId = useId()
+  const secondaryFieldId = useId()
 
+  /**
+   * 只在 `open` 由 false 变 true 的那一次重置草稿（#63）。
+   * 原来的依赖是 `[open, value, secondaryValue]`，props 引用一变就无条件覆盖 `draft`，
+   * 等于把用户正在输入的内容静默丢弃（书名被同步/AI 改写回填时必现），`setSaving(false)`
+   * 还会打断正在进行的保存。
+   */
+  const wasOpenRef = useRef(false)
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      wasOpenRef.current = false
+      return
+    }
+    if (wasOpenRef.current) return
+    wasOpenRef.current = true
     setDraft(value)
     setSecondaryDraft(secondaryValue ?? '')
     setError(null)
@@ -119,9 +135,10 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
           </button>
         </div>
         <div className="form-row">
-          <label>{label}</label>
+          <label htmlFor={fieldId}>{label}</label>
           <input
             ref={inputRef}
+            id={fieldId}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -131,13 +148,13 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
               }
             }}
             maxLength={200}
-            aria-label={label}
           />
         </div>
         {secondaryLabel ? (
           <div className="form-row">
-            <label>{secondaryLabel}</label>
+            <label htmlFor={secondaryFieldId}>{secondaryLabel}</label>
             <input
+              id={secondaryFieldId}
               value={secondaryDraft}
               onChange={(event) => setSecondaryDraft(event.target.value)}
               onKeyDown={(event) => {

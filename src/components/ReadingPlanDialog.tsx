@@ -130,12 +130,26 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
 
   const chapterMap = useMemo(() => new Map((chapters ?? []).map((chapter) => [chapter.id, chapter])), [chapters])
   const done = useMemo(() => new Set(plan?.done ?? []), [plan?.done])
-  const totalChapters = chapters?.filter((chapter) => !chapter.hidden && chapter.chars > 0).length ?? 0
+  // 「总章节」的口径是「本书非隐藏且有字数」的章节（`buildReadingPlan` 也按这个集合排期）；
+  // 「已完成」必须取同一集合的交集：`plan.done` 是历史累积的章节 id，隐藏章/零字章/已被删除的章
+  // 都可能留在里面，直接用 `done.size` 会出现「已完成 12 / 总章节 10」，`Math.min(100, …)` 只是
+  // 把偏差盖住（见 #60）。
+  const planChapterIds = useMemo(
+    () =>
+      (chapters ?? [])
+        .filter((chapter) => !chapter.hidden && chapter.chars > 0)
+        .map((chapter) => chapter.id),
+    [chapters],
+  )
+  const totalChapters = planChapterIds.length
   const totalChars = plan?.days.reduce((sum, day) => sum + day.chars, 0) ?? 0
   const totalMinutes = readingPlanMinutes(totalChars)
-  const doneChapters = done.size
+  const doneChapters = useMemo(
+    () => planChapterIds.reduce((sum, id) => (done.has(id) ? sum + 1 : sum), 0),
+    [planChapterIds, done],
+  )
   const doneDays = plan ? readingPlanDoneDays(plan.days, plan.done) : 0
-  const progress = totalChapters > 0 ? Math.min(100, Math.round((doneChapters / totalChapters) * 100)) : 0
+  const progress = totalChapters > 0 ? Math.round((doneChapters / totalChapters) * 100) : 0
   const minuteOptions = [...new Set([...MINUTE_OPTIONS, dailyMinutes])]
     .sort((a, b) => a - b)
     .map((minutes) => ({ value: String(minutes), label: `${minutes} ${t('分钟')}` }))

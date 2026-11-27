@@ -743,8 +743,8 @@ html.theme-folio .primary-button.is-danger,
 html.theme-plain .primary-button.is-danger {
   background: var(--accent);
 }
-html.theme-folio .primary-button.is-danger:hover,
-html.theme-plain .primary-button.is-danger:hover {
+html.theme-folio .primary-button.is-danger:hover:not(:disabled),
+html.theme-plain .primary-button.is-danger:hover:not(:disabled) {
   background: var(--accent-dark);
 }
 

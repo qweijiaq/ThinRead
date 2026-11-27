@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import type { ChapterContent } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
+import { reportRendererError } from '../lib/report-error.js'
 
 import type { ToastState } from './useToast.js'
 
@@ -61,7 +62,13 @@ export function useTranslation(options: TranslationOptions): TranslationState {
           setProgress(job.total > 0 ? { done: job.done, total: job.total } : null)
         }
       })
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        if (cancelled) return
+        // 重连查询失败不能静默：切回一个正在后台翻译的章节时，面板既没有「翻译中」也没有
+        // 任何错误提示，用户会以为「翻译凭空消失」。这里不写 `error`（一次读失败不等于翻译
+        // 失败，后续进度事件会把面板接回来），只落一条可诊断日志。
+        reportRendererError('translation-reconnect', err)
+      })
     return () => {
       cancelled = true
     }

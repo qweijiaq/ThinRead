@@ -204,6 +204,10 @@
 .manual-content table {
   width: 100%;
   margin: 12px 0 20px;
+  /* `.markdown table`（150-layout.css）声明了 `table-layout: fixed`，同一特异性下会被
+     继承过来 → 手册里所有表格各列等宽（实测 820px 版心三列各 267.66px：Key/下载页 URL
+     这类长文本列和「档位」「按键」这类短列一样宽，行高翻倍）。手册表格的列宽应由内容决定。 */
+  table-layout: auto;
   border-collapse: collapse;
   font-size: 11.5px;
   line-height: 1.65;
@@ -219,9 +223,12 @@
 
 .manual-content th { background: var(--paper-3); color: var(--ink); font-weight: 600; }
 
+/* 原来写 `width: 100%`（同特异性但本文件在 150 之后，会盖掉 `.markdown img { max-width: 100% }`），
+   把手册截图一律拉伸到版心宽：任何原始宽度小于版心的配图都会被放大并变糊。改成 max-width 后
+   图片按固有宽度显示、只在超出版心时缩回。 */
 .manual-content img {
   display: block;
-  width: 100%;
+  max-width: 100%;
   height: auto;
   margin: 16px 0 24px;
   border: 1px solid var(--line);

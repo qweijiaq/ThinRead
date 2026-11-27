@@ -161,7 +161,10 @@ export async function combineAudioSegments(
       if (index % 5 === 0) await new Promise((resolve) => window.setTimeout(resolve, 0))
     }
   } finally {
-    void context.close()
+    // `AudioContext.close()` 返回 Promise：`void` 只丢掉返回值，rejection 仍会冒到
+    // 全局 unhandledrejection（main.tsx 会把它当崩溃上报）。关闭失败最多泄漏一个上下文，
+    // 不能让它盖掉上面真正抛出的解码失败 / 超时长错误。
+    void context.close().catch(() => undefined)
   }
   const merged = new Float32Array(totalSamples)
   let offset = 0

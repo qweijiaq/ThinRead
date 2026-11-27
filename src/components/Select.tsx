@@ -1,5 +1,5 @@
 import { t } from '../lib/i18n.js'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 
 export interface SelectOption {
@@ -88,6 +88,17 @@ export function Select({
     window.requestAnimationFrame(() => triggerRef.current?.focus())
   }
 
+  /**
+   * 统一的关闭语义（#65）：Escape 原本在 document、搜索框、每个选项三处各写一遍
+   * `setOpen(false)` + 把焦点还回触发器，漏掉一处就会变成「某个入口关不掉」或「关掉后丢焦点」。
+   * `focusTrigger` 只在键盘关闭时为 true：鼠标点到别处关弹层时抢焦点，会把焦点从用户刚点的
+   * 控件上拿走。
+   */
+  const closeMenu = useCallback((focusTrigger = false): void => {
+    setOpen(false)
+    if (focusTrigger) triggerRef.current?.focus()
+  }, [])
+
   useLayoutEffect(() => {
     if (!open) {
       setPosition(null)
@@ -122,16 +133,20 @@ export function Select({
 
   useEffect(() => {
     if (!open) return
+    // 调用方在弹层打开期间把 `disabled` 置 true（模型列表加载完、权限切换后禁用该 Select）时
+    // 必须立刻收起：弹层走 portal 挂在 body 上，触发器上的 `disabled` 拦不住它，选项仍可点、
+    // `onChange` 照旧触发（#65）。
+    if (disabled) {
+      closeMenu()
+      return
+    }
     function onPointerDown(event: PointerEvent): void {
       const target = event.target as Node
       if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return
       setOpen(false)
     }
     function onKey(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        triggerRef.current?.focus()
-      }
+      if (event.key === 'Escape') closeMenu(true)
     }
     function onScroll(event: Event): void {
       if (popoverRef.current?.contains(event.target as Node)) return
@@ -152,7 +167,7 @@ export function Select({
       window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', onResize)
     }
-  }, [open])
+  }, [open, disabled, closeMenu])
 
   function moveActive(delta: number): void {
     if (filteredOptions.length === 0) return
@@ -250,8 +265,7 @@ export function Select({
                         optionRefs.current[index]?.focus()
                       } else if (event.key === 'Escape') {
                         event.preventDefault()
-                        setOpen(false)
-                        triggerRef.current?.focus()
+                        closeMenu(true)
                       }
                     }}
                     placeholder={searchPlaceholder}
@@ -303,8 +317,7 @@ export function Select({
                           choose(option)
                         } else if (event.key === 'Escape') {
                           event.preventDefault()
-                          setOpen(false)
-                          triggerRef.current?.focus()
+                          closeMenu(true)
                         }
                       }}
                     >

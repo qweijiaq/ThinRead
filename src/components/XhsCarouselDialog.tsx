@@ -39,6 +39,13 @@ const XHS_AUDIT_OUTPUT_TOKENS = 2_000
 /** 字符 → token 的粗估系数（中英混排取 0.7 token/字）。 */
 const CHARS_PER_TOKEN_RATIO = 0.7
 
+/**
+ * AI 起标题时送进模型的上下文（#78）：最多取前 14 条笔记、拼起来截到 9000 字符。
+ * 这是提示词预算，不是排版参数 —— 多于此只会挤掉后面章节的内容、抬高单价。
+ */
+const TITLE_CONTEXT_MAX_NOTES = 14
+const TITLE_CONTEXT_MAX_CHARS = 9_000
+
 /** 只在导出/复制的那一刻把 blob 转成 data URL（`bridge.saveImage/copyImage` 只接受 data URL）。 */
 async function blobToDataUrl(blob: Blob): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
@@ -301,10 +308,10 @@ export function XhsCarouselDialog({
     setNotice(null)
     try {
       const source = notes
-        .slice(0, 14)
+        .slice(0, TITLE_CONTEXT_MAX_NOTES)
         .map((note) => `${note.title}\n${note.content}`)
         .join('\n\n')
-        .slice(0, 9000)
+        .slice(0, TITLE_CONTEXT_MAX_CHARS)
       const result = await bridge.optimizeShareCopy({
         title: plan?.title || bookTitle,
         body: source,
@@ -316,7 +323,11 @@ export function XhsCarouselDialog({
         setNotice(result.note ?? null)
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err))
+      // 起标题失败走错误通道（#78）：写进 `notice` 会被渲染成 `inline-notice`（`aria-live="polite"`
+      // 的 status），与同文件其它失败路径（`setActionError` → `inline-error` + `role="alert"`）不一致，
+      // 读屏也不会当成错误播报。用 `actionError` 而不是 `error`：后者是「读不到笔记」的前置错误，
+      // 会连坐清空已经排好的 previews。
+      setActionError(err instanceof Error ? err.message : String(err))
     } finally {
       setTitleBusy(false)
     }
@@ -417,7 +428,18 @@ export function XhsCarouselDialog({
         })),
       )
       const result = await bridge.saveImages(images, `${plan.title}${t(' - 小红书')}`)
-      if (result.saved) setNotice(`${t('已保存')} ${result.count} ${t('张到')} ${result.path}`)
+      if (!result.saved) {
+        // 用户在系统目录选择框里取消：主进程返回 `saved: false`，原来这里什么都不做，
+        // 界面静默、用户以为已经保存（#79）。
+        setNotice(t('已取消保存。'))
+      } else if (result.count < images.length) {
+        // `count` 是真正写出去的张数：部分失败时不能按成功文案报（#79）。
+        setNotice(`${t('已保存')} ${result.count}/${images.length} ${t('张，其余保存失败，请重试。')}`)
+      } else if (result.path) {
+        setNotice(`${t('已保存')} ${result.count} ${t('张到')} ${result.path}`)
+      } else {
+        setNotice(`${t('已保存')} ${result.count} ${t('张，请在下载目录查看。')}`)
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     } finally {

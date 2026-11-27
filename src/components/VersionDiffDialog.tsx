@@ -55,7 +55,15 @@ export function VersionDiffDialog({ current, versions, onClose }: VersionDiffDia
   const stats = useMemo(() => diffStats(lines), [lines])
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div
+      className="modal-backdrop"
+      // 只在「左键 + 落点就是遮罩本身」时关闭（#77）：原来对右键/中键同样触发（浏览器右键也会
+      // 派发 mousedown），用户想在遮罩上右键复制差异文本会被直接关掉；从正文拖选、
+      // 鼠标按下落在遮罩上时同样会误关。
+      onMouseDown={(event) => {
+        if (event.button === 0 && event.target === event.currentTarget) onClose()
+      }}
+    >
       <div
         ref={dialogRef}
         className="modal version-diff-modal"

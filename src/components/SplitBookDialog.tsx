@@ -16,14 +16,22 @@ interface SplitBookDialogProps {
 
 export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: SplitBookDialogProps): JSX.Element | null {
   useLocale()
-  const options = useMemo(
-    () =>
-      chapters.slice(1).map((chapter, index) => ({
-        value: chapter.id,
-        label: `${String(index + 2).padStart(2, '0')} · ${chapter.title}`,
-      })),
-    [chapters],
-  )
+  const options = useMemo(() => {
+    // 与侧边目录同口径（#70）：隐藏章节（封面/目录/广告/版权页）不参与拆分。原来直接
+    // `chapters.slice(1)`，隐藏章节会混进下拉、占据编号，用户按目录里的「02」去选会落到
+    // 另一章上，甚至能拆出一本只有封面的书。
+    const selectable = chapters.filter((chapter) => !chapter.hidden)
+    // 序号按**可见位置**算，和 `ChapterList`（`visible.forEach((chapter, index) => index + 1)`）
+    // 完全一致；不能用 `chapter.idx`，那是库里的全量序号，会把隐藏章节也算进去。
+    // 拆分点必须在书中间（主进程按全量章节校验 `splitIndex > 0`），所以只排除全书第一段：
+    // 第一段是隐藏的封面时，可见的第一章仍然是合法拆分点。
+    const firstChapterId = chapters[0]?.id
+    return selectable.flatMap((chapter, index) =>
+      chapter.id === firstChapterId
+        ? []
+        : [{ value: chapter.id, label: `${String(index + 1).padStart(2, '0')} · ${chapter.title}` }],
+    )
+  }, [chapters])
   const [fromChapterId, setFromChapterId] = useState('')
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -102,11 +110,19 @@ export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: Spli
           <>
             <label className="import-field">
               {t('新书从哪一章开始')}
-              <Select value={fromChapterId} onChange={setFromChapterId} options={options} ariaLabel={t('拆分位置')} />
+              <Select
+                value={fromChapterId}
+                onChange={setFromChapterId}
+                options={options}
+                ariaLabel={t('拆分位置')}
+                disabled={busy}
+              />
             </label>
             <label className="import-field">
               {t('新书书名')}
-              <input value={title} onChange={(event) => setTitle(event.target.value)} />
+              {/* 提交期间禁用（#71）：请求参数在点击「拆分成两本」那一刻就取好了，
+                  还能继续改书名只会被静默丢弃，却让人以为改后生效。 */}
+              <input value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} />
             </label>
             <p className="import-hint">{t('原书保留前面的章节；两本书共用同一份章节和笔记数据，之后可以分别改名。')}</p>
             <div className="merge-actions">

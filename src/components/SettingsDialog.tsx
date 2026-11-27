@@ -142,6 +142,26 @@ export function SettingsDialog({
   const [syncPassphrase, setSyncPassphrase] = useState('')
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
+  /** 「打开目录 / 打开外链」失败（#68）：这批按钮全部走主进程 IPC。 */
+  const [pathError, setPathError] = useState<string | null>(null)
+
+  /**
+   * 统一的「打开路径 / 外链」入口（#68）。
+   *
+   * `openBackupsDir`/`openDataDir`/`openSyncFolder`/`openRelease` 原来都是裸的 `void bridge.xxx()`：
+   * 失败时界面毫无反馈、控制台留一条 unhandled rejection，而 `openRelease` 在主进程还会校验
+   * URL 白名单并抛错（`app:open-release`），是最常见的失败路径。界面只给本地化整句，
+   * 原始错误留给 console。
+   */
+  async function openPath(run: () => Promise<unknown>): Promise<void> {
+    setPathError(null)
+    try {
+      await run()
+    } catch (error) {
+      console.error('[settings] 打开路径失败', error instanceof Error ? error.message : String(error))
+      setPathError(t('打开失败，请确认路径或链接是否有效。'))
+    }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -1055,7 +1075,7 @@ export function SettingsDialog({
           </div>
         )}
 
-        <div className="form-row">
+        <div className="form-row settings-advanced">
           <label>Readwise API Token</label>
           <input
             type="password"
@@ -1224,7 +1244,7 @@ export function SettingsDialog({
             >
               {backupBusy === 'library-import' ? t('导入中…') : t('导入整库')}
             </button>
-            <button type="button" className="text-button muted" onClick={() => void bridge.openBackupsDir()}>
+            <button type="button" className="text-button muted" onClick={() => void openPath(() => bridge.openBackupsDir())}>
               {t('打开备份目录')}
             </button>
             <button
@@ -1300,7 +1320,7 @@ export function SettingsDialog({
             <button
               type="button"
               className="text-button muted"
-              onClick={() => void bridge.openSyncFolder()}
+              onClick={() => void openPath(() => bridge.openSyncFolder())}
               disabled={!syncStatus?.folder || syncBusy !== null}
             >
               {t('打开同步文件夹')}
@@ -1386,11 +1406,11 @@ export function SettingsDialog({
               </button>
               {updateResult ? (
                 updateResult.error ? (
-                  <button type="button" className="text-button muted" onClick={() => void bridge.openRelease(updateResult.url)}>
+                  <button type="button" className="text-button muted" onClick={() => void openPath(() => bridge.openRelease(updateResult.url))}>
                     {`${t('检查失败，打开 Releases')}`}
                   </button>
                 ) : updateResult.hasUpdate ? (
-                  <button type="button" className="text-button accent" onClick={() => void bridge.openRelease(updateResult.url)}>
+                  <button type="button" className="text-button accent" onClick={() => void openPath(() => bridge.openRelease(updateResult.url))}>
                     {`${t('发现新版本')} v${updateResult.latest} · ${t('去下载')}`}
                   </button>
                 ) : (
@@ -1401,10 +1421,18 @@ export function SettingsDialog({
           </div>
         ) : null}
 
+        {/* 「打开目录 / 打开外链」的失败提示（#68）：这几个按钮分散在备份、同步、更新和页脚，
+            提示统一放在正文末尾，任何一处失败都能看到。 */}
+        {pathError ? (
+          <div className="inline-error" role="alert">
+            {pathError}
+          </div>
+        ) : null}
+
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="text-button muted" onClick={() => void bridge.openDataDir()}>
+          <button type="button" className="text-button muted" onClick={() => void openPath(() => bridge.openDataDir())}>
             {t('打开数据目录')}
           </button>
           <button type="button" className="text-button" onClick={onOpenManual}>

@@ -95,6 +95,10 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  /* 只读 inline-size 的查询容器：窄舞台下 `.map-edge-detail` 会占满整行，右下角图例必然
+     被压在下面（见 190-map-flow.css 的 @container 规则）。inline-size 的尺寸包含对块级
+     布局无副作用（宽度本来就来自父容器）。 */
+  container-type: inline-size;
   border: 1px solid var(--line);
   border-radius: 14px;
   background:

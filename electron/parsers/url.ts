@@ -175,6 +175,8 @@ function metaContent($: cheerio.CheerioAPI, selectors: string[]): string {
 }
 
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'])
+/** 懒加载属性即使不参与渲染，也可能被渲染层再次拿去发外链请求，必须一并清掉。 */
+const LAZY_IMAGE_ATTRS = ['srcset', 'data-src', 'data-original', 'data-lazy-src', 'data-actualsrc', 'data-url', 'loading']
 
 /**
  * 把正文里的远程图片下载成 data URL，避免 Reader 的 CSP 拦截外链。
@@ -183,7 +185,11 @@ const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'im
 export async function inlineRemoteImages(html: string, baseUrl: string): Promise<string> {
   const $ = cheerio.load(`<div id="__content">${html}</div>`)
   const root = $('#__content')
-  const images = root.find('img').toArray().slice(0, MAX_IMAGES)
+  const found = root.find('img').toArray()
+  // 超出配额的图片不会进入下载队列：留着原始远程 src，在 Reader 的 CSP 下必然渲染成坏图，
+  // 所以按「失败的图片直接移除」的同一口径删掉，而不是留在正文里。
+  for (const extra of found.slice(MAX_IMAGES)) $(extra).remove()
+  const images = found.slice(0, MAX_IMAGES)
   let totalBytes = 0
   let next = 0
 
@@ -193,7 +199,7 @@ export async function inlineRemoteImages(html: string, baseUrl: string): Promise
       if (index >= images.length) return
       const node = $(images[index]!)
       const source = node.attr('src')?.trim() ?? ''
-      node.removeAttr('srcset')
+      for (const attr of LAZY_IMAGE_ATTRS) node.removeAttr(attr)
       if (!source || source.startsWith('data:')) {
         if (!source) node.remove()
         continue

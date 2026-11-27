@@ -361,8 +361,11 @@
   position: sticky;
   top: 0;
   z-index: 5;
-  margin: 0 0 6px;
-  padding: 8px 0 4px;
+  /* 间距必须落在 padding 里：原来 `margin: 0 0 6px` 的 6px 不在背景盒内，吸顶后下方卡片
+     从这条缝里滚过，标题/文字会透出来闪现（实测 1200×800、滚动 300px 时缝里 4800 个
+     非底色像素）。并入 padding-bottom 后背景连续覆盖。 */
+  margin: 0;
+  padding: 8px 0 10px;
   background: var(--paper);
 }
 .notes-filters .notes-toolbar {
@@ -555,8 +558,18 @@ html.theme-night .code-block-action:hover {
   background: rgba(255, 255, 255, 0.09);
   color: #f2ebdd;
 }
+/* 只压正文插图（.markdown 里的图片）。书封、发布/分享/小红书预览都是应用自己排版的
+   卡片，天生深底或本身就需要准确配色，一刀切降 12% 亮度会把封面细节和卡片对比一起糊掉；
+   而且 `filter` 会给元素生成新的包含块与层叠上下文，作用面越小越安全。 */
 html.theme-night img {
   filter: brightness(0.88);
+}
+html.theme-night .book-cover-frame img,
+html.theme-night .publish-preview img,
+html.theme-night .share-preview-frame img,
+html.theme-night .xhs-preview-frame img,
+html.theme-night .xhs-thumb img {
+  filter: none;
 }
 
 .app.is-focus .workspace > .side-resizer {
