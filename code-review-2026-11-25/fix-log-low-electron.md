@@ -98,3 +98,52 @@ docx 正文取 body 首个子节点、临时文件加 UUID 后缀并清理残片
    日志多代滚动）；
 3) 跨进程/跨事件时机的可靠性（阅读位置走 parseIpc、收录请求改队列并在窗口每次加载完成后 flush、
    pdf-cover 区分超时与信号终止、e2e 自检给出可定位的错误）。
+
+## 第 4 波（61–70，收尾：队列至此清空）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 61 | electron/parsers/pdf-ocr.ts:173 | FIXED（机制与报告不同） | 核对 `scripts/pdf-ocr.swift`：**stdout 只有 meta 行（:114）与逐页 JSON（:204）**，根因全走 stderr（`FileHandle.standardError.write`，:63 `cannot open pdf`、:118 `page range exceeds limit`、:122 `invalid page range`、:188 `cannot allocate bitmap`、:209 `cannot serialize result`、:216 `N page(s) failed: …`），不存在报告说的 `{"error": "..."}` JSON，空 catch 实际没吞掉任何根因。但「用户看不到根因」是真的：这些英文标记被原样拼进中文提示（旧行为：`OCR 进程退出（1）：cannot open pdf`）。新增 `describeOcrFailure()` 把已知标记翻成可行动的说明，未识别的保留原文；`code === 0` 却无页面的分支也带上 stderr 摘要。**实测**（真跑 swift）：`parseScannedPdf('/tmp/definitely-not-a-pdf-12345.pdf')` → `OCR 进程退出（1）：这个 PDF 打不开（文件可能已损坏、被加密或没有访问权限）。` |
+| 62 | electron/parsers/pdf-vision.ts:114 | FIXED | 区间不再 `Math.max/Math.min` 静默裁剪：start/end 任一落在 `[1, total]` 之外都抛 `页码范围无效：<part>（这本 PDF 共 <total> 页）`（与单页提示同口径），`start > end` 单独提示「起始页大于结束页」。**实测**：`('200-300', 150)`、`('1-0', 150)`、`('0-5', 150)` 均带总页数抛错，`('9-3', 150)` 抛「起始页大于结束页」，`('1-150', 150)` 仍是 150 页。 |
+| 63 | electron/parsers/pdf-vision.ts:397 | FIXED | 新增 `formatPageRanges()` 把升序页码压成区间列表，「未解析的页面」提示从 `第 1–200 页` 改成 `第 1–3、50、200 页`：离散选页的用户不会再以为中间页已解析而不再补导。**实测**：`[1,2,3,50,200] → '1–3、50、200'`、`[7] → '7'`、`[] → ''`。 |
+| 64 | electron/parsers/url.ts:55 | FIXED | 超出 `MAX_IMAGES` 的图片从 `slice` 丢弃改为 `remove()`：它们不会进下载队列，留着远程 `src` 在 Reader 的 CSP 下必然变坏图。下载前统一按 `LAZY_IMAGE_ATTRS` 清 `srcset`/`data-src`/`data-original`/`data-lazy-src`/`data-actualsrc`/`data-url`/`loading`，渲染层拿不到外链地址。**实测**：25 张图输入 → 输出 20 张 `<img>`，无 `p20..p24` 远程 src、无 `data-src`/`lazy` 残留。 |
+| 65 | electron/parsers/wechat-reading.ts:9 | FIXED | `NOTE_LINE`/`HIGHLIGHT_PREFIX` 由字面量改为按 `NOTE_LABELS`/`HIGHLIGHT_LABELS` 拼的正则，两种前缀写法都认：`【想法】…`/`【原文】…` 与 `想法：…`/`原文：…`。**实测**：`【原文】划线 + 【想法】评论` 交替的 4 行 → 2 条 entry，text/note 各就各位，标记无残留。 |
+| 66 | electron/parsers/wechat-reading.ts:99 | NEEDS-DECISION | 报告成立（中文长划线被硬换行拆开时，`join(' ')` 会插出「经济社 会」这种断词空格，影响语义索引与查重 key），但修法会改契约：`tests/wechat-reading.test.ts:77` 断言 `'笔记第一行 笔记第二行'`、`:87` 断言 `'直觉回答常常出错。 慢思考需要注意力。'`——两条都是 CJK|CJK 边界按空格拼接。改成「两侧 CJK 直接拼」必然破这两条，而 `tests/` 不在本次可写边界内。从文本本身无法区分「硬换行断词」与「两条独立笔记行」（同一正则、同一行结构）。**需要决策**：`note`/`text` 的行拼接是否改成 CJK 无缝拼接（需同时更新上述两条断言），还是维持空格拼接并把断词问题当作已知损失。 |
+| 67 | electron/parsers/wechat-reading.ts:123 | FIXED | `DATE_ONLY` 从「纯数字/数字标点全吞」改为只匹配确有年月日/时间结构的整行（`2024-01-05`、`2024/1/5`、`2024.1.5`、`2024年1月5日`、`1月5日`、`10:30`，可带时间后缀）。**实测**：`2024`、`3.14`、`1 2 3` 三行现在都进 `text`（旧行为三者全被丢弃且不 flush），头部 `2024-01-05 10:30` 仍按元信息丢弃。 |
+| 68 | electron/parsers/wechat-reading.ts:191 | FIXED | 全局 `seen` 去重改为只折叠**连续**重复（前后条目的 title/author/text/note/location 全等）。**实测**：`同句 / 另一条 / 同句` → 3 条（旧行为 2 条，第二条合法划线被无声删除）；`同句 / 同句` → 1 条。 |
+| 69 | electron/preload.ts:156 | FIXED | 流 ID 加进程内递增序号（`<时间36>-<seq>-<随机6位>`）：同毫秒并发创建（章节问答 + 费曼评测）不再靠 `Math.random()` 的碰撞概率区分，撞车导致两条流分片串台的风险消失。不用 `crypto.randomUUID()` 是因为 preload 跑在 `sandbox: true`（electron/main.ts:385）里，只能拿到渲染端 Web Crypto，`randomUUID` 还受 secure-context 约束；序号是确定性的，不依赖运行时特性。 |
+| 70 | electron/readwise.ts:102 | FIXED | `plainText` 保住了块级边界：`<br>` 与 `</p|div|section|article|blockquote|li|ul|ol|h1-6|tr|table>` 先换行，再剥标签，最后**按行**折叠行内空白（`\s+ → ' '`）并把 3+ 连续换行压成 2。旧实现 `\s+ → ' '` 把 `<br>` 换出来的 `\n` 立刻压回空格，第一次替换是死逻辑，段落永远留不下来。**实测**：`<p>第一段正文。</p><p>第二段正文。<br>换行后的第三行。</p>` → `"第一段正文。\n第二段正文。\n换行后的第三行。"`。 |
+
+9 FIXED + 1 NEEDS-DECISION（66）。主线三类：
+1) 用户输入/外部文本的判定口径（PDF 区间越界要报总页数、离散选页要说清解析了哪几页、
+   微信读书的方括号前缀与日期行、纯数字正文不再被当元信息、重复划线只折叠连续重复）；
+2) 失败要留痕且可读（OCR 的英文 stderr 标记翻成可行动的中文，真跑 swift 验证过）；
+3) 不留坏数据/坏请求（超配额图片直接删、懒加载属性清干净、Reader 正文段落边界保留、
+   流 ID 同毫秒唯一）。
+
+### 收尾验证（真跑，原始输出）
+
+```
+$ pnpm exec tsc --noEmit -p tsconfig.node.json
+TSC_EXIT=0
+
+$ pnpm test
+1..331
+# tests 331
+# suites 0
+# pass 330
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+```
+
+基线（改动前，同一台机器）：`TSC_EXIT=0`、`331 用例 / 330 通过 / 0 失败 / 1 skipped`，与收尾一致。
+
+收尾期间出现过一次**不属于本 lane 的红灯**，记录在此避免误判：
+`pnpm test` 于 10:26 报 `not ok 106 - every literal passed to t() has an English translation`
+（`src/components/PublishDialog.tsx`、`src/components/OnboardingDialog.tsx` 两个 `t()` 字面量缺英文翻译）。
+这两个文件的 mtime 是 10:25:55 / 10:26:10、`src/lib/locales/en.json` 是 10:28:10——是 components lane
+在并行编辑中，`src/` 也不在本 lane 的写边界内。等该 lane 补完 `en.json` 后重跑即恢复
+`pass 330 / fail 0`，本 lane 的 6 个改动全部在 `electron/`（`git diff --stat -- electron shared`：
+6 files changed, 120 insertions(+), 19 deletions(-)），未产生任何未跟踪文件。

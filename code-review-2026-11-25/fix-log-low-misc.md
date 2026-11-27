@@ -150,3 +150,120 @@ toast 长 URL 溢出 78px → 0；`.qa-messages` 空态/有消息宽度差 12px 
 `scripts/docling-parse.py` 走 `python3 -m py_compile`，`scripts/round-icon.swift` 走 `swiftc -typecheck`，
 `scripts/shots/*.js` 走 `node --check`。临时探针页与截图脚本都在 `/tmp`，仓库内无新增文件、
 `scripts/__pycache__` 已删。
+
+## 第 4 波（41–65，收尾）
+
+批次：`fix-queue-low/misc.md` 第 **41–65** 条（25 条，misc 线最后一批）。
+第 3 波探针已逐条实测过这 25 条，本波只负责按那些结论落地 + 用同一套探针复测关键计算值。
+边界：`src/styles/`、`scripts/`、`tests/`、`browser-extension/`、`index.html`、`.github/`。
+
+**实测环境**（与第 2/3 波同一套）：`pnpm build:renderer` 产出真实 `dist/assets/index-*.css`，
+用 Electron 44 打开 `/tmp` 下的探针页（DOM 照抄组件 JSX），先注入**改前**的 CSS 快照测一遍，
+再注入改后的 CSS 测一遍；`elementFromPoint` 每次测量前先 `scrollIntoView`（否则视口外一律返回
+null）；hover 走真实指针事件；滚动链走 CDP `Input.dispatchMouseEvent(mouseWheel)`；
+像素计数走 `capturePage().toBitmap()`，DPR = 2。
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 41 | `src/styles/120-knowledge-map.css:135` | FIXED（第 3 波已落地，本波复测） | `.map-node` 已带 `transition: opacity 0.15s ease`。实测 computed `transition-property: opacity` / `transition-duration: 0.15s`；加 `is-dim` 后两帧读到的 opacity 是 **1**（还在过渡中），320ms 后落到 **0.14** —— 是渐变而不是一帧跳变。改前（第 3 波之前的快照）同一个类读到 `transition-property: all` / `0s` |
+| 42 | `src/styles/120-knowledge-map.css:313` | FIXED（第 3 波已落地，本波复测） | `.map-relation > .map-empty { position: static; margin: auto }`。实测 `.map-empty` computed `position` = **static**、rect **193.41×102.09**（在流内居中，不再是 `inset:0` 的整块视口）；`elementFromPoint` 打在返回按钮中心命中 **`button`**（改前命中 `.map-empty`） |
+| 43 | `src/styles/130-ai-lab.css:28` | SKIPPED | **不成立**：主进程窗口 `minWidth: 1080`（`electron/main.ts:373`），`.lab-layout` 是 `230px + minmax(0,1fr)`、`.lab-view` 左右 36px、`.lab-main` 26px，1080 窗口下 `.lab-main` 可用宽 **740px**（第 3 波实测），`lab-tool-head` / `lab-run-row` 都不溢出。窄视口回退在这个应用里够不到 |
+| 44 | `src/styles/130-ai-lab.css:163` | FIXED | 复核成立。第 3 波已加 `min-width: 0`（撑到 1777px 的爆宽没了：`.lab-main` clientWidth 654 / scrollWidth 654，两侧一致），但 chip 仍 `white-space: normal` + `overflow: visible` + `text-overflow: clip`，长书名在药丸里折成多行、文字溢出圆角。改为 `max-width: 100%` + `overflow: hidden` + `white-space: nowrap` + `text-overflow: ellipsis`。实测 60+300 字符书名：chip 高度 **61.14px（多行）→ 27.05px（单行）**，`scrollWidth 1681 / clientWidth 600`（1081px 文字被省略号收掉），容器 0 溢出 |
+| 45 | `src/styles/160-relation-graph.css:674` | SKIPPED | **不成立**：两处 `MiniMap` 都显式 `position="top-left"`（`KnowledgeMap.tsx:1031`、`LabRelationGraph.tsx:1008`，尺寸 148×104），而 `.relation-edge-detail` 是 `bottom: 14px; left: 50%` 的底部居中面板 —— 上下各占一端，任何画布宽度都不会重叠 |
+| 46 | `src/styles/170-tasks-data.css:65` | FIXED | 复核成立。`.task-center-panel` 的第一个 div 子节点是 `.task-center-head`（有用量时还有 `.task-usage`），所以 `.task-row:first-of-type` 实测命中 **0** 个，三行的 `border-top` 全是 `1px rgb(230,226,216)`（首行与 head 的 `margin-bottom: 8px` 叠成双线）。改成 `.task-row + .task-row { border-top }` 后：第 1 行 **0px**、第 2/3 行 **1px** |
+| 47 | `src/styles/180-pdf-xhs.css:96` | FIXED | 复核成立。`type="number"` 的 48px 输入框里，数字字形中心比输入框中心偏左 **15.9 DPR px（−7.95 CSS px）**：左侧留白 7.55px、右侧 23.45px（差值就是 Chromium 的上下调节箭头）。加 `::-webkit-inner/outer-spin-button { -webkit-appearance: none; margin: 0 }` 后：偏左 **0.9 DPR px（−0.45 CSS px）**，左右留白 15.05 / 15.95px |
+| 48 | `src/styles/180-pdf-xhs.css:126` | FIXED | 复核成立。徽标/状态的包含块原本是滚动容器 `.pdf-canvas-wrap`：把 wrap 滚到 (800, 300) 后，「正在渲染…」从 x=624.55 跑到 **x=−175.45**（离 `.pdf-viewer` 右边缘 828px），状态文案同样跑出可视区，两个都判定为「不在滚动口内」。修法：`.pdf-canvas-wrap` 不再当定位祖先，两个徽标改挂不滚动的 `.pdf-viewer`（`position: relative`），并显式给全坐标（状态居中、渲染徽标右下角，避开工具栏控件）。实测滚动后位置不变：渲染徽标离 viewer 右 16px / 下 14px，两者都判「在滚动口内」 |
+| 49 | `src/styles/180-pdf-xhs.css:331` | FIXED | 复核成立。`.xhs-warnings` 原本 `display: block` + `gap: normal`，三条警告 `<p>` 的 `margin: 0` 且容器无间距 → p 与 p 之间实测 **0px / 0px**。改 `display: grid; gap: 6px` 后：**6px / 6px**，整块高度 74.45 → 86.45px |
+| 50 | `src/styles/190-map-flow.css:145` | FIXED | 复核成立。`max-width: min(520px, calc(100% - 220px))` 在 200px 舞台里算出 −20px→钳到 0：面板实测 **23px 宽**、`.map-edge-detail-path` 的 clientWidth **0**（文字完全不可读），且与右下角图例重叠。改成 `min(520px, calc(100% - 24px))` + `.map-stage` 加 `container-type: inline-size`、窄舞台 `@container (max-width: 760px)` 收起图例：200px 舞台 → 面板 **174px**、路径可见 81px、图例 `display: none`、不重叠；700px → 图例仍收起（<760）；980px → 面板 275.85px（与改前一致）、图例 `flex`、不重叠 |
+| 51 | `src/styles/190-map-flow.css:476` | FIXED | 复核成立且比队列说的更明确：`color-mix(in srgb, var(--paper) 70%, #000 4%)` 百分比和只有 74%，规范把余量当透明 → 实测 computed 是 `color(srgb 0.9163 0.9089 0.8903 / 0.74)`，**alpha 189/255**，即整块 74% 不透明。改成和为 100% 且混 theme 的 `--ink`：`color-mix(in srgb, var(--paper) 94%, var(--ink) 6%)` → **alpha 255**。夜间主题下这才有层次：改前 pre `[20,22,26]` vs 夜间纸面 `[21,23,26]`（差 1.7，等于没有），改后 `[34,35,38]`（差约 22）；浅色主题 pre 与纸面差 23（改前 23，肉眼不变） |
+| 52 | `src/styles/200-manual-onboarding.css:207` | FIXED | 复核成立。`.markdown table` 的 `table-layout: fixed` 同特异性且本文件在后 → 实测 `table-layout: fixed`，820px 版心三列 **267.66 / 267.66 / 267.67**（Key/URL 长列与「档位」短列等宽，首行被撑到 52.94px 高）。改为 `table-layout: auto`：三列 **52.52 / 465.24 / 285.23**，两行都 33.97px，整表 121.88 → 102.91px |
+| 53 | `src/styles/200-manual-onboarding.css:229` | FIXED（局部）/ 比例部分 NEEDS-DECISION | 前半成立、后半不可在边界内做。`width: 100%` 盖掉 `.markdown img { max-width: 100% }`：400×260 的图实测被拉到 **802px 宽（放大 2 倍，高度 523.3px）**；改成 `max-width: 100%` 后 **400px 宽（rect 402 含左右各 1px 边框）**，不再放大。剩下「15 张图没有占位比例 → 解码时滚动高度跳」必须由生成侧（`scripts/build-manual.mjs` 写 `width`/`height`）配合重新生成 `docs/user-manual.html`，而 `docs/` 与 `src/assets/user-manual.md` 都在本波边界外。现成补丁见 §C1 |
+| 54 | `src/styles/210-settings-plan.css:66` | FIXED | 复核成立并**实测出滚动链**：computed `overscroll-behavior-y` 由 `auto` → `contain`（`.settings-body` 与 `.reading-plan-days` 两处）。链路实验：指针停在 `.settings-body`（已滚到底，`scrollTop 324 = max 323`），连发三发 160px 滚轮 —— 改前外层工作区 **160 → 320 → 480**（每一发都往上传），改后**停在 160**。剩这 160px 是探针自己的第一发伪影：同一脚本的控制组里内层还余 323px、不该链式传递，两版也都会让外层动 120px，CSS 无关 |
+| 55 | `src/styles/220-code-verify.css:7` | FIXED | 复核成立。`--code-bg: color-mix(in srgb, var(--paper-2) 91%, var(--ink) 3%)` 的百分比和 94% → 实测 computed `color(srgb 0.960075 0.956154 0.940592 / 0.94)`，**alpha 240/255**（那 6% 成了透明度，不是「未混合」）。改成和为 100% 的 `97% / 3%` → `color(srgb 0.961765 0.957843 0.942275)`，**alpha 255**；颜色本身只动了 ≤1/255（本意就是 3% ink，改的是那段凭空的 6% 透明 + 与相邻 `--code-head-bg` 单百分比写法不一致） |
+| 56 | `src/styles/230-pdf-inline.css:290` | FIXED | 复核成立（潜在）。`.pdf-page-stage` computed `flex: 0 1 auto`，能对齐只是因为 flex item 的 `min-width: auto` 恰好挡住收缩。显式写 `flex: 0 0 auto` 后 computed 为 **`0 0 auto`**；900px 画布放进 520px 滚动口，stage 与 canvas 都仍是 900px（不再依赖自动最小尺寸） |
+| 57 | `src/styles/230-pdf-inline.css:308` | FIXED | 复核成立。绘制态下 `.pdf-annotation-layer.is-annotating` 的 `pointer-events: auto` 会连同子项一起命中：`.pdf-annotation` computed `pointer-events` = **auto**，`elementFromPoint` 打在旧框中心命中 **`mark.pdf-annotation`**（抬手就把选中项改回旧框）。加 `.is-annotating .pdf-annotation { pointer-events: none }` 后：**none**，同一坐标命中 **`div.pdf-annotation-layer is-annotating`** |
+| 58 | `src/styles/250-visual-upgrade.css:151` | FIXED | 复核成立（`el.matches(':hover') === true` 的真实指针 hover）。改前禁用主按钮背景从 `rgb(27,26,23)` 变 **`rgb(0,0,0)`**（硬编码 `--primary-hover`），`cursor: default`；`.is-danger` 禁用态从 `rgb(157,59,48)` 变 **`rgb(135,51,41)`** —— 后者是**另一个漏网**：`150-layout.css:569` 与 `160-relation-graph.css:746` 的 `.primary-button.is-danger:hover` 没有 `:not(:disabled)`，特异性又高于「禁用态不命中」的那条。三处一并改 `:hover:not(:disabled)` / `:active:not(:disabled)`，并在 `:disabled` 补 `cursor: not-allowed`。改后：两枚禁用按钮 hover 期间背景分别停在 `rgb(27,26,23)` / `rgb(157,59,48)`，`cursor: not-allowed`，`transform: none`。对照：启用态主按钮 hover 仍变 `rgb(0,0,0)`（测法有效） |
+| 59 | `src/styles/250-visual-upgrade.css:469` | FIXED | 复核成立。重置清单漏了 `kind-point` / `kind-condensed`：实测两者 `border-left-color` 仍是 **`rgb(156,74,47)`（= --accent）**，而 `kind-claim` / `kind-summary` 是 `rgb(230,226,216)`（= --line）。补进清单后四种 kind 全部 `rgb(230,226,216)`；顺手删掉 `.note-card` 里重复的 `border-left: 1px solid var(--line)`（`border` 简写已覆盖） |
+| 60 | `src/styles/260-late-polish.css:341` | FIXED | 复核成立并**实测出透光像素**。改前 `margin: 0 0 6px` / `padding: 8px 0 4px`：吸顶后测「筛选条内容底 +4px 起、连续 6px」这条带（改前正是那 6px margin，改后落在 padding 内），滚动 150px 时带内 **10757 / 10992 个像素不是纸色（97.9%）** —— 卡片整条从缝里透出来。改成 `margin: 0` + `padding: 8px 0 10px`（底部总间距仍是 10px，与原来 6+4 一致）后：**54 / 10992（0.5%）**，只剩吸顶条下边缘的抗锯齿像素 |
+| 61 | `src/styles/260-late-polish.css:561` | FIXED | 复核成立。`html.theme-night img { filter: brightness(0.88) }` 一刀切：实测夜间模式下书封 `.book-cover-frame img`、小红书预览 `.xhs-preview-frame img` 与正文插图全是 **brightness(0.88)**。改为只对正文插图生效 + 应用自排版的图片显式 `filter: none`（书封 / 发布预览 / 分享卡 / 小红书预览与缩略图）。改后：封面 **none**、预览 **none**、正文插图仍是 **brightness(0.88)**；浅色主题一律 `none`（无回归） |
+| 62 | `src/styles/270-deep-components.css:50` | SKIPPED | **不成立（实测），且队列给的改法反而更差**。① `body { overflow: hidden }`（`010-foundation.css:211`）让文档永远不出现经典滚动条 —— 实测 `innerWidth − documentElement.clientWidth = 0`（连 `--disable-features=OverlayScrollbar` 都还是 0），所以 `100vw` 恒等于布局视口宽，32px 余量不会被滚动条吃掉；② `.modal-backdrop` 是 `place-items: center` 的 grid，弹窗是 auto 轨道里的 grid item，百分比 max-width 会按「item 自己的轨道」解析：同一弹窗放进 400px 宽的 backdrop，改前 `maxWidth 1248px → 实际 560px`（溢出 162px），换成 `calc(100% - 32px)` 后是 `528px`（溢出仍有 128px，只是少了 32px，并不是夹到 backdrop 内）。已回退成 `calc(100vw - 32px)` 并把这两条实测写进注释，免得后人再改一次 |
+| 63 | `src/styles/270-deep-components.css:110` | FIXED | 复核成立。`.xhs-head` 是不换行的 space-between flex，标题块 `min-width: auto` 撑开 → 关闭按钮被压成 **21.22×30**（宽度掉了 8.78px）。补 `.xhs-head > div { min-width: 0 }` + `.xhs-head > button { flex: 0 0 auto }`（与 `.import-head`/`.share-head` 同口径）后：按钮 **30×30**，head 无横向溢出，h2 在 400px 内折行（`overflow-wrap: anywhere` 原本就有） |
+| 64 | `tests/pdf-viewer-smoke.js:82` | FIXED | 复核成立。断言文案把「PDF 页码初值」写成「第一章」，且丢掉了实际值。拆成两个分支：找不到输入框 → 「原版查看器里找不到页码输入框（input[type="number"]）」；初值不对 → 「PDF 页码初值不是 1，实际是 "3"」（带 `JSON.stringify(pageInput.value)`，空值也看得见）。`node --check tests/pdf-viewer-smoke.js` 通过 |
+| 65 | `tsconfig.json:15` | NEEDS-DECISION | 复核成立，但落点全在边界外（`tsconfig.json` + `src/hooks/`）。实测开启后的爆炸半径：`tsc --noEmit -p tsconfig.json --verbatimModuleSyntax` → **4 个错误**，全是 `src/hooks/useBookshelf.ts(5,3)~(8,3)` 的 TS1484（`ChapterContent` / `ChapterMeta` / `ReaderMark` / `ReaderStyle` 需要 `import type`）；`tsconfig.node.json` **0 个**，`tsconfig.test.json` 同样 4 个。补丁见 §C2 |
+
+## 第 4 波小结（41–65）
+
+统计：**18 FIXED**（41、42 为第 3 波已落地本波复测；44、46、47、48、49、50、51、52、54、55、56、57、58、59、60、61、63、64 为新落地）、
+**3 SKIPPED**（43、45、62）、**2 NEEDS-DECISION**（53 的占位比例、65）、#53 的拉伸部分按 FIXED（局部）计。
+62 是这一波唯一「复核后不成立」的：队列的 `100%` 改法在 grid + auto 轨道里根本不夹宽度，已回退。
+
+带实测的几条（改前 → 改后）：
+- #44 长书名 chip 多行 61.14px → 单行 27.05px，1081px 文字被省略号收掉，容器 0 溢出；
+- #46 `.task-row:first-of-type` 命中 0 个 / 首行 1px 分隔线 → 首行 0px、其余 1px；
+- #47 页码数字左偏 15.9 DPR px → 0.9 DPR px；
+- #48 滚动后「渲染中」徽标 x 624.55 → −175.45（离 container 右边缘 828px）→ 位置恒定、离 viewer 右 16px；
+- #49 警告条目间距 0 / 0 → 6 / 6px；
+- #50 200px 舞台面板 23px 宽（路径 0px 可见）→ 174px（路径 81px），图例窄舞台收起；
+- #51 `pre` 背景 alpha 189 → 255，夜间与纸面差 1.7 → 22；
+- #52 手册表格三列 267.66 等宽 → 52.52 / 465.24 / 285.23，表高 121.88 → 102.91px；
+- #53 400×260 配图被拉到 802px → 原大 400px；
+- #54 computed auto → contain，三发滚轮的外层位移 480px（逐发累加）→ 160px（停在探针第一发伪影上）；
+- #55 `--code-bg` alpha 240 → 255；
+- #56 `.pdf-page-stage` flex `0 1 auto` → `0 0 auto`；
+- #57 绘制态旧框命中 `mark.pdf-annotation` → `div.pdf-annotation-layer`；
+- #58 禁用主按钮 hover 变纯黑 `rgb(0,0,0)` / 危险按钮 `rgb(135,51,41)` → 都不变，`cursor: not-allowed`；
+- #59 `kind-point` / `kind-condensed` 左边条 `rgb(156,74,47)` → `rgb(230,226,216)`；
+- #60 吸顶条下方 6px 缝里 97.9% 像素是透出来的卡片 → 0.5%（只剩边缘抗锯齿）；
+- #61 夜间封面/预览 brightness(0.88) → none，正文插图仍是 0.88；
+- #63 关闭按钮 21.22px 宽 → 30px。
+
+### §C1 `#53` 手册配图的占位比例（边界外）
+
+`scripts/build-manual.mjs` 渲染完 HTML 后，把每个 `<img>` 的 `width`/`height` 属性按 PNG 的
+IHDR 补上（`height: auto` + 固有属性 = 解码前就有占位框），随后必须重跑 `pnpm manual`
+（会重写 `docs/user-manual.html`，`docs/` 在本波边界外）：
+
+```js
+// scripts/build-manual.mjs，marked.parse 之后
+body = body.replace(/<img\b([^>]*?)src="([^"]+)"/g, (whole, attrs, src) => {
+  const file = path.join(root, 'docs', src)
+  if (!fs.existsSync(file)) return whole
+  const png = fs.readFileSync(file)
+  // IHDR 宽高在第 16..24 字节
+  const width = png.readUInt32BE(16)
+  const height = png.readUInt32BE(20)
+  return `<img${attrs}src="${src}" width="${width}" height="${height}"`
+})
+```
+
+配套 CSS 不用改（已经是 `max-width: 100%; height: auto`，属性会提供 ratio）。
+`check:docs` 的比对会先剥掉图片再比正文，加属性不会引起漂移。
+
+### §C2 `#65` 开 `verbatimModuleSyntax`（边界外）
+
+```jsonc
+// tsconfig.json（与 tsconfig.base.json 的 compilerOptions 同一处）
+"isolatedModules": true,
+"verbatimModuleSyntax": true
+```
+
+```ts
+// src/hooks/useBookshelf.ts:5-8
+import type { ChapterContent, ChapterMeta, ReaderMark, ReaderStyle } from '../lib/bridge'
+```
+
+实测这一步之后 `tsc -p tsconfig.json --verbatimModuleSyntax` 与 `-p tsconfig.test.json` 都归零，
+`tsconfig.node.json` 本来就是 0；`verbatimModuleSyntax` 隐含 `allowSyntheticDefaultImports`，
+现有默认导入写法不受影响。要确认的只有一点：开了之后 esbuild 侧的转译语义与 tsc 完全对齐，
+barrel 里「值 + 类型」混着导出的地方（`src/lib` 的 index）需要人工过一遍——这属于产品决策 + 跨线改动。
+
+**收尾验证**（本波真跑）：
+- `pnpm typecheck`：通过（`tsconfig.json` / `tsconfig.node.json` / `tsconfig.test.json` 三份全过）；
+- `pnpm test`：`1..331` / **331 tests, 330 pass, 0 fail, 1 skipped**（= 基线 331/330）；
+- `pnpm build:renderer`：`✓ built in 520ms`，`dist/assets/index-DfCWRNux.css` 240,593B（改前 239,717B，+876B），
+  只有既有的「chunks are larger than 500 kB」提示，无新告警；
+- `node --check tests/pdf-viewer-smoke.js` 通过。
+
+探针与被测 CSS 快照都在 `/tmp/w4probe/`（`probe.html`、`measure.js`、`main.cjs`、`before-*.css`、
+`current-*.css`、`before.json`、`after.json` 与两个一次性 debug 脚本），仓库内无新增文件，
+`scripts/` 无 `__pycache__`。

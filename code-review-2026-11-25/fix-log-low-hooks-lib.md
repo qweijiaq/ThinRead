@@ -119,3 +119,88 @@
 > 复跑同样得到 `08c8b8…`，说明是 2026-11-26 那几波 medium 修复留下的既有差异；`docs/` 不在本线边界内，
 > 没有动它。该用例在 CI 环境自动跳过，所以 `pnpm test` 仍是绿灯；要收敛请由能改 `docs/` 的线跑一次
 > `UPDATE_VISUAL=1 pnpm test`。
+
+## 第 4 波（#10、#15–#25 收尾，12 条）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 55 | `#10 src/hooks/useFormatPanel.ts:100` | SKIPPED | 已修：`.catch(() => undefined)` 早已换成 `catch((err) => { setBusy(false); setError(messageOf(err)) })`，接不上后台任务时面板会显示原因。实测（React hook 探针，`getChapterAiJobs` 改为 reject）：`busy=false error="任务快照读取失败"`；对照组后台真的在跑时 `busy=true note="正在排版 3/8" error=null`，不会被误判成失败。 |
+| 56 | `#15 src/hooks/useRename.ts:62` | FIXED | `startRenamePart` 由静默 `return` 改为返回 `boolean`（`false` = 当前没有打开的书），并留一条 `console.warn('[rename] 没有打开的书，无法重命名分篇')`，与 `startRenameBook`/`startRenameChapter` 的「从不静默失败」对齐。返回 `boolean` 对现有调用点零破坏（`ChapterList` 的 `onRenamePart(...): void` 允许丢弃返回值，typecheck 已证明）。实测：无书 → `返回=false renameTarget=null warn=1`；`bookId='b1'` → `返回=true target={"kind":"part","bookId":"b1","partIndex":0,"value":"第一篇"}`。可达性复核：`ChapterList` 只在 App 的 `book ? (...)` 分支渲染，`bookId` 由同一个 `book` 推导，所以该分支目前不可达——留着是防将来新增调用方再次静默。 |
+| 57 | `#16 src/hooks/useShare.ts:158` | FIXED | `shareDeck` 入口自校验：`notes.length < MIN_DECK_NOTES(2)` 时 `notify({ kind: 'error', text: t('至少选择两条笔记才能生成长图。') })` 并 return，不再只依赖 `NotesLibrary.shareSelected()` 的 `chosen.length < 2`。实测：`deck([])` → toast「至少选择两条笔记才能生成长图。」`shareTarget=null`；`deck([1 条])` → 同上；`deck([2 条])` → 新增 toast 0 条、`template=deck notes=2`（正常路径无行为变化）。en.json 补英文。 |
+| 58 | `#17 src/hooks/useShare.ts:34` | FIXED | `shareQuote` 的合成 id 由 `` `quote:${Date.now()}` `` 改为 `newSyntheticNoteId()`：优先 `crypto.randomUUID()`，取不到时退回 `Date.now().toString(36)` + 会话内自增序号（LabChat 那条「randomUUID 需要安全上下文」的注释同样适用，所以留了兜底）。实测同一毫秒内连点两次：`quote:6d2eb00a-3e7e-48c4-a16a-378e0dacde62` / `quote:ebc6c865-a3b4-4117-88c2-946bf64dd6d7`，唯一=true（HEAD 版两次都是同一个时间戳串）。 |
+| 59 | `#18 src/hooks/useTasks.ts:481` | FIXED | 新增 `reportRefreshFailure(scope, err)`：`reportRendererError` 留诊断日志 + 弹一次「任务列表加载失败，请稍后重试。」；用 `refreshErrorShownRef` 去重（连续刷新不刷屏），任一次成功即复位。两处 `.catch(() => undefined)`（`listBackgroundTasks` / `listAiJobs`）分别接 `tasks-refresh-bulk` / `tasks-refresh-ai`。实测（两条 IPC 都 reject）：挂载即失败 → 提示 1 次；再连续刷新 3 次 → 仍 1 次；日志逐次保留 `["tasks-refresh-bulk: bulk 读取失败","tasks-refresh-ai: ai 快照读取失败",…]`。en.json 补英文。 |
+| 60 | `#19 src/hooks/useTranslation.ts:70` | FIXED | 重连查询的 `.catch(() => undefined)` 改为 `reportRendererError('translation-reconnect', err)`，并写明为什么不写红色 `error`（一次读失败不等于翻译失败，后续进度事件会把面板接回来）。实测：`getChapterAiJobs` reject → 新增日志 `translation-reconnect: 任务快照读取失败`（HEAD 版此处无任何输出）。 |
+| 61 | `#20 src/lib/audio-export.ts:167` | FIXED | `finally { void context.close() }` → `void context.close().catch(() => undefined)` 并补注释：`void` 只丢返回值，rejection 仍会冒到 main.tsx 的 unhandledrejection 监听（被当崩溃上报），而关闭失败最多泄漏一个上下文，不能盖掉真正的解码/超时长错误。验证：typecheck（`close(): Promise<void>`）+ `tests/audio-export.test.ts` 两条用例通过（node 环境没有 AudioContext，函数入口前就 return，运行时无法直接触发，故以类型契约 + 既有用例为准）。 |
+| 62 | `#21 src/lib/blog-export.ts:58` | SKIPPED | 第 2 波已修（`truncateDescription`），本波复核：150 字摘要含「<div」=false、含「[^1]」=false、含「|」=false；`'😀'.repeat(90)` 按 10 字截断得 10 个 emoji、无孤立代理项（`/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/` 不命中）。 |
+| 63 | `#22 src/lib/book-compose.ts:79` | SKIPPED | 第 2 波已修（`Object.freeze`），本波复核：`Object.isFrozen(EMPTY_GENERATION)=true`，`(EMPTY_GENERATION as any).running = true` 在 ESM 严格模式下抛 TypeError（原地污染不再可能静默发生）。 |
+| 64 | `#23 src/lib/book-compose.ts:51` | SKIPPED | 第 2 波已修（`normalizeUsage`），本波复核：`usage = { inputTokens: '12', outputTokens: null }` → `undefined`（不展示用量）；合法 `{12,3,15}` 原样透传。 |
+| 65 | `#24 src/lib/book-compose.ts:138` | SKIPPED | 第 2 波已修（`versionLabel` 非法时间直接返回标题），本波复核：`createdAt: ''` → `"成稿标题"`，不再出现 `" · 标题"` 的悬空分隔符。 |
+| 66 | `#25 src/lib/citation.ts:121` | SKIPPED | 第 2 波已修（`citationFilename` 控制字符过滤 + 截断后再 trim），本波复核：标题 `'标题\u0000实际\u001f名\r\n'` → 文件名 `"标题 实际 名.txt"`，无控制字符、无结尾空格。 |
+
+## 第 4 波小结（#10、#15–#25 收尾）
+
+6 FIXED + 6 SKIPPED（其中 #21–#25 是第 2 波已修、本波逐条实测复核）。队列 54 条至此全部有终态判定。
+
+- **静默失败收口**（本波主线）：#10 复核确认已不再吞错；#18 任务表/快照读取失败 → 日志 + 一次去重提示；
+  #19 翻译重连失败 → 诊断日志；#20 `AudioContext.close()` 拒绝不再变成 unhandledrejection。
+- **入口自校验/契约显式化**：#16 `shareDeck` 少于两条直接拒并提示（新增 en.json 一条）；
+  #17 合成 id 换 `crypto.randomUUID()`（带序号兜底），`ShareDialog` 的 `note?.id` 重置不再撞车；
+  #15 `startRenamePart` 返回 `boolean` 并留 warn。
+- 新增两条英文文案：`至少选择两条笔记才能生成长图。` / `任务列表加载失败，请稍后重试。`（`src/lib/locales/en.json`，i18n 用例覆盖）。
+- 跨线补译（不是本波引入）：第一次实跑时 `every literal passed to t() has an English translation` 变红，
+  缺的是 components 线正在改的 `src/components/PublishDialog.tsx`（`发布包已导出，请在下载目录查看。`）与
+  `src/components/OnboardingDialog.tsx`（`示例书导入失败，请重试。`）两条 `t()` 字面量。翻译文件
+  `src/lib/locales/en.json` 在本线边界内，为不留红灯补了这两条英文（`Publish package exported; check your
+  Downloads folder.` / `Sample book import failed. Please try again.`），components 侧一行未动。
+
+收尾实跑（改完复跑）：
+
+```
+$ pnpm typecheck
+> tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.test.json
+（无输出 = 通过）
+
+$ pnpm test
+# tests 331
+# pass 330
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+
+$ pnpm check:boundaries
+[check:boundaries] PASSED
+```
+
+（另跑 `pnpm check:extensions` → `[check:capabilities] PASSED · 1 个扩展`、`pnpm check:docs` → `[check:docs] PASSED`。）
+
+改动文件（均在本线边界内）：`src/hooks/useRename.ts`、`src/hooks/useShare.ts`、`src/hooks/useTasks.ts`、
+`src/hooks/useTranslation.ts`、`src/lib/audio-export.ts`、`src/lib/locales/en.json`。
+
+探针说明：本波涉及的都是自定义 hook，仓库没有 jsdom/happy-dom，因此用 `esbuild --bundle --packages=external`
+把 hook 与一个极简 React stub（`useState/useRef/useCallback/useEffect`）一起打包到 `/tmp/hooksprobe`，
+在 node 下直接调用 hook 读取状态；`window.api` 用 Proxy stub 注入可控的 resolve/reject。
+探针目录已整体删除，`/tmp` 之外与仓库内均未残留任何 scratch 文件；`git status` 里本波只多出上面那 6 个
+` M`（其余 `electron/`、`src/styles/`、`src/components/` 的改动属于其它线，本波未触碰）。未执行
+`git add`/`commit`/`checkout`。
+
+## 第 4 波（10、15–25）
+
+| 序号 | 位置 | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 10 | — | SKIPPED | 前提已失效：useFormatPanel 的 .catch(() => undefined) 已换成 setBusy(false) + setError；探针实测 reject → busy=false 且 error 可见。 |
+| 15 | — | FIXED | useRename 的 startRenamePart 返回 boolean + console.warn，不再静默失败（当前分支不可达，属防回归加固）。 |
+| 16 | — | FIXED | useShare 的 shareDeck 入口自校验 MIN_DECK_NOTES=2 并给提示；实测空/单条 deck 走 toast 且不进入分享。 |
+| 17 | — | FIXED | useShare 的合成笔记 id 改 crypto.randomUUID（带序号兜底），同毫秒两次生成不同 id。 |
+| 18 | — | FIXED | useTasks 新增 reportRefreshFailure：上报 + 去重提示（成功即复位）；实测两条 IPC 都 reject 时只提示一次。 |
+| 19 | — | FIXED | useTranslation 重连失败改 reportRendererError，不再静默。 |
+| 20 | — | FIXED | audio-export 的 context.close() 补 catch，不再冒 unhandledrejection。 |
+| 21 | — | SKIPPED | 第 2 波已修：blog-export 已剥 HTML/脚注/竖线，本波复核确认。 |
+| 22 | — | SKIPPED | 第 2 波已修：book-compose 的 EMPTY_GENERATION 已冻结，原地写入抛错。 |
+| 23 | — | SKIPPED | 第 2 波已修：非法 usage → undefined。 |
+| 24 | — | SKIPPED | 第 2 波已修：空 createdAt 时只返回标题，不再产出「 · 标题」。 |
+| 25 | — | SKIPPED | 第 2 波已修：citation 的文件名控制字符已清洗。 |
+
+6 FIXED + 6 SKIPPED。验证方式：仓库没有 jsdom，本波用 esbuild 把 hook 与极简 React stub 打包到 /tmp 直接调用读状态，window.api 用 Proxy 注入可控 resolve/reject。
+收尾实跑：typecheck 绿、331/330/0、check:boundaries PASSED。
+
