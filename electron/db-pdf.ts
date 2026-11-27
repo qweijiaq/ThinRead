@@ -1,4 +1,4 @@
-import type { PdfAnnotation, PdfAnnotationColor } from '../shared/types.js'
+import { PDF_ANNOTATION_COLORS, type PdfAnnotation, type PdfAnnotationColor } from '../shared/types.js'
 import { getDb } from './db.js'
 
 /** 与 shared/ipc-schemas.ts 的 `pdfAnnotationSaveArgs` 保持一致的业务上限。 */
@@ -24,6 +24,10 @@ interface PdfAnnotationRow {
   updated_at: string
 }
 
+function isAnnotationColor(value: unknown): value is PdfAnnotationColor {
+  return typeof value === 'string' && (PDF_ANNOTATION_COLORS as readonly string[]).includes(value)
+}
+
 function mapPdfAnnotation(row: PdfAnnotationRow): PdfAnnotation {
   return {
     id: row.id,
@@ -34,7 +38,9 @@ function mapPdfAnnotation(row: PdfAnnotationRow): PdfAnnotation {
     width: Number(row.width),
     height: Number(row.height),
     note: row.note ?? '',
-    color: (row.color as PdfAnnotationColor) || 'yellow',
+    // 颜色来自数据库，可能是旧版本或同步合并写入的自定义值：直接断言会让渲染层
+    // 取不到样式变量（标注直接看不见），所以按白名单收口。
+    color: isAnnotationColor(row.color) ? row.color : 'yellow',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }

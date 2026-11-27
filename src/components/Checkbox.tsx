@@ -29,6 +29,13 @@ export function Checkbox({
 }: CheckboxProps): JSX.Element {
   const mixed = checked === 'mixed'
   const on = checked === true
+  // 两者都没传时按钮完全没有可访问名（读屏只会念「复选框 未选中」）；
+  // 两者都传时 aria-label 会盖掉可见文本，读屏听不到屏幕上写的字 —— 都提示出来。
+  if (!label && !ariaLabel) {
+    console.warn('[checkbox] 缺少 label/ariaLabel，读屏无法识别这个复选框')
+  } else if (label && ariaLabel && label !== ariaLabel) {
+    console.warn(`[checkbox] aria-label「${ariaLabel}」会覆盖可见文本「${label}」`)
+  }
   return (
     <button
       type="button"

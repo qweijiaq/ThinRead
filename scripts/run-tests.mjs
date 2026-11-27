@@ -20,14 +20,44 @@ if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
 fs.rmSync(outDir, { recursive: true, force: true })
 fs.mkdirSync(outDir, { recursive: true })
 
-const entries = fs
-  .readdirSync(sourceDir)
-  .filter((name) => name.endsWith('.test.ts'))
-  .sort()
+const TEST_FILE = /\.test\.(?:ts|mts|js|mjs|cjs)$/
+
+/**
+ * 递归收集测试入口。
+ *
+ * 原来只 `readdirSync(tests/)` 顶层、只认 `.test.ts`：`tests/` 下将来出现的子目录
+ * （例如 `tests/e2e/*.test.ts`）或其它后缀会被**静默跳过**，于是「全绿」其实是没跑。
+ * 这里改成递归 + 多后缀，并对跳过的文件留一行汇总，避免再次出现假绿。
+ */
+function collectTests(dir, prefix = '') {
+  const found = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (entry.isDirectory()) {
+      found.push(...collectTests(path.join(dir, entry.name), rel))
+      continue
+    }
+    if (TEST_FILE.test(entry.name)) found.push(rel)
+  }
+  return found
+}
+
+const entries = collectTests(sourceDir).sort()
+
+/** 后缀像测试但没被收进来的文件（例如 `foo.test.tsx`），提示一句，别静默。 */
+const skippedTests = entries.length
+  ? fs
+      .readdirSync(sourceDir, { recursive: true })
+      .map((name) => String(name))
+      .filter((name) => /(?:^|\/)[^/]*\.test\./.test(name) && !TEST_FILE.test(name))
+  : []
 
 if (entries.length === 0) {
   console.error(`没有找到 ${path.join('tests', '*.test.ts')}`)
   process.exit(1)
+}
+if (skippedTests.length > 0) {
+  console.warn(`[test] 跳过这些后缀不在白名单里的测试文件：${skippedTests.join('、')}`)
 }
 
 /**
@@ -67,7 +97,8 @@ async function buildAll() {
       const index = cursor
       cursor += 1
       const entry = entries[index]
-      const outfile = path.join(outDir, entry.replace(/\.ts$/, '.cjs'))
+      const outfile = path.join(outDir, entry.replace(/\.(?:ts|mts|js|mjs)$/, '.cjs'))
+      fs.mkdirSync(path.dirname(outfile), { recursive: true })
       try {
         await build({
           entryPoints: [path.join(sourceDir, entry)],

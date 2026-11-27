@@ -13,7 +13,7 @@
     "build:renderer": "vite build",
     "build": "pnpm build:electron && pnpm build:renderer",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.test.json",
-    "verify": "pnpm typecheck && pnpm test && pnpm check:boundaries && pnpm check:extensions && pnpm check:docs",
+    "verify": "pnpm typecheck && pnpm test && pnpm build:renderer && pnpm check:boundaries && pnpm check:extensions && pnpm check:docs",
     "start": "electron .",
     "screenshot": "pnpm build && electron . --screenshot=./screenshot.png",
     "test": "node scripts/run-tests.mjs",

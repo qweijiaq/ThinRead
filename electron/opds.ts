@@ -135,12 +135,29 @@ async function readBodyWithLimit(
   return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)))
 }
 
+
+/**
+ * `fetch` 抛的 DNS/TLS/超时错误是英文技术串（`getaddrinfo ENOTFOUND`、`TimeoutError`），
+ * 直接冒到对话框里用户分不清是地址错了还是网络断了。
+ */
+function describeFetchFailure(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '')
+  if (/abort|timeout|timed out/i.test(raw)) return '连接 OPDS 服务超时，请检查地址或代理设置。'
+  if (/ENOTFOUND|EAI_AGAIN/i.test(raw)) return '找不到这个 OPDS 地址，请检查域名或网络。'
+  if (/ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH/i.test(raw)) return 'OPDS 服务拒绝连接，请检查端口与服务是否在运行。'
+  if (/certificate|TLS|SSL/i.test(raw)) return 'OPDS 服务的 HTTPS 证书有问题，无法安全连接。'
+  if (/fetch failed/i.test(raw)) return '无法连接 OPDS 服务，请检查网络与地址。'
+  return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw || '未知错误'
+}
+
 /** 读取一个 OPDS 1.x / Atom 目录，返回当前页条目和下一页链接。 */
 export async function listOpds(url: string, auth?: OpdsAuth): Promise<OpdsPage> {
   const base = assertHttp(url)
   const response = await fetch(base, {
     headers: { Accept: 'application/atom+xml, application/xml, text/xml', ...authHeader(base, auth) },
     signal: AbortSignal.timeout(30_000),
+  }).catch((error: unknown) => {
+    throw new Error(`读取 OPDS 失败：${describeFetchFailure(error)}`)
   })
   if (!response.ok) throw new Error(`读取 OPDS 失败：HTTP ${response.status}`)
   const contentType = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()

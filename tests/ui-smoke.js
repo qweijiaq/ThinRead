@@ -217,6 +217,9 @@
     const actionButtons = [...document.querySelectorAll('.book-action-buttons button')]
     assert(actionButtons.length >= MIN_SHELF_BUTTONS, '书架卡片动作按钮不完整')
     for (const button of actionButtons) {
+      // 不可见元素 `getClientRects()` 返回 0 个矩形，`<= 1` 恒真 —— 界面没渲染出来也算通过。
+      // 先要求它有盒子，再断言按钮文字只占一行。
+      assert(button.getClientRects().length > 0, `书架按钮不可见：${button.textContent.trim()}`)
       const range = document.createRange()
       range.selectNodeContents(button)
       assert(range.getClientRects().length <= 1, `书架按钮文字换行：${button.textContent.trim()}`)

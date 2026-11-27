@@ -177,7 +177,10 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
         <pre className="citation-preview">{preview}</pre>
 
         <div className="modal-footer">
-          <span className="citation-status">{status ?? t('信息只保存在本次导出里，不会写回书籍。')}</span>
+          {/* 复制/导出的结果是异步写入的：没有 aria-live 时，读屏用户点完按钮得不到任何反馈。 */}
+          <span className="citation-status" role="status" aria-live="polite">
+            {status ?? t('信息只保存在本次导出里，不会写回书籍。')}
+          </span>
           <div className="modal-footer-actions">
             <button type="button" className="ghost-button small" onClick={() => void copy()} disabled={busy}>
               {t('复制引用')}
