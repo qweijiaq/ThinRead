@@ -1,6 +1,6 @@
 {
   "name": "reading-notes",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "packageManager": "pnpm@10.34.9",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "build:renderer": "vite build",
     "build": "pnpm build:electron && pnpm build:renderer",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.test.json",
-    "verify": "pnpm typecheck && pnpm test && pnpm build:renderer && pnpm check:boundaries && pnpm check:extensions && pnpm check:docs",
+    "verify": "pnpm typecheck && pnpm test && pnpm build:renderer && pnpm check:boundaries && pnpm check:extensions && pnpm check:docs && pnpm check:i18n-scope && pnpm check:ipc-schemas",
     "start": "electron .",
     "screenshot": "pnpm build && electron . --screenshot=./screenshot.png",
     "test": "node scripts/run-tests.mjs",
@@ -36,7 +36,9 @@
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "dist:win": "pnpm build && electron-builder --win",
     "dist:linux": "pnpm build && electron-builder --linux",
-    "dist:all": "pnpm build && electron-builder --mac --win --linux"
+    "dist:all": "pnpm build && electron-builder --mac --win --linux",
+    "check:i18n-scope": "node scripts/check-i18n-usage.mjs",
+    "check:ipc-schemas": "node scripts/check-ipc-schemas.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

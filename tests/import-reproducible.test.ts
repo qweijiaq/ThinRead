@@ -4,8 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { initDatabase } from '../electron/db.js'
-import { importBookFile, reparseBookFile } from '../electron/import.js'
+import { initDatabase, insertBook } from '../electron/db.js'
+import { importBookFile, listBooksMissingOriginalFile, reparseBookFile } from '../electron/import.js'
 
 const HTML = [
   '<html><body>',
@@ -63,6 +63,40 @@ test('没有原始文件的老数据仍可重新解析（退回纯文本分支�
     )
     assert.ok(reparsed.chapters.length >= 1)
     assert.match(reparsed.chapters[0]!.text, /第一章的正文/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('能列出缺少原始文件的存量书籍', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-notes-repro-list-'))
+  try {
+    initDatabase(dir)
+    // 有原始文件的新书 / 只有纯文本的旧书 / 非文本格式（不受影响）
+    const fresh = insertBook(
+      { title: '新书', author: '', format: 'text', filePath: path.join(dir, 'books', 'fresh', 'source.txt') },
+      [{ title: '第一章', text: '正文足够长，可以作为一个章节。'.repeat(3), html: null }],
+      'fresh',
+    )
+    fs.mkdirSync(path.join(dir, 'books', 'fresh'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'books', 'fresh', 'source.html'), '<p>x</p>', 'utf8')
+    insertBook(
+      { title: '旧书', author: '', format: 'text', filePath: path.join(dir, 'books', 'legacy', 'source.txt') },
+      [{ title: '第一章', text: '正文足够长，可以作为一个章节。'.repeat(3), html: null }],
+      'legacy',
+    )
+    fs.mkdirSync(path.join(dir, 'books', 'legacy'), { recursive: true })
+    fs.writeFileSync(path.join(dir, 'books', 'legacy', 'source.txt'), '旧的纯文本', 'utf8')
+    insertBook(
+      { title: '电子书', author: '', format: 'epub', filePath: path.join(dir, 'books', 'epub', 'source.epub') },
+      [{ title: '第一章', text: '正文足够长，可以作为一个章节。'.repeat(3), html: null }],
+      'epubbook',
+    )
+
+    const missing = listBooksMissingOriginalFile(dir)
+    assert.deepEqual(missing.map((book) => book.title), ['旧书'])
+    assert.equal(missing[0]!.id, 'legacy')
+    assert.ok(listBooksMissingOriginalFile(dir).every((book) => book.id !== fresh.id))
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

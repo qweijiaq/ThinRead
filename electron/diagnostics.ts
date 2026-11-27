@@ -6,6 +6,7 @@ import { app } from 'electron'
 import { zipSync } from 'fflate'
 
 import { getDataHealth, getSchemaVersion, listBooks } from './db.js'
+import { listBooksMissingOriginalFile } from './import.js'
 import { readTailBytes } from './fs-tail.js'
 import { logDir, logInfo, readRecentLogs } from './logger.js'
 import { getSettingsView } from './settings.js'
@@ -111,6 +112,10 @@ function attempt<T>(label: string, fn: () => T): { ok: true; value: T } | { ok: 
 
 export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
   const booksResult = attempt('书架读取失败', () => listBooks())
+  // 诊断包是同步 API，而这里要读磁盘判断原始文件：用 sync 版本避免把整个签名改成 async。
+  const missingOriginals = attempt('原始文件检查失败', () =>
+    listBooksMissingOriginalFile(dataDir).map((book) => book.title),
+  )
   const settingsResult = attempt('设置读取失败', () => getSettingsView())
   const healthResult = attempt('数据健康检查失败', () => getDataHealth())
   const schemaResult = attempt('schema 版本读取失败', () => getSchemaVersion())
@@ -143,6 +148,12 @@ export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
           books: booksResult.value.length,
           chapters: booksResult.value.reduce((sum, book) => sum + book.chapterCount + book.hiddenChapterCount, 0),
           notes: booksResult.value.reduce((sum, book) => sum + book.noteCount, 0),
+          // 旧版本导入、没有保留原始文件的文本类书籍：重新解析只能跑纯文本分支。
+          booksMissingOriginalFile: missingOriginals.ok ? missingOriginals.value.length : null,
+          ...(missingOriginals.ok && missingOriginals.value.length > 0
+            ? { booksMissingOriginalFileTitles: missingOriginals.value.slice(0, 20) }
+            : {}),
+          ...(missingOriginals.ok ? {} : { missingOriginalFileError: missingOriginals.error }),
         }
       : { error: booksResult.error },
     settings: settingsResult.ok
@@ -172,6 +183,8 @@ export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
         '不包含：书籍正文、笔记内容、提示词、API Key。',
         '数据目录/日志目录的路径已折叠为 `~` 开头，不含你的用户名。',
         '日志里可能包含书名和章节标题（用于定位问题），如果介意请自行检查后再分享。',
+        'system.json 的 library.booksMissingOriginalFile 是旧版本导入、没有保留原始文件的书；',
+        '这些书「重新解析」只能跑纯文本，重新导入原文件即可恢复表格与图片。',
         '',
       ].join('\n'),
     ),

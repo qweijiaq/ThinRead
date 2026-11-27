@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -62,6 +63,31 @@ export function classifyImportedChapters(
 const TEXT_DOCUMENT_EXTENSIONS = new Set(['.docx', '.html', '.htm', '.md', '.markdown', '.txt'])
 const SUPPORTED_EXTENSIONS = new Set(['.epub', '.pdf', '.mobi', '.azw3', ...TEXT_DOCUMENT_EXTENSIONS])
 
+
+/**
+ * 老版本导入的文本类书籍没有保留原始文件，「重新解析」只能对着抽出来的纯文本重跑，
+ * 表格结构与图片再也回不来。这个函数把这类书列出来（诊断包会带上），
+ * 用户按需重新导入即可恢复可复现性。
+ */
+export function listBooksMissingOriginalFile(
+  dataDir: string,
+): Array<{ id: string; title: string; format: BookFormat }> {
+  const pending: Array<{ id: string; title: string; format: BookFormat }> = []
+  for (const book of listBooks()) {
+    if (book.format !== 'text') continue
+    const dir = path.join(dataDir, 'books', book.id)
+    // `.txt` 输入本身就是纯文本，「原始文件」就等于 source.txt，不算缺失。
+    const hasOriginal = TEXT_DOCUMENT_ORIGINAL_EXTENSIONS.some((extension) => {
+      try {
+        return fsSync.statSync(path.join(dir, `source${extension}`)).isFile()
+      } catch {
+        return false
+      }
+    })
+    if (!hasOriginal) pending.push({ id: book.id, title: book.title, format: book.format })
+  }
+  return pending
+}
 
 /** 文本类格式在导入时保留的原始文件（与 `source.txt` 同目录）。老数据没有，返回 null。 */
 const TEXT_DOCUMENT_ORIGINAL_EXTENSIONS = ['.docx', '.html', '.htm', '.md', '.markdown'] as const
