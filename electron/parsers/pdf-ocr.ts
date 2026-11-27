@@ -95,6 +95,13 @@ interface OutlineEntry {
   depth: number
 }
 
+/**
+ * 书签里「部/篇/卷」这一级的标题形态。只有顶层书签多数长这样时，才把它当成分篇结构：
+ * 否则（顶层就是「第 1 章」）强行分篇会把每一章都变成篇首页。
+ */
+const PART_TITLE_PATTERN =
+  /^(?:第\s*[0-9一二三四五六七八九十百零]+\s*[部篇卷]|(?:part|book|volume)\s+[0-9ivxlcdm]+\b)/i
+
 export function buildOutlineChapters(
   pages: Array<{ page: number; text: string }>,
   outline: OutlineEntry[],
@@ -105,10 +112,31 @@ export function buildOutlineChapters(
     .filter((entry) => entry.page > 0 && !ignored.test(entry.title.trim()))
     .sort((a, b) => a.page - b.page)
   if (entries.length === 0) return []
+
+  // 书签的 depth 之前被解析出来却从未使用：部→章→节三级全被压成同级章节，
+  // 侧栏看不出结构。这里用 depth 恢复「篇」这一级：
+  //   1) 顶层深度 = 最小 depth；
+  //   2) 顶层书签里有六成以上是「第 N 部 / Part N」形态，才认为这本书分篇；
+  //   3) 后续章节继承最近一个顶层篇的标题与序号，篇首页自身标 isPart。
+  const topDepth = Math.min(...entries.map((entry) => entry.depth))
+  const topEntries = entries.filter((entry) => entry.depth === topDepth)
+  const partLike = topEntries.filter((entry) => PART_TITLE_PATTERN.test(entry.title.trim())).length
+  const usesParts = topEntries.length >= 2 && partLike >= Math.ceil(topEntries.length * 0.6)
+
   const chapters: NewChapter[] = []
+  let currentPartTitle: string | null = null
+  let currentPartIndex: number | null = null
+  let partCounter = 0
+
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!
     if (entry.page > pageCount) continue
+    const isPartEntry = usesParts && entry.depth === topDepth
+    if (isPartEntry) {
+      partCounter += 1
+      currentPartTitle = entry.title.replace(/\s+/g, ' ').trim()
+      currentPartIndex = partCounter
+    }
     // 父章节与第一个小节常排在同一页（`第1章 p.5` + `1.1 p.5`）：按「下一章页码 - 1」算会得到 4，
     // 整条父章节就被丢掉了。end 至少覆盖自己所在页。
     const nextPage = index + 1 < entries.length ? entries[index + 1]!.page - 1 : pageCount
@@ -120,7 +148,15 @@ export function buildOutlineChapters(
       .trim()
     if (text.replace(/\s/g, '').length < MIN_CHAPTER_CHARS) continue
     const title = entry.title.replace(/\s+/g, ' ').trim()
-    chapters.push({ title, text, html: null })
+    chapters.push({
+      title,
+      text,
+      html: null,
+      // 篇首页自己也归属这一篇（与 epub 解析器一致），侧栏才能正确分组。
+      partTitle: isPartEntry ? title : currentPartTitle,
+      partIndex: currentPartIndex,
+      isPart: isPartEntry,
+    })
   }
   return chapters
 }

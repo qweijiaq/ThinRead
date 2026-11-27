@@ -41,6 +41,23 @@ export function scoreText(text: string, terms: string[]): number {
   return score
 }
 
+/**
+ * 打分只数命中次数，长段落会天然占优：一段 800 字的铺垫里同一个词出现 5 次，
+ * 就能压过一段 60 字、命中 2 次的精准段落，然后靠贪心预算把整章位置吃掉。
+ *
+ * 这里按段落长度做归一化（BM25 的长度惩罚项，去掉 k1 只留 b）：
+ * `score / (1 - b + b * len / avgLen)`。avgLen 有下限，避免整章都是短句时
+ * 惩罚项趋近于 0 让分数失真。
+ */
+const LENGTH_NORMALIZATION_B = 0.6
+const AVG_LENGTH_FLOOR = 120
+
+function normalizeByLength(score: number, length: number, averageLength: number): number {
+  if (score === 0) return 0
+  const denominator = 1 - LENGTH_NORMALIZATION_B + (LENGTH_NORMALIZATION_B * length) / averageLength
+  return score / denominator
+}
+
 /** 段落之间的连接符也占预算：不计入时返回值会比调用方给的 budget 长出 2×(n-1) 个字符。 */
 const PASSAGE_SEPARATOR = '\n\n'
 /** 填到这个比例就停手，剩下的零头留给「前后各带一段」和分隔符。 */
@@ -58,10 +75,20 @@ export function retrievePassages(text: string, query: string, budget: number): s
     .filter((paragraph) => paragraph.length >= 12)
   if (paragraphs.length === 0) return text.slice(0, limit)
   const terms = queryTerms(query)
-  const scored = paragraphs.map((paragraph, index) => ({
+  const raw = paragraphs.map((paragraph, index) => ({
     paragraph,
     index,
     score: scoreText(paragraph, terms),
+  }))
+  // 归一化用的平均长度按「参与比较的段落」算，并给一个下限：
+  // 整章都是短句时（avg 很小）长度差异会被放大成噪声。
+  const averageLength = Math.max(
+    AVG_LENGTH_FLOOR,
+    raw.reduce((sum, row) => sum + row.paragraph.length, 0) / raw.length,
+  )
+  const scored = raw.map((row) => ({
+    ...row,
+    score: normalizeByLength(row.score, row.paragraph.length, averageLength),
   }))
   // 全零命中等于是「没有可用于排序的信号」：直接退回章节开头，而不是随便挑一两段。
   if (scored.every((row) => row.score === 0)) return text.slice(0, limit)

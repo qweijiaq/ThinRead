@@ -62,6 +62,27 @@ export function classifyImportedChapters(
 const TEXT_DOCUMENT_EXTENSIONS = new Set(['.docx', '.html', '.htm', '.md', '.markdown', '.txt'])
 const SUPPORTED_EXTENSIONS = new Set(['.epub', '.pdf', '.mobi', '.azw3', ...TEXT_DOCUMENT_EXTENSIONS])
 
+
+/** 文本类格式在导入时保留的原始文件（与 `source.txt` 同目录）。老数据没有，返回 null。 */
+const TEXT_DOCUMENT_ORIGINAL_EXTENSIONS = ['.docx', '.html', '.htm', '.md', '.markdown'] as const
+
+async function findTextDocumentOriginal(
+  storedPath: string,
+): Promise<{ path: string; extension: (typeof TEXT_DOCUMENT_ORIGINAL_EXTENSIONS)[number] } | null> {
+  const dir = path.dirname(storedPath)
+  for (const extension of TEXT_DOCUMENT_ORIGINAL_EXTENSIONS) {
+    const candidate = path.join(dir, `source${extension}`)
+    if (candidate === storedPath) continue
+    try {
+      const stat = await fs.stat(candidate)
+      if (stat.isFile() && stat.size > 0) return { path: candidate, extension }
+    } catch {
+      // 老数据没有原始文件：继续找下一个后缀。
+    }
+  }
+  return null
+}
+
 function parsedDocumentText(parsed: { chapters: NewChapter[] }): string {
   return parsed.chapters.map((chapter) => `# ${chapter.title}\n\n${chapter.text}`).join('\n\n')
 }
@@ -158,6 +179,15 @@ export async function importBookFile(
     // 二进制格式：让内核完成复制，避免在 JS 堆里再走一遍 write。
     await fs.copyFile(sourcePath, storedPath)
   } else {
+    // 文本类格式原来只存「归一化后的正文」，原始 docx/html 被丢弃：表格结构、图片、脚注
+    // 一旦丢掉就再也拿不回来（reparse 只能对着纯文本重切章节）。
+    // 现在两份都留：`source.<ext>` 是原始文件（可复现、可供「重新解析」按原格式重跑），
+    // `source.txt` 是抽取后的正文（阅读、检索、字数统计都用它）。`.txt` 输入本身就是纯文本，
+    // 两份相同，只写一次。
+    const originalPath = path.join(bookDir, `source${extension}`)
+    if (path.resolve(originalPath) !== path.resolve(storedPath)) {
+      await fs.copyFile(sourcePath, originalPath)
+    }
     await fs.writeFile(storedPath, sourceText, 'utf8')
   }
   try {
@@ -317,6 +347,19 @@ export async function reparseBookFile(
     }
   }
   if (record.format === 'mobi') return finish(await parseMobi(buffer, record.filePath))
+  // 文本类格式：如果导入时保留了原始文件（新版本都保留），按原格式重新解析，
+  // 这样「重新解析」能恢复 docx 的表格/标题层级，而不是对着抽出来的纯文本重切一遍。
+  // 老版本导入的书没有原始文件，继续走下面的纯文本分支。
+  const original = await findTextDocumentOriginal(record.filePath)
+  if (original) {
+    const originalBuffer = await fs.readFile(original.path)
+    const name = path.basename(record.filePath, path.extname(record.filePath))
+    if (original.extension === '.docx') return finish(parseDocx(originalBuffer, name, options))
+    if (original.extension === '.html' || original.extension === '.htm') {
+      return finish(parseHtmlDocument(decodeText(originalBuffer), name, options))
+    }
+    return finish(parseMarkdownDocument(decodeText(originalBuffer), name, options))
+  }
   const text = decodeText(buffer)
   return finish({
     title: record.title,
