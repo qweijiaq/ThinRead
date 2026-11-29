@@ -120,12 +120,12 @@ Electron + React + TypeScript，数据留在本机，MIT 开源。
 
 ### 验证
 
-- 295 个回归测试，覆盖划线解析、OCR 切章、发布包、分类、关系图、全文索引、备份恢复、schema 校验、迁移升级
+- 349 个回归测试，覆盖划线解析、OCR 切章、发布包、分类、关系图、全文索引、备份恢复、schema 校验、合并数据安全、导入可复现、迁移升级
 - 无头 Electron 跑书架、搜索、阅读器划词、听读、笔记编辑、地图、导入和分页
 - Storybook 像素基线 + CI 逐像素比对，布局漂移会失败
 - axe-core 注入 UI 冒烟，扫描 WCAG 2A/2AA 的 critical/serious 问题
 - 没有 API Key 也能跑 CI：真实模型录制一次，之后回放
-- `check:boundaries` 阻止渲染层引用 Electron 或 Node 内置模块，架构边界在 CI 里强制
+- `pnpm verify:static` 在 CI 里跑五道结构护栏：模块边界（渲染层不许引用 Electron / Node 内置模块）、能力声明、文档清单、模块作用域的 `t()` 调用、IPC schema 覆盖——都是这次评审靠人工一条条找出来的缺陷类别
 
 ---
 
@@ -386,6 +386,8 @@ src/
 ## 开发验证
 
 ```bash
+pnpm verify                    # 类型检查 + 回归测试 + 渲染层构建 + 全部结构护栏
+pnpm verify:static             # 模块边界、能力声明、文档清单、i18n 作用域、IPC schema
 pnpm typecheck                 # 渲染层 + 主进程类型检查
 pnpm build                     # esbuild 主进程 + vite 渲染层
 pnpm test                      # 固定回归测试
@@ -440,7 +442,7 @@ pnpm capture:storybook -- --check
 
 ## 安装包与 Release
 
-最新 macOS 未签名安装包见 [Releases](https://github.com/qweijiaq/ThinRead/releases)。当前 v0.2.2 是 MIT 开源的公开测试版，提供 arm64 DMG / zip 和完整安装包；不做签名和公证，首次打开需要在 Finder 里右键打开。v0.2.2 集中修复设置文件与同步可靠性、视觉 PDF 自动分批和一批界面细节。
+最新 macOS 未签名安装包见 [Releases](https://github.com/qweijiaq/ThinRead/releases)。当前 v0.2.3 是 MIT 开源的公开测试版，提供 arm64 DMG / zip 和完整安装包；不做签名和公证，首次打开需要在 Finder 里右键打开。v0.2.3 是一次加固发布：整库代码评审（2,142 条意见全部裁决）修掉了合并丢标注、URL 导入的 SSRF、跨章节覆盖对话存档、文本格式导入不可复现，并把评审反复发现的两类缺陷做成了 CI 护栏。
 
 推送 `v*` tag 的发布流程有一道硬门禁：先跑 `pnpm typecheck`、`pnpm test`、渲染层与 PDF 冒烟，并校验 tag 与 `package.json` 的版本号一致，通过后才复用同一份构建产物打包。发布 job 会上传 dmg、zip 和 blockmap（增量更新需要）。
 
@@ -463,6 +465,7 @@ pnpm capture:storybook -- --check
 
 ## 更新记录
 
+- **2026-11-29**：发布 v0.2.3。整库代码评审后的加固版本（2,142 条意见全部裁决）。数据安全：合并书籍不再丢划线、书签和阅读位置；文本格式导入保留原始文件，重新解析可复现。安全：URL 导入不再跟随跳转进入内网地址（SSRF）；章节问答、费曼自测和 AI 工作台不再覆盖别的章节的对话存档。阅读：片段检索按长度归一化，长段落不再挤掉短句命中；PDF 书签恢复「部 / 篇 / 卷」层级。工程：模块作用域 `t()` 调用与 IPC schema 覆盖两道结构护栏随边界/能力/文档检查一起进 CI；老书缺原始文件会在诊断里列出；测试增至 349 项。
 - **2026-11-19**：发布 v0.2.2。设置文件改为原子写入并在损坏时保留备份、修复 WebDAV 配置重启丢失；视觉 PDF 超过 120 页自动分批合成一本书；启动维护移出首屏、读薄并发提升，阅读进度条不再触发整章重渲染；拆出 `db-books` / `db-notes` / `db-content` / `db-reading` / `db-health`，补齐设置页更新检查、英文错译和 1080 宽度下的对齐问题；新增 OPDS 导入（分页、Basic Auth、OpenSearch）、笔记配色与颜色筛选、90/180/365 天阅读热力图、视觉 PDF 表格/公式自动生成卡片，以及 WebDAV 精简笔记快照、每日自动推送、启动检查和本地/远端比较；视觉 PDF 页面渲染改用 pdfjs + canvas，不再依赖 macOS；测试增至 296 项。
 - **2026-11-14**：发布 v0.2.1。加入加密同步快照与跨设备合并、PDF 原页批注、书架状态、AI 预算守卫与重试退避、系统 TTS 回退、英文 Beta、OpenDesign Cloud，并重做杂志感分享卡；官网改为暖纸编辑风，补 18 张可筛选、可放大的真实界面，用户手册补到 12 张图。
 - **2026-11-11**：发布 v0.2.0。接入 Docling 深度解析，优先按书签/标题切章并恢复代码块换行与缩进；新增手动编辑正文、图片理解、代码检查/修复/理解；自动从已配置服务商中选择可用的视觉模型；清理 PDF 导入中的小图、项目符号和表格噪声。

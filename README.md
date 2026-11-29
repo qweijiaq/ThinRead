@@ -122,12 +122,12 @@ Model output is untrusted, so every generated artifact passes a verification gat
 
 ### Verification
 
-- 295 regression tests covering highlight parsing, OCR chaptering, publishing bundles, classification, relation graphs, full-text index, backup/restore, schema validation, and migrations
+- 349 regression tests covering highlight parsing, OCR chaptering, publishing bundles, classification, relation graphs, full-text index, backup/restore, schema validation, merge data safety, import reproducibility, and migrations
 - Headless Electron smoke tests for library, search, selection actions, TTS, note editing, maps, import, and pagination
 - Storybook pixel baselines with CI diffing — layout drift fails the build
 - axe-core injected into UI smoke tests, scanning WCAG 2A/2AA critical/serious issues
 - CI runs without an API key: record real model responses once, replay them afterwards
-- `check:boundaries` blocks renderer imports of Electron or Node built-ins, enforcing the architecture boundary in CI
+- `pnpm verify:static` runs five structural guards in CI: module boundaries (no renderer imports of Electron or Node built-ins), capability manifests, doc inventory, module-scope `t()` calls, and IPC schema coverage — the classes of defect that review kept finding by hand
 
 ---
 
@@ -392,6 +392,8 @@ src/
 ## Development and verification
 
 ```bash
+pnpm verify                    # typecheck + tests + renderer build + all static guards
+pnpm verify:static             # module boundaries, capabilities, docs, i18n scope, IPC schemas
 pnpm typecheck                 # renderer + main-process typecheck
 pnpm build                     # esbuild main process + vite renderer
 pnpm test                      # fixed regression suite
@@ -446,7 +448,7 @@ For the full set of edge cases, see the [manual](docs/user-manual.md).
 
 ## Release
 
-Latest unsigned macOS builds are on [Releases](https://github.com/qweijiaq/ThinRead/releases). v0.2.2 is the latest MIT-licensed public beta with arm64 DMG / zip and a full installer; it focuses on settings/sync reliability, automatic batching for vision PDF imports, and UI polish.
+Latest unsigned macOS builds are on [Releases](https://github.com/qweijiaq/ThinRead/releases). v0.2.3 is the latest MIT-licensed public beta with arm64 DMG / zip and a full installer; it is a hardening release: a full code-review pass fixed merge data loss, an SSRF hole in URL import, cross-chapter transcript overwrites, and import irreproducibility, and added structural guards for the defects review kept finding by hand.
 
 Pushing a `v*` tag runs a hard gate: typecheck, tests, renderer and PDF smoke tests, and a check that the tag matches `package.json` — only then is the same build artifact packaged. The release job uploads dmg, zip, and blockmaps (needed for incremental updates).
 
@@ -469,6 +471,7 @@ Signing is optional: set `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE
 
 ## Changelog
 
+- **2026-11-29** — v0.2.3. Hardening release after a full code review (2,142 findings triaged). Data safety: merging books no longer drops reader marks, bookmarks, or reading positions; text-format imports keep the original file so reparsing is reproducible. Security: URL import no longer follows redirects into private address space (SSRF); chapter chat, Feynman, and the AI workbench no longer overwrite another chapter's saved transcript. Reading: passage retrieval is length-normalized so long paragraphs stop crowding out short hits; PDF outlines restore part/volume hierarchy. Engineering: two structural guards (module-scope `t()` calls, IPC schema coverage) run in CI alongside boundary/capability/docs checks; legacy books missing their original file are reported in diagnostics; 349 tests.
 - **2026-11-19** — v0.2.2. Atomic `settings.json` writes with corrupt-file backups, and a fix for WebDAV config being dropped on restart; vision PDF imports now batch past 120 pages into one book; startup maintenance moved off the first-paint path; higher condense concurrency; reader progress no longer re-renders the whole chapter; database split into `db-books` / `db-notes` / `db-content` / `db-reading` / `db-health`; manual update check, English mistranslation fix, and 1080px alignment fixes; OPDS import with pagination, Basic Auth, and OpenSearch; note colors with color filters and auto-color by type; a 90 / 180 / 365-day reading heatmap; vision PDF tables and formulas turned into tagged notes; WebDAV notes-only snapshots, daily auto-push, startup checks, and local/remote comparison; cross-platform vision PDF page rendering via pdfjs and canvas; 296 tests.
 - **2026-11-14** — v0.2.1. Encrypted snapshot sync with cross-device merge, PDF original-page annotations, shelf status, AI budget guard and retry backoff, system TTS fallback, English Beta, OpenDesign Cloud, and redesigned editorial share cards. New warm-paper website with an 18-shot filterable gallery and lightbox; refreshed 12-image manual and README galleries.
 - **2026-11-11** — v0.2.0. Docling deep PDF parsing with outline-based chaptering and reconstructed code-block line breaks and indentation; direct body editing, image understanding, and code review/fix/explain; automatic selection of an available vision model; cleanup of small images, bullet symbols, and table noise in PDF imports.
