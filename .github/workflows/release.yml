@@ -133,6 +133,13 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          # 没配证书时 `steps.cert.outputs.cert_path` 不存在，env 拿到的是一串空字符串而不是
+          # 「未设置」。electron-builder 见到空的 CSC_LINK 会当成「有证书要签」，
+          # 于是报 `⨯ <projectDir> not a file` 并以退出码 1 失败（v0.2.3 首次发布就栽在这）。
+          # 这里把空值显式 unset，让它走不签名分支。
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then unset "$name"; fi
+          done
           args=(--mac --publish never)
           if [ -n "${CSC_LINK:-}" ] && [ -n "${APPLE_ID:-}" ]; then
             args+=(--config.mac.notarize=true)
