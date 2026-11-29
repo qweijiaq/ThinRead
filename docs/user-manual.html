@@ -525,6 +525,7 @@ pnpm dist:mac    # 生成 macOS 安装包
 <li>如果目录提供 OpenSearch 描述，会出现搜索框，可以直接在书库里搜书名或作者；</li>
 <li>点一条结果即可下载并导入，格式支持 EPUB 和 PDF。</li>
 </ol>
+<p><strong>关于 http 目录的账号安全：</strong>目录地址填 <code>http</code> 时，Basic Auth 的用户名和密码只是做了 base64 编码，<strong>不加密</strong>，在同一网络里可以被抓包看到。公网书库请务必用 <code>https</code>；<code>http</code> 只建议用于内网或本机自建的 Calibre 目录。</p>
 <p>OPDS 只下载公开或你有权限访问的书；下载的书和普通导入一样保存在本机，不会留下书库账号。</p>
 <h2 id="6-阅读">6. 阅读</h2>
 <p><img src="features/02-reader.png" alt="阅读与笔记界面"></p>

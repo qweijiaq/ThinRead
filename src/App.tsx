@@ -460,11 +460,19 @@ export function App(): JSX.Element {
     openLab,
     openCompose,
   } = useViews({ bookId: book?.id ?? null, openBook, clearBook, resetGeneration, resetOrganize })
-  backgroundViewRef.current = {
-    mainView,
-    chapterId: chapter?.id ?? null,
-    bookId: book?.id ?? null,
-  }
+  // 写在后提交的 effect 里，而不是渲染函数体：渲染期写 ref 是渲染副作用，StrictMode
+  // 双调用或并发渲染丢弃本次渲染时，ref 会留下没有提交的那一版视图状态，而
+  // `isJobVisible` 用它判断「任务结果要不要弹提示」，判断错就会漏提示或误弹。
+  // 不写依赖数组＝每次提交后同步一次，与原来「每次渲染都赋值」的语义一致；
+  // 唯一读者 `isJobVisible` 只在 AI 任务事件回调里跑，事件最早也晚于本次提交的
+  // effect 队列（同一 task 内同步执行，IPC 插不进来），首帧不会读到旧值。
+  useEffect(() => {
+    backgroundViewRef.current = {
+      mainView,
+      chapterId: chapter?.id ?? null,
+      bookId: book?.id ?? null,
+    }
+  })
   const [manualReturn, setManualReturn] = useState<MainView>('reader')
   const [settingsFocusModels, setSettingsFocusModels] = useState(false)
   const openSampleBook = useCallback(async (bookId?: string) => {
@@ -606,18 +614,22 @@ export function App(): JSX.Element {
   }, [resetOrganize])
 
   // 这些动作依赖 generation / format / notes / session，用 ref 交给 useBookshelf，避免 hook 初始化顺序耦合。
-  shelfActions.current = {
-    appTheme,
-    refreshNotes,
-    resetNotes,
-    resetChapterView,
-    resetBookView,
-    setStyle: setReaderStyle,
-    refreshBookmarks: (bookId: string) => {
-      void refreshBookmarks(bookId)
-    },
-    notify: setToast,
-  }
+  // 同样写在提交后的 effect 里而不是渲染期：`useBookshelf` 没有任何 effect，`actions.current`
+  // 只在它的 useCallback 内部被读（用户操作 / IPC 回来时才跑），首帧读不到旧值。
+  useEffect(() => {
+    shelfActions.current = {
+      appTheme,
+      refreshNotes,
+      resetNotes,
+      resetChapterView,
+      resetBookView,
+      setStyle: setReaderStyle,
+      refreshBookmarks: (bookId: string) => {
+        void refreshBookmarks(bookId)
+      },
+      notify: setToast,
+    }
+  })
 
   const reparseBook = useCallback(async () => {
     if (!book) return
