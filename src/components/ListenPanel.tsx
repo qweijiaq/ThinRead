@@ -55,6 +55,29 @@ const DEFAULT_TTS_MODEL = 'qwen-audio-3.1-tts-flash'
  */
 const FULL_AUDIO_CONCURRENCY = 3
 
+/**
+ * 听读与整章音频实际处理的正文上限（字符）。
+ *
+ * 原来这里是 `parseListenScript(text.slice(0, 50_000))` 里的裸魔数：超长章节的后半截被
+ * 静默丢弃，面板上没有任何提示，用户会以为自己漏听、或以为整章导出少读是服务端的问题
+ * （而这直接关系到按字符计费的可见性）。上限保留——分段数、逐句合成与费用都随长度线性
+ * 增长——但必须具名，并让截断本身可见。
+ *
+ * 注意：下面的提示文案写死了「5 万字」，改动本常量时要一起改。
+ */
+const MAX_LISTEN_CHARS = 50_000
+
+/**
+ * 听读要用的正文与它是否被截断。
+ *
+ * 返回 `truncated` 而不是只返回字符串：截断是用户可见的状态（提示必须能出现），
+ * 调用方不该再各自比较一次长度。
+ */
+export function listenSourceText(text: string): { text: string; truncated: boolean } {
+  if (text.length <= MAX_LISTEN_CHARS) return { text, truncated: false }
+  return { text: text.slice(0, MAX_LISTEN_CHARS), truncated: true }
+}
+
 function readResumeIndex(scope: string | undefined, total: number): number {
   if (!scope || total <= 0) return 0
   try {
@@ -97,7 +120,10 @@ export function ListenPanel({
   onClose,
 }: ListenPanelProps): JSX.Element {
   useLocale()
-  const segments = useMemo(() => parseListenScript(text.slice(0, 50_000)), [text])
+  // 截断状态由内容派生，不放 state：切章节时 `text` 变了它就自己跟着变，
+  // 不会像 `notice` 那样被复位逻辑覆盖掉。
+  const { text: spokenText, truncated } = useMemo(() => listenSourceText(text), [text])
+  const segments = useMemo(() => parseListenScript(spokenText), [spokenText])
   const dialogue = segments.some((segment) => segment.speaker !== null)
   const initialResume = useMemo(() => readResumeIndex(scope, segments.length), [scope, segments.length])
   const [index, setIndex] = useState(initialResume)
@@ -866,6 +892,11 @@ export function ListenPanel({
           </div>
         ) : null}
 
+        {truncated ? (
+          <div className="inline-notice" role="status">
+            {t('这一章正文超过 5 万字，听读与整章音频只覆盖前 5 万字。')}
+          </div>
+        ) : null}
         {notice ? <div className="inline-notice" role="status">{notice}</div> : null}
         {error ? <div className="inline-error" role="alert">{error}</div> : null}
 

@@ -1,17 +1,5 @@
 import type { BookGenre } from '../../shared/types.js'
 
-export const BOOK_GENRE_LABELS: Record<BookGenre, string> = {
-  auto: '自动判断',
-  nonfiction: '非虚构',
-  history: '历史',
-  'historical-fiction': '历史小说',
-  fiction: '小说',
-  detective: '侦探 / 悬疑',
-  biography: '传记 / 回忆录',
-  myth: '神话 / 奇幻',
-  other: '其他',
-}
-
 const GENRE_RULES: Record<BookGenre, string> = {
   auto: '',
   nonfiction:

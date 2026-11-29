@@ -226,7 +226,9 @@
   font-size: 12.5px;
   line-height: 1.6;
   padding: 8px 10px;
-  outline: none;
+  /* 不要写 `outline: none`：常规主题下焦点环是 250-visual-upgrade.css 的 box-shadow，
+     这条 `outline: none`（0,1,1）抹不掉它，但会盖住 forced-colors 媒体查询里
+     0 特异度的 outline 兜底——高对比模式下就完全没有焦点提示了。 */
 }
 .qa-input-row textarea:focus {
   border-color: var(--accent);
@@ -246,7 +248,9 @@
   font-family: inherit;
   font-size: 13px;
   line-height: 1.7;
-  outline: none;
+  /* 同 `.qa-input-row textarea`：不要用 `outline: none` 抹掉焦点提示。
+     常规主题下焦点环是 250-visual-upgrade.css 的 box-shadow，这里抹掉的是
+     forced-colors（高对比）下唯一可见的 outline 兜底。 */
   resize: vertical;
 }
 .feynman-input:focus {

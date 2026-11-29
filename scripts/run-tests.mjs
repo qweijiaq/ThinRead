@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
 
+import { ELECTRON_EXTERNALS } from './externals.mjs'
+
 // 仓库根由本文件位置推导：脚本只能通过 `pnpm test`（cwd=仓库根）间接执行，
 // 直接 `node scripts/run-tests.mjs` 或在 cwd 不是根目录的 CI 里跑时，
 // 相对路径会以 ENOENT 原始堆栈的形式炸掉，看不出是「跑错目录」。
@@ -107,7 +109,9 @@ async function buildAll() {
           platform: 'node',
           format: 'cjs',
           target: 'node22',
-          external: ['electron', '@napi-rs/canvas', 'pdfjs-dist', 'pdfjs-dist/*', 'mermaid'],
+          // 与生产构建同一份清单（scripts/externals.mjs），否则测试打包的外部依赖集合
+          // 会静默落后于生产打包，引入语义索引之类的模块时才会在 esbuild 阶段炸掉。
+          external: ELECTRON_EXTERNALS,
           sourcemap: 'inline',
           logLevel: 'warning',
         })

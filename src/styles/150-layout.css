@@ -625,14 +625,6 @@ body,
   border-radius: 7px;
   font-size: 11px;
 }
-.ui-select.compose-history {
-  width: 220px;
-  max-width: 220px;
-}
-.ui-select.compose-history .ui-select-trigger {
-  padding: 6px 8px;
-  font-size: 10.5px;
-}
 .lab-history .ui-select {
   flex: 0 1 360px;
   min-width: 180px;
@@ -642,6 +634,20 @@ body,
 .lab-pdf-form .ui-select {
   width: 100%;
   min-width: 180px;
+}
+/* 必须排在上面那组「容器内下拉一律 100%」之后：两者特异度相同（0,2,0），
+   靠书写顺序决定胜负。原来它在前面，一旦哪个 .compose-history 被放进 .form-row，
+   220px（以及 180px 的 min-width）就会被静默吃掉。这里同时补 min-width 与 flex，
+   让「固定 220px」在 flex 容器里也真的固定下来。 */
+.ui-select.compose-history {
+  flex: none;
+  width: 220px;
+  min-width: 0;
+  max-width: 220px;
+}
+.ui-select.compose-history .ui-select-trigger {
+  padding: 6px 8px;
+  font-size: 10.5px;
 }
 .compose-options .ui-select {
   min-width: 110px;

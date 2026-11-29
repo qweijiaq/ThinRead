@@ -1,6 +1,7 @@
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useId, useRef, useState, type FormEvent, type JSX } from 'react'
 
+import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
@@ -33,6 +34,12 @@ export function CompareModelDialog({
   const [model, setModel] = useState(suggestions[0] ?? '')
   const [availableModels, setAvailableModels] = useState<string[]>(suggestions)
   /**
+   * 模型列表拉取失败的提示。与 `error`（调用方传进来的生成/对比错误）共用下面同一个
+   * `inline-error` 通道：候选列表读取失败时下拉框会静默退回 `suggestions`，
+   * 用户看不出「候选为什么比设置里的少」，只报一个 toast 又和弹窗里的状态对不上。
+   */
+  const [modelsError, setModelsError] = useState<string | null>(null)
+  /**
    * 串行化提交。`busy` 是 props 快照，`await confirmDialog()` 期间同一帧里再按一次 Enter
    * 会重新通过检查：ConfirmHost 只有一个 pending 槽位，前一个 Promise 被顶掉后永不 resolve，
    * 最后一次确认会再调一次 onCompare —— 等于把整本/整章重跑两遍。
@@ -53,14 +60,26 @@ export function CompareModelDialog({
     void bridge
       .listAiModels()
       .then((result) => {
-        if (cancelled || result.models.length === 0) return
+        if (cancelled) return
+        // 成功后先清掉上一次的失败提示：弹窗常驻期间 `suggestions` 变化会重跑这条 IPC，
+        // 成功之后还挂着「读取失败」就是误报。
+        setModelsError(null)
+        if (result.models.length === 0) return
         setAvailableModels([...new Set([...result.models, ...suggestions])])
       })
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        if (cancelled) return
+        // 失败仍然回退到 `suggestions`（调用方给的建议候选）——没有列表也不能让弹窗不可用；
+        // 但要把原因说出来，否则用户只看到候选变少，会以为是模型被删了。
+        setModelsError(`${t('模型列表读取失败，候选已回退到预设列表')}：${messageOf(err)}`)
+      })
     return () => {
       cancelled = true
     }
   }, [suggestionsKey])
+
+  /** 调用方的错误（生成/对比失败）优先：它会中断操作，而候选列表读取失败只是候选变少。 */
+  const shownError = error ?? modelsError
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
@@ -133,7 +152,7 @@ export function CompareModelDialog({
           </p>
         </div>
 
-        {error ? <div className="inline-error" role="alert">{error}</div> : null}
+        {shownError ? <div className="inline-error" role="alert">{shownError}</div> : null}
 
         <div className="modal-footer">
           <button type="button" className="ghost-button" onClick={onClose}>

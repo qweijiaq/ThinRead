@@ -29,33 +29,17 @@ function persistAiJobState(job: AiJobSnapshot): void {
   if (!job.bookId) return
   const progress = savedProgress(job)
   const detail = job.detail ? { detail: job.detail } : {}
-  if (job.kind === 'compose') {
-    upsertBackgroundTask({
-      id: job.id,
-      kind: 'compose',
-      bookId: job.bookId,
-      targets: [{ id: job.bookId, title: job.title }],
-      status: job.status,
-      done: progress.done,
-      total: progress.total,
-      failures:
-        job.status === 'error' && job.error
-          ? [{ chapterId: '', title: job.title, message: job.error }]
-          : [],
-      meta: {
-        ...detail,
-        ...(job.composeOptions ? { composeOptions: job.composeOptions } : {}),
-        ...(job.composeProgress ? { composeProgress: job.composeProgress } : {}),
-      },
-    })
-    return
-  }
-  if (!job.chapterId) return
+  // 没有章节归属的任务（成稿，以及以后可能出现的整本书级任务）用书本身当 target。
+  // 早退会让这类任务既不进 `background_tasks`、也不出现在任务中心，重启恢复同样看不到，
+  // 而调用方也拿不到任何提示——等于静默丢数据。
+  const targetId = job.kind === 'compose' ? job.bookId : job.chapterId || job.bookId
+  // 成稿与单章任务只有 kind / targets / meta 的字段不同，落盘参数收在一处，
+  // 避免将来「done 的含义调整」之类只改到其中一支。
   upsertBackgroundTask({
     id: job.id,
     kind: job.kind,
     bookId: job.bookId,
-    targets: [{ id: job.chapterId, title: job.title }],
+    targets: [{ id: targetId, title: job.title }],
     status: job.status,
     done: progress.done,
     total: progress.total,
@@ -65,6 +49,8 @@ function persistAiJobState(job: AiJobSnapshot): void {
         : [],
     meta: {
       ...detail,
+      ...(job.kind === 'compose' && job.composeOptions ? { composeOptions: job.composeOptions } : {}),
+      ...(job.kind === 'compose' && job.composeProgress ? { composeProgress: job.composeProgress } : {}),
       ...(job.kind === 'format' && job.formatOptions ? { formatOptions: job.formatOptions } : {}),
     },
   })

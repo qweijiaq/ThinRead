@@ -21,6 +21,21 @@ const DROPPED_SVG_TAGS = new Set([
   'video',
 ])
 
+/**
+ * 渲染失败日志里回显错误信息的长度上限。
+ *
+ * mermaid 的解析错误会把出错位置附近的**图表源码**拼进 message（`Parse error on line 2: …`），
+ * 而图表源码来自用户正文：整段吐进日志等于把正文写进导出/调试日志。截断后再打。
+ */
+const FAILURE_LOG_LIMIT = 200
+
+/** 把任意抛出物压成一行可读信息，供失败日志使用。 */
+function describeFailure(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error)
+  const oneLine = raw.replace(/\s+/g, ' ').trim()
+  return oneLine.length > FAILURE_LOG_LIMIT ? `${oneLine.slice(0, FAILURE_LOG_LIMIT)}…` : oneLine
+}
+
 /** 允许的链接目标：页内锚点、内嵌图片、http(s)。`javascript:` / `file:` 之类一律去掉。 */
 const SAFE_URL = /^(?:#|data:image\/|https?:\/\/)/i
 
@@ -74,7 +89,7 @@ export async function renderMermaidInHtml(
   const $ = cheerio.load(html, null, false)
   const blocks = $('pre > code.language-mermaid').toArray()
   let replaced = false
-  for (const element of blocks) {
+  for (const [index, element] of blocks.entries()) {
     const code = $(element)
     const pre = code.parent()
     // cheerio 里父节点可能是空集合，此时 replaceWith 是静默 no-op，别把 replaced 置真。
@@ -85,8 +100,11 @@ export async function renderMermaidInHtml(
       if (!/<svg[\s>]/i.test(svg)) continue
       pre.replaceWith(`<div class="mermaid-diagram">${svg}</div>`)
       replaced = true
-    } catch {
-      // 语法错误或运行环境不支持 DOM 时回退到代码块。
+    } catch (error) {
+      // 仍然回退到代码块（导出不能因为一张图画不出来就整份失败），但不再静默：
+      // 图表语法错误、运行环境没有 DOM、`renderSvg` 内部真实 TypeError 在这里都被吞成
+      // 同一个「图表变成代码块」的结果，一条线索都不留时根本无法排查是哪种。
+      console.warn(`[mermaid] 第 ${index + 1} 个图表渲染失败，已回退为代码块：${describeFailure(error)}`)
     }
   }
   return replaced ? $.html() : html

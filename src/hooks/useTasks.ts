@@ -427,7 +427,14 @@ export function useTasks(options: {
   /** 任务列表读取失败提示是否已经弹过（避免重复刷新把同一条提示刷屏）。 */
   const refreshErrorShownRef = useRef(false)
   const visibilityRef = useRef(options.isJobVisible)
-  visibilityRef.current = options.isJobVisible
+  // 写入放在 effect 里而不是渲染函数体：渲染期直接写 ref 属于渲染副作用，StrictMode 双调用
+  // 与并发渲染下（本次 render 被丢弃/重放）ref 会留下没有提交的那一版 `isJobVisible`，
+  // 之后到达的 AI 任务事件就会按错误的可见性判断要不要发「已完成」提示。
+  // 不写依赖数组：每次提交后都同步一次，与原来的「每次渲染都赋值」语义一致；
+  // 首帧的值由 `useRef` 的初值兜住，effect 之前不会有读者（监听器在后面的 effect 里才注册）。
+  useEffect(() => {
+    visibilityRef.current = options.isJobVisible
+  })
 
   /** 记录 AI 任务快照的时间戳；返回 false 表示这份快照比已知状态更旧，应当丢弃。 */
   function acceptJobStamp(job: AiJobSnapshot): boolean {

@@ -921,7 +921,9 @@
 }
 
 .organize-index {
-  font-family: 'SF Mono', Menlo, monospace;
+  /* 走设计令牌：这里原本硬写 'SF Mono'，而令牌里是 'SFMono-Regular'——前者在新系统上
+     未必安装，字体会悄悄回退；令牌同时带 Menlo/等宽兜底。 */
+  font-family: var(--font-mono);
   font-size: 10px;
   color: var(--muted);
   flex: 0 0 20px;

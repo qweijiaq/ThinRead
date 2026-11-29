@@ -2,6 +2,8 @@ import fs from 'node:fs'
 
 import { build } from 'esbuild'
 
+import { ELECTRON_EXTERNALS } from './externals.mjs'
+
 /**
  * sourcemap 与打包配置必须一致：`package.json` 的 `build.files` 用排除规则把地图文件
  * 挡在安装包外。原来无条件 `sourcemap: true`，正式包里于是留下指向不存在文件的
@@ -17,7 +19,8 @@ const shared = {
   target: 'node22',
   sourcemap: SOURCEMAP,
   logLevel: 'info',
-  external: ['electron', 'pdfjs-dist', 'pdfjs-dist/*', '@huggingface/transformers', 'onnxruntime-node', '@napi-rs/canvas'],
+  // 外部依赖清单与测试构建共用 scripts/externals.mjs，两处不允许各写一份。
+  external: ELECTRON_EXTERNALS,
 }
 
 /**

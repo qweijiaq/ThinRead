@@ -142,8 +142,7 @@ export async function runLab(args: {
   ]
     .filter(Boolean)
     .join('\n\n')
-  const timeout = AbortSignal.timeout(180_000)
-  const signal = args.signal ? AbortSignal.any([args.signal, timeout]) : timeout
+  const signal = labTimeout(args.signal, 180_000)
   let response: Awaited<ReturnType<typeof tracedGenerateText>>
   try {
     response = await tracedGenerateText(
@@ -159,7 +158,9 @@ export async function runLab(args: {
       },
     )
   } catch (error) {
-    if (timeout.aborted && !args.signal?.aborted) {
+    // `labTimeout` 已经把用户取消与超时合进同一个 signal：两者都中止时无法再从
+    // 超时自己的 signal 上分辨，而「父 signal 没被取消、当前 signal 却中止了」只可能是超时。
+    if (signal.aborted && !args.signal?.aborted) {
       throw new Error('模型 3 分钟内没有返回内容，可能是章节较长或服务较慢。可以再试一次，或在设置里换一个更快的模型。')
     }
     throw error

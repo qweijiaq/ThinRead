@@ -59,8 +59,9 @@ export function ConfirmHost(): JSX.Element | null {
   const [checked, setChecked] = useState(false)
   const [secondChecked, setSecondChecked] = useState(false)
   /**
-   * 勾选值同时存在 ref 里：`finish` 会被挂在 window/document 上的 keydown 监听调用，
-   * 那条路径拿到的可能是弹窗刚打开那一帧的闭包，直接读 state 会把用户刚勾上的值当成初始值传回调用方。
+   * 勾选值同时存在 ref 里：`finish` 不只有 JSX 上的 `onClick` 一条调用路径——Esc 走
+   * `useDialogFocus` 的 `closeRef`，遮罩走 `mousedown`，两者都可能拿到早一帧的闭包。
+   * 直接读 state 会把用户刚勾上的值当成初始值传回调用方（「忽略参考文献」被静默取消）。
    */
   const checkedRef = useRef(false)
   const secondCheckedRef = useRef(false)
@@ -109,18 +110,16 @@ export function ConfirmHost(): JSX.Element | null {
 
   useEffect(() => {
     if (!pending) return
+    // Esc 只由 `useDialogFocus` 负责（它在 document 的**捕获阶段**处理 Escape，命中时
+    // `preventDefault()` + `stopPropagation()`，并通过 `closeRef` 调到下面的 `finish(false)`）。
+    // 这里原来还挂了一个冒泡阶段的 keydown，同一件事有两处实现：平时被捕获阶段的
+    // `stopPropagation()` 挡住，只在 `useDialogFocus` 提前 return 的分支（本对话框不是
+    // `[aria-modal]` 栈顶、`root` 尚未挂载、对话框里有展开的 Select 弹层）才生效——
+    // 而那些分支恰恰是「Esc 应该先关弹层/别的窗口」的场景，此时再关确认框就是误关。
+    // 收敛到 `useDialogFocus`：Esc 的语义（谁在最上层就关谁）与焦点陷阱同一处定义，
+    // 不再依赖两个监听器的注册顺序。
     const frame = window.requestAnimationFrame(() => confirmRef.current?.focus())
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        finish(false)
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => {
-      window.cancelAnimationFrame(frame)
-      document.removeEventListener('keydown', onKey)
-    }
+    return () => window.cancelAnimationFrame(frame)
   }, [pending])
 
   function finish(value: boolean): void {
