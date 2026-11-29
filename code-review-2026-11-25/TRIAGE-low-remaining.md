@@ -38,3 +38,31 @@
 1. `electron/import.ts` 的「文本类导入不可复现」—— 存原始文件，涉及存储布局与迁移
 2. `electron/ai/context.ts` 的检索打分归一化 —— 有明确指标（长段落是否挤掉短句），可 A/B
 3. `electron/parsers/pdf-ocr.ts` 的章节层级 —— depth 已解析但被丢弃，影响目录质量
+
+---
+
+## 第二轮补充（2026-11-29）：又挑了 15 条，做 13 条
+
+第一轮按类别整组跳过；第二轮改成按「是否会产生静默错误」重新筛（关键词：静默/竞态/
+泄漏/未 await/不一致/渲染期/丢数据），从 556 条候选里取前 15。提交 `b0e89f5`。
+
+| 条目 | 判定 |
+| --- | --- |
+| `electron/ai/jobs.ts:35` 无 chapterId 的非 compose 任务被静默丢弃 | FIXED |
+| `electron/ai/lab.ts:576` `filter(Boolean)` 不收窄 → `book!` 断言 | FIXED（类型守卫） |
+| `electron/ai/lab.ts:144` 手写 AbortSignal.timeout | FIXED（改用 labTimeout） |
+| `electron/ai/genre.ts:3` 死代码 + 体裁文案重复硬编码 | FIXED（删除） |
+| `scripts/run-tests.mjs:32` external 清单与生产构建不一致 | FIXED（合到 `scripts/externals.mjs`） |
+| `src/hooks/useTasks.ts:181` render 期写 ref | FIXED（移到 effect） |
+| `src/components/ConfirmDialog.tsx:86` 与 useDialogFocus 重复处理 Esc | FIXED |
+| `src/components/CompareModelDialog.tsx:35` 模型列表失败静默回退 | FIXED（接 error 通道） |
+| `src/components/ListenPanel.tsx:67` 朗读 5 万字静默截断 | FIXED（常量 + 提示） |
+| `src/lib/mermaid-html.ts:27` 空 catch 吞掉所有异常 | FIXED（console.warn） |
+| `src/styles/150-layout.css:615` `.compose-history` 220px 被同特异度规则吃掉 | FIXED（移到规则组之后，实测 220px） |
+| `src/styles/070-dialogs.css:923` `'SF Mono'` 硬编码 | FIXED（`var(--font-mono)`） |
+| `src/styles/100-qa-echoes.css:211` textarea `outline: none` | FIXED（移两处；常规主题焦点环是 box-shadow，这两处抹掉的是 forced-colors 兜底） |
+| `src/lib/reading-stats.ts:22` 键校验与 mergeStats 不一致 | 复查：已在前一批修好，`pickDays` 已用 `DAY_KEY_PATTERN` |
+| `scripts/test-ui-pdf.mjs:32` 超时与失败同码 | 复查：已有超时专属文案 + exit 124 |
+| `package.json:65` 原生依赖用 caret 范围 | **不做**：`pnpm-lock.yaml` 已锁定精确版本，安装走 frozen lockfile；caret 只在有人主动 `pnpm update` 时生效，那种改动本就该逐行审 diff。锁 20+ 个依赖只会制造 lockfile churn |
+
+剩下的 541 条（可维护性/风格/文档措辞/stories 覆盖）仍然不做，理由同上。
