@@ -113,7 +113,11 @@ export const TextDiffDialog = memo(function TextDiffDialog({
         <div className="modal-head">
           <div>
             <h2>{title}</h2>
-            <p className="modal-subtitle">{t('只比较文本内容，不修改任何版本。')}</p>
+            {/* 传了 `onApply` 就有「应用改写」按钮，副标题不能再写「不修改任何版本」——
+                那是在同一个弹窗里自相矛盾，用户会以为点下去只是关窗。 */}
+            <p className="modal-subtitle">
+              {onApply ? t('应用后只替换选中的片段，原版本仍保留。') : t('只比较文本内容，不修改任何版本。')}
+            </p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             ×
@@ -128,7 +132,9 @@ export const TextDiffDialog = memo(function TextDiffDialog({
           </span>
         </div>
         <p className="version-diff-hint">
-          {t('左侧是改写前，右侧是改写后；红色为删除，绿色为新增。')}
+          {/* 这里是单列 unified diff（`.diff-line` + 增删前缀），不是左右分栏：
+              原文案会让用户去找不存在的「左右两栏」。未变化的行会被折叠成「展开」按钮。 */}
+          {t('红色为删除、绿色为新增，两段改写按行交织显示；未变化的行可以展开查看。')}
         </p>
         <div className="version-diff-body" role="region" aria-label={t('差异内容')}>
           {blocks.length === 0 ? <p className="version-diff-empty">{t('没有可显示的差异。')}</p> : null}
