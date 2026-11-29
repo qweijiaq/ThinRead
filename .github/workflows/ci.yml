@@ -49,6 +49,11 @@ jobs:
         run: pnpm typecheck
       - name: Regression tests
         run: pnpm test
+      # 结构护栏必须在 CI 里跑：i18n 模块作用域、IPC schema 覆盖、模块边界、能力声明、
+      # 文档口径。这些脚本原来只在本地 `pnpm verify` 里执行，PR 拿不到任何拦截，
+      # 新写法一旦引入就只能靠人记得跑——等于护栏装在后门。
+      - name: Static guards
+        run: pnpm verify:static
       - name: Build
         if: matrix.node == 22
         run: pnpm build
