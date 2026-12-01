@@ -4,9 +4,9 @@
   /* 百分比必须和为 100%：原来写 91% + 3%，两边同时给出时规范会归一化成 96.8%/3.2%
      （剩余 6% 不会保留成「未混合」部分），实际色比作者预期更靠近 --paper-2；相邻的
      --code-head-bg 用的是单百分比（自动补余量），两种写法混在一起很容易误导维护者。 */
-  --code-bg: color-mix(in srgb, var(--paper-2) 97%, var(--ink) 3%);
+  --code-surface: color-mix(in srgb, var(--paper-2) 97%, var(--ink) 3%);
   --code-head-bg: color-mix(in srgb, var(--paper-3) 82%, var(--paper-2));
-  --code-fg: var(--ink-soft);
+  --code-ink: var(--ink-soft);
   --code-muted: var(--muted);
   --code-line: var(--line);
   --hljs-comment: #8a8478;
@@ -20,7 +20,7 @@
   overflow: hidden;
   border: 1px solid var(--code-line);
   border-radius: 10px;
-  background: var(--code-bg);
+  background: var(--code-surface);
 }
 .code-block-head {
   display: flex;
@@ -80,7 +80,7 @@
   bottom: 0;
   left: 0;
   height: 42px;
-  background: linear-gradient(transparent, var(--code-bg));
+  background: linear-gradient(transparent, var(--code-surface));
   content: '';
   opacity: 0;
   pointer-events: none;
@@ -100,7 +100,7 @@
   overflow-x: auto;
   border-radius: 0;
   background: transparent;
-  color: var(--code-fg);
+  color: var(--code-ink);
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.72;
@@ -240,7 +240,7 @@
 /* highlight.js token colors: 与代码块的浅色/深色外观共用变量。 */
 .code-block .hljs {
   background: transparent;
-  color: var(--code-fg);
+  color: var(--code-ink);
 }
 .code-block .hljs-comment,
 .code-block .hljs-quote {
@@ -286,7 +286,7 @@
 .code-block .hljs-params,
 .code-block .hljs-operator,
 .code-block .hljs-punctuation {
-  color: var(--code-fg);
+  color: var(--code-ink);
 }
 .code-block .hljs-deletion {
   color: var(--danger);
@@ -358,16 +358,6 @@
   font-size: 10.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-@media (max-width: 620px) {
-  .citation-fields {
-    grid-template-columns: 1fr;
-  }
-  .citation-fields label:nth-child(1),
-  .citation-fields label:nth-child(4),
-  .citation-style {
-    grid-column: auto;
-  }
 }
 
 /* ─── sentence focus ─────────────────────────────────────── */
@@ -533,7 +523,7 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 40;
+  z-index: var(--z-sticky);
   display: grid;
   min-width: 180px;
   padding: 5px;

@@ -405,8 +405,6 @@
   font-size: 13px;
 }
 
-/* 同断点的 `.workspace` 降级在 260-late-polish.css 里（这里那份 200px 被它覆盖）。 */
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -107,7 +107,7 @@
 }
 .note-group .quote-label,
 .note-group .verify-chip {
-  font-size: 8.5px;
+  font-size: 10px;
 }
 
 .note-group .tag-row {
@@ -294,11 +294,6 @@
   margin-top: 8px;
 }
 
-@media (max-width: 900px) {
-  .notes-library-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 
 /* ─── 侧栏宽度可拖拽 ─────────────────────────────────────── */
 
@@ -450,11 +445,6 @@
     animation: none;
   }
 }
-@media (max-width: 900px) {
-  .notes-skeleton {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 
 /* ─── 笔记编辑：标签与自动保存提示 ──────────────────────── */
 
@@ -541,9 +531,11 @@
 /* 夜间主题的 token 块已收拢到 010-foundation.css（与其他主题放在一起，新增 token 时不会漏掉
    深色那一套）。这里只保留夜间特有的、依赖具体组件的派生规则。 */
 html.theme-night .code-block {
-  --code-bg: #1d1b18;
+  /* 与 010-foundation.css 夜间块的 --code-surface/--code-ink 同一暗调：
+     代码 surface/ink 家族已收敛为 --code-surface/--code-ink 一组，这里只覆盖组件作用域。 */
+  --code-surface: #1d1b18;
   --code-head-bg: #25221e;
-  --code-fg: #e7e0d2;
+  --code-ink: #e7e0d2;
   --code-muted: #a59d8e;
   --code-line: #3a352d;
   --hljs-comment: #8b8375;
@@ -575,6 +567,5 @@ html.theme-night .xhs-thumb img {
 .app.is-focus .workspace > .side-resizer {
   display: none;
 }
-html.theme-night .primary-button.is-danger {
-  color: var(--paper);
-}
+/* 夜间危险按钮的文字色不再在这里打补丁：--danger-ink 已在 010-foundation.css 的
+   html.theme-night 块归位覆盖，250 的 .primary-button.is-danger 引用变量即可。 */

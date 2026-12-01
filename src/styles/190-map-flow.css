@@ -118,7 +118,7 @@
 .map-stage .react-flow__attribution {
   background: transparent;
   color: var(--muted);
-  font-size: 8.5px;
+  font-size: 10px;
 }
 .map-stage .react-flow__attribution a {
   color: var(--muted);
@@ -294,7 +294,8 @@
 }
 
 .trash-modal {
-  width: min(760px, 92vw);
+  /* 收敛到弹窗宽度 token（值与旧的 `min(760px, 92vw)` 完全一致，零像素变化）。 */
+  width: var(--dialog-w-lg);
   max-height: 82vh;
   display: flex;
   flex-direction: column;

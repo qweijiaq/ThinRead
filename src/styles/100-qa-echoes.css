@@ -373,7 +373,7 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  z-index: 30;
+  z-index: var(--z-dropdown);
   display: grid;
   min-width: 196px;
   gap: 2px;

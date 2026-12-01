@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { useEffect, useMemo, useState, type JSX } from 'react'
 
 import type { ChapterMeta } from '../../shared/types.js'
@@ -183,7 +184,7 @@ export function ChapterList({
             })
           }}
         >
-          ×
+          <CloseIcon />
         </button>
       </div>
     )
@@ -222,7 +223,7 @@ export function ChapterList({
                 aria-label={`${t('删除书签')} ${bookmark.label}`}
                 onClick={() => onDeleteBookmark(bookmark.id)}
               >
-                ×
+                <CloseIcon />
               </button>
             </div>
           ))}

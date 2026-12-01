@@ -412,8 +412,8 @@
   padding: 16px 18px;
   overflow-x: visible;
   border-radius: 10px;
-  background: #1e1c19;
-  color: #e7e0d2;
+  background: var(--code-surface);
+  color: var(--code-ink);
   font-size: 12.5px;
   line-height: 1.7;
   white-space: pre-wrap;
@@ -594,7 +594,7 @@
   border-radius: 999px;
   background: var(--ink);
   box-shadow: 0 8px 24px rgba(43, 39, 32, 0.28);
-  z-index: 30;
+  z-index: var(--z-dropdown);
 }
 .selection-toolbar button {
   border: 0;

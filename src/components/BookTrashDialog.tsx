@@ -3,8 +3,8 @@ import { useEffect, useState, type JSX } from 'react'
 
 import type { TrashedBook } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
-import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { DialogShell } from './DialogShell.js'
 import { shortDateTime } from './locale-date.js'
 import { SkeletonRows } from './Skeleton.js'
 
@@ -22,14 +22,11 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   // Esc 与遮罩、关闭按钮保持一致：恢复/删除还在跑时不许关掉对话框，
-  // 否则异步回调稍后 setState 打到已隐藏的组件上，失败提示会丢。
-  const dialogRef = useDialogFocus<HTMLDivElement>(
-    open,
-    () => {
-      if (!busy) onClose()
-    },
-    'button',
-  )
+  // 否则异步回调稍后 setState 打到已隐藏的组件上，失败提示会丢。守卫与 DialogShell 的
+  // 焦点/Esc/遮罩三处共用同一个 `requestClose`。
+  function requestClose(): void {
+    if (!busy) onClose()
+  }
 
   useEffect(() => {
     if (!open) return
@@ -127,67 +124,60 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={() => !busy && onClose()}>
-      <div
-        ref={dialogRef}
-        className="modal trash-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('最近删除的书籍')}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div>
-            <h2>{t('书籍回收站')}</h2>
-            <p className="trash-hint">{t('删除的书籍、章节和笔记会保留 30 天，恢复后文件和笔记一起回来。')}</p>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={Boolean(busy)} aria-label={t('关闭')}>
-            ×
-          </button>
-        </div>
-
-        {error ? <div className="inline-error" role="alert">{error}</div> : null}
-        {loading ? (
+    <DialogShell
+      open={open}
+      onClose={requestClose}
+      ariaLabel={t('最近删除的书籍')}
+      title={t('书籍回收站')}
+      subtitle={t('删除的书籍、章节和笔记会保留 30 天，恢复后文件和笔记一起回来。')}
+      subtitleClassName="trash-hint"
+      modalClassName="modal trash-modal"
+      error={error}
+      skeleton={
+        loading ? (
           <div className="trash-loading" role="status" aria-busy="true">
             <span className="sr-only">{t('正在加载…')}</span>
             <SkeletonRows rows={3} />
           </div>
-        ) : null}
-        {!loading && books.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
+        ) : null
+      }
+      closeDisabled={Boolean(busy)}
+      initialFocusSelector="button"
+    >
+      {!loading && books.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
 
-        {books.length > 0 ? (
-          <div className="trash-list">
-            {books.map((item) => (
-              <article key={item.id} className="trash-row">
-                <div className="trash-row-main">
-                  <div className="trash-row-head">
-                    <strong>{item.title}</strong>
-                    <span className="kind-badge">{item.format.toUpperCase()}</span>
-                  </div>
-                  <p className="trash-row-meta">
-                    {item.author || t('未知作者')} · {item.chapterCount} {t('节')} · {item.noteCount} {t('条笔记')} · {t('删除于')} {shortDateTime(item.deletedAt)}
-                  </p>
+      {books.length > 0 ? (
+        <div className="trash-list">
+          {books.map((item) => (
+            <article key={item.id} className="trash-row">
+              <div className="trash-row-main">
+                <div className="trash-row-head">
+                  <strong>{item.title}</strong>
+                  <span className="kind-badge">{item.format.toUpperCase()}</span>
                 </div>
-                <div className="trash-row-actions">
-                  <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
-                    {busy === item.id ? t('处理中…') : t('恢复')}
-                  </button>
-                  <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
-                    {t('彻底删除')}
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="trash-foot">
-          <span className="muted">{books.length > 0 ? `${books.length} ${t('本书')}` : ''}</span>
-          <button type="button" className="ghost-button small" onClick={() => void empty()} disabled={books.length === 0 || Boolean(busy)}>
-            {busy === 'empty' ? t('清理中…') : t('清空回收站')}
-          </button>
+                <p className="trash-row-meta">
+                  {item.author || t('未知作者')} · {item.chapterCount} {t('节')} · {item.noteCount} {t('条笔记')} · {t('删除于')} {shortDateTime(item.deletedAt)}
+                </p>
+              </div>
+              <div className="trash-row-actions">
+                <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
+                  {busy === item.id ? t('处理中…') : t('恢复')}
+                </button>
+                <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
+                  {t('彻底删除')}
+                </button>
+              </div>
+            </article>
+          ))}
         </div>
+      ) : null}
+
+      <div className="trash-foot">
+        <span className="muted">{books.length > 0 ? `${books.length} ${t('本书')}` : ''}</span>
+        <button type="button" className="ghost-button small" onClick={() => void empty()} disabled={books.length === 0 || Boolean(busy)}>
+          {busy === 'empty' ? t('清理中…') : t('清空回收站')}
+        </button>
       </div>
-    </div>
+    </DialogShell>
   )
 }

@@ -1070,14 +1070,3 @@
   line-height: 1.8;
 }
 
-@media (max-width: 980px) {
-  .compose-view {
-    padding: 26px 24px 60px;
-  }
-  .compose-grid {
-    grid-template-columns: 1fr;
-  }
-  .compose-chapter-list {
-    max-height: 40vh;
-  }
-}

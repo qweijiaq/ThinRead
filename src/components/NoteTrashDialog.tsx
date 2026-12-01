@@ -5,8 +5,8 @@ import type { TrashedNote } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { shortDateTime } from './locale-date.js'
 import { SkeletonRows } from './Skeleton.js'
-import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { DialogShell } from './DialogShell.js'
 
 interface NoteTrashDialogProps {
   open: boolean
@@ -33,8 +33,11 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
   const [busy, setBusy] = useState<string | null>(null)
   /** 加载失败后的重试计数：变一次就重跑下面的拉取 effect。 */
   const [reloadKey, setReloadKey] = useState(0)
-  // 恢复/彻底删除进行中不允许 Esc 关掉（`useDialogFocus` 每次渲染刷新 closeRef，读到的是最新 busy）。
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, 'button')
+  // 恢复/彻底删除进行中不允许关掉（DialogShell 把守卫统一到 Esc、遮罩、× 三处，
+  // 读到的是每次渲染刷新过的最新 busy）。
+  function requestClose(): void {
+    if (!busy) onClose()
+  }
 
   useEffect(() => {
     if (!open) return
@@ -126,84 +129,79 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={() => !busy && onClose()}>
-      <div
-        ref={dialogRef}
-        className="modal trash-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('最近删除的笔记')}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div>
-            <h2>{t('最近删除')}</h2>
-            <p className="trash-hint">{t('删除的笔记保留 30 天，之后会自动清理。')}</p>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={Boolean(busy)} aria-label={t('关闭')}>
-            ×
-          </button>
-        </div>
-
-        {error ? (
-          <div className="inline-error" role="alert">
+    <DialogShell
+      open={open}
+      onClose={requestClose}
+      ariaLabel={t('最近删除的笔记')}
+      title={t('最近删除')}
+      subtitle={t('删除的笔记保留 30 天，之后会自动清理。')}
+      subtitleClassName="trash-hint"
+      modalClassName="modal trash-modal"
+      error={
+        error ? (
+          <>
             {error}{' '}
             <button type="button" className="text-button" onClick={() => setReloadKey((value) => value + 1)}>
               {t('重试')}
             </button>
-          </div>
-        ) : null}
-        {loading ? (
+          </>
+        ) : null
+      }
+      skeleton={
+        loading ? (
           <div className="trash-loading" role="status" aria-busy="true">
             <span className="sr-only">{t('正在加载…')}</span>
             <SkeletonRows rows={3} />
           </div>
-        ) : null}
-        {/* 空态必须同时排除 error：拉取失败时 `notes` 也是空数组，两个提示同屏会让人
-            以为回收站真的被清空了（数据可能还在）。失败时只留错误 + 重试。 */}
-        {!loading && !error && notes.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
+        ) : null
+      }
+      closeDisabled={Boolean(busy)}
+      initialFocusSelector="button"
+    >
+      {/* 空态必须同时排除 error：拉取失败时 `notes` 也是空数组，两个提示同屏会让人
+          以为回收站真的被清空了（数据可能还在）。失败时只留错误 + 重试。 */}
+      {!loading && !error && notes.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
 
-        {/* loading 期间只留骨架屏：即便有残留数据也不渲染旧行。 */}
-        {!loading && notes.length > 0 ? (
-          <div className="trash-list">
-            {notes.map((item) => (
-              <article key={item.id} className="trash-row">
-                <div className="trash-row-main">
-                  <div className="trash-row-head">
-                    <span className="kind-badge">{t(KIND_LABEL[item.kind])}</span>
-                    <strong>{item.title}</strong>
-                  </div>
-                  <p className="trash-row-meta">
-                    {item.bookTitle}
-                    {item.chapterTitle ? ` · ${item.chapterTitle}` : ''} · {t('删除于')} {shortDateTime(item.deletedAt)}
-                  </p>
-                  {item.preview ? <p className="trash-row-preview">{item.preview}</p> : null}
+      {/* loading 期间只留骨架屏：即便有残留数据也不渲染旧行。 */}
+      {!loading && notes.length > 0 ? (
+        <div className="trash-list">
+          {notes.map((item) => (
+            <article key={item.id} className="trash-row">
+              <div className="trash-row-main">
+                <div className="trash-row-head">
+                  <span className="kind-badge">{t(KIND_LABEL[item.kind])}</span>
+                  <strong>{item.title}</strong>
                 </div>
-                <div className="trash-row-actions">
-                  <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
-                    {busy === item.id ? t('处理中…') : t('恢复')}
-                  </button>
-                  <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
-                    {t('彻底删除')}
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="trash-foot">
-          <span className="muted">{!loading && notes.length > 0 ? `${notes.length} ${t('条笔记')}` : ''}</span>
-          <button
-            type="button"
-            className="ghost-button small"
-            onClick={() => void empty()}
-            disabled={loading || notes.length === 0 || Boolean(busy)}
-          >
-            {busy === 'empty' ? t('清理中…') : t('清空回收站')}
-          </button>
+                <p className="trash-row-meta">
+                  {item.bookTitle}
+                  {item.chapterTitle ? ` · ${item.chapterTitle}` : ''} · {t('删除于')} {shortDateTime(item.deletedAt)}
+                </p>
+                {item.preview ? <p className="trash-row-preview">{item.preview}</p> : null}
+              </div>
+              <div className="trash-row-actions">
+                <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
+                  {busy === item.id ? t('处理中…') : t('恢复')}
+                </button>
+                <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
+                  {t('彻底删除')}
+                </button>
+              </div>
+            </article>
+          ))}
         </div>
+      ) : null}
+
+      <div className="trash-foot">
+        <span className="muted">{!loading && notes.length > 0 ? `${notes.length} ${t('条笔记')}` : ''}</span>
+        <button
+          type="button"
+          className="ghost-button small"
+          onClick={() => void empty()}
+          disabled={loading || notes.length === 0 || Boolean(busy)}
+        >
+          {busy === 'empty' ? t('清理中…') : t('清空回收站')}
+        </button>
       </div>
-    </div>
+    </DialogShell>
   )
 }

@@ -8,7 +8,7 @@
      role="dialog" aria-modal="true" 的弹窗上，实测重叠区 elementFromPoint 命中的是
      .task-center-head 而不是弹窗内容，面板按钮在模态期间仍可点击/可聚焦。
      45 仍在页面 chrome（40）之上、留听条（110-listen 45）同一层。 */
-  z-index: 45;
+  z-index: var(--z-dock);
   display: grid;
   justify-items: end;
   gap: 8px;
@@ -315,9 +315,4 @@
   margin-top: 6px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
-}
-@media (max-width: 760px) {
-  .publish-grid {
-    grid-template-columns: 1fr;
-  }
 }

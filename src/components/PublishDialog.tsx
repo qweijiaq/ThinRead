@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
@@ -205,7 +206,7 @@ export function PublishDialog({ open, book, title, markdown, onClose }: PublishD
             <p>{t('生成一个可以直接上传到静态托管的发布包。')}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

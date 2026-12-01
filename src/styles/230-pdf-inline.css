@@ -54,7 +54,7 @@
 
 /* ─── deep PDF parsing progress ───────────────────────────── */
 .deep-parse-backdrop {
-  z-index: 230;
+  z-index: var(--z-deep-parse);
 }
 .deep-parse-modal {
   width: min(480px, 92vw);

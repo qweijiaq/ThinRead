@@ -1,7 +1,7 @@
 /* ─── share cards ─────────────────────────────────────────── */
 
 .share-backdrop {
-  z-index: 80;
+  z-index: var(--z-compose);
 }
 .share-modal {
   display: flex;
@@ -256,17 +256,6 @@
   opacity: 1;
 }
 
-@media (max-width: 860px) {
-  .share-layout {
-    grid-template-columns: 1fr;
-  }
-  .share-preview-pane {
-    position: static;
-  }
-  .share-modal {
-    padding: 18px;
-  }
-}
 
 .library-note-wrap.is-selecting .library-note {
   padding-left: 40px;
@@ -682,14 +671,3 @@
   color: var(--ai);
 }
 
-@media (max-width: 980px) {
-  .content-view {
-    padding: 26px 24px 60px;
-  }
-  .content-layout {
-    grid-template-columns: 1fr;
-  }
-  .content-list {
-    max-height: 38vh;
-  }
-}

@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { memo, useEffect, useMemo, useState, type JSX } from 'react'
 
 import { t, useLocale } from '../lib/i18n.js'
@@ -120,7 +121,7 @@ export const TextDiffDialog = memo(function TextDiffDialog({
             </p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

@@ -3,7 +3,7 @@
 .pdf-viewer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--z-compose);
   display: grid;
   place-items: center;
   padding: 22px;
@@ -274,6 +274,7 @@
   background: rgba(20, 18, 14, 0.68);
   color: #faf6ec;
   font-family: var(--font-mono);
+  /* 刻意保留 8px：纯数字页码角标（如 1/9），贴在缩略图右下角，放大反而压住画面内容。 */
   font-size: 8px;
 }
 
@@ -370,26 +371,6 @@
   font-size: 22px;
 }
 
-@media (max-width: 900px) {
-  .xhs-modal {
-    padding: 18px;
-  }
-
-  .xhs-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .xhs-controls {
-    padding-left: 0;
-    padding-top: 18px;
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
-
-  .xhs-empty {
-    min-height: 300px;
-  }
-}
 
 /* Full-chapter audio export */
 .listen-full-audio {
@@ -548,7 +529,7 @@
 .sidebar-bookmark em {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 10px;
   font-style: normal;
 }
 

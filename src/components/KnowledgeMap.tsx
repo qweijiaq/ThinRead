@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 
@@ -1105,7 +1106,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               onClick={() => setSelectedEdgeId(null)}
               aria-label={t('关闭关系详情')}
             >
-              ×
+              <CloseIcon />
             </button>
           </div>
         ) : null}
@@ -1121,7 +1122,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
                     } ${countUnit(conceptBooks.get(selectedNode.id)?.size ?? 0, t('本书'), t('本书一'))}`}
               </span>
               <button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label={t('关闭详情')}>
-                ×
+                <CloseIcon />
               </button>
             </div>
             <h3>{selectedNode.label}</h3>

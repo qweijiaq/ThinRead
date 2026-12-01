@@ -132,6 +132,25 @@ const RELATION_CLASS: Record<RelationNodeKind, keyof typeof CLASS_FILL> = {
 /** 未知 `kind` 的兜底类名：`:::undefined` 不是合法 class 引用，节点会整块失去样式。 */
 const FALLBACK_RELATION_CLASS: keyof typeof CLASS_FILL = 'concept'
 
+/**
+ * 关系图节点类型的展示名（#1）：此前 `node.kind` 的英文原词（person / organization / …）
+ * 被直接拼进 mermaid 标签，中文界面里出现中英混排。存中文原文 key、渲染处 `t()`，
+ * 未登记的 `kind`（历史数据 / AI 自由输出）回落原词，避免把未知类型误标成「概念」。
+ */
+const RELATION_KIND_LABEL: Record<RelationNodeKind, string> = {
+  person: '人物',
+  organization: '机构',
+  place: '地点',
+  event: '事件',
+  concept: '概念',
+}
+
+function relationKindLabel(kind: string): string {
+  return Object.hasOwn(RELATION_KIND_LABEL, kind)
+    ? t(RELATION_KIND_LABEL[kind as RelationNodeKind])
+    : kind
+}
+
 function relationClass(kind: string): keyof typeof CLASS_FILL {
   return Object.hasOwn(RELATION_CLASS, kind)
     ? RELATION_CLASS[kind as RelationNodeKind]
@@ -147,7 +166,7 @@ export function relationGraphToMermaid(graph: RelationGraph): string {
     if (!id || emitted.has(id)) continue
     emitted.add(id)
     const role = node.kind === 'person' && node.role !== 'other' ? ` · ${escapeLabel(node.role, 20)}` : ''
-    lines.push(`  ${id}["${escapeLabel(node.label, 22)}<br/>${node.kind}${role}"]:::${relationClass(node.kind)}`)
+    lines.push(`  ${id}["${escapeLabel(node.label, 22)}<br/>${escapeLabel(relationKindLabel(node.kind), 12)}${role}"]:::${relationClass(node.kind)}`)
   }
   const seen = new Set<string>()
   for (const edge of graph.edges) {

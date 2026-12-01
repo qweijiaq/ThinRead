@@ -4,6 +4,7 @@ import type { SearchResult, SearchResultType } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { mergeSearchResults } from '../lib/search-merge.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { SkeletonRows } from './Skeleton.js'
 
 interface SearchDialogProps {
@@ -96,6 +97,8 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
   const [page, setPage] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'input')
+  // 遮罩误关统一走 useOverlayClose：只认主按钮、按下与松开都在遮罩自身的点击（#7 收尾）。
+  const overlayClose = useOverlayClose(onClose)
 
   useEffect(() => {
     if (!open) return
@@ -235,7 +238,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="search-modal"

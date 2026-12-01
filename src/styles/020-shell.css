@@ -13,7 +13,7 @@
   -webkit-app-region: drag;
   user-select: none;
   position: relative;
-  z-index: 40;
+  z-index: var(--z-sticky);
 }
 
 /* `-webkit-app-region: drag` 会覆盖整个顶栏矩形，后代元素必须逐个声明 no-drag 才能收到

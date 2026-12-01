@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
@@ -101,7 +102,7 @@ export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: Spli
             <p>{t('从选中的章节开始，把后面的章节和笔记移到一本新书。')}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
         {options.length === 0 ? (

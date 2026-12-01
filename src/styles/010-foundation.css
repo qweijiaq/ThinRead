@@ -16,7 +16,6 @@ html.theme-paper {
   --ink: #1b1a17;
   --ink-soft: #45433d;
   --muted: #6f6a5e;
-  --faint: color-mix(in srgb, var(--muted) 55%, transparent);
   --soft: var(--ink-soft);
   --line: #e6e2d8;
   --line-strong: #d5cfc2;
@@ -77,6 +76,47 @@ html.theme-paper {
   --radius-sm: 6px;
   --radius-md: 9px;
   --radius-lg: 13px;
+  /* 胶囊/圆形（滚动条、chip、头像）。以前 999px 在全库写了 60 次。 */
+  --radius-full: 999px;
+  /* radius 现状（全库频率）：8px×64、999px×60、10px×31、6px×25、7px×24、9px×23、12px×19。
+     与档位基本对齐：8/7px 渐进收敛到 --radius-md（9px），10px 收敛到 --radius-md/lg 之间，
+     12px 收敛到 --radius-lg（13px）。本轮不改数值，避免像素回归；迁移按组件渐进。 */
+  /* 字号阶梯（按全库 font-size 高频值归并：10.5px×176、11.5px×107、12px×93、11px×91、
+     12.5px×73、13px×34、body 13.5px、15px×20、18px×8、22px×7）。
+     本轮只建阶梯并在 010/250 示范替换等值字面量，全量迁移后续按组件渐进。 */
+  --text-xs: 10.5px;   /* 次要信息、角标、计数 */
+  --text-sm: 11.5px;   /* 辅助说明、chip、标签 */
+  --text-base: 12.5px; /* 控件文字（按钮、输入框） */
+  --text-md: 13.5px;   /* 正文默认，与 body 一致 */
+  --text-lg: 15px;     /* 区块/弹窗标题 */
+  --text-xl: 18px;     /* 大标题、统计数字 */
+  --text-2xl: 22px;    /* 页面级大标题 */
+  /* 间距阶梯（全库 gap 高频值归并：8px×76、10px×61、6px×53、12px×51、4px×36、16px×11；
+     1/2/3/5/7px 等多为组件内部微调，不入阶梯）。 */
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 8px;
+  --space-4: 10px;
+  --space-5: 12px;
+  --space-6: 16px;
+  /* ── z-index 层级表（值即历史魔法数，只做命名，不改任何相对高低）──
+     次序自下而上：正文局部 → 顶栏 → 常驻坞 → 弹窗 → toast → 听读 → 创作 →
+     全屏关系图 → 覆盖弹窗的确认/导入/深解析 → 选择器浮层 → 锁屏。
+     1–12 的小值是组件自身堆叠上下文内的局部次序（tooltip、吸顶头、阅读区角标等），
+     故意不命名，避免把局部次序拉进全局阶梯。 */
+  --z-dropdown: 30;     /* 阅读区浮层菜单：.selection-toolbar / .reader-more-menu */
+  --z-sticky: 40;       /* 常驻顶栏及其溢出菜单 */
+  --z-dock: 45;         /* 常驻坞件：.listen-mini / .task-center */
+  --z-modal: 50;        /* .modal-backdrop 常规弹窗底 */
+  --z-toast: 60;        /* .toast，盖在弹窗之上 */
+  --z-listen: 70;       /* .listen-backdrop 听读全屏层 */
+  --z-compose: 80;      /* .share-backdrop / .pdf-viewer-backdrop 创作类全屏层 */
+  --z-fullscreen: 170;  /* .relation-view.is-fullscreen */
+  --z-import: 210;      /* .import-backdrop，需盖住常规弹窗 */
+  --z-confirm: 220;     /* .confirm-backdrop，需盖住其它弹窗 */
+  --z-deep-parse: 230;  /* .deep-parse-backdrop */
+  --z-popover: 300;     /* .ui-select-popover，选择器必须浮出弹窗层 */
+  --z-max: 1000;        /* .app-lock-screen 锁屏盖一切 */
   --shadow-sm: 0 1px 2px rgba(20, 22, 25, 0.05);
   --shadow-md: 0 4px 14px rgba(20, 22, 25, 0.06);
   --shadow-lg: 0 18px 48px rgba(16, 18, 22, 0.13);
@@ -160,7 +200,7 @@ html.theme-folio {
 
 html.theme-night {
   /* 夜间（唯一的深色主题）：token 与其他主题放在一起，新增 token 时才不会漏掉这一套。
-     以前它在 260-late-polish.css 里，往本文件加 `--faint`/`--focus-ring` 这类派生变量时
+     以前它在 260-late-polish.css 里，往本文件加 `--focus-ring` 这类派生变量时
      很容易忘了确认深色下的表现。 */
   color-scheme: dark;
   --paper: #15171a;
@@ -182,7 +222,19 @@ html.theme-night {
   --note-highlight: #b3a2d6;
   --note-thought: #8fb0c8;
   --hover: rgba(255, 255, 255, 0.06);
-  /* --reader-bg、--faint、--focus-ring 不在这里重复：它们在 `:root` 里是 var() 别名，
+  /* 夜间的主按钮是浅色「墨」（--ink #e9e7e1）底 + --paper-2 深字。--primary-hover 若沿用
+     :root 的 #000，hover 时底变纯黑、字还是近黑，对比度 ≈1.1:1，标签直接消失。
+     浅色主题 hover 是「更深的墨」，夜间取反向的「更亮的墨」。 */
+  --primary-hover: #fff;
+  /* 夜间 --danger 是浅珊瑚红（#e09188），:root 的白字在上面读不出来；
+     深字即 --paper。以前只在 260-late-polish.css 打组件级补丁
+     （`html.theme-night .primary-button.is-danger { color: var(--paper) }`），现在归位到主题变量。 */
+  --danger-ink: var(--paper);
+  /* 阅读区代码块（.chapter-html pre）在浅色主题下也是深色表面，夜间与 .code-block
+     （220/260 的夜间取值）统一为同一暗调，同一阅读区亮/暗表现一致。 */
+  --code-surface: #1d1b18;
+  --code-ink: #e7e0d2;
+  /* --reader-bg、--focus-ring 不在这里重复：它们在 `:root` 里是 var() 别名，
      本块覆盖 --paper / --paper-2 / --accent / --muted 后自动跟随。 */
 }
 
@@ -203,7 +255,7 @@ body {
   color: var(--ink);
   background: var(--paper);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   line-height: 1.55;
   letter-spacing: 0.006em;
   -webkit-font-smoothing: antialiased;
@@ -237,7 +289,7 @@ button {
 ::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--muted) 26%, transparent);
   border: 4px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {

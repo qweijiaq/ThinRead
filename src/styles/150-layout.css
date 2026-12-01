@@ -206,39 +206,6 @@ body,
   overflow-x: hidden;
 }
 
-@media (max-width: 980px) {
-  .content-view {
-    overflow-y: auto;
-  }
-  .content-layout {
-    display: block;
-    flex: none;
-    min-height: 0;
-  }
-  .content-list {
-    max-height: 38vh;
-    margin-bottom: 14px;
-  }
-  .content-detail {
-    max-height: none;
-    overflow: visible;
-  }
-  .compose-view {
-    overflow-y: auto;
-  }
-  .compose-grid {
-    display: block;
-    flex: none;
-  }
-  .compose-chapters {
-    max-height: 40vh;
-    margin-bottom: 18px;
-  }
-  .compose-article {
-    max-height: none;
-    overflow: visible;
-  }
-}
 .content-layout.is-list-collapsed {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -250,12 +217,6 @@ body,
 }
 .compose-grid.is-chapters-collapsed .compose-chapters {
   display: none;
-}
-@media (max-width: 980px) {
-  .content-layout.is-list-collapsed .content-list,
-  .compose-grid.is-chapters-collapsed .compose-chapters {
-    display: none;
-  }
 }
 .lab-header-actions {
   display: flex;
@@ -313,10 +274,9 @@ body,
   display: grid;
 }
 @container (max-width: 860px) {
-  /* 与 @media (max-width: 980px) 分支同样的滚动补偿：堆叠后正文会比容器高，
-     没有 flex: none + overflow-y: auto 就会被 .content-view 的 overflow: hidden 直接裁掉。
-     滚动只能落在 .content-layout 上 —— .content-view 是这条容器查询的容器本身，
-     容器查询命中不到自己的容器元素。 */
+  /* 堆叠后正文会比容器高，没有 flex: none + overflow-y: auto 就会被 .content-view 的
+     overflow: hidden 直接裁掉。滚动只能落在 .content-layout 上 —— .content-view 是这条
+     容器查询的容器本身，容器查询命中不到自己的容器元素。 */
   .content-layout:not(.is-list-collapsed) {
     display: block;
     flex: none;
@@ -405,7 +365,7 @@ body,
 }
 .ui-select-popover {
   position: fixed;
-  z-index: 300;
+  z-index: var(--z-popover);
   overflow-x: hidden;
   overflow-y: auto;
   padding: 5px;
@@ -535,7 +495,7 @@ body,
 }
 
 .confirm-backdrop {
-  z-index: 220;
+  z-index: var(--z-confirm);
 }
 .confirm-dialog {
   width: min(430px, 92vw);

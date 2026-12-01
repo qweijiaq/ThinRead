@@ -47,6 +47,79 @@ function hasOpenSelectPopover(root: HTMLElement): boolean {
   return [...document.querySelectorAll<HTMLElement>(SELECT_POPOVER)].some((popover) => popover.contains(active))
 }
 
+/**
+ * 背景隔离（inert + aria-hidden）。
+ *
+ * 光有 Tab 陷阱只挡住键盘漫游：鼠标、读屏（VO/VirtualBox 的「浏览模式」）、以及程序化点击
+ * 仍能穿透到遮罩后面的页面——焦点环和交互会跑到背景那堆本来不该再操作的东西上。
+ * 打开弹窗时给「不在本弹窗祖先链上的每一层兄弟子树」补 `inert` + `aria-hidden`：
+ * 背景既拿不到焦点、也不会被辅助技术读到；关闭时精确还原（只还原我们改过的那几个节点）。
+ *
+ * 为什么用「沿祖先链收集兄弟节点」而不是直接 `#root.inert = true`：
+ * 弹窗既有渲染在 `#root` 内部的（回收站、引用导出），也有 `createPortal` 到 `body` 的
+ * （ConfirmHost）。对 `#root` 内部的弹窗，把 `#root` 整个 inert 掉会连自己一起冻住；
+ * 对 portal 到 body 的确认框，它反而是 `#root` 的兄弟，需要 inert 的正是 `#root`。
+ * 沿祖先链逐层 inert 兄弟，天然覆盖这两种挂载方式，也让叠开的弹窗各自成立。
+ *
+ * 与 `:93` 的 DOM 顺序栈判据兼容：这里只做「背景不可交互」，谁响应 Esc 仍由栈顶判断决定。
+ * 叠开时（回收站之上再弹确认框）后开的确认框会把自己的兄弟（含前一个弹窗所在的 `#root`）
+ * 再标记一次——用引用计数保证确认框关闭后不会把仍开着的回收站一起解冻。
+ *
+ * 快照时机：节点列表在弹窗挂载后（30ms，与首次聚焦同一帧）采集，所以弹窗打开期间才
+ * `createPortal` 出去的 Select 弹层、Tooltip 不在名单里，不会被误冻结。
+ */
+interface InertMark {
+  count: number
+  hadInert: boolean
+  hadAriaHidden: string | null
+}
+
+const inertMarks = new Map<Element, InertMark>()
+const INERT_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TEMPLATE', 'HEAD'])
+
+function collectBackgroundNodes(dialog: Element): Element[] {
+  const nodes: Element[] = []
+  let current: Element | null = dialog
+  while (current && current !== document.body) {
+    const parent: HTMLElement | null = current.parentElement
+    if (!parent) break
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling === current || INERT_SKIP_TAGS.has(sibling.tagName)) continue
+      nodes.push(sibling)
+    }
+    current = parent
+  }
+  return nodes
+}
+
+function acquireInert(nodes: Element[]): void {
+  for (const node of nodes) {
+    const existing = inertMarks.get(node)
+    if (existing) {
+      existing.count += 1
+      continue
+    }
+    const hadInert = node.hasAttribute('inert')
+    const hadAriaHidden = node.getAttribute('aria-hidden')
+    inertMarks.set(node, { count: 1, hadInert, hadAriaHidden })
+    if (!hadInert) node.setAttribute('inert', '')
+    if (hadAriaHidden !== 'true') node.setAttribute('aria-hidden', 'true')
+  }
+}
+
+function releaseInert(nodes: Element[]): void {
+  for (const node of nodes) {
+    const mark = inertMarks.get(node)
+    if (!mark) continue
+    mark.count -= 1
+    if (mark.count > 0) continue
+    inertMarks.delete(node)
+    if (!mark.hadInert) node.removeAttribute('inert')
+    if (mark.hadAriaHidden === null) node.removeAttribute('aria-hidden')
+    else if (mark.hadAriaHidden !== 'true') node.setAttribute('aria-hidden', mark.hadAriaHidden)
+  }
+}
+
 /** 模态框的焦点圈定、Esc 关闭和关闭后焦点归还。 */
 export function useDialogFocus<T extends HTMLElement>(
   open: boolean,
@@ -68,10 +141,15 @@ export function useDialogFocus<T extends HTMLElement>(
   useEffect(() => {
     if (!open) return
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // 本次弹窗实际被标记为背景的节点集合；在 30ms 的挂载确认帧里采集，cleanup 时据此还原。
+    let inertNodes: Element[] = []
     const timer = window.setTimeout(() => {
       // root 在 30ms 后再读一次：`open` 变 true 的那一帧节点可能还没挂载。
       const root = rootRef.current
       if (!root) return
+      // 冻结背景：与首次聚焦同一帧做，此时 root 一定已挂载，采集到的兄弟节点是最终结构。
+      inertNodes = collectBackgroundNodes(root)
+      acquireInert(inertNodes)
       const target =
         (initialRef.current ? root.querySelector<HTMLElement>(initialRef.current) : null) ??
         root.querySelector<HTMLElement>('[data-autofocus]') ??
@@ -127,6 +205,9 @@ export function useDialogFocus<T extends HTMLElement>(
     return () => {
       window.clearTimeout(timer)
       document.removeEventListener('keydown', onKey, true)
+      // 先把背景解冻，再归还焦点：`previous` 本身在被 inert 的子树里，inert 还挂着的话
+      // `previous.focus()` 会被浏览器忽略，焦点掉到 body 上。
+      releaseInert(inertNodes)
       // 关闭/卸载时不能无条件把焦点还给 `previous`：本对话框之上常常还叠着别的 modal
       // （ConfirmDialog、Select 弹层等，不少调用方还是 `open=true` 常驻）。判据与 `onKey`
       // 保持同一套约定——`[aria-modal]` 在 DOM 里越靠后越顶层：

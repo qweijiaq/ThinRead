@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 
@@ -1038,7 +1039,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
                     ) : null}
                   </div>
                   <button type="button" className="icon-button" onClick={clearSelection} aria-label={t('关闭关系详情')}>
-                    ×
+                    <CloseIcon />
                   </button>
                 </div>
               ) : null}

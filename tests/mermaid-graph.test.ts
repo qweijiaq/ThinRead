@@ -35,6 +35,6 @@ test('converts a relation graph and escapes dangerous label characters', () => {
     edges: [{ source: 'a', target: 'b', label: '前往', reverseLabel: '来自', kind: 'event', description: '' }],
   })
   assert.match(text, /^flowchart LR/)
-  assert.match(text, /n0\["甲 乙<br\/>person · detective"\]:::person/)
+  assert.match(text, /n0\["甲 乙<br\/>人物 · detective"\]:::person/)
   assert.match(text, /n0 -->\|前往\| n1/)
 })

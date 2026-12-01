@@ -3,7 +3,7 @@
 .listen-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: var(--z-listen);
   display: grid;
   place-items: center;
   padding: 20px;
@@ -35,7 +35,7 @@
   /* 常驻迷你条属于页面级浮层，不属于模态层：70 会压过 .modal-backdrop(50)，
      打开 aria-modal 弹窗后这条 620px 宽的固定条仍盖在弹窗下缘并可点击/可聚焦，
      破坏模态语义。45 = 高于页面 chrome（topbar 40）且低于所有遮罩（50 起）。 */
-  z-index: 45;
+  z-index: var(--z-dock);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -80,15 +80,6 @@
   justify-content: flex-end;
   gap: 5px;
   flex: none;
-}
-@media (max-width: 720px) {
-  .listen-mini {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .listen-mini-actions {
-    justify-content: flex-start;
-  }
 }
 .listen-head {
   display: flex;

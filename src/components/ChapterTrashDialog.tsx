@@ -3,8 +3,8 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { TrashedChapter } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
-import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { DialogShell } from './DialogShell.js'
 import { shortDateTime } from './locale-date.js'
 
 interface ChapterTrashDialogProps {
@@ -26,7 +26,10 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
    * 先完成的那个会把进行中的第二个操作提前解锁，可能重复删除。
    */
   const busyRef = useRef<string | null>(null)
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'button')
+  // 恢复/删除/清空进行中不许关掉（DialogShell 把守卫统一到 Esc、遮罩、× 三处）。
+  function requestClose(): void {
+    if (!busy) onClose()
+  }
 
   function lock(id: string): boolean {
     if (busyRef.current) return false
@@ -135,70 +138,61 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={() => !busy && onClose()}>
-      <div
-        ref={dialogRef}
-        className="modal trash-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('最近删除的章节')}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div>
-            <h2>{t('章节回收站')}</h2>
-            <p className="trash-hint">{t('删除的章节、笔记、书签和标记会保留 30 天。')}</p>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={Boolean(busy)} aria-label={t('关闭')}>
-            ×
-          </button>
-        </div>
+    <DialogShell
+      open={open}
+      onClose={requestClose}
+      ariaLabel={t('最近删除的章节')}
+      title={t('章节回收站')}
+      subtitle={t('删除的章节、笔记、书签和标记会保留 30 天。')}
+      subtitleClassName="trash-hint"
+      modalClassName="modal trash-modal"
+      error={error}
+      skeleton={loading ? <p className="trash-empty">{t('正在加载…')}</p> : null}
+      closeDisabled={Boolean(busy)}
+      initialFocusSelector="button"
+    >
+      {!loading && chapters.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
 
-        {error ? <div className="inline-error" role="alert">{error}</div> : null}
-        {loading ? <p className="trash-empty">{t('正在加载…')}</p> : null}
-        {!loading && chapters.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
-
-        {/* 列表只在加载完成后渲染：重新打开对话框时 `chapters` 里还是上一轮的数据，
-            不过滤的话「正在加载…」/错误提示会和过期章节行同屏，点这些行会对已被别处
-            恢复或彻底删除的 id 发起 IPC 调用。 */}
-        {!loading && chapters.length > 0 ? (
-          <div className="trash-list">
-            {chapters.map((item) => (
-              <article key={item.id} className="trash-row">
-                <div className="trash-row-main">
-                  <div className="trash-row-head">
-                    <strong>{item.title}</strong>
-                  </div>
-                  <p className="trash-row-meta">
-                    {item.bookTitle} · {item.noteCount} {t('条笔记')} · {t('删除于')} {shortDateTime(item.deletedAt)}
-                  </p>
+      {/* 列表只在加载完成后渲染：重新打开对话框时 `chapters` 里还是上一轮的数据，
+          不过滤的话「正在加载…」/错误提示会和过期章节行同屏，点这些行会对已被别处
+          恢复或彻底删除的 id 发起 IPC 调用。 */}
+      {!loading && chapters.length > 0 ? (
+        <div className="trash-list">
+          {chapters.map((item) => (
+            <article key={item.id} className="trash-row">
+              <div className="trash-row-main">
+                <div className="trash-row-head">
+                  <strong>{item.title}</strong>
                 </div>
-                <div className="trash-row-actions">
-                  <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
-                    {busy === item.id ? t('处理中…') : t('恢复')}
-                  </button>
-                  <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
-                    {t('彻底删除')}
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="trash-foot">
-          {/* 底部计数与「清空」同样不能读上一轮的 `chapters`：加载期间显示过期数量会让用户按错。 */}
-          <span className="muted">{!loading && chapters.length > 0 ? `${chapters.length} ${t('个章节')}` : ''}</span>
-          <button
-            type="button"
-            className="ghost-button small"
-            onClick={() => void empty()}
-            disabled={loading || chapters.length === 0 || Boolean(busy)}
-          >
-            {busy === 'empty' ? t('清理中…') : t('清空回收站')}
-          </button>
+                <p className="trash-row-meta">
+                  {item.bookTitle} · {item.noteCount} {t('条笔记')} · {t('删除于')} {shortDateTime(item.deletedAt)}
+                </p>
+              </div>
+              <div className="trash-row-actions">
+                <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
+                  {busy === item.id ? t('处理中…') : t('恢复')}
+                </button>
+                <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
+                  {t('彻底删除')}
+                </button>
+              </div>
+            </article>
+          ))}
         </div>
+      ) : null}
+
+      <div className="trash-foot">
+        {/* 底部计数与「清空」同样不能读上一轮的 `chapters`：加载期间显示过期数量会让用户按错。 */}
+        <span className="muted">{!loading && chapters.length > 0 ? `${chapters.length} ${t('个章节')}` : ''}</span>
+        <button
+          type="button"
+          className="ghost-button small"
+          onClick={() => void empty()}
+          disabled={loading || chapters.length === 0 || Boolean(busy)}
+        >
+          {busy === 'empty' ? t('清理中…') : t('清空回收站')}
+        </button>
       </div>
-    </div>
+    </DialogShell>
   )
 }

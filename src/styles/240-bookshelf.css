@@ -143,11 +143,6 @@
   color: var(--ink);
 }
 
-@media (max-width: 720px) {
-  .onboarding-example {
-    grid-template-columns: 1fr;
-  }
-}
 
 
 /* ─── 读薄指标默认折叠，让稿子先出现 ─────────────────────── */
@@ -269,11 +264,6 @@
   color: var(--ink);
 }
 
-@media (max-width: 900px) {
-  .draft-compare {
-    grid-template-columns: 1fr;
-  }
-}
 
 
 .notes-jump button.is-active {

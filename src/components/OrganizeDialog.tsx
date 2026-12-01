@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
+import { CloseIcon } from './Icon.js'
+import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 
 import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
@@ -165,6 +166,24 @@ export function OrganizeDialog({
     setSelected(allSelected ? new Set() : new Set(ordered.map((chapter) => chapter.id)))
   }
 
+  /**
+   * 整行 = 一个复选控件的键盘处理。
+   *
+   * 行本身承载 `role="checkbox"`（可聚焦、读屏可切换），行内的方框改成 `decorative` 展示态，
+   * 避免「`role=button` 行里再嵌一个 `role=checkbox` 按钮」这种无效嵌套和重复 tab 位。
+   * 空格键默认是滚动页面，这里 `preventDefault` 后当选中/取消用；`[role=checkbox]` 不响应 Enter
+   * 的旧实现会让纯键盘用户卡住，故 Enter/Space 一并处理（原生 `<button>` 会吞掉落在行内的回车，
+   * 不会双触发）。
+   */
+  function rowCheckboxKey(toggle: () => void) {
+    return (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+      if (event.key === ' ' || event.key === 'Spacebar' || event.key === 'Enter') {
+        event.preventDefault()
+        toggle()
+      }
+    }
+  }
+
   async function applySelected(hidden: boolean): Promise<void> {
     if (selected.size === 0 || applying) return
     setApplying(true)
@@ -246,7 +265,7 @@ export function OrganizeDialog({
             disabled={busy || applying}
             aria-label={t('关闭')}
           >
-            ×
+            <CloseIcon />
           </button>
         </div>
 
@@ -271,11 +290,19 @@ export function OrganizeDialog({
         {actionError ? <div className="inline-error" role="alert">{actionError}</div> : null}
 
         <div className="organize-list">
-          <div className="organize-row organize-row-head" onClick={toggleAll}>
+          <div
+            className="organize-row organize-row-head"
+            role="checkbox"
+            aria-checked={allSelected ? true : someSelected ? 'mixed' : false}
+            tabIndex={0}
+            onClick={toggleAll}
+            onKeyDown={rowCheckboxKey(toggleAll)}
+          >
             <Checkbox
               checked={allSelected ? true : someSelected ? 'mixed' : false}
               onChange={toggleAll}
               ariaLabel={t('全选章节')}
+              decorative
             />
             <span className="organize-title">{t('全部章节')}</span>
             <span className="organize-chars">{chapters.length} {t('节')}</span>
@@ -287,12 +314,17 @@ export function OrganizeDialog({
               <div
                 key={chapter.id}
                 className={`organize-row${chapter.hidden ? ' is-hidden' : ''}`}
+                role="checkbox"
+                aria-checked={selected.has(chapter.id)}
+                tabIndex={0}
                 onClick={() => toggle(chapter.id)}
+                onKeyDown={rowCheckboxKey(() => toggle(chapter.id))}
               >
                 <Checkbox
                   checked={selected.has(chapter.id)}
                   onChange={() => toggle(chapter.id)}
                   ariaLabel={`${t('选择')} ${chapter.title}`}
+                  decorative
                 />
                 <span className="organize-index">{String(index + 1).padStart(2, '0')}</span>
                 <span className="organize-main">

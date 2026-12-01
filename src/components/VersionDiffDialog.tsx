@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { useMemo, useState, type JSX } from 'react'
 
 import type { ContentItem } from '../../shared/types.js'
@@ -78,7 +79,7 @@ export function VersionDiffDialog({ current, versions, onClose }: VersionDiffDia
             <p className="modal-subtitle">{current.title}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

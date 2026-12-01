@@ -1,9 +1,36 @@
 /* ─── modal ───────────────────────────────────────────────── */
 
+/*
+ * 弹窗宽度档位（#1）：过去 `width: min(<px>, <vw>)` 在 070/090/100/… 里散落 12+ 处，
+ * 每个弹窗各写各的 92vw / 94vw / 96vw / calc(...)，改一次要逐个文件核对。这里收敛成三档，
+ * clamp 语义与既有取值一致（窄屏留边、宽屏封顶）。
+ *
+ * 迁移原则：**已存在宽度公式的弹窗保持原样**（`modalClassName` 仍指向各自的 `.xxx-modal`），
+ * 只有确属这三档的才引用 token——目前把回收站类（原 `min(760px, 92vw)`）落到 `--dialog-w-lg`，
+ * 值完全相同、零像素变化。新写的弹窗可直接用 `.dialog-shell--sm/md/lg`（见 DialogShell）。
+ */
+:root {
+  --dialog-w-sm: min(440px, 92vw);
+  --dialog-w-md: min(620px, 92vw);
+  --dialog-w-lg: min(760px, 92vw);
+}
+
+.dialog-shell--sm {
+  width: var(--dialog-w-sm);
+}
+
+.dialog-shell--md {
+  width: var(--dialog-w-md);
+}
+
+.dialog-shell--lg {
+  width: var(--dialog-w-lg);
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: var(--z-modal);
   display: grid;
   place-items: center;
   background: rgba(20, 20, 18, 0.32);
@@ -866,6 +893,33 @@
   color: var(--muted);
 }
 
+/* 全局「?」快捷键帮助（ShortcutsHelp）：居中弹窗版，沿用 reader 帮助面板的 dt/dd 排版风格。 */
+.shortcuts-help {
+  width: var(--dialog-w-sm);
+}
+.shortcuts-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 2px;
+}
+.shortcuts-list > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 12.5px;
+}
+.shortcuts-list dt {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+.shortcuts-list dd {
+  margin: 0;
+  color: var(--ink);
+  text-align: right;
+}
+
 .organize-toolbar {
   display: flex;
   align-items: center;
@@ -900,6 +954,13 @@
 }
 .organize-row:hover {
   background: var(--paper-2);
+}
+/* 整行现在承载 role="checkbox"（可聚焦），补与旧方框一致的键盘焦点环，
+   否则纯键盘用户 Tab 进来看不到落点（#118 无障碍）。 */
+.organize-row:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 .organize-row.is-hidden {
   opacity: 0.62;
@@ -1251,7 +1312,7 @@
   top: 66px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 60;
+  z-index: var(--z-toast);
   display: flex;
   align-items: center;
   gap: 12px;

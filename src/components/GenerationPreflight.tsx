@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { useEffect, useState, type JSX } from 'react'
 
 import { t } from '../lib/i18n.js'
@@ -121,7 +122,7 @@ export function GenerationPreflight({
             <p className="modal-subtitle">{title}</p>
           </div>
           <button type="button" className="icon-button" onClick={onCancel} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

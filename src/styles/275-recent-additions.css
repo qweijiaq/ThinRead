@@ -246,11 +246,6 @@
   min-width: 0;
 }
 
-@media (max-width: 720px) {
-  .webdav-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 
 /* ─── reading heatmap ─────────────────────────────────────── */
 .reading-heatmap .stats-section-head {
@@ -436,8 +431,3 @@
   gap: 10px;
 }
 
-@media (max-width: 720px) {
-  .opds-auth {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}

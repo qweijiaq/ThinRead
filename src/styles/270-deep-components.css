@@ -545,14 +545,6 @@
   border-radius: 12px;
   background: var(--white);
 }
-@media (max-width: 900px) {
-  .view-loading-shell {
-    padding: 32px 24px 60px;
-  }
-  .view-skeleton-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 
 /* 笔记栏加载：与紧凑双列卡片同形 */
 .notes-loading {
@@ -706,11 +698,6 @@
   }
 }
 
-@media (max-width: 640px) {
-  .dialog-skeleton-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 
 /* 页面头部：窄窗口下按钮换行而不是互相挤压 */
 .library-head,
