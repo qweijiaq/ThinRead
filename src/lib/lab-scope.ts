@@ -45,13 +45,12 @@ const TOOL_SCOPE: Record<LabToolId, LabScopeKind> = {
 }
 
 function scopeKey(kind: LabScopeKind, bookIds: string[], chapterId: string): string {
-  // `chapterId` 为空（`LabReport` / `LabChat` 用 `request.chapterId ?? ''` 传进来）时仍然是
-  // `chapter:`，会与「任何同样没选章节」的历史产物串键。要换成显式哨兵（如 `chapter:none`）
-  // 必须同时改 `src/components/LabReport.tsx` 的 `attribution()`：它按 `chapter:` 前缀字面
-  // 截取 id 并交给 `onSave`，单独加哨兵会把 `none` 写成真实章节 id。见处理记录 #101。
+  // 未选章必须走显式哨兵 `chapter:none`，而不是裸 `chapter:` 前缀：旧写法下所有「没选章节」
+  // 的历史产物都落在同一个 `chapter:` 键上互相串数据（处理记录 #101）。
+  // 读侧 `src/components/LabReport.tsx` 的 `attribution()` 已同步：`none` 与旧数据遗留的
+  // 空串都归一化成「无章节」（chapterId 取空），旧 artifact 的归属行为不变。
   if (kind === 'chapter') {
-    if (chapterId) return `chapter:${chapterId}`
-    return 'chapter:'
+    return `chapter:${chapterId || 'none'}`
   }
   if (kind === 'books') {
     // 去重 + 排序：`['a','a','b']` 与 `['b','a']` 必须落到同一个 scope，否则同一组书会被拆成

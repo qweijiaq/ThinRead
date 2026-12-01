@@ -68,6 +68,9 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
   useEffect(() => {
     currentRef.current = { bookId: book?.id ?? null, chapterId: chapter?.id ?? null }
   }, [book?.id, chapter?.id])
+  // 强制重触发的聚焦 key 用自增计数而不是 Date.now()：同一毫秒内连续创建/定位笔记会撞值，
+  // NoteCard 按依赖比较不到变化，自动进入编辑静默失效。
+  const focusKeyRef = useRef(0)
 
   /**
    * 统一的写入失败处理：提示用户 + 保留原始错误继续抛出。
@@ -110,7 +113,7 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
           await refreshAllNotesOnly(now.bookId)
         }
       }
-      setFocusNote({ id: created.id, key: Date.now() })
+      setFocusNote({ id: created.id, key: ++focusKeyRef.current })
       return created
     },
     [fail, refreshAllNotesOnly, refreshNotes, setFocusNote],

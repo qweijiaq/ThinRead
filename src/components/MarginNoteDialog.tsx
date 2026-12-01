@@ -1,7 +1,9 @@
+import { CloseIcon } from './Icon.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { messageOf } from '../lib/errors.js'
 import type { ChapterContent, LabReport } from '../../shared/types.js'
 import { Markdown } from './Markdown.js'
@@ -22,6 +24,7 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
+  const overlayClose = useOverlayClose(onClose)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
@@ -111,7 +114,7 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="modal margin-note-modal"
@@ -126,7 +129,7 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
             <p className="modal-subtitle">{chapter.title}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
         <blockquote className="margin-note-quote">“{quote}”</blockquote>

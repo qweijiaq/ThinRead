@@ -1,6 +1,8 @@
+import { CloseIcon } from './Icon.js'
 import type { JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import type { RelatedNote } from '../../shared/types.js'
 import { Markdown } from './Markdown.js'
 
@@ -34,8 +36,9 @@ export function EchoDialog({ bookTitle, chapterTitle, excerpt, echoes, onOpen, o
   // 「有 .ui-select-popover 时先关弹层」。之前额外挂在 window 冒泡阶段的监听绕过了这些判断，
   // 只要这个弹窗还挂着，上层 ConfirmDialog / ImportDialog 的 Esc 都会连带把它关掉。
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
+  const overlayClose = useOverlayClose(onClose)
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="echo-modal"
@@ -50,7 +53,7 @@ export function EchoDialog({ bookTitle, chapterTitle, excerpt, echoes, onOpen, o
             <p>{t('这一章和你其他书里的笔记，靠语义相似度找到的连接。')}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

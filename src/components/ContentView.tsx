@@ -137,7 +137,11 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
   const diffRequestRef = useRef(0)
   /** 深链补条目的 effect 只依赖 initialItemId，筛选值用 ref 取最新的，避免闭包读到旧的筛选项。 */
   const filtersRef = useRef<ListFilters>({ query, kind, bookId, status, favoriteOnly })
-  filtersRef.current = { query, kind, bookId, status, favoriteOnly }
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步；
+  // 声明在消费它的深链 effect 之前，同一批提交里先刷新再读取。
+  useEffect(() => {
+    filtersRef.current = { query, kind, bookId, status, favoriteOnly }
+  })
 
   const selected = useMemo(
     () => items.find((item) => item.id === selectedId) ?? items[0] ?? null,

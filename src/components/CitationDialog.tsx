@@ -6,7 +6,7 @@ import { citationExtension, citationFilename, formatCitation } from '../lib/cita
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { Select } from './Select.js'
-import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { DialogShell } from './DialogShell.js'
 
 interface CitationDialogProps {
   open: boolean
@@ -53,7 +53,6 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
   }, [author, open, title])
 
   const preview = useMemo(() => formatCitation(style, meta), [meta, style])
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'input')
 
   if (!open) return null
 
@@ -101,28 +100,18 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
   }
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
-      <div
-        ref={dialogRef}
-        className="modal citation-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('导出引用')}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div>
-            <h2>{t('导出引用')}</h2>
-            <p className="modal-subtitle">
-              {t('补齐年份、出版社或 DOI 后，可复制 APA、BibTeX 或 RIS。')}
-            </p>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
-          </button>
-        </div>
-
-        <div className="citation-fields">
+    <DialogShell
+      open={open}
+      onClose={onClose}
+      ariaLabel={t('导出引用')}
+      title={t('导出引用')}
+      subtitle={t('补齐年份、出版社或 DOI 后，可复制 APA、BibTeX 或 RIS。')}
+      subtitleClassName="modal-subtitle"
+      modalClassName="modal citation-modal"
+      backdropRole="presentation"
+      initialFocusSelector="input"
+    >
+      <div className="citation-fields">
           <label>
             <span>{t('标题')}</span>
             <input value={meta.title} onChange={(event) => patch('title', event.target.value)} />
@@ -190,7 +179,6 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </DialogShell>
   )
 }

@@ -191,7 +191,9 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
               <div>
                 <span>{t('今日 AI 用量')}</span>
                 <strong>
-                  {formatTokens(usage.totalTokens)} tokens · {formatCost(usage.totalCost)}
+                  {formatTokens(usage.totalTokens)} tokens ·{' '}
+                  {/* 没配价格的调用估出 ¥0；这里显示「未知计价」而不是让用户误以为免费。 */}
+                  {usage.totalUnpricedCalls > 0 && usage.totalCost <= 0 ? t('未知计价') : formatCost(usage.totalCost)}
                 </strong>
               </div>
               {onOpenStats ? (

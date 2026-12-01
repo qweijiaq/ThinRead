@@ -95,15 +95,33 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
     setPendingNoteId(null)
   }, [book?.id, chapter?.id, pendingNoteId, setPendingNoteId])
 
+  // 书签查询的请求序号：快速切书时先发起的查询可能后返回，旧书签不能覆盖新书签。
+  const bookmarkSeq = useRef(0)
+  // 当前书 id 的快照（effect 里同步，不在渲染期写 ref）：书签回填时校验 IPC 返回的
+  // 到底属于哪本书，旧书迟到的响应不能写进当前书的书签列表（#5）。
+  const currentBookIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    currentBookIdRef.current = book?.id ?? null
+  })
+  // 当前章节 id 的快照：划线创建结果按它判断是否仍属于正在看的章节（#4）。
+  const currentChapterIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    currentChapterIdRef.current = chapter?.id ?? null
+  })
+  // 强制重触发的 key 用自增计数而不是 Date.now()：同一毫秒内连续触发会撞值，
+  // 消费方按依赖比较不到变化，聚焦/滚动静默失效（与 useNavigation 的 navKeyRef 同款）。
+  const bumpKeyRef = useRef(0)
+  const nextKey = useCallback((): number => {
+    bumpKeyRef.current += 1
+    return bumpKeyRef.current
+  }, [])
+
   useEffect(() => {
     if (!pendingNoteId) return
     if (!notes.some((note) => note.id === pendingNoteId)) return
-    setFocusNote({ id: pendingNoteId, key: Date.now() })
+    setFocusNote({ id: pendingNoteId, key: nextKey() })
     setPendingNoteId(null)
-  }, [notes, pendingNoteId, setFocusNote, setPendingNoteId])
-
-  // 书签查询的请求序号：快速切书时先发起的查询可能后返回，旧书签不能覆盖新书签。
-  const bookmarkSeq = useRef(0)
+  }, [notes, nextKey, pendingNoteId, setFocusNote, setPendingNoteId])
 
   const refreshBookmarks = useCallback(
     async (bookId: string) => {
@@ -111,9 +129,13 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
       try {
         const next = await bridge.listBookmarks(bookId)
         if (seq !== bookmarkSeq.current) return
+        // seq 只保证「最新一次请求落盘」；若期间用户已切到另一本书（本请求是为旧书发起的），
+        // 同样要丢弃——旧书的书签不能写进当前书（#5）。
+        if (currentBookIdRef.current !== bookId) return
         setBookmarks(next)
       } catch (err) {
         if (seq !== bookmarkSeq.current) return
+        if (currentBookIdRef.current !== bookId) return
         // 不能像以前那样 `setBookmarks([])`：读取失败却把列表清空，看起来就是「书签丢了」。
         // 保留上一次结果，同时把失败原因告诉用户（与同文件其它 catch 分支一致）。
         notify({ kind: 'error', text: messageOf(err) })
@@ -125,10 +147,15 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
   const createReaderMark = useCallback(
     async (style: ReaderMarkStyle, text: string) => {
       if (!chapter) return
+      const ownerChapterId = chapter.id
       try {
-        const mark = await bridge.createChapterMark({ chapterId: chapter.id, quote: text, style })
+        const mark = await bridge.createChapterMark({ chapterId: ownerChapterId, quote: text, style })
+        // await 期间用户可能已切章：A 章的划线只写进后端（已发生，不回滚），
+        // 本地列表按发起时的章节 id 校验，不匹配就丢弃，避免出现在 B 章视图里（#4）。
+        if (currentChapterIdRef.current !== ownerChapterId) return
         setReaderMarks((current) => [...current, mark])
       } catch (err) {
+        if (currentChapterIdRef.current !== ownerChapterId) return
         notify({ kind: 'error', text: messageOf(err) })
       }
     },
@@ -163,9 +190,9 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
   )
 
   const askAboutSelection = useCallback((text: string) => {
-    setChatSeed({ text, key: Date.now() })
+    setChatSeed({ text, key: nextKey() })
     setSideTab('chat')
-  }, [])
+  }, [nextKey])
 
   const listenSelection = useCallback((text: string) => {
     setListen({
@@ -187,8 +214,8 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
   )
 
   const jumpToQuote = useCallback((quote: string) => {
-    setScrollTarget({ quote, key: Date.now() })
-  }, [])
+    setScrollTarget({ quote, key: nextKey() })
+  }, [nextKey])
 
   const openNote = useCallback(
     async (note: Note) => {
@@ -206,9 +233,9 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
         setPendingNoteId(note.id)
         return
       }
-      setFocusNote({ id: note.id, key: Date.now() })
+      setFocusNote({ id: note.id, key: nextKey() })
     },
-    [book, chapter?.id, chapters, notify, openChapter, setFocusNote, setPendingNoteId],
+    [book, chapter?.id, chapters, nextKey, notify, openChapter, setFocusNote, setPendingNoteId],
   )
 
   const createReaderBookmark = useCallback(
@@ -247,9 +274,9 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
       const opened = await openChapter(book.id, meta, chapters)
       // 章节没打开就不要下发定位目标：位置型操作被静默错位，用户会当成阅读进度丢失。
       if (opened === false) return
-      setPositionTarget({ chapterId: bookmark.chapterId, ratio: bookmark.scrollRatio, key: Date.now() })
+      setPositionTarget({ chapterId: bookmark.chapterId, ratio: bookmark.scrollRatio, key: nextKey() })
     },
-    [book, chapters, notify, openChapter],
+    [book, chapters, nextKey, notify, openChapter],
   )
 
   return {

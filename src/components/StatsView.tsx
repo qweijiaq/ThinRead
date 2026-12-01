@@ -775,7 +775,15 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
       <section className="stats-section">
         <h3>{t('按书统计')}</h3>
         {summary.books.length === 0 ? (
-          <p className="muted">{t('还没有阅读记录。')}</p>
+          <>
+            <p className="muted">{t('还没有阅读记录。')}</p>
+            <p className="field-hint">
+              {t('打开一本书开始阅读，停留时长会自动累计到这里。')}{' '}
+              <button type="button" className="text-button" onClick={onBack}>
+                {t('去读书')}
+              </button>
+            </p>
+          </>
         ) : (
           <div className="stats-books">
             {summary.books.slice(0, 10).map((book) => (
@@ -820,7 +828,10 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
             </p>
           </>
         ) : qualityError ? null : (
-          <p className="muted">{t('还没有笔记。')}</p>
+          <>
+            <p className="muted">{t('还没有笔记。')}</p>
+            <p className="field-hint">{t('阅读时选中正文，或点右侧「✦ 生成卡片」，就会在这里汇总。')}</p>
+          </>
         )}
       </section>
 
@@ -841,7 +852,10 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               </div>
               <div className="stats-card">
                 <span>{t('估算费用')}</span>
-                <strong>{formatCost(aiUsage.totalCost)}</strong>
+                {/* 未知计价不能显示成 ¥0：那是「没配价格」，不是「没花钱」。 */}
+                <strong>
+                  {aiUsage.totalUnpricedCalls > 0 && aiUsage.totalCost <= 0 ? t('未知计价') : formatCost(aiUsage.totalCost)}
+                </strong>
               </div>
               <div className="stats-card">
                 <span>{t('缓存命中')}</span>
@@ -863,7 +877,8 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
                     <span>{item.model}</span>
                     <span>
                       {item.calls.toLocaleString()} {t('次')} · {formatTokens(item.inputTokens)} /{' '}
-                      {formatTokens(item.outputTokens)} · {formatCost(item.cost)}
+                      {formatTokens(item.outputTokens)} ·{' '}
+                      {item.unpriced && item.cost <= 0 ? t('未知计价') : formatCost(item.cost)}
                       {item.cacheHits > 0 ? ` · ${t('缓存')} ${item.cacheHits.toLocaleString()} ${t('次')}` : ''}
                     </span>
                   </div>
@@ -886,7 +901,10 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
             ) : null}
           </>
         ) : qualityError ? null : (
-          <p className="muted">{t('还没有 AI 调用记录。')}</p>
+          <>
+            <p className="muted">{t('还没有 AI 调用记录。')}</p>
+            <p className="field-hint">{t('到「工作台」让 AI 读薄、生成卡片或成书，调用量与费用会记录在这里。')}</p>
+          </>
         )}
       </section>
 

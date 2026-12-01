@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import type { OpdsEntry as InputOpdsEntry } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
@@ -6,6 +7,7 @@ import { useDialogFocus } from '../lib/useDialogFocus.js'
 
 import type { BookSummary, DoclingProgressEvent, DoclingStatus, HighlightImportResult, OcrJob } from '../../shared/types.js'
 import { Checkbox } from './Checkbox.js'
+import { confirmDialog } from './ConfirmDialog.js'
 import { pagesProgressLabel } from './DeepParseOverlay.js'
 
 interface ImportDialogProps {
@@ -318,9 +320,19 @@ export function ImportDialog({
    * 取消深度/视觉解析。
    * 不能直接 `void bridge.cancelBookImport()`：IPC reject 时既会产生未处理的 Promise rejection，
    * 用户也看不到任何反馈——界面仍停在「正在解析…」，他会以为已经取消了。
+   * `cancelBookImport` 是全局通道：一次取消会终止所有在途导入，所以动手前先确认，
+   * 并把「会取消全部在途导入」写进文案（#3 收尾）。
    */
   async function cancelDeepParse(): Promise<void> {
     setError(null)
+    const confirmed = await confirmDialog({
+      title: t('确定取消解析吗？'),
+      message: t('取消会终止全部正在进行的导入与解析（包括其他入口发起的），本次已解析的内容不会保留。'),
+      confirmLabel: t('取消解析'),
+      cancelLabel: t('先不取消'),
+      danger: true,
+    })
+    if (!confirmed) return
     try {
       await bridge.cancelBookImport()
     } catch (err) {
@@ -420,7 +432,7 @@ export function ImportDialog({
             <p>{t('从电子书、粘贴的文字或网页开始读。')}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

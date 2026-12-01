@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 
@@ -5,6 +6,7 @@ import type { SessionSummary } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Markdown } from './Markdown.js'
 
@@ -50,6 +52,7 @@ export function ReadingSummaryDialog({
   onClose,
 }: ReadingSummaryDialogProps): JSX.Element {
   const dialogRef = useDialogFocus<HTMLDivElement>(true, () => void requestClose(), 'button')
+  const overlayClose = useOverlayClose(() => void requestClose())
   const [summary, setSummary] = useState<SessionSummary | null>(null)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -190,9 +193,9 @@ export function ReadingSummaryDialog({
   }
 
   return (
-    // `onClick` 而不是 `onMouseDown`：在遮罩上按下（误触、从遮罩起手拖拽）不再直接关窗，
-    // 且关闭统一走 `requestClose()`（未保存的小结要二次确认，#136）。
-    <div className="modal-backdrop" onClick={() => void requestClose()}>
+    // 统一走 `useOverlayClose`：只认主按钮、按下与松开都在遮罩自身上的点击，关闭走 `requestClose()`
+    // （未保存的小结要二次确认，#136）。
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="modal reading-summary-modal"
@@ -215,7 +218,7 @@ export function ReadingSummaryDialog({
             disabled={saving}
             aria-label={t('关闭')}
           >
-            ×
+            <CloseIcon />
           </button>
         </div>
 

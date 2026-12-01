@@ -1,7 +1,9 @@
+import { CloseIcon } from './Icon.js'
 import { t } from '../lib/i18n.js'
 import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { confirmDialog } from './ConfirmDialog.js'
 
 interface RenameDialogProps {
@@ -24,7 +26,10 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
   // `open` 变 false 后组件返回 null，但 `onSave` 的 Promise 仍在途：落定后不能再写状态、
   // 也不能二次 `onClose()`（父组件此刻可能已经换了新的 renameTarget）（#137）。
   const openRef = useRef(open)
-  openRef.current = open
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    openRef.current = open
+  })
   const closingRef = useRef(false)
   // `<label>` 必须和输入框真正关联（#64）：原来两者是兄弟节点且没有 htmlFor/id，
   // 点标签无法聚焦，读屏也读不到字段名，只能靠重复写一遍的 `aria-label` 兜底。
@@ -57,6 +62,7 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
   }, [open, value, secondaryValue])
 
   const dialogRef = useDialogFocus<HTMLFormElement>(open, () => void requestClose(), 'input')
+  const overlayClose = useOverlayClose(() => void requestClose())
 
   if (!open) return null
 
@@ -108,8 +114,8 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
   }
 
   return (
-    // `onClick` 而非 `onMouseDown`：在输入框里拖选、鼠标从遮罩起手都不再直接关窗（#138）。
-    <div className="modal-backdrop" onClick={() => void requestClose()}>
+    // 统一走 `useOverlayClose`：只认主按钮、按下与松开都在遮罩自身上的点击（#138）。
+    <div className="modal-backdrop" {...overlayClose}>
       <form
         ref={dialogRef}
         className="modal rename-modal"
@@ -131,7 +137,7 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
             disabled={saving}
             aria-label={t('关闭')}
           >
-            ×
+            <CloseIcon />
           </button>
         </div>
         <div className="form-row">

@@ -4,6 +4,7 @@ import type { DoclingProgressEvent } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { confirmDialog } from './ConfirmDialog.js'
 
 interface DeepParseOverlayProps {
   open: boolean
@@ -101,6 +102,15 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
 
   async function requestCancel(): Promise<void> {
     if (cancelling || !onCancel) return
+    // 取消走的是全局通道：会终止全部在途导入，不只本书。动手前先确认（#3 收尾）。
+    const confirmed = await confirmDialog({
+      title: t('确定取消解析吗？'),
+      message: t('取消会终止全部正在进行的导入与解析（包括其他入口发起的），本次已解析的内容不会保留。'),
+      confirmLabel: t('取消解析'),
+      cancelLabel: t('先不取消'),
+      danger: true,
+    })
+    if (!confirmed) return
     setCancelling(true)
     setCancelError(null)
     if (watchdogRef.current !== null) window.clearTimeout(watchdogRef.current)

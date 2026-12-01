@@ -1,9 +1,11 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useId, useRef, useState, type FormEvent, type JSX } from 'react'
 
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { confirmDialog } from './ConfirmDialog.js'
 
 interface CompareModelDialogProps {
@@ -24,6 +26,7 @@ export function CompareModelDialog({
   // 初始焦点只能给输入框：`input, button` 按文档顺序命中的是标题栏的「×」，
   // 打开后直接按 Enter 会关掉弹窗，而不是提交对比。autoFocus 与 hook 二选一，保留 hook。
   const dialogRef = useDialogFocus<HTMLFormElement>(true, onClose, 'input')
+  const overlayClose = useOverlayClose(onClose)
   /**
    * 输入框、标签、`datalist` 的 id 都用 `useId()` 生成：`<label>` 与 `<input>` 原本是兄弟节点、
    * 既没有 `htmlFor`/`id` 也没有包裹关系，点标签不会聚焦、读屏读不出字段名；
@@ -46,7 +49,10 @@ export function CompareModelDialog({
    */
   const submitLockRef = useRef(false)
   const busyRef = useRef(busy)
-  busyRef.current = busy
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    busyRef.current = busy
+  })
 
   /**
    * 依赖按「内容」而不是数组引用：`suggestions` 由 App.tsx 每次渲染现算
@@ -103,7 +109,7 @@ export function CompareModelDialog({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" {...overlayClose}>
       <form
         ref={dialogRef}
         className="modal compare-model-modal"
@@ -119,7 +125,7 @@ export function CompareModelDialog({
             <p className="modal-subtitle">{t('用另一个模型完整重跑，不会覆盖当前结果。')}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

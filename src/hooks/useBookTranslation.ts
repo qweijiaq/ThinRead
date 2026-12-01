@@ -30,7 +30,10 @@ export function useBookTranslation(
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState<BookTranslationProgress | null>(null)
   const bookIdRef = useRef(bookId)
-  bookIdRef.current = bookId
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    bookIdRef.current = bookId
+  })
 
   const refresh = useCallback(async () => {
     if (!bookId) {

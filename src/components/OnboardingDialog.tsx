@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { useEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 
 import { t, useLocale } from '../lib/i18n.js'
@@ -133,7 +134,7 @@ export function OnboardingDialog({
             </p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

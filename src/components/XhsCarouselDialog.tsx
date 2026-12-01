@@ -1,8 +1,11 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
+import { XHS_AUDIT_LIMITS } from '../../shared/types.js'
 import type { ChapterMeta, Note, XhsCoverageAudit } from '../../shared/types.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Select } from './Select.js'
@@ -21,21 +24,15 @@ function revokeUrls(urls: readonly string[]): void {
 }
 
 /**
- * 覆盖检查的规模口径（#248）：**主进程**才是这套限额的权威，渲染层只是照它估 token 与费用，
- * 所以这几个数字必须与 `electron/ai/xhs-coverage.ts` 的 `MAX_CHAPTER_CHARS = 10_000` /
- * `MAX_TOTAL_CHARS = 36_000` 保持一致。原来三处裸字面量（36_000 / 10_000 / 12_000）散在估算式里，
- * 与提示文案里的「每章前 1 万字符、全书最多 3.6 万字符」各说各话，后端调了截断策略就会静默失真。
- *
- * 边界说明：真正的单一真值需要 shared 层导出（`XHS_AUDIT_LIMITS`）供主进程与渲染端共用，
- * 但那要改 `shared/` 与 `electron/`，超出本轮「只改 components/stories/locales」的范围。
- * 这里先收敛成一份具名常量并标注上游出处，改上游时 `grep MAX_CHAPTER_CHARS` 能直接定位到本文件。
+ * 覆盖检查的规模口径（#248）：限额的唯一来源是 `shared/types.ts` 的 `XHS_AUDIT_LIMITS`，
+ * 主进程（`electron/ai/xhs-coverage.ts`）按它截断，这里只是照它估 token 与费用，两侧共用同一处常量。
  */
-const XHS_AUDIT_MAX_CHAPTER_CHARS = 10_000
-const XHS_AUDIT_MAX_TOTAL_CHARS = 36_000
+const XHS_AUDIT_MAX_CHAPTER_CHARS = XHS_AUDIT_LIMITS.maxChapterChars
+const XHS_AUDIT_MAX_TOTAL_CHARS = XHS_AUDIT_LIMITS.maxTotalChars
 /** 卡片正文进 prompt 的上限（与主进程一致）。 */
-const XHS_AUDIT_MAX_CARD_CHARS = 12_000
-/** 覆盖检查的输出预算：主进程固定要求 2,000 token 的结构化结果。 */
-const XHS_AUDIT_OUTPUT_TOKENS = 2_000
+const XHS_AUDIT_MAX_CARD_CHARS = XHS_AUDIT_LIMITS.maxCardsChars
+/** 覆盖检查的输出预算：与主进程 `electron/ai/xhs-coverage.ts` 的 `maxOutputTokens` 一致（4,000）。 */
+const XHS_AUDIT_OUTPUT_TOKENS = 4_000
 /** 字符 → token 的粗估系数（中英混排取 0.7 token/字）。 */
 const CHARS_PER_TOKEN_RATIO = 0.7
 
@@ -127,6 +124,7 @@ export function XhsCarouselDialog({
   const [supplements, setSupplements] = useState<Note[]>([])
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
+  const overlayClose = useOverlayClose(onClose)
 
   /** 换一套预览图：先释放上一批对象 URL，再把新的 url/blob 记到 ref 与 state 里。 */
   function replacePreviews(urls: string[], blobs: Blob[]): void {
@@ -487,7 +485,7 @@ export function XhsCarouselDialog({
       : t('先给至少一章生成读薄稿和核心卡片，再来做整本图文。')
 
   return (
-    <div className="modal-backdrop xhs-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop xhs-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="xhs-modal"
@@ -511,7 +509,7 @@ export function XhsCarouselDialog({
             </p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

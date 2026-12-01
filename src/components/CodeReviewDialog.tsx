@@ -1,9 +1,11 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { Markdown } from './Markdown.js'
 
 interface CodeReviewDialogProps {
@@ -31,6 +33,7 @@ export function CodeReviewDialog({
   const [copyError, setCopyError] = useState<string | null>(null)
   const resetTimer = useRef<number | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'button')
+  const overlayClose = useOverlayClose(onClose)
 
   // 计时器句柄必须自己收：关闭/卸载后再触发 setCopied 是对已卸载组件的写入，
   // 连续点复制时多个计时器还会互相提前复位。重新打开时也要清掉上一轮的「已复制」。
@@ -67,7 +70,7 @@ export function CodeReviewDialog({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="modal code-review-modal"
@@ -85,7 +88,7 @@ export function CodeReviewDialog({
             </p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

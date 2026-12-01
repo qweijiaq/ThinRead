@@ -1,6 +1,8 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
@@ -504,8 +506,9 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
   }
 
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
+  const overlayClose = useOverlayClose(onClose)
   return (
-    <div className="modal-backdrop share-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop share-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="share-modal"
@@ -520,7 +523,7 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
             <p>{t(TEMPLATE_HINT[template])}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
@@ -12,6 +13,7 @@ import {
   readingPlanMinutes,
 } from '../lib/reading-plan.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { Checkbox } from './Checkbox.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Select } from './Select.js'
@@ -233,8 +235,9 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     }
   }
 
+  const overlayClose = useOverlayClose(onClose)
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="modal reading-plan-modal"
@@ -249,7 +252,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
             <p className="muted">{book.title}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
 

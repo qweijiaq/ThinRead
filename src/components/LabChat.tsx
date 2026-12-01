@@ -87,10 +87,13 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef(0)
   const turnsRef = useRef<Turn[]>([])
-  turnsRef.current = turns
   /** 在途请求标记：`busy` 是渲染期快照，事件订阅与卸载 cleanup 里读到的必须是实时值。 */
   const busyRef = useRef(false)
-  busyRef.current = busy
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    turnsRef.current = turns
+    busyRef.current = busy
+  })
 
   const scope = labChatScope(tool, bookIds, chapterId)
 

@@ -216,7 +216,13 @@ export function useGeneration(options: GenerationOptions): GenerationState {
 
   const generate = useCallback(
     async (fresh = false) => {
-      if (!chapterId || generatingRef.current) return
+      if (!chapterId) return
+      if (generatingRef.current) {
+        // 入口被占用不能静默返回：双击/连点时用户会以为「点了没反应」，
+        // 明确提示这一章还在生成（#9）。
+        notify({ kind: 'info', text: t('这一章正在生成中，请稍候。') })
+        return
+      }
       generatingRef.current = true
       // 新一轮开始：上一次取消的标记不能继续压着这一轮的 partial。
       cancelRequestedRef.current = false
@@ -233,12 +239,15 @@ export function useGeneration(options: GenerationOptions): GenerationState {
         generatingRef.current = false
       }
     },
-    [chapterId],
+    [chapterId, notify],
   )
 
   const cancelGeneration = useCallback(async () => {
     // 先置位再发 IPC：主进程开始 abort 到真正停下之间补发的 partial 都要被丢弃。
     cancelRequestedRef.current = true
+    // 同步放开生成护栏：取消后界面立刻回到可再次发起的状态，
+    // 否则 `generate()` 会被一个已经取消的轮次永久挡住（#9）。
+    generatingRef.current = false
     try {
       if (chapterId) await bridge.cancelGeneration({ chapterId })
     } catch (err) {

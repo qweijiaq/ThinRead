@@ -1,13 +1,16 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { SettingsView, TtsStatus } from '../../shared/types.js'
 import { combineAudioSegments } from '../lib/audio-export.js'
 import { messageOf } from '../lib/errors.js'
+import { reportRendererError } from '../lib/report-error.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { chooseTtsVoice, parseListenScript } from '../lib/listen-script.js'
 import { estimateSpeechCost } from '../lib/tts-cost.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Select } from './Select.js'
 
@@ -198,7 +201,11 @@ export function ListenPanel({
         onSettingsChanged?.(saved)
         setNotice(t('已保存为默认音色。'))
       })
-      .catch(() => undefined)
+      // 保存默认音色失败不能静默：否则用户以为已经存上，下次打开还是旧音色（#14）。
+      .catch((err: unknown) => {
+        reportRendererError('listen-save-voices', err)
+        setNotice(t('默认音色保存失败，请重试。'))
+      })
   }
 
   const remoteVoice = (segmentSpeaker: 'A' | 'B' | null, segmentText: string): string =>
@@ -266,7 +273,11 @@ export function ListenPanel({
           setVoiceEn(en[0]?.id ?? '')
         }
       })
-      .catch(() => undefined)
+      // 语音状态读不到时音色下拉会是空的：落日志并提示，不要让用户对着空白发呆（#14）。
+      .catch((err: unknown) => {
+        reportRendererError('listen-tts-status', err)
+        setNotice(t('读取语音合成状态失败，音色列表可能不完整。'))
+      })
   }, [])
 
   useEffect(() => {
@@ -631,6 +642,8 @@ export function ListenPanel({
   }
 
   const dialogRef = useDialogFocus<HTMLDivElement>(!minimized, onClose, 'button')
+  // 遮罩误关统一走 useOverlayClose：只认主按钮、按下与松开都在遮罩自身的点击（#7 收尾）。
+  const overlayClose = useOverlayClose(onClose)
   const qwenConfigured = Boolean(ttsStatus?.qwen.configured)
   const systemAvailable = Boolean(ttsStatus?.system.available)
   const configured = qwenConfigured || systemAvailable
@@ -685,7 +698,7 @@ export function ListenPanel({
             {t('展开')}
           </button>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
       </div>
@@ -693,7 +706,7 @@ export function ListenPanel({
   }
 
   return (
-    <div className="listen-backdrop" onMouseDown={onClose}>
+    <div className="listen-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="listen-panel"
@@ -779,7 +792,7 @@ export function ListenPanel({
               –
             </button>
             <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
-              ×
+              <CloseIcon />
             </button>
           </div>
         </div>

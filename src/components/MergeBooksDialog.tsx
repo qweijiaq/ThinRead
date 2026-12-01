@@ -2,7 +2,7 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
-import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { DialogShell } from './DialogShell.js'
 
 import type { BookSummary } from '../../shared/types.js'
 import { Checkbox } from './Checkbox.js'
@@ -85,8 +85,9 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
   // 平时合并中不给关（避免「以为取消了、其实还在跑」），但跑超时后必须放行：
   // 结果由 onMerged 异步回传，父组件照样会刷新书架。
   const canClose = !busy || longRunning
-
-  const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (canClose) onClose() }, 'input')
+  function requestClose(): void {
+    if (canClose) onClose()
+  }
   if (!open) return null
 
   async function merge(): Promise<void> {
@@ -113,25 +114,17 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={() => canClose && onClose()}>
-      <div
-        ref={dialogRef}
-        className="merge-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('合并书籍')}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="import-head">
-          <div>
-            <h2>{t('合并书籍')}</h2>
-            <p>{t('把多本书的章节和笔记按顺序并入第一本选中的书。')}</p>
-          </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={!canClose} aria-label={t('关闭')}>
-            ×
-          </button>
-        </div>
-
+    <DialogShell
+      open={open}
+      onClose={requestClose}
+      ariaLabel={t('合并书籍')}
+      title={t('合并书籍')}
+      subtitle={t('把多本书的章节和笔记按顺序并入第一本选中的书。')}
+      headClassName="import-head"
+      modalClassName="merge-dialog"
+      closeDisabled={!canClose}
+      initialFocusSelector="input"
+    >
         <div className="merge-list">
           {books.map((book) => (
             <div key={book.id} className={`merge-row${selected.has(book.id) ? ' is-selected' : ''}`}>
@@ -218,7 +211,6 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
             {busy ? t('正在合并…') : armed ? t('确认合并，源书的目录会被删除') : t('合并书籍')}
           </button>
         </div>
-      </div>
-    </div>
+    </DialogShell>
   )
 }

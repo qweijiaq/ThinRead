@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX } from 'react'
 
@@ -18,6 +19,7 @@ import { getAutoNext, getDailyGoal, setAutoNext as setAutoNextPreference, subscr
 import { addReadingSeconds, getReadingSummary } from '../lib/reading-stats.js'
 import { focusSentenceAt, unwrapSentences, wrapSentences } from '../lib/sentence-focus.js'
 import { CitationDialog } from './CitationDialog.js'
+import { confirmDialog } from './ConfirmDialog.js'
 import { CodeReviewDialog } from './CodeReviewDialog.js'
 import { EchoDialog } from './EchoDialog.js'
 import { PdfOriginalView } from './PdfOriginalView.js'
@@ -375,7 +377,15 @@ export function Reader({
    * 否则会把上一章的正文渲染到新章节上（或撤销掉错误章节的修改）。
    */
   const chapterIdRef = useRef<string | null>(null)
-  chapterIdRef.current = chapter?.id ?? null
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    chapterIdRef.current = chapter?.id ?? null
+  })
+  /**
+   * 进入编辑那一刻的正文快照：Esc /「取消」退出前与当前 DOM 比对，
+   * 有改动就先确认再退出，避免 key 重挂载把未保存的编辑静默丢掉（#2）。
+   */
+  const editSnapshotRef = useRef<string | null>(null)
   function applyChapterHtml(ownerId: string, next: string | null | undefined): void {
     if (!next || chapterIdRef.current !== ownerId) return
     setLocalHtml(next)
@@ -1105,6 +1115,35 @@ export function Reader({
     }
   }
 
+  /**
+   * 退出编辑的统一入口（Esc /「取消」共用，#2）：编辑正文挂在 contentEditable DOM 上，
+   * 退出会因 key 切换重挂载、把未保存的改动静默丢掉。先与进入编辑时的快照比对，
+   * 有改动就让用户在「放弃修改 / 继续编辑」之间确认，没改动直接退出。
+   */
+  async function exitEditing(): Promise<void> {
+    const snapshot = editSnapshotRef.current
+    const current = contentRef.current ? serializableBody() : null
+    if (!snapshot || current === null || current === snapshot) {
+      setEditing(false)
+      return
+    }
+    const discard = await confirmDialog({
+      title: t('放弃正文修改？'),
+      message: t('正文有未保存的修改，放弃后这些修改会丢失。确定放弃并退出编辑吗？'),
+      confirmLabel: t('放弃修改'),
+      cancelLabel: t('继续编辑'),
+      danger: true,
+    })
+    if (discard) setEditing(false)
+  }
+
+  // 进入编辑后立刻记录 DOM 快照（此时编辑器刚挂载、还没有用户改动）；退出/换章时清空。
+  useEffect(() => {
+    if (!editing) return
+    editSnapshotRef.current = contentRef.current ? serializableBody() : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, chapter?.id])
+
   useEffect(() => {
     if (!editing) return
     function onKey(event: KeyboardEvent): void {
@@ -1113,7 +1152,7 @@ export function Reader({
         void saveBody()
       } else if (event.key === 'Escape') {
         event.preventDefault()
-        setEditing(false)
+        void exitEditing()
       }
     }
     document.addEventListener('keydown', onKey)
@@ -1154,7 +1193,7 @@ export function Reader({
     <section className="reader-wrap">
       {focusMode ? (
         <button type="button" className="focus-exit" onClick={onToggleFocus} aria-label={t('退出专注')} title={t('退出专注')}>
-          ×
+          <CloseIcon />
         </button>
       ) : null}
       {helpOpen ? (
@@ -1169,10 +1208,11 @@ export function Reader({
             <div className="reader-help-head">
               <strong>{t('阅读快捷键')}</strong>
               <button type="button" className="icon-button" onClick={() => setHelpOpen(false)} aria-label={t('关闭')}>
-                ×
+                <CloseIcon />
               </button>
             </div>
             <dl>
+              <div><dt>⌘K / Ctrl+K</dt><dd>{t('打开 / 关闭搜索')}</dd></div>
               <div><dt>← / →</dt><dd>{t('上一章 / 下一章')}</dd></div>
               <div><dt>j / k</dt><dd>{t('下一章 / 上一章')}</dd></div>
               <div><dt>f</dt><dd>{t('进入 / 退出专注')}</dd></div>
@@ -1335,7 +1375,7 @@ export function Reader({
                       <button
                         type="button"
                         className="ghost-button small"
-                        onClick={() => setEditing(false)}
+                        onClick={() => void exitEditing()}
                         disabled={savingBody}
                       >
                         {t('取消')}

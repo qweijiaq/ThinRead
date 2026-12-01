@@ -1,3 +1,4 @@
+import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
@@ -6,7 +7,9 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { PdfAnnotation, PdfAnnotationColor } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
+import { reportRendererError } from '../lib/report-error.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 interface PdfOriginalViewProps {
   bookId: string
@@ -42,6 +45,8 @@ const NOTICE_HIDE_MS = 4000
 /** 用 PDF.js 显示原始版式；文字重排和 AI 功能仍走原来的章节视图。 */
 export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose }: PdfOriginalViewProps): JSX.Element {
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
+  // 遮罩误关统一走 useOverlayClose：只认主按钮、按下与松开都在遮罩自身的点击（#7 收尾）。
+  const overlayClose = useOverlayClose(onClose)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -121,7 +126,10 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
 
   useEffect(() => {
     if (!doc || !chapterId) return
-    void bridge.saveReadingPage(chapterId, bookId, page).catch(() => undefined)
+    // 阅读页码保存失败不影响当前阅读，但不能静默丢掉（#14）。
+    void bridge.saveReadingPage(chapterId, bookId, page).catch((err: unknown) => {
+      reportRendererError('pdf-save-reading-page', err)
+    })
   }, [bookId, chapterId, doc, page])
 
   useEffect(() => {
@@ -381,7 +389,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   }
 
   return (
-    <div className="pdf-viewer-backdrop" onMouseDown={onClose}>
+    <div className="pdf-viewer-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="pdf-viewer"
@@ -492,11 +500,14 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
             <div className="pdf-annotation-list-head">
               <strong>{t('标注列表')}</strong>
               <button type="button" className="icon-button" onClick={() => setShowList(false)} aria-label={t('关闭')}>
-                ×
+                <CloseIcon />
               </button>
             </div>
             {allAnnotations.length === 0 ? (
-              <p className="muted">{t('还没有标注。')}</p>
+              <>
+                <p className="muted">{t('还没有标注。')}</p>
+                <p className="field-hint">{t('点上方「标注」进入框选模式，拖出方框就能留下一条标注。')}</p>
+              </>
             ) : (
               <ul>
                 {allAnnotations.map((item) => (

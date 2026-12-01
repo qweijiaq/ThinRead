@@ -43,7 +43,7 @@ export interface Bookshelf {
   setLoadingChapter: React.Dispatch<React.SetStateAction<boolean>>
   updateBook(bookId: string, patch: Partial<BookSummary>): void
   clearBook(): void
-  /** 打开一本书；返回是否真的打开了（false 表示失败并已提示过用户）。 */
+  /** 打开一本书；返回是否真的打开了（false 表示失败并已提示过，或被更新的一次打开取代）。 */
   openBook(bookId: string): Promise<boolean>
   /** 打开一本书并尽量定位到指定章节；返回实际打开的章节（没有可用章节时为 null）。 */
   openBookAt(bookId: string, chapterId?: string | null): Promise<ChapterMeta | null>
@@ -64,6 +64,10 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
   // 切章请求序号：快速连点目录时先发出的请求可能后返回，
   // 只有最新一次请求可以写章节内容、阅读标记和进度，否则旧章节会覆盖新章节。
   const chapterSeq = useRef(0)
+  // 切书请求序号：与 chapterSeq 分开——`openChapter` 也会被书内导航调用，不能替切书作废请求。
+  // 快速连开两本书时先发出的 `openBook` 可能后返回，旧书的 book/chapters/style/书签
+  // 不能盖掉新书的（同文件 openChapter 的同款问题，#3）。
+  const openBookSeq = useRef(0)
 
   const updateBook = useCallback((bookId: string, patch: Partial<BookSummary>) => {
     setBook((current) => (current && current.id === bookId ? { ...current, ...patch } : current))
@@ -71,8 +75,9 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
   }, [])
 
   const clearBook = useCallback(() => {
-    // 离开阅读器时作废还在飞的切章请求，否则它回来后会把章节写回已清空的状态。
+    // 离开阅读器时作废还在飞的切章/切书请求，否则它们回来后会把章节写回已清空的状态。
     chapterSeq.current += 1
+    openBookSeq.current += 1
     setBook(null)
     setChapters([])
     setChapter(null)
@@ -134,8 +139,11 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
 
   const openBookCore = useCallback(
     async (bookId: string, chapterId?: string | null): Promise<{ ok: boolean; target: ChapterMeta | null }> => {
+      const seq = ++openBookSeq.current
       try {
         const opened = await bridge.openBook(bookId)
+        // 期间又发起了新的打开/离开阅读器：旧书的响应不能再写 state（#3）。
+        if (seq !== openBookSeq.current) return { ok: false, target: null }
         const helpers = actions.current
         setBook(opened.book)
         setChapters(opened.chapters)
@@ -167,7 +175,8 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
         await openChapter(opened.book.id, target, opened.chapters)
         return { ok: true, target }
       } catch (err) {
-        actions.current.notify({ kind: 'error', text: messageOf(err) })
+        // 已被更新的打开请求取代时不再报错提示。
+        if (seq === openBookSeq.current) actions.current.notify({ kind: 'error', text: messageOf(err) })
         return { ok: false, target: null }
       }
     },

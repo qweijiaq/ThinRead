@@ -121,10 +121,13 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
   const [history, setHistory] = useState<LabArtifact[]>([])
   const [selectedHistoryId, setSelectedHistoryId] = useState('')
   const chapterIdRef = useRef(chapterId)
-  chapterIdRef.current = chapterId
   /** 每次渲染同步最新题目，供 `check()`/`generate()` 的 await 之后核对是否过期。 */
   const quizRef = useRef<LabQuizData | null>(quiz)
-  quizRef.current = quiz
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    chapterIdRef.current = chapterId
+    quizRef.current = quiz
+  })
 
   useEffect(() => {
     let cancelled = false

@@ -1,3 +1,5 @@
+import { CloseIcon } from './components/Icon.js'
+import { ShortcutsHelp } from './components/ShortcutsHelp.js'
 import type * as React from 'react'
 
 import { bridge } from './lib/bridge.js'
@@ -62,6 +64,7 @@ import { ManualView } from './components/ManualView.js'
 import { TaskCenter } from './components/TaskCenter.js'
 import { TopBar } from './components/TopBar.js'
 import { messageOf } from './lib/errors.js'
+import { reportRendererError } from './lib/report-error.js'
 import { isoWeekLabel } from './lib/week.js'
 
 const BookCompose = lazy(async () => ({ default: (await import('./components/BookCompose.js')).BookCompose }))
@@ -145,10 +148,13 @@ export function App(): JSX.Element {
   const [booksLoaded, setBooksLoaded] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [bookTrashOpen, setBookTrashOpen] = useState(false)
+  // 全局「?」快捷键帮助：任何视图都能打开（阅读器视图下由 App 统一持有，见 keydown effect）。
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [sidePanelCollapsed, setSidePanelCollapsed] = useState(loadSideCollapsed)
   const [sideWidth, setSideWidth] = useState(loadSideWidth)
   const [pendingGenerate, setPendingGenerate] = useState<{ fresh: boolean } | null>(null)
   const [deepParse, setDeepParse] = useState<{
+    bookId: string
     title: string
     startedAt: number
     progress: DoclingProgressEvent | null
@@ -261,7 +267,17 @@ export function App(): JSX.Element {
     void bridge
       .listBooks()
       .then(setBooks)
-      .catch(() => undefined)
+      // 书架事件触发的列表刷新失败：用户会一直看着旧列表且毫不知情，至少落日志（#14）。
+      .catch((err: unknown) => {
+        reportRendererError('books-list-refresh', err)
+      })
+  }, [setBooks])
+
+  // 次要的书架列表刷新（后台排版/回收站变更）：失败至少落日志，不再静默丢掉（#14）。
+  const refreshBooksQuietly = useCallback(() => {
+    void bridge.listBooks().then(setBooks).catch((err: unknown) => {
+      reportRendererError('books-list-refresh', err)
+    })
   }, [setBooks])
 
   // 后台排版/读薄结束时同步书架总字数、已读字数和笔记数，避免切回书架看到旧数字。
@@ -269,12 +285,7 @@ export function App(): JSX.Element {
     let timer: number | undefined
     const schedule = (): void => {
       if (timer) window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        void bridge
-          .listBooks()
-          .then(setBooks)
-          .catch(() => undefined)
-      }, 500)
+      timer = window.setTimeout(refreshBooksQuietly, 500)
     }
     const offFormatted = bridge.onChapterFormatted(schedule)
     const offGenerated = bridge.onGenerationDone(schedule)
@@ -283,7 +294,7 @@ export function App(): JSX.Element {
       offGenerated()
       if (timer) window.clearTimeout(timer)
     }
-  }, [setBooks])
+  }, [refreshBooksQuietly])
 
   const finishOnboarding = useCallback(() => {
     try {
@@ -440,7 +451,13 @@ export function App(): JSX.Element {
 
   useEffect(() => {
     return bridge.onDoclingProgress((event) => {
-      setDeepParse((current) => (current ? { ...current, progress: event } : current))
+      setDeepParse((current) => {
+        if (!current) return current
+        // 进度事件带 bookId 时按当前书过滤：后台另一本书的解析进度不能盖掉本书的展示。
+        // payload 不带 bookId（旧事件）时保持原行为。
+        if (event.bookId !== undefined && event.bookId !== current.bookId) return current
+        return { ...current, progress: event }
+      })
     })
   }, [])
   const { renameTarget, setRenameTarget, startRenameBook, startRenameChapter, startRenamePart, saveRename } =
@@ -478,7 +495,10 @@ export function App(): JSX.Element {
   const openSampleBook = useCallback(async (bookId?: string) => {
     const targetId = bookId ?? sampleBookId ?? sampleBook?.id
     if (!targetId) return
-    await openBook(targetId)
+    // 打开失败时不能继续收尾：openBook 内部已 toast 错误，这里只要不再切视图、
+    // 不 finishOnboarding，引导就留着，用户可以重试（#10）。
+    const ok = await openBook(targetId)
+    if (!ok) return
     setMainView('reader')
     finishOnboarding()
   }, [finishOnboarding, openBook, sampleBook, sampleBookId, setMainView])
@@ -535,11 +555,28 @@ export function App(): JSX.Element {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setSearchOpen((current) => !current)
+        return
+      }
+      // 全局「?」快捷键帮助。阅读器视图有自己的帮助面板（`Reader` 里 ? → setHelpOpen），
+      // 这里跳过它避免同时弹两个；其余视图（内容库 / 地图 / 笔记 / 工作台 / 统计 …）此前
+      // 按 ? 完全没反应，现在统一到 App 级这同一个面板。
+      if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
+        if (shortcutsOpen) {
+          event.preventDefault()
+          setShortcutsOpen(false)
+          return
+        }
+        if (mainView === 'reader') return
+        // 别的弹窗（搜索、各对话框）开着时不抢 ?。
+        if (document.querySelector('[aria-modal="true"]')) return
+        event.preventDefault()
+        setShortcutsOpen(true)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [mainView, shortcutsOpen])
 
   useEffect(() => bridge.onSemanticReady(() => setSemanticTick((value) => value + 1)), [])
   useEffect(() => bridge.onAppNotice((notice) => setToast(notice)), [])
@@ -652,7 +689,7 @@ export function App(): JSX.Element {
     if (!result.confirmed) return
     const deep = result.secondChecked
     if (deep) {
-      setDeepParse({ title: book.title, startedAt: Date.now(), progress: null })
+      setDeepParse({ bookId: book.id, title: book.title, startedAt: Date.now(), progress: null })
     }
     try {
       const updated = await bridge.reparseBook(book.id, {
@@ -760,7 +797,9 @@ export function App(): JSX.Element {
       .then((items) => {
         if (!cancelled) setCrossBookNotes(items)
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        // 跨书关联读不到时列表会显示为空：不留日志的话，与「真的没有关联笔记」无法区分（#14）。
+        reportRendererError('related-notes-refresh', err)
         if (!cancelled) setCrossBookNotes([])
       })
     return () => {
@@ -926,7 +965,7 @@ export function App(): JSX.Element {
             </button>
           ) : null}
           <button type="button" onClick={() => setToast(null)} aria-label={t('关闭提示')}>
-            ×
+            <CloseIcon />
           </button>
         </div>
       ) : null}
@@ -1198,7 +1237,7 @@ export function App(): JSX.Element {
                 chapter={chapter}
                 bookTitle={book?.title ?? ''}
                 seed={chatSeed}
-                onJumpQuote={(quote) => setScrollTarget({ quote, key: Date.now() })}
+                onJumpQuote={jumpToQuote}
                 onSave={(text) => saveTutorNote(`${t('问答')} · ${chapter?.title ?? ''}`, text)}
               />
             ) : sideTab === 'feynman' ? (
@@ -1371,6 +1410,8 @@ export function App(): JSX.Element {
         onCommand={runSearchCommand}
       />
 
+      <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} showReaderKeys={false} />
+
       {listen ? (
         <ListenPanel
           title={listen.title}
@@ -1502,7 +1543,7 @@ export function App(): JSX.Element {
       <BookTrashDialog
         open={bookTrashOpen}
         onClose={() => setBookTrashOpen(false)}
-        onChanged={() => void bridge.listBooks().then(setBooks).catch(() => undefined)}
+        onChanged={refreshBooksQuietly}
       />
 
       <ChapterTrashDialog
@@ -1510,7 +1551,7 @@ export function App(): JSX.Element {
         onClose={() => setChapterTrashOpen(false)}
         onChanged={() => {
           if (book) void refreshBook(book.id)
-          void bridge.listBooks().then(setBooks).catch(() => undefined)
+          refreshBooksQuietly()
         }}
       />
 
@@ -1545,7 +1586,7 @@ export function App(): JSX.Element {
         title={deepParse?.title ?? ''}
         startedAt={deepParse?.startedAt ?? Date.now()}
         progress={deepParse?.progress ?? null}
-        onCancel={() => void bridge.cancelBookImport()}
+        onCancel={() => bridge.cancelBookImport()}
       />
 
       <ConfirmHost />

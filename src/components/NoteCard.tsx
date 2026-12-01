@@ -69,6 +69,13 @@ function noteColor(color: NonNullable<Note['color']>): { hex: string; label: str
   return NOTE_COLORS[color] ?? NOTE_COLORS.blue
 }
 
+/**
+ * 取色面板里的固定四色顺序（#a11y / #236）。
+ * 原来两处 `<div className="note-color-picker">` 各自把 hex 值再抄了一遍字面量，
+ * 改色值时三处（NOTE_COLORS + 两个内联数组）要同步、极易漏——现在只留 `NOTE_COLORS` 一份定义。
+ */
+const COLOR_ORDER: NonNullable<Note['color']>[] = ['red', 'yellow', 'green', 'blue']
+
 function colorHex(color: NonNullable<Note['color']>): string {
   return noteColor(color).hex
 }
@@ -132,11 +139,16 @@ function NoteCardImpl({
   const pendingRef = useRef(false)
   const latestPatchRef = useRef<NotePatch | null>(null)
   const onUpdateRef = useRef(onUpdate)
-  onUpdateRef.current = onUpdate
-  // note.* 每次渲染同步一份 ref：防抖计时（#98）与「是否脏」的判断都读它，
+  // note.* 每次提交后同步一份 ref：防抖计时（#98）与「是否脏」的判断都读它，
   // 这样 note 的引用变化不会参与定时器依赖，自动保存不会被上游刷新无限推迟。
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到 effect 里同步。
+  useEffect(() => {
+    onUpdateRef.current = onUpdate
+  })
   const noteRef = useRef(note)
-  noteRef.current = note
+  useEffect(() => {
+    noteRef.current = note
+  })
   // 所有写库都排进这条 Promise 链：防抖保存、完成/取消、卸载兜底互不并发，
   // FIFO 顺序也保证「旧 patch 后到覆盖新内容」不会发生（#97）。
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve())
@@ -491,7 +503,7 @@ function NoteCardImpl({
                 onClick={() => {
                   void confirmDialog({
                     title: t('删除笔记'),
-                    message: t('删除这条笔记？删除后可以在提示条里撤销。'),
+                    message: t('删除这条笔记？删除后可以在提示条里撤销，或在「笔记回收站」里找回。'),
                     confirmLabel: t('删除'),
                     danger: true,
                   }).then((confirmed) => {
@@ -520,19 +532,14 @@ function NoteCardImpl({
 
       {colorOpen && !editing ? (
         <div className="note-color-picker" aria-label={t('笔记颜色')}>
-          {([
-            ['red', '#d65345'],
-            ['yellow', '#d8a53a'],
-            ['green', '#4f8a63'],
-            ['blue', '#4f7fa8'],
-          ] as const).map(([color, hex]) => (
+          {COLOR_ORDER.map((color) => (
             <button
               key={color}
               type="button"
               className={note.color === color ? 'active' : ''}
               aria-label={colorLabel(color)}
               title={colorLabel(color)}
-              style={{ background: hex }}
+              style={{ background: colorHex(color) }}
               onClick={() => pickColor(color)}
             />
           ))}
@@ -558,19 +565,14 @@ function NoteCardImpl({
             aria-label={t('标签')}
           />
           <div className="note-color-picker" aria-label={t('笔记颜色')}>
-            {([
-              ['red', '#d65345'],
-              ['yellow', '#d8a53a'],
-              ['green', '#4f8a63'],
-              ['blue', '#4f7fa8'],
-            ] as const).map(([color, hex]) => (
+            {COLOR_ORDER.map((color) => (
               <button
                 key={color}
                 type="button"
                 className={activeColor === color ? 'active' : ''}
                 aria-label={colorLabel(color)}
                 title={colorLabel(color)}
-                style={{ background: hex }}
+                style={{ background: colorHex(color) }}
                 onClick={() => pickColor(color)}
               />
             ))}

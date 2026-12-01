@@ -1,6 +1,6 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { BookSummary, ChapterContent, ChapterMeta, LibraryNote, Note } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
@@ -128,7 +128,10 @@ export function useShare(options: ShareOptions): ShareState {
   // 并用当前书 id 兜住「等待期间切书」的情况，避免旧书的卡片盖掉新一次的交互结果。
   const shareSeqRef = useRef(0)
   const currentBookIdRef = useRef<string | null>(null)
-  currentBookIdRef.current = book?.id ?? null
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    currentBookIdRef.current = book?.id ?? null
+  })
 
   const shareNote = useCallback(
     (note: Note) => {

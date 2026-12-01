@@ -58,7 +58,10 @@ export function LabReport({
   const [selectedId, setSelectedId] = useState('')
   const scopeKey = labReportScope(tool, bookIds, bookId, chapterId, question)
   const scopeKeyRef = useRef(scopeKey)
-  scopeKeyRef.current = scopeKey
+  // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
+  useEffect(() => {
+    scopeKeyRef.current = scopeKey
+  })
   const runIdRef = useRef(0)
   const statusTimerRef = useRef<number | null>(null)
 
@@ -212,7 +215,10 @@ export function LabReport({
   function attribution(): { bookId: string; chapterId: string } {
     const fallbackBookId = bookId || bookIds[0] || ''
     if (resultScope.startsWith('chapter:')) {
-      return { bookId: fallbackBookId, chapterId: resultScope.slice('chapter:'.length) }
+      const id = resultScope.slice('chapter:'.length)
+      // `none` 是 lab-scope 的「未选章」哨兵；旧数据的空串等价。两者都归一化成无章节，
+      // 不能把 `none` 当真实章节 id 写进笔记（#101）。
+      return { bookId: fallbackBookId, chapterId: id === 'none' ? '' : id }
     }
     if (resultScope.startsWith('books:')) {
       const ids = resultScope.slice('books:'.length).split(',').filter(Boolean)
