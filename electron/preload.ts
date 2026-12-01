@@ -495,6 +495,8 @@ const api: ReadingApi = {
     ipcRenderer.invoke('app:save-images', images, defaultDirName) as Promise<SaveImagesResult>,
   saveAudio: (base64: string, defaultName: string) =>
     ipcRenderer.invoke('app:save-audio', base64, defaultName) as Promise<SaveFileResult>,
+  stageAudioChunk: (token: string, ext: 'wav' | 'mp3', chunk: Uint8Array) =>
+    ipcRenderer.invoke('app:stage-audio-chunk', token, ext, chunk) as Promise<void>,
   getReadingPosition: (chapterId: string) =>
     ipcRenderer.invoke('reading:position-get', chapterId) as Promise<ReadingPositionRecord | null>,
   saveReadingPosition: (input: ReadingPositionInput) =>

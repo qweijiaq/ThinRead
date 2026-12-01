@@ -6,10 +6,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { closeDatabase, getDatabase, setDatabase, withTransaction } from './database.js'
 import { artifactSource, contentAsMarkdown, contentKindForTool, getContent } from './db-content.js'
 import { getBookStyle, getChapter, listBooks, saveBookStyle, saveChapterFormat } from './db-books.js'
-import { createNote, getNote, listChapterNotes, listNotes, parseNoteReport, replaceAiNotes, saveNoteReport } from './db-notes.js'
+import { createNote, encodeNoteVector, getNote, listChapterNotes, listNotes, parseNoteReport, replaceAiNotes, resetEmbeddingVectorCache, saveNoteReport } from './db-notes.js'
 import { migrateWeeklyReviewNotes } from './db-reading.js'
 import { CONTENT_KINDS } from '../shared/types.js'
-import { logWarn } from './logger.js'
 import { markInterruptedBackgroundTasksPaused, pruneBackgroundTasks } from './tasks.js'
 export { closeDatabase }
 export { getDataHealth } from './db-health.js'
@@ -101,7 +100,9 @@ export function initDatabase(dataDir: string): void {
       note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
       model TEXT NOT NULL,
       dim INTEGER NOT NULL,
-      vector TEXT NOT NULL,
+      /* 向量存 Float32Array 小端 BLOB（见 db-notes.ts 的 encodeNoteVector）；
+         旧库存的是 TEXT JSON，由 user_version=11 迁移转换。 */
+      vector BLOB NOT NULL,
       updated_at TEXT NOT NULL
     );
 
@@ -255,6 +256,9 @@ export function initDatabase(dataDir: string): void {
       value TEXT NOT NULL
     );
   `)
+    // 向量缓存绑定「读出它的那个数据库世代」：换库/恢复备份后必须先清空，
+    // 否则旧库的 embedding 会在新库的语义检索里冒出来。
+    resetEmbeddingVectorCache()
     runMigrations(conn)
     migrateWeeklyReviewNotes()
     markInterruptedBackgroundTasksPaused()
@@ -271,7 +275,7 @@ export function initDatabase(dataDir: string): void {
   }
 }
 
-export const SCHEMA_VERSION = 10
+export const SCHEMA_VERSION = 11
 
 interface SchemaMigration {
   version: number
@@ -413,14 +417,38 @@ const MIGRATIONS: SchemaMigration[] = [
     version: 10,
     // 笔记颜色标签。注意：新库的 `CREATE TABLE notes` 里并没有 color 列（只有
     // section/importance/role/expansion），补列同样依赖这条 ALTER，注释不能写成「新库已有」。
+    // 与其他迁移同一口径：table_info 预检缺列才 ALTER，不靠 catch 错误文本判重。
     run(conn) {
-      try {
-        conn.exec('ALTER TABLE notes ADD COLUMN color TEXT')
-      } catch (error) {
-        // 只忽略「列已存在」；磁盘满、表被锁、DDL 写错都必须上抛，
-        // 否则迁移照样被标记为已应用（user_version = 10），库结构永久缺列。
-        const message = error instanceof Error ? error.message : String(error)
-        if (!/duplicate column name/i.test(message)) throw error
+      const columns = new Set(
+        (conn.prepare('PRAGMA table_info(notes)').all() as unknown as Array<{ name: string }>).map((row) => row.name),
+      )
+      if (!columns.has('color')) conn.exec('ALTER TABLE notes ADD COLUMN color TEXT')
+    },
+  },
+  {
+    version: 11,
+    // 向量列从 TEXT JSON 转成 Float32Array 小端 BLOB（读侧两种形态都兼容）。
+    // 预检式：只挑 typeof(vector) = 'text' 且形如 JSON 数组的行；转完该行变 'blob'，
+    // 重跑不会再选中 → 幂等。坏行（非法 JSON / 非数值数组）原样留成 TEXT，
+    // 交给读路径的 markCorruptRow 上报，不在迁移里静默丢数据。
+    // SQLite 动态类型：列声明的 TEXT/BLOB 不影响另一种存储类的读写，无需 ALTER TABLE。
+    run(conn) {
+      const rows = conn
+        .prepare(
+          `SELECT note_id, vector FROM note_embeddings WHERE typeof(vector) = 'text' AND TRIM(vector) LIKE '[%'`,
+        )
+        .all() as unknown as Array<{ note_id: string; vector: string }>
+      for (const row of rows) {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(row.vector) as unknown
+        } catch {
+          continue
+        }
+        if (!Array.isArray(parsed) || !parsed.every((value) => typeof value === 'number')) continue
+        conn
+          .prepare('UPDATE note_embeddings SET vector = ? WHERE note_id = ?')
+          .run(encodeNoteVector(parsed as number[]), row.note_id)
       }
     },
   },
@@ -439,26 +467,11 @@ function runMigrations(conn: DatabaseSync): void {
   let current = readSchemaVersion(conn)
   for (const migration of [...MIGRATIONS].sort((a, b) => a.version - b.version)) {
     if (migration.version <= current) continue
-    conn.exec('BEGIN IMMEDIATE')
-    try {
+    withTransaction(() => {
       migration.run(conn)
       conn.exec(`PRAGMA user_version = ${migration.version}`)
-      conn.exec('COMMIT')
       current = migration.version
-    } catch (error) {
-      // 被 catch 的异常本身可能就是 SQLite 强制回滚造成的（SQLITE_FULL / SQLITE_BUSY / IO 错误），
-      // 此时这条 ROLLBACK 会再抛 "cannot rollback - no transaction is active"，
-      // 把真正的迁移错误盖掉，启动失败时几乎无法定位原因。回滚失败只记 warn，始终抛原始 error。
-      try {
-        conn.exec('ROLLBACK')
-      } catch (rollbackError) {
-        logWarn('db', '迁移失败后回滚也失败（事务可能已被 SQLite 回滚）。', {
-          version: migration.version,
-          error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
-        })
-      }
-      throw error
-    }
+    })
   }
 }
 

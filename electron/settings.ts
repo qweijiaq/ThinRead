@@ -3,7 +3,7 @@ import path from 'node:path'
 
 import { safeStorage } from 'electron'
 
-import { PROVIDER_PRESETS, REFERENCE_AI_PRICING } from '../shared/types.js'
+import { PROVIDER_PRESETS, REFERENCE_AI_PRICING, canonicalPricingKey } from '../shared/types.js'
 import type { AiModelPricing, GenerationMode, NotesLanguage, ProviderId, SettingsPatch, SettingsView, VisionMode, WebDavConfigInput, WebDavConfigView } from '../shared/types.js'
 import {
   createAppLockAsync,
@@ -116,7 +116,7 @@ export function normalizeAiPricing(value: unknown): AiModelPricing {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const result: AiModelPricing = {}
   for (const [model, raw] of Object.entries(value as Record<string, unknown>)) {
-    const id = model.trim()
+    const id = canonicalPricingKey(model)
     if (!id || !raw || typeof raw !== 'object' || Array.isArray(raw)) continue
     const row = raw as Record<string, unknown>
     const input = Math.max(0, Number(row.inputPerMTokens) || 0)

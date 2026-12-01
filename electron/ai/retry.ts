@@ -113,10 +113,15 @@ export interface RetryOptions {
   capMs?: number
   signal?: AbortSignal
   onRetry?: (attempt: number, error: unknown, delayMs: number) => void
+  /**
+   * 覆盖默认的 `isRetryableError` 判定。调用点需要「某些错误直接放弃」时用这里，
+   * 而不是在 run 里抛一个伪装成不可重试的异常；返回 false 等同于终止重试链。
+   */
+  isRetryable?: (error: unknown) => boolean
 }
 
 /** 重试次数硬上限：`Math.floor(Infinity) === Infinity`，不钳制会变成无限重试循环。 */
-const MAX_ATTEMPTS = 6
+export const MAX_RETRY_ATTEMPTS = 6
 const DEFAULT_ATTEMPTS = 3
 
 /**
@@ -181,12 +186,13 @@ function retryAfterMs(error: unknown, now = Date.now()): number | null {
 function normalizeAttempts(attempts: number | undefined): number {
   const value = Math.floor(Number(attempts ?? DEFAULT_ATTEMPTS))
   if (!Number.isFinite(value) || value < 1) return 1
-  return Math.min(MAX_ATTEMPTS, value)
+  return Math.min(MAX_RETRY_ATTEMPTS, value)
 }
 
 /** 只对可恢复错误重试；取消信号优先于重试。 */
 export async function retryWithBackoff<T>(run: () => Promise<T>, options: RetryOptions = {}): Promise<T> {
   const attempts = normalizeAttempts(options.attempts)
+  const retryable = options.isRetryable ?? isRetryableError
   let lastError: unknown
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (options.signal?.aborted) throw abortError()
@@ -194,7 +200,7 @@ export async function retryWithBackoff<T>(run: () => Promise<T>, options: RetryO
       return await run()
     } catch (error) {
       lastError = error
-      if (attempt >= attempts - 1 || !isRetryableError(error)) throw error
+      if (attempt >= attempts - 1 || !retryable(error)) throw error
       const delay = retryAfterMs(error) ?? backoffDelay(attempt, options.baseMs, options.capMs)
       try {
         // 约定：onRetry 只做打点 / 进度推送，它抛错不能顶替原始错误终止整条重试链。

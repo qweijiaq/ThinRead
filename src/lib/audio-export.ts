@@ -92,6 +92,31 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+/** 分片大小与 shared/ipc-schemas.ts 的 MAX_AUDIO_STAGE_CHUNK 保持一致：超限会被主进程校验拒绝。 */
+const STAGE_CHUNK_BYTES = 2_000_000
+
+/**
+ * 分段 Buffer 直写：把编码结果按分片追加进主进程暂存文件（IPC 结构化克隆传二进制），
+ * 返回 `staged:<token>:<ext>` 引用交给 `app:save-audio` 直接拷贝。整章导出不再做
+ * base64 往返——45 分钟章节会瞬时造出 3~4 份全长 UTF-16 字符串再加 IPC 复制与主进程解码，
+ * 正是 GB 级峰值内存的来源。通道不可用（单测、浏览器预览页）时退回旧的 base64，
+ * 调用方契约不变（base64/mp3Base64 字段始终是 `app:save-audio` 接受的载荷）。
+ */
+async function stageAudioBytes(bytes: Uint8Array, ext: 'wav' | 'mp3'): Promise<string> {
+  const stage = typeof window !== 'undefined' ? window.api?.stageAudioChunk : undefined
+  if (!stage) return bytesToBase64(bytes)
+  const token = crypto.randomUUID()
+  let chunkIndex = 0
+  for (let offset = 0; offset < bytes.length; offset += STAGE_CHUNK_BYTES) {
+    // 每片都是 subarray 视图，structured clone 只复制该片，不物化整章副本。
+    await stage(token, ext, bytes.subarray(offset, offset + STAGE_CHUNK_BYTES))
+    chunkIndex += 1
+    // 每 4 片让出一次主线程：整章要发几十上百片，不让出会让导出界面假死。
+    if (chunkIndex % 4 === 0) await new Promise((resolve) => window.setTimeout(resolve, 0))
+  }
+  return `staged:${token}:${ext}`
+}
+
 function toMono(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
   const length = buffer.length
   const mono = new Float32Array(length)
@@ -123,7 +148,14 @@ async function resampleMono(
   return toMono(rendered)
 }
 
-/** 把逐句音频解码后拼成一个可播放/可导出的整段 WAV。 */
+/**
+ * 把逐句音频解码后拼成一个可播放/可导出的整段 WAV。
+ *
+ * `base64` / `mp3Base64` 是可直接交给 `app:save-audio` 的载荷：Electron 环境走
+ * `staged:<token>:<ext>` 引用（分段 Buffer 直写主进程暂存文件，零 base64），
+ * 无桥接通道时退回整段 base64 的旧形态。`wav` 仍是完整的 ArrayBuffer，供渲染层
+ * 就地生成 Blob 试听。
+ */
 export async function combineAudioSegments(
   segments: AudioSegment[],
   gapSeconds = 0,
@@ -180,10 +212,14 @@ export async function combineAudioSegments(
   }
   const wav = encodeWav(merged, sampleRate)
   const mp3 = encodeMp3(merged, sampleRate)
+  // 合并编码完成后立刻放下逐段 Float32（与 merged 等量的一份整章副本），再做分段暂存。
+  parts.length = 0
+  const base64 = await stageAudioBytes(new Uint8Array(wav), 'wav')
+  const mp3Base64 = await stageAudioBytes(mp3, 'mp3')
   return {
     wav,
-    base64: bytesToBase64(new Uint8Array(wav)),
-    mp3Base64: bytesToBase64(mp3),
+    base64,
+    mp3Base64,
     duration: totalSamples / sampleRate,
   }
 }

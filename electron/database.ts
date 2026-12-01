@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { logWarn } from './logger.js'
 
 let db: DatabaseSync | null = null
 
@@ -54,8 +55,12 @@ export function withTransaction<T>(fn: () => T): T {
       try {
         conn.exec(`ROLLBACK TO ${name}`)
         conn.exec(`RELEASE ${name}`)
-      } catch {
+      } catch (rollbackError) {
         // 回滚失败不覆盖原始错误（与 runMigrations 口径一致）。
+        logWarn('db', 'SAVEPOINT 回滚失败（事务可能已被 SQLite 回滚）。', {
+          name,
+          error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        })
       }
       throw error
     } finally {
@@ -71,8 +76,11 @@ export function withTransaction<T>(fn: () => T): T {
   } catch (error) {
     try {
       conn.exec('ROLLBACK')
-    } catch {
+    } catch (rollbackError) {
       // 同上：不让回滚失败掩盖真实错误。
+      logWarn('db', '事务回滚失败（事务可能已被 SQLite 回滚）。', {
+        error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+      })
     }
     throw error
   } finally {

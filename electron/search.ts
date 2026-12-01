@@ -260,14 +260,17 @@ export function searchLibrary(rawQuery: string, limit = 40): SearchResult[] {
 
   const chapters = conn
     .prepare(
-      `SELECT c.id, c.book_id, b.title AS book_title, c.title, c.text, c.idx
+      // c.text 是整章正文：LIKE 命中后回传给渲染层再截断，等于每击键都拷贝几 MB。
+      // 片段直接在 SQL 里截取（命中点前后 320 字），只取必要列。
+      `SELECT c.id, c.book_id, b.title AS book_title, c.title, c.idx,
+              substr(c.text, MAX(1, instr(LOWER(c.text), LOWER(?)) - 80), 320) AS text
        FROM chapters c
        JOIN books b ON b.id = c.book_id
        WHERE c.hidden = 0 AND (c.title LIKE ? ESCAPE '\\' OR c.text LIKE ? ESCAPE '\\')
        ORDER BY CASE WHEN c.title LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END, b.title, c.idx
        LIMIT 14`,
     )
-    .all(like, like, like) as unknown as Array<{
+    .all(query, like, like, like) as unknown as Array<{
     id: string
     book_id: string
     book_title: string

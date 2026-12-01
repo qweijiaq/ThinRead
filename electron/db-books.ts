@@ -22,11 +22,115 @@ import type {
 import { detectBookLanguage } from './book-language.js'
 import { htmlToText } from './html.js'
 import { pruneArtifactVersions } from './db-content.js'
-import { parseNoteReport } from './db-notes.js'
-import { getDatabase } from './database.js'
+import { parseNoteReport, resetEmbeddingVectorCache } from './db-notes.js'
+import { getDatabase, withTransaction } from './database.js'
 import { normalizeReaderStyle, parseStyleJson } from './reader-style.js'
 
 const database = getDatabase
+
+/**
+ * 大事务拆批：3000 章的书如果一次性写进单个同步事务，主进程事件循环会被整段占住
+ * （窗口掉帧、IPC 排队）。按固定批大小分多个事务，异步路径在批次之间让出事件循环。
+ * 首事务失败时删除半本书（外键级联清掉已插入章节），保持「失败不留半成品」的口径。
+ */
+const CHAPTER_WRITE_BATCH = 400
+
+function chapterBatchInsert(
+  conn: DatabaseSync,
+  chapters: NewChapter[],
+  bookId: string,
+  from: number,
+  to: number,
+  onCreated?: (id: string, chapter: NewChapter, index: number) => void,
+): void {
+  const insert = conn.prepare(
+    'INSERT INTO chapters (id, book_id, idx, title, text, html, chars, hidden, kind, reason, classified_by, part_title, part_index, is_part) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  )
+  for (let index = from; index < to; index++) {
+    const chapter = chapters[index]!
+    const id = crypto.randomUUID()
+    insert.run(
+      id,
+      bookId,
+      index,
+      chapter.title,
+      chapter.text,
+      chapter.html,
+      chapter.text.length,
+      chapter.hidden ? 1 : 0,
+      chapter.kind ?? 'content',
+      chapter.reason ?? null,
+      chapter.classifiedBy ?? null,
+      chapter.partTitle ?? null,
+      chapter.partIndex ?? null,
+      chapter.isPart ? 1 : 0,
+    )
+    onCreated?.(id, chapter, index)
+  }
+}
+
+function removeHalfWrittenBook(bookId: string): void {
+  try {
+    database().prepare('DELETE FROM books WHERE id = ?').run(bookId)
+  } catch {
+    // 清理失败不覆盖原始错误。
+  }
+}
+
+/** 逐批写入的异步让出点：每批之间给事件循环一个处理窗口/输入的机会。 */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
+}
+
+/**
+ * 整本写入的分批驱动：每批一个事务，`yield` 标记「可以让出事件循环」的点。
+ * 同步消费者排空即可；异步导入在两次 `next()` 之间让出，主线程不再被 3000 章一口气占住。
+ */
+function* insertBookSteps(book: NewBook, chapters: NewChapter[], bookId: string): Generator<void, void, void> {
+  const conn = database()
+  const now = new Date().toISOString()
+  let written = 0
+  let bookRowInserted = false
+  try {
+    do {
+      const to = Math.min(chapters.length, written + CHAPTER_WRITE_BATCH)
+      const first = !bookRowInserted
+      withTransaction(() => {
+        if (first) {
+          conn
+            .prepare(
+              "INSERT INTO books (id, title, author, format, file_path, cover_path, created_at, last_opened_at, shelf_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'inbox')",
+            )
+            .run(bookId, book.title, book.author, book.format, book.filePath, book.coverPath ?? null, now, now)
+        }
+        chapterBatchInsert(conn, chapters, bookId, written, to)
+      })
+      bookRowInserted = true
+      written = to
+      if (written < chapters.length) yield
+    } while (written < chapters.length)
+  } catch (error) {
+    if (bookRowInserted) removeHalfWrittenBook(bookId)
+    throw error
+  }
+}
+
+function finishInsertedBook(bookId: string): BookSummary {
+  const summary = getBookSummary(bookId)
+  if (!summary) throw new Error('书籍写入失败')
+  return summary
+}
+
+/** 分批写整本书，批次之间让出事件循环（导入路径用）。 */
+export async function insertBookAsync(
+  book: NewBook,
+  chapters: NewChapter[],
+  bookId: string = crypto.randomUUID(),
+): Promise<BookSummary> {
+  const steps = insertBookSteps(book, chapters, bookId)
+  while (!steps.next().done) await yieldToEventLoop()
+  return finishInsertedBook(bookId)
+}
 
 export interface NewBook {
   title: string
@@ -162,44 +266,12 @@ interface NoteRow {
 }
 
 export function insertBook(book: NewBook, chapters: NewChapter[], bookId: string = crypto.randomUUID()): BookSummary {
-  const conn = database()
-  const now = new Date().toISOString()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
-    conn
-      .prepare(
-        "INSERT INTO books (id, title, author, format, file_path, cover_path, created_at, last_opened_at, shelf_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'inbox')",
-      )
-      .run(bookId, book.title, book.author, book.format, book.filePath, book.coverPath ?? null, now, now)
-    const insertChapter = conn.prepare(
-      'INSERT INTO chapters (id, book_id, idx, title, text, html, chars, hidden, kind, reason, classified_by, part_title, part_index, is_part) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    )
-    chapters.forEach((chapter, index) => {
-      insertChapter.run(
-        crypto.randomUUID(),
-        bookId,
-        index,
-        chapter.title,
-        chapter.text,
-        chapter.html,
-        chapter.text.length,
-        chapter.hidden ? 1 : 0,
-        chapter.kind ?? 'content',
-        chapter.reason ?? null,
-        chapter.classifiedBy ?? null,
-        chapter.partTitle ?? null,
-        chapter.partIndex ?? null,
-        chapter.isPart ? 1 : 0,
-      )
-    })
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
+  // 与 insertBookAsync 同一套分批事务；同步调用方（备份恢复、冒烟测试）不让出事件循环。
+  const steps = insertBookSteps(book, chapters, bookId)
+  while (!steps.next().done) {
+    /* 同步排空 */
   }
-  const summary = getBookSummary(bookId)
-  if (!summary) throw new Error('书籍写入失败')
-  return summary
+  return finishInsertedBook(bookId)
 }
 
 /** 把多本书的章节和笔记并入第一本书；源书随后删除。 */
@@ -219,8 +291,7 @@ export function mergeBooks(
   const target = getBookSummary(ids[0]!)
   if (!target) throw new Error('找不到要合并的书。')
   const now = new Date().toISOString()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     let nextIdx =
       (conn.prepare('SELECT COALESCE(MAX(idx), -1) AS max_idx FROM chapters WHERE book_id = ?').get(target.id) as { max_idx: number })
         .max_idx + 1
@@ -258,11 +329,7 @@ export function mergeBooks(
       .prepare('UPDATE books SET title = ?, author = ?, last_opened_at = ? WHERE id = ?')
       .run(cleanTitle(title || target.title, '书名'), author.trim() || target.author, now, target.id)
     if (mergedFilePath) conn.prepare("UPDATE books SET file_path = ?, format = 'text' WHERE id = ?").run(mergedFilePath, target.id)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   const merged = getBookSummary(target.id)
   if (!merged) throw new Error('合并失败。')
   return merged
@@ -287,8 +354,7 @@ export function splitBook(
   }
   const moved = chapters.slice(splitIndex)
   const now = new Date().toISOString()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     conn
       .prepare(
         'INSERT INTO books (id, title, author, format, file_path, created_at, last_opened_at, current_chapter_id, style_json) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL)',
@@ -308,11 +374,7 @@ export function splitBook(
       .prepare('UPDATE books SET current_chapter_id = NULL, last_opened_at = ? WHERE id = ?')
       .run(now, bookId)
     if (sourceFilePath) conn.prepare("UPDATE books SET file_path = ?, format = 'text' WHERE id = ?").run(sourceFilePath, bookId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   const split = getBookSummary(newBookId)
   if (!split) throw new Error('拆分失败。')
   return split
@@ -559,8 +621,7 @@ interface CurrentChapterRow {
 export function applyChapterFlags(flags: ChapterFlag[]): void {
   const conn = database()
   const books = new Set<string>()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     for (const flag of flags) {
       const row = conn
         .prepare('SELECT book_id, hidden, kind, reason, classified_by FROM chapters WHERE id = ?')
@@ -578,19 +639,14 @@ export function applyChapterFlags(flags: ChapterFlag[]): void {
         )
     }
     for (const bookId of books) ensureCurrentChapter(conn, bookId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 export function trashChapters(chapterIds: string[]): number {
   const conn = database()
   const books = new Set<string>()
   let count = 0
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     for (const chapterId of [...new Set(chapterIds)].filter(Boolean)) {
       const chapter = conn.prepare('SELECT * FROM chapters WHERE id = ?').get(chapterId) as unknown as
         | ChapterRow
@@ -624,11 +680,7 @@ export function trashChapters(chapterIds: string[]): number {
       count++
     }
     for (const bookId of books) ensureCurrentChapter(conn, bookId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   return count
 }
 
@@ -702,16 +754,11 @@ export function pruneChapterTrash(days = CHAPTER_TRASH_RETENTION_DAYS): number {
   const rows = conn
     .prepare('SELECT payload FROM chapter_trash WHERE deleted_at < ?')
     .all(cutoff) as unknown as Array<{ payload: string }>
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  return withTransaction(() => {
     purgeOrphanedNotes(rows.map((row) => row.payload))
     const result = conn.prepare('DELETE FROM chapter_trash WHERE deleted_at < ?').run(cutoff)
-    conn.exec('COMMIT')
     return Number(result.changes ?? 0)
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 export function purgeTrashedChapter(chapterId: string): void {
@@ -719,30 +766,20 @@ export function purgeTrashedChapter(chapterId: string): void {
   const row = conn.prepare('SELECT payload FROM chapter_trash WHERE id = ?').get(chapterId) as
     | { payload: string }
     | undefined
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     if (row) purgeOrphanedNotes([row.payload])
     conn.prepare('DELETE FROM chapter_trash WHERE id = ?').run(chapterId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 export function emptyChapterTrash(): number {
   const conn = database()
   const rows = conn.prepare('SELECT payload FROM chapter_trash').all() as unknown as Array<{ payload: string }>
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  return withTransaction(() => {
     purgeOrphanedNotes(rows.map((row) => row.payload))
     const result = conn.prepare('DELETE FROM chapter_trash').run()
-    conn.exec('COMMIT')
     return Number(result.changes ?? 0)
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 
@@ -762,8 +799,7 @@ export function restoreTrashedChapter(chapterId: string): ChapterContent | null 
   const book = database().prepare('SELECT 1 FROM books WHERE id = ?').get(row.book_id)
   if (!book) return null
   const conn = database()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     const existing = conn
       .prepare('SELECT 1 FROM chapters WHERE book_id = ? AND idx = ?')
       .get(row.book_id, chapter.idx)
@@ -869,11 +905,7 @@ export function restoreTrashedChapter(chapterId: string): ChapterContent | null 
     }
     conn.prepare('DELETE FROM chapter_trash WHERE id = ?').run(chapterId)
     ensureCurrentChapter(conn, row.book_id)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   return getChapter(chapterId)
 }
 
@@ -1067,10 +1099,10 @@ export function getBookRecord(bookId: string): BookRecord | null {
 }
 
 /** 用新的目录替换一本书的章节；旧笔记优先按引用原文、其次按章节标题重新归属。 */
-export function replaceBookChapters(
+function* replaceBookChapterSteps(
   bookId: string,
   parsed: { title: string; author: string; chapters: NewChapter[] },
-): BookSummary {
+): Generator<void, void, void> {
   const conn = database()
   const now = new Date().toISOString()
   const oldNotes = conn
@@ -1163,41 +1195,34 @@ export function replaceBookChapters(
      VALUES (?, ?, ?, ?, ?, ?)`,
   )
 
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  const trackCreated = (id: string, chapter: NewChapter): void => {
+    created.push({
+      id,
+      title: chapter.title,
+      text: chapter.text,
+      hidden: chapter.hidden === true,
+      kind: chapter.kind ?? 'content',
+    })
+  }
+
+  // 第一批与「解绑旧归属 + 删除旧章节」同事务；后续每批一个事务，
+  // 由驱动在批次之间让出事件循环（同步驱动只是连续排空）。
+  withTransaction(() => {
     conn.prepare('UPDATE notes SET chapter_id = NULL WHERE book_id = ?').run(bookId)
     conn.prepare('DELETE FROM chapters WHERE book_id = ?').run(bookId)
-
-    const insert = conn.prepare(
-      'INSERT INTO chapters (id, book_id, idx, title, text, html, chars, hidden, kind, reason, classified_by, part_title, part_index, is_part) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    )
-    parsed.chapters.forEach((chapter, index) => {
-      const id = crypto.randomUUID()
-      insert.run(
-        id,
-        bookId,
-        index,
-        chapter.title,
-        chapter.text,
-        chapter.html,
-        chapter.text.length,
-        chapter.hidden ? 1 : 0,
-        chapter.kind ?? 'content',
-        chapter.reason ?? null,
-        chapter.classifiedBy ?? null,
-        chapter.partTitle ?? null,
-        chapter.partIndex ?? null,
-        chapter.isPart ? 1 : 0,
-      )
-      created.push({
-        id,
-        title: chapter.title,
-        text: chapter.text,
-        hidden: chapter.hidden === true,
-        kind: chapter.kind ?? 'content',
-      })
+    const to = Math.min(parsed.chapters.length, CHAPTER_WRITE_BATCH)
+    chapterBatchInsert(conn, parsed.chapters, bookId, 0, to, (id, chapter) => trackCreated(id, chapter))
+  })
+  for (let from = CHAPTER_WRITE_BATCH; from < parsed.chapters.length; from += CHAPTER_WRITE_BATCH) {
+    yield
+    const to = Math.min(parsed.chapters.length, from + CHAPTER_WRITE_BATCH)
+    withTransaction(() => {
+      chapterBatchInsert(conn, parsed.chapters, bookId, from, to, (id, chapter) => trackCreated(id, chapter))
     })
+  }
+  yield
 
+  withTransaction(() => {
     /** 引用原文优先、找不到再退回章节标题：笔记/划线/书签/阅读位置共用一套归属口径。 */
     const resolveChapter = (needleText: string | null, oldTitle: string | null): string | null => {
       if (needleText) {
@@ -1260,16 +1285,34 @@ export function replaceBookChapters(
     conn
       .prepare('UPDATE books SET title = ?, author = ?, current_chapter_id = ?, last_opened_at = ? WHERE id = ?')
       .run(parsed.title, parsed.author, first?.id ?? null, now, bookId)
+  })
+}
 
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
-
+function finishReplacedBookChapters(bookId: string): BookSummary {
   const summary = getBookSummary(bookId)
   if (!summary) throw new Error('重新解析失败')
   return summary
+}
+
+export function replaceBookChapters(
+  bookId: string,
+  parsed: { title: string; author: string; chapters: NewChapter[] },
+): BookSummary {
+  const steps = replaceBookChapterSteps(bookId, parsed)
+  while (!steps.next().done) {
+    /* 同步排空 */
+  }
+  return finishReplacedBookChapters(bookId)
+}
+
+/** 重新解析热路径：章节分批提交，批次之间让出事件循环。 */
+export async function replaceBookChaptersAsync(
+  bookId: string,
+  parsed: { title: string; author: string; chapters: NewChapter[] },
+): Promise<BookSummary> {
+  const steps = replaceBookChapterSteps(bookId, parsed)
+  while (!steps.next().done) await yieldToEventLoop()
+  return finishReplacedBookChapters(bookId)
 }
 
 /** 在已有书末尾追加一章，用于合并 Readwise/Kindle 划线。 */
@@ -1280,8 +1323,7 @@ export function appendChapter(bookId: string, chapter: NewChapter): string {
   const id = crypto.randomUUID()
   // 取 MAX(idx) 与 INSERT 必须在同一个 BEGIN IMMEDIATE 里：chapters 有 UNIQUE(book_id, idx)，
   // 两条语句分开时，同一本书的并发追加（同步与手动合并同时触发）会抛 SQLITE_CONSTRAINT 中断导入。
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     const row = conn
       .prepare('SELECT COALESCE(MAX(idx), -1) AS max_idx FROM chapters WHERE book_id = ?')
       .get(bookId) as { max_idx: number }
@@ -1302,11 +1344,7 @@ export function appendChapter(bookId: string, chapter: NewChapter): string {
         chapter.classifiedBy ?? 'user',
       )
     conn.prepare('UPDATE books SET last_opened_at = ? WHERE id = ?').run(new Date().toISOString(), bookId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   return id
 }
 
@@ -1395,6 +1433,24 @@ function insertRow(conn: DatabaseSync, table: string, row: Record<string, unknow
   )
 }
 
+/**
+ * 回收站 payload 里 note_embeddings.vector 的三种历史形态：BLOB 时代 JSON 序列化后的
+ * `{type:'Buffer',data:[…]}`、直接拿到的 Uint8Array、以及旧库的 TEXT JSON 字符串。
+ * 恢复前统一成可绑定的 Buffer/字符串，未识别的形态原样交给 SQLite。
+ */
+function normalizeEmbeddingRow(row: Record<string, unknown>): Record<string, unknown> {
+  const vector = row.vector
+  if (Buffer.isBuffer(vector)) return row
+  if (vector instanceof Uint8Array) return { ...row, vector: Buffer.from(vector) }
+  if (vector && typeof vector === 'object') {
+    const maybe = vector as { type?: unknown; data?: unknown }
+    if (maybe.type === 'Buffer' && Array.isArray(maybe.data)) {
+      return { ...row, vector: Buffer.from(maybe.data.filter((value): value is number => typeof value === 'number')) }
+    }
+  }
+  return row
+}
+
 export function restoreTrashedBook(bookId: string): BookSummary | null {
   const row = database()
     .prepare('SELECT payload FROM book_trash WHERE id = ?')
@@ -1416,24 +1472,22 @@ export function restoreTrashedBook(bookId: string): BookSummary | null {
     return null
   }
   if (!payload.book || typeof payload.book !== 'object') return null
+  const book = payload.book
   const conn = database()
   if (conn.prepare('SELECT 1 FROM books WHERE id = ?').get(bookId)) return null
-  conn.exec('BEGIN IMMEDIATE')
-  try {
-    insertRow(conn, 'books', payload.book)
+  withTransaction(() => {
+    insertRow(conn, 'books', book)
     for (const chapter of payload.chapters ?? []) insertRow(conn, 'chapters', chapter)
     for (const note of payload.notes ?? []) insertRow(conn, 'notes', note)
     // 旧版回收站 payload 没有这些表，缺字段时按空数组处理即可。
     for (const mark of payload.marks ?? []) insertRow(conn, 'reader_marks', mark)
     for (const bookmark of payload.bookmarks ?? []) insertRow(conn, 'bookmarks', bookmark)
     for (const position of payload.positions ?? []) insertRow(conn, 'reading_positions', position)
-    for (const embedding of payload.embeddings ?? []) insertRow(conn, 'note_embeddings', embedding)
+    for (const embedding of payload.embeddings ?? []) insertRow(conn, 'note_embeddings', normalizeEmbeddingRow(embedding))
     conn.prepare('DELETE FROM book_trash WHERE id = ?').run(bookId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
+  // 整批恢复了 embeddings 行（不走 db-notes 的逐行写路径），让向量缓存下次读取时全量重建。
+  resetEmbeddingVectorCache()
   return getBookSummary(bookId)
 }
 
@@ -1468,16 +1522,11 @@ export function deleteBook(bookId: string): string | null {
   const row = conn.prepare('SELECT file_path FROM books WHERE id = ?').get(bookId) as
     | { file_path: string }
     | undefined
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     conn.prepare('DELETE FROM note_trash WHERE book_id = ?').run(bookId)
     conn.prepare('DELETE FROM chapter_trash WHERE book_id = ?').run(bookId)
     conn.prepare('DELETE FROM books WHERE id = ?').run(bookId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   return row?.file_path ?? null
 }
 

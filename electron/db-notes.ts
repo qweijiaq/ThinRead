@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
 
 import type {
   DegradedStep,
@@ -96,18 +97,13 @@ export function trashNote(noteId: string): Note | null {
   if (!exists) return null
   const note = getNote(noteId)
   const conn = database()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  return withTransaction(() => {
     conn
       .prepare('INSERT OR REPLACE INTO note_trash (id, payload, book_id, chapter_id, deleted_at) VALUES (?, ?, ?, ?, ?)')
       .run(note.id, JSON.stringify(note), note.bookId, note.chapterId, new Date().toISOString())
     deleteNote(noteId)
-    conn.exec('COMMIT')
     return note
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 export function restoreTrashedNote(noteId: string): Note | null {
@@ -133,8 +129,7 @@ export function restoreTrashedNote(noteId: string): Note | null {
   }
   const now = new Date().toISOString()
   const conn = database()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     conn
       .prepare(
         `INSERT OR REPLACE INTO notes
@@ -161,11 +156,7 @@ export function restoreTrashedNote(noteId: string): Note | null {
         now,
       )
     conn.prepare('DELETE FROM note_trash WHERE id = ?').run(noteId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   // COMMIT 已经成功：笔记确实恢复了，也从回收站移除了。此后的回读失败只是读不到，
   // 不能返回 null（UI 会说「恢复失败 / 原书不存在」）——降级成 warn 并回填刚写入的内容。
   try {
@@ -530,21 +521,16 @@ export function mergeNoteTags(tags: string[], canonical: string): number {
   const rows = conn.prepare('SELECT id, tags FROM notes').all() as unknown as Array<{ id: string; tags: string }>
   let changed = 0
   const now = new Date().toISOString()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     for (const row of rows) {
       const current = parseTags(row.tags)
       if (!current.some((tag) => wanted.has(tag))) continue
       const next = [...new Set(current.map((tag) => (wanted.has(tag) ? target : tag)))]
       conn.prepare('UPDATE notes SET tags = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(next), now, row.id)
-      conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(row.id)
+      deleteNoteEmbeddingRow(conn, row.id)
       changed += 1
     }
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   return changed
 }
 
@@ -576,8 +562,7 @@ export function mergeNotes(keepId: string, mergeId: string): Note {
   const edited = keep.author === 'ai' || keep.edited ? 1 : 0
   const now = new Date().toISOString()
   const conn = database()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     conn
       .prepare(
         `UPDATE notes SET content = ?, quote = ?, quote_verified = ?, tags = ?, section = ?, importance = ?,
@@ -598,14 +583,10 @@ export function mergeNotes(keepId: string, mergeId: string): Note {
       )
     // 被合并掉的两条向量显式删除，不依赖外键级联：webdav-sync 会临时
     // `PRAGMA foreign_keys = OFF`，在那个窗口里合并会留下孤儿向量行。
-    conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(mergeId)
+    deleteNoteEmbeddingRow(conn, mergeId)
     conn.prepare('DELETE FROM notes WHERE id = ?').run(mergeId)
-    conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(keepId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+    deleteNoteEmbeddingRow(conn, keepId)
+  })
   return getNote(keepId)
 }
 
@@ -635,11 +616,10 @@ export function listMapNotes(limit = 300, offset = 0): { notes: MapNote[]; total
   const rows = conn
     .prepare(
       `SELECT n.id, n.book_id, b.title AS book_title, n.chapter_id, c.title AS chapter_title,
-              n.title, n.content, n.kind, n.tags, n.importance, n.updated_at, e.vector
+              n.title, n.content, n.kind, n.tags, n.importance, n.updated_at
        FROM notes n
        JOIN books b ON b.id = n.book_id
        LEFT JOIN chapters c ON c.id = n.chapter_id
-       LEFT JOIN note_embeddings e ON e.note_id = n.id
        ORDER BY CASE WHEN n.importance IS NULL THEN 1 ELSE 0 END, n.importance DESC, n.updated_at DESC, n.id
        LIMIT ? OFFSET ?`,
     )
@@ -654,26 +634,30 @@ export function listMapNotes(limit = 300, offset = 0): { notes: MapNote[]; total
     tags: string
     importance: number | null
     updated_at: string
-    vector: string | null
     content: string
   }>
+  // 向量从常驻缓存取：MapNote 走 IPC 回渲染层前仍是普通数组，契约不变。
+  ensureEmbeddingVectorCache()
   return {
     total: Number(totalRow?.count ?? 0),
-    notes: rows.map((row) => ({
-      id: row.id,
-      bookId: row.book_id,
-      bookTitle: row.book_title,
-      chapterId: row.chapter_id,
-      chapterTitle: row.chapter_title,
-      title: row.title,
-      kind: row.kind as NoteKind,
-      tags: parseTags(row.tags),
-      importance: row.importance == null ? 2 : Number(row.importance),
-      updatedAt: row.updated_at,
-      content: row.content,
-      preview: row.content.replace(/\s+/g, ' ').trim().slice(0, 180),
-      vector: parseVector(row.vector),
-    })),
+    notes: rows.map((row) => {
+      const vector = cachedVector(row.id)
+      return {
+        id: row.id,
+        bookId: row.book_id,
+        bookTitle: row.book_title,
+        chapterId: row.chapter_id,
+        chapterTitle: row.chapter_title,
+        title: row.title,
+        kind: row.kind as NoteKind,
+        tags: parseTags(row.tags),
+        importance: row.importance == null ? 2 : Number(row.importance),
+        updatedAt: row.updated_at,
+        content: row.content,
+        preview: row.content.replace(/\s+/g, ' ').trim().slice(0, 180),
+        vector: vector ? Array.from(vector) : null,
+      }
+    }),
   }
 }
 
@@ -682,7 +666,9 @@ export interface NoteForEmbedding {
   title: string
   content: string
   tags: string[]
-}export interface SemanticNote {
+}
+
+export interface SemanticNote {
   id: string
   bookId: string
   bookTitle: string
@@ -691,7 +677,7 @@ export interface NoteForEmbedding {
   title: string
   content: string
   tags: string[]
-  vector: number[] | null
+  vector: Float32Array | null
   model: string | null
 }
 
@@ -713,6 +699,110 @@ export function listNotesForEmbedding(model: string): NoteForEmbedding[] {
   }))
 }
 
+/**
+ * 向量以 Float32Array 小端 BLOB 存进 note_embeddings.vector（user_version=11 迁移负责把旧的
+ * TEXT JSON 行一次性转换；读侧两种形态都兼容）。检索前整表只解析一遍并常驻在这里，
+ * 不再每次查询对全库逐行 JSON.parse。
+ * 失效对账用 MAX(updated_at) 位点 + 行数：所有写入都经本模块（updated_at 为 UTC ISO，
+ * 字典序即时序）；外部整批读写（书回收站恢复、快照合并）会改变行数或位点，
+ * 行数对不上时退回全量重建。
+ */
+interface CachedVector {
+  model: string
+  vector: Float32Array | null
+}
+const embeddingVectorCache = new Map<string, CachedVector>()
+let embeddingCacheWatermark = ''
+let embeddingCacheLoaded = false
+let embeddingRevision = 0
+
+/** 每次 embedding 行新增/更新/删除都自增：semantic.ts 用它判断 warm 期间是否需要重读候选。 */
+export function getEmbeddingRevision(): number {
+  return embeddingRevision
+}
+
+/** 换库（initDatabase）时必须清空：缓存绑定的是上一个数据库世代。 */
+export function resetEmbeddingVectorCache(): void {
+  embeddingVectorCache.clear()
+  embeddingCacheWatermark = ''
+  embeddingCacheLoaded = false
+  embeddingRevision += 1
+}
+
+/** 删除 note_embeddings 行的统一入口：写库 + 同步缓存/修订号，避免缓存里留下孤儿向量。 */
+function deleteNoteEmbeddingRow(conn: DatabaseSync, noteId: string): void {
+  conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(noteId)
+  if (embeddingVectorCache.delete(noteId)) embeddingRevision += 1
+}
+
+/** number[] → Float32Array 小端字节（Buffer，可直接绑定为 SQLite BLOB）。逐元素 setFloat32，不依赖宿主字节序。 */
+export function encodeNoteVector(values: readonly number[]): Buffer {
+  const out = Buffer.alloc(values.length * 4)
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength)
+  for (let index = 0; index < values.length; index++) view.setFloat32(index * 4, values[index] ?? 0, true)
+  return out
+}
+
+/** BLOB → Float32Array。先整体拷贝再读：sqlite 返回的 Buffer 不保证 4 字节对齐，不能直接换视图。 */
+export function decodeNoteVector(raw: Uint8Array): Float32Array | null {
+  if (raw.byteLength === 0 || raw.byteLength % 4 !== 0) return null
+  const bytes = new Uint8Array(raw.byteLength)
+  bytes.set(raw)
+  const view = new DataView(bytes.buffer)
+  const out = new Float32Array(bytes.byteLength / 4)
+  for (let index = 0; index < out.length; index++) out[index] = view.getFloat32(index * 4, true)
+  return out
+}
+
+/** 迁移与读路径共用：非法输入返回 null，并保持既有的 note.embedding 损坏上报口径。 */
+function textJsonToFloat32(raw: string | null): Float32Array | null {
+  const parsed = parseVector(raw)
+  return parsed ? Float32Array.from(parsed) : null
+}
+
+function toCachedVector(row: { note_id: string; model: string; vector: unknown }): CachedVector {
+  const raw = row.vector
+  if (raw instanceof Uint8Array) {
+    const vector = decodeNoteVector(raw)
+    if (!vector) markCorruptRow('note.embedding')
+    return { model: row.model, vector }
+  }
+  // 迁移未跑到的旧行仍是 TEXT JSON。
+  return { model: row.model, vector: textJsonToFloat32(typeof raw === 'string' ? raw : null) }
+}
+
+function ensureEmbeddingVectorCache(): void {
+  const conn = database()
+  const head = conn
+    .prepare('SELECT MAX(updated_at) AS watermark, COUNT(*) AS total FROM note_embeddings')
+    .get() as unknown as { watermark: string | null; total: number } | undefined
+  const watermark = String(head?.watermark ?? '')
+  const total = Number(head?.total ?? 0)
+  if (embeddingCacheLoaded && watermark === embeddingCacheWatermark && embeddingVectorCache.size === total) return
+  const select = 'SELECT note_id, model, vector FROM note_embeddings'
+  // 增量只在「位点确实前移」时可信：新增/更新行必然带更大的 updated_at。
+  // 位点没动却行数对不上（写事务回滚把提前删除的缓存条目又还给库了、外部整批写入等）
+  // 或行数多于库（外部删了行）时，一律全量重建，避免把不一致永久固化。
+  const incremental =
+    embeddingCacheLoaded && watermark !== embeddingCacheWatermark && embeddingVectorCache.size <= total
+  if (incremental) {
+    const rows = conn
+      .prepare(`${select} WHERE updated_at > ?`)
+      .all(watermark) as unknown as Array<{ note_id: string; model: string; vector: unknown }>
+    for (const row of rows) embeddingVectorCache.set(row.note_id, toCachedVector(row))
+  } else {
+    const rows = conn.prepare(select).all() as unknown as Array<{ note_id: string; model: string; vector: unknown }>
+    embeddingVectorCache.clear()
+    for (const row of rows) embeddingVectorCache.set(row.note_id, toCachedVector(row))
+    embeddingCacheLoaded = true
+  }
+  embeddingCacheWatermark = watermark
+}
+
+function cachedVector(noteId: string): Float32Array | null {
+  return embeddingVectorCache.get(noteId)?.vector ?? null
+}
+
 function mapSemanticRows(
   rows: Array<{
     id: string
@@ -723,10 +813,10 @@ function mapSemanticRows(
     title: string
     content: string
     tags: string
-    vector: string | null
     model: string | null
   }>,
 ): SemanticNote[] {
+  ensureEmbeddingVectorCache()
   return rows.map((row) => ({
     id: row.id,
     bookId: row.book_id,
@@ -736,7 +826,7 @@ function mapSemanticRows(
     title: row.title,
     content: row.content,
     tags: parseTags(row.tags),
-    vector: parseVector(row.vector),
+    vector: cachedVector(row.id),
     model: row.model,
   }))
 }
@@ -750,7 +840,7 @@ export function listSemanticCandidates(
   const rows = database()
     .prepare(
       `SELECT n.id, n.book_id, b.title AS book_title, n.chapter_id, c.title AS chapter_title,
-              n.title, n.content, n.tags, e.vector, e.model
+              n.title, n.content, n.tags, e.model
        FROM notes n
        JOIN books b ON b.id = n.book_id
        LEFT JOIN chapters c ON c.id = n.chapter_id
@@ -770,7 +860,7 @@ export function listSemanticCandidatesAll(options: { excludeKinds?: NoteKind[] }
   const rows = database()
     .prepare(
       `SELECT n.id, n.book_id, b.title AS book_title, n.chapter_id, c.title AS chapter_title,
-              n.title, n.content, n.tags, e.vector, e.model
+              n.title, n.content, n.tags, e.model
        FROM notes n
        JOIN books b ON b.id = n.book_id
        LEFT JOIN chapters c ON c.id = n.chapter_id
@@ -783,6 +873,7 @@ export function listSemanticCandidatesAll(options: { excludeKinds?: NoteKind[] }
 }
 
 export function saveNoteEmbedding(noteId: string, model: string, vector: number[]): void {
+  const blob = encodeNoteVector(vector)
   database()
     .prepare(
       `INSERT INTO note_embeddings (note_id, model, dim, vector, updated_at)
@@ -793,7 +884,10 @@ export function saveNoteEmbedding(noteId: string, model: string, vector: number[
          vector = excluded.vector,
          updated_at = excluded.updated_at`,
     )
-    .run(noteId, model, vector.length, JSON.stringify(vector), new Date().toISOString())
+    .run(noteId, model, vector.length, blob, new Date().toISOString())
+  // 写穿透缓存：warm() 一批接一批地补建索引时，检索不必再回表整批重读。
+  embeddingVectorCache.set(noteId, { model, vector: decodeNoteVector(blob) })
+  embeddingRevision += 1
 }
 
 function parseTags(raw: string): string[] {
@@ -1068,8 +1162,7 @@ export function updateNote(noteId: string, patch: NotePatch): Note {
     patch.quote !== undefined && normalizeQuote(patch.quote) !== normalizeQuote(current.quote)
   const quoteVerified = quoteChanged ? 0 : (current.quoteVerified ? 1 : 0)
   const conn = database()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     conn
       .prepare(
         'UPDATE notes SET title = ?, content = ?, quote = ?, quote_verified = ?, tags = ?, color = ?, kind = ?, edited = ?, updated_at = ? WHERE id = ?',
@@ -1086,17 +1179,15 @@ export function updateNote(noteId: string, patch: NotePatch): Note {
         now,
         noteId,
       )
-    conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(noteId)
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+    deleteNoteEmbeddingRow(conn, noteId)
+  })
   return getNote(noteId)
 }
 
 export function deleteNote(noteId: string): void {
   database().prepare('DELETE FROM notes WHERE id = ?').run(noteId)
+  // notes 的外键级联会带走 note_embeddings 行，缓存必须同步失效，否则检索还能命中已删卡片。
+  if (embeddingVectorCache.delete(noteId)) embeddingRevision += 1
 }
 
 /** 用新生成的 AI 笔记替换同一章节的旧 AI 笔记，用户编辑过的笔记永远保留。 */

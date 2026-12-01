@@ -22,7 +22,7 @@ import { deriveTitle } from '../db.js'
 import { genreRule } from './genre.js'
 import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions } from './provider.js'
 import { traceAiStep, tracedGenerateText } from './trace.js'
-import { backoffDelay, sleep } from './retry.js'
+import { isRetryableError, retryWithBackoff } from './retry.js'
 import type { ModelConfig } from './provider.js'
 import {
   imagePromptBlock,
@@ -131,14 +131,25 @@ function requestTimeout(parent: AbortSignal, ms: number): AbortSignal {
   return anySignal ? anySignal([parent, AbortSignal.timeout(ms)]) : parent
 }
 
-/** 失败步骤的短暂退避；不拖慢正常生成，只在高并发或服务商抖动时多给一次机会。 */
-function retryDelay(attempt: number): Promise<void> {
-  return sleep(backoffDelay(attempt))
-}
+/** 失败步骤的统一退避重试见 retryWithBackoff；超时不再原样重试（直接拆块）。 */
 
 function isTimeoutError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return /超时|timed?\s*out|timeout|aborted due to timeout/i.test(message)
+}
+
+/**
+ * 各手写循环统一走 retryWithBackoff：传输类错误由 isRetryableError 判定，
+ * 「模型输出不合格」这类质量错误不在传输判定范围内，用标记显式声明值得再来一次。
+ */
+function markQualityRetry(error: Error): Error {
+  ;(error as Error & { qualityRetry?: boolean }).qualityRetry = true
+  return error
+}
+
+function retryableOrQualityFailure(error: unknown): boolean {
+  if ((error as (Error & { qualityRetry?: boolean }) | null)?.qualityRetry === true) return true
+  return isRetryableError(error)
 }
 
 function splitParagraphs(text: string): string[] {
@@ -395,22 +406,19 @@ async function generateChapterNotesInner(
         continue
       }
       let lastError: unknown = null
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (signal.aborted) throw new Error('生成已取消')
-        try {
-          const result = await condenseChunk(model, args, chunk, signal)
-          condensedParts[index] = result
-          checkpoint.set(chunkKey, result)
-          persistCheckpoint()
-          lastError = null
-          break
-        } catch (error) {
-          if (signal.aborted) throw error
-          lastError = error
-          // 超时通常说明请求本身太大；继续原样重试大概率还是超时，直接拆块。
-          if (isTimeoutError(error)) break
-          if (attempt < 2) await retryDelay(attempt)
-        }
+      try {
+        const result = await retryWithBackoff(() => condenseChunk(model, args, chunk, signal), {
+          attempts: 3,
+          signal,
+          // 超时说明请求本身太大，原样重试大概率还是超时；交给拆半路径。
+          isRetryable: (error) => !signal.aborted && !isTimeoutError(error) && retryableOrQualityFailure(error),
+        })
+        condensedParts[index] = result
+        checkpoint.set(chunkKey, result)
+        persistCheckpoint()
+      } catch (error) {
+        if (signal.aborted) throw error
+        lastError = error
       }
       if (lastError) {
         // 整块失败时再拆成两半各试一次；比直接把原文当成读薄稿更接近目标。
@@ -480,36 +488,56 @@ async function generateChapterNotesInner(
   const extraction = await extractCardsWithAudit(model, args, merged.main, range, auditNeeded, cacheContext, signal)
   let cards = extraction.cards.filter((card) => card.point.trim().length > 0)
   const audit = extraction.missing
+  // 并行分支专用取消槽：主路径（refilter/进度回调）在 Promise.all 之前抛错时，
+  // 已经开跑的 detailAudit/expand 请求必须停——否则它们继续计费、且没有人消费结果。
+  const parallelController = new AbortController()
+  const abortParallel = (): void => parallelController.abort(signal.reason)
+  const detachRejection = <T>(promise: Promise<T>): Promise<T> => {
+    promise.catch(() => undefined)
+    return promise
+  }
+  if (signal.aborted) abortParallel()
+  else signal.addEventListener('abort', abortParallel, { once: true })
   const detailAuditPromise =
     mode === 'deep'
-      ? auditDetails(model, args, merged.main, cacheContext, signal)
+      ? detachRejection(auditDetails(model, args, merged.main, cacheContext, parallelController.signal))
       : Promise.resolve([] as AuditMissing[])
-  if (cards.length > range.max) {
-    cards = await refilterCards(model, args, cards, range.max, signal)
-  }
-  if (cards.length === 0) {
-    args.onStageError?.('extract-cards', new Error('模型没有返回可解析的卡片，已使用本地兜底。'))
-    cards = fallbackCards(merged.main)
-  }
-  onPartial({ progress: { phase: 'cards', done: 1, total: 1, cards: cards.length } })
-
-  onPartial({ progress: { phase: 'expand', done: 0, total: cards.length, cards: cards.length } })
-  const expandPromise =
-    mode !== 'fast' && cards.length >= 4
-      ? expandCards(model, args, cards, signal)
-      : Promise.resolve(new Map<number, NoteDivergence[]>())
-  const [detailAudit, divergences] = await Promise.all([
-    detailAuditPromise,
-    expandPromise,
-  ])
-  if (detailAudit.length > 0) {
-    const seen = new Set(audit.map((item) => normalizeForMatch(item.point)))
-    for (const item of detailAudit) {
-      const key = normalizeForMatch(item.point)
-      if (!key || seen.has(key)) continue
-      seen.add(key)
-      audit.push(item)
+  let expandPromise: Promise<Map<number, NoteDivergence[]>> | null = null
+  let divergences = new Map<number, NoteDivergence[]>()
+  try {
+    if (cards.length > range.max) {
+      cards = await refilterCards(model, args, cards, range.max, signal)
     }
+    if (cards.length === 0) {
+      args.onStageError?.('extract-cards', new Error('模型没有返回可解析的卡片，已使用本地兜底。'))
+      cards = fallbackCards(merged.main)
+    }
+    onPartial({ progress: { phase: 'cards', done: 1, total: 1, cards: cards.length } })
+
+    onPartial({ progress: { phase: 'expand', done: 0, total: cards.length, cards: cards.length } })
+    expandPromise =
+      mode !== 'fast' && cards.length >= 4
+        ? detachRejection(expandCards(model, args, cards, parallelController.signal))
+        : Promise.resolve(new Map<number, NoteDivergence[]>())
+    const [detailAudit, expanded] = await Promise.all([detailAuditPromise, expandPromise])
+    divergences = expanded
+    if (detailAudit.length > 0) {
+      const seen = new Set(audit.map((item) => normalizeForMatch(item.point)))
+      for (const item of detailAudit) {
+        const key = normalizeForMatch(item.point)
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        audit.push(item)
+      }
+    }
+  } catch (error) {
+    // 任一路失败/提前退出：停掉仍然在飞的并行请求，已完成的也只会被丢弃，不再回写。
+    parallelController.abort()
+    void detailAuditPromise
+    void expandPromise
+    throw error
+  } finally {
+    signal.removeEventListener('abort', abortParallel)
   }
 
   const auditBlock = buildAuditBlock(audit)
@@ -531,6 +559,9 @@ async function generateChapterNotesInner(
   const notes = buildNotes(condensedDoc, cards)
   const originalChars = countChars(args.chapterText)
   const condensedChars = countChars(merged.main)
+  // 断言回查只看章节前缀（README 已声明的限制）：把「尾部未审计」作为元数据随结果返回，
+  // 消费方不必再从 24k 这个实现细节反推。取两轮回查里覆盖最广的那一轮。
+  const auditCoveredChars = auditNeeded ? Math.min(sourceChars, cacheContext ? 24_000 : EVIDENCE_SOURCE_CHARS) : 0
   const report: NoteReport = {
     originalChars,
     condensedChars,
@@ -546,6 +577,9 @@ async function generateChapterNotesInner(
     usage: { ...usage },
     promptVersion: NOTES_PROMPT_VERSION,
     images: args.chapterImages?.length ?? 0,
+    ...(auditNeeded
+      ? { auditCoveredChars, auditTruncated: sourceChars > auditCoveredChars }
+      : {}),
     visionUsed: Boolean(
       !args.visionDisabled && args.chapterImages?.some((image) => Boolean(image.data)),
     ),
@@ -764,7 +798,8 @@ async function condenseChunk(
         temperature: 0.4,
         maxOutputTokens: Math.min(16_000, Math.max(4_000, Math.ceil(target * 2.2))),
         ...(providerOptions ? { providerOptions } : {}),
-        maxRetries: 1,
+        // 重试由调用方的 retryWithBackoff 统一负责；这里再叠一层 SDK 重试会相乘放大。
+        maxRetries: 0,
         abortSignal: requestTimeout(signal, 180_000),
       })
     } catch (error) {
@@ -788,7 +823,7 @@ async function condenseChunk(
   if (last?.compressed) return last
   // 两次都没拿到可用的读薄稿时，宁可让这一节失败（由调用方统计并按降级处理），
   // 也不要把原文直接当成“读薄稿”写进报告。
-  throw new Error('模型没有返回可用的读薄稿，请重试或换一个模型。')
+  throw markQualityRetry(new Error('模型没有返回可用的读薄稿，请重试或换一个模型。'))
 }
 
 function normalizeCondense(text: string, title: string): CondenseOutput {
@@ -906,34 +941,43 @@ async function auditDetails(
     .join('\n')
   const providerOptions = nonThinkingProviderOptions(args.config)
 
-  let lastError: unknown = null
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal.aborted) throw new Error('生成已取消')
-    const request = chapterRequest(args, task, cacheContext, 24_000)
-    try {
-      const response = await tracedGenerateText({ step: 'audit-details', provider: args.config.provider, model: args.config.model, promptVersion: NOTES_PROMPT_VERSION, timeoutMs: 120_000 }, {
-        model,
-        ...request,
-        temperature: 0.25,
-        maxOutputTokens: 2_400,
-        ...(providerOptions ? { providerOptions } : {}),
-        maxRetries: 2,
-        abortSignal: requestTimeout(signal, 180_000),
-      })
-      recordUsage(args.usage, response.usage)
-      return normalizeAudit(parseJsonFromText(response.text)).slice(0, 8)
-    } catch (error) {
-      if (signal.aborted) throw error
-      if (!args.visionDisabled && args.chapterImages?.some((image) => image.data) && isVisionError(error)) {
-        args.visionDisabled = true
-        continue
-      }
-      lastError = error
-    }
-    if (attempt === 0) await retryDelay(0)
+  try {
+    return await retryWithBackoff(
+      async () => {
+        if (signal.aborted) throw new Error('生成已取消')
+        const request = chapterRequest(args, task, cacheContext, 24_000)
+        const response = await tracedGenerateText({ step: 'audit-details', provider: args.config.provider, model: args.config.model, promptVersion: NOTES_PROMPT_VERSION, timeoutMs: 120_000 }, {
+          model,
+          ...request,
+          temperature: 0.25,
+          maxOutputTokens: 2_400,
+          ...(providerOptions ? { providerOptions } : {}),
+          // 重试在 retryWithBackoff 一层完成（含 Retry-After 与抖动退避）。
+          maxRetries: 0,
+          abortSignal: requestTimeout(signal, 180_000),
+        })
+        recordUsage(args.usage, response.usage)
+        return normalizeAudit(parseJsonFromText(response.text)).slice(0, 8)
+      },
+      {
+        attempts: 2,
+        signal,
+        isRetryable: (error) => {
+          if (signal.aborted) return false
+          if (!args.visionDisabled && args.chapterImages?.some((image) => image.data) && isVisionError(error)) {
+            // 服务商不支持图片：关掉视觉再来一次，而不是按普通失败退避。
+            args.visionDisabled = true
+            return true
+          }
+          return retryableOrQualityFailure(error)
+        },
+      },
+    )
+  } catch (error) {
+    if (signal.aborted) throw error
+    args.onStageError?.('audit-details', error instanceof Error ? error : new Error('细节回查失败'))
+    return []
   }
-  args.onStageError?.('audit-details', lastError ?? new Error('细节回查失败'))
-  return []
 }
 
 function buildAuditBlock(missing: AuditMissing[]): string {
@@ -1036,62 +1080,74 @@ async function extractCardsWithAudit(
     ].join('\n')
 
   let lastError: unknown = null
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (signal.aborted) throw new Error('生成已取消')
-    const request = chapterRequest(
-      args,
-      buildPrompt(compressed, attempt > 0),
-      cacheContext,
-      cacheContext ? 24_000 : EVIDENCE_SOURCE_CHARS,
-    )
-    try {
-      const response = await tracedGenerateText(
-        {
-          step: includeAudit ? 'extract-cards-audit' : 'extract-cards',
-          provider: args.config.provider,
-          model: args.config.model,
-          promptVersion: NOTES_PROMPT_VERSION,
-          timeoutMs: includeAudit ? 150_000 : 120_000,
-        },
-        {
-          model,
-          ...request,
-          temperature: 0.2,
-          // 思考模型会把 reasoning token 也算进输出；重试时放宽上限，避免 JSON 被截断。
-          maxOutputTokens: attempt === 0 ? 8_000 : 12_000,
-          ...(providerOptions ? { providerOptions } : {}),
-          maxRetries: 2,
-          abortSignal: requestTimeout(signal, includeAudit ? 240_000 : 180_000),
-        },
-      )
-      recordUsage(args.usage, response.usage)
-      args.debugRaw?.('extract-cards', response.text)
-      const parsed = parseJsonFromText(response.text)
-      const object =
-        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? (parsed as { cards?: unknown; missing?: unknown })
-          : null
-      // 不在这里截断：超限时由调用方走 refilterCards 做一次合并/优先级筛选。
-      // 直接 slice 会静默砍掉后段卡片，且让上限那层质量保障永远不生效。
-      const cards = normalizeCards(object?.cards ?? parsed, args.chapterText)
-      if (cards.length > 0) {
-        return {
-          cards,
-          missing: includeAudit ? normalizeAudit(object?.missing).slice(0, 12) : [],
+  let attemptIndex = 0
+  try {
+    return await retryWithBackoff(
+      async () => {
+        const attempt = attemptIndex++
+        if (signal.aborted) throw new Error('生成已取消')
+        const request = chapterRequest(
+          args,
+          buildPrompt(compressed, attempt > 0),
+          cacheContext,
+          cacheContext ? 24_000 : EVIDENCE_SOURCE_CHARS,
+        )
+        const response = await tracedGenerateText(
+          {
+            step: includeAudit ? 'extract-cards-audit' : 'extract-cards',
+            provider: args.config.provider,
+            model: args.config.model,
+            promptVersion: NOTES_PROMPT_VERSION,
+            timeoutMs: includeAudit ? 150_000 : 120_000,
+          },
+          {
+            model,
+            ...request,
+            temperature: 0.2,
+            // 思考模型会把 reasoning token 也算进输出；重试时放宽上限，避免 JSON 被截断。
+            maxOutputTokens: attempt === 0 ? 8_000 : 12_000,
+            ...(providerOptions ? { providerOptions } : {}),
+            // 重试（含退避与 Retry-After）由 retryWithBackoff 负责，SDK 层不再叠加。
+            maxRetries: 0,
+            abortSignal: requestTimeout(signal, includeAudit ? 240_000 : 180_000),
+          },
+        )
+        recordUsage(args.usage, response.usage)
+        args.debugRaw?.('extract-cards', response.text)
+        const parsed = parseJsonFromText(response.text)
+        const object =
+          parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (parsed as { cards?: unknown; missing?: unknown })
+            : null
+        // 不在这里截断：超限时由调用方走 refilterCards 做一次合并/优先级筛选。
+        // 直接 slice 会静默砍掉后段卡片，且让上限那层质量保障永远不生效。
+        const cards = normalizeCards(object?.cards ?? parsed, args.chapterText)
+        if (cards.length > 0) {
+          return {
+            cards,
+            missing: includeAudit ? normalizeAudit(object?.missing).slice(0, 12) : [],
+          }
         }
-      }
-      lastError = new Error('模型没有返回可解析的卡片')
-    } catch (error) {
-      if (signal.aborted) throw error
-      if (!args.visionDisabled && args.chapterImages?.some((image) => image.data) && isVisionError(error)) {
-        args.visionDisabled = true
-        continue
-      }
-      lastError = error
-      // 超时多半是整章读薄稿太大；直接拆成两半，不再原样重试。
-      if (isTimeoutError(error)) break
-    }
-    if (attempt < 2) await retryDelay(attempt)
+        throw markQualityRetry(new Error('模型没有返回可解析的卡片'))
+      },
+      {
+        attempts: 3,
+        signal,
+        isRetryable: (error) => {
+          if (signal.aborted) return false
+          if (!args.visionDisabled && args.chapterImages?.some((image) => image.data) && isVisionError(error)) {
+            args.visionDisabled = true
+            return true
+          }
+          // 超时多半是整章读薄稿太大；直接拆成两半，不再原样重试。
+          if (isTimeoutError(error)) return false
+          return retryableOrQualityFailure(error)
+        },
+      },
+    )
+  } catch (error) {
+    if (signal.aborted) throw error
+    lastError = error
   }
 
   // 整章读薄稿太大时，最后再拆成两半分别提炼，合并去重；避免直接退回本地兜底卡片。
@@ -1126,7 +1182,8 @@ async function extractCardsWithAudit(
               temperature: 0.2,
               maxOutputTokens: 10_000,
               ...(providerOptions ? { providerOptions } : {}),
-              maxRetries: 1,
+              // 拆半路径每半最多再试一次（视觉回退），SDK 层不再叠加重试。
+              maxRetries: 0,
               abortSignal: requestTimeout(signal, 150_000),
             },
           )
@@ -1192,30 +1249,35 @@ async function refilterCards(
   ].join('\n')
 
   const providerOptions = nonThinkingProviderOptions(args.config)
-  let lastError: unknown = null
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal.aborted) throw new Error('生成已取消')
-    try {
-      const response = await tracedGenerateText({ step: 'refilter-cards', provider: args.config.provider, model: args.config.model, promptVersion: NOTES_PROMPT_VERSION, timeoutMs: 120_000 }, {
-        model,
-        prompt,
-        temperature: 0.15,
-        maxOutputTokens: 6_000,
-        ...(providerOptions ? { providerOptions } : {}),
-        maxRetries: 2,
-        abortSignal: requestTimeout(signal, 180_000),
-      })
-      recordUsage(args.usage, response.usage)
-      const filtered = normalizeCards(parseJsonFromText(response.text), args.chapterText).slice(0, max)
-      if (filtered.length > 0) return filtered
-      lastError = new Error('模型没有返回可解析的卡片')
-    } catch (error) {
-      if (signal.aborted) throw error
-      lastError = error
-    }
-    if (attempt === 0) await retryDelay(0)
+  try {
+    return await retryWithBackoff(
+      async () => {
+        if (signal.aborted) throw new Error('生成已取消')
+        const response = await tracedGenerateText({ step: 'refilter-cards', provider: args.config.provider, model: args.config.model, promptVersion: NOTES_PROMPT_VERSION, timeoutMs: 120_000 }, {
+          model,
+          prompt,
+          temperature: 0.15,
+          maxOutputTokens: 6_000,
+          ...(providerOptions ? { providerOptions } : {}),
+          // 重试（含退避与 Retry-After）由 retryWithBackoff 负责。
+          maxRetries: 0,
+          abortSignal: requestTimeout(signal, 180_000),
+        })
+        recordUsage(args.usage, response.usage)
+        const filtered = normalizeCards(parseJsonFromText(response.text), args.chapterText).slice(0, max)
+        if (filtered.length === 0) throw markQualityRetry(new Error('模型没有返回可解析的卡片'))
+        return filtered
+      },
+      {
+        attempts: 2,
+        signal,
+        isRetryable: (error) => !signal.aborted && retryableOrQualityFailure(error),
+      },
+    )
+  } catch (error) {
+    if (signal.aborted) throw error
+    args.onStageError?.('refilter-cards', error instanceof Error ? error : new Error('卡片筛选失败'))
   }
-  args.onStageError?.('refilter-cards', lastError ?? new Error('卡片筛选失败'))
 
   return [...cards].sort((a, b) => b.importance - a.importance).slice(0, max)
 }
@@ -1360,28 +1422,33 @@ async function expandCards(
   ].join('\n')
 
   const providerOptions = nonThinkingProviderOptions(args.config)
-  let lastError: unknown = null
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal.aborted) throw new Error('生成已取消')
-    try {
-      const response = await tracedGenerateText({ step: 'expand-cards', provider: args.config.provider, model: args.config.model, promptVersion: NOTES_PROMPT_VERSION, timeoutMs: 120_000 }, {
-        model,
-        prompt,
-        temperature: 0.5,
-        maxOutputTokens: 8_000,
-        ...(providerOptions ? { providerOptions } : {}),
-        maxRetries: 2,
-        abortSignal: requestTimeout(signal, 180_000),
-      })
-      recordUsage(args.usage, response.usage)
-      return normalizeDivergences(parseJsonFromText(response.text), items)
-    } catch (error) {
-      if (signal.aborted) throw error
-      lastError = error
-    }
-    if (attempt === 0) await retryDelay(0)
+  try {
+    return await retryWithBackoff(
+      async () => {
+        if (signal.aborted) throw new Error('生成已取消')
+        const response = await tracedGenerateText({ step: 'expand-cards', provider: args.config.provider, model: args.config.model, promptVersion: NOTES_PROMPT_VERSION, timeoutMs: 120_000 }, {
+          model,
+          prompt,
+          temperature: 0.5,
+          maxOutputTokens: 8_000,
+          ...(providerOptions ? { providerOptions } : {}),
+          // 重试（含退避与 Retry-After）由 retryWithBackoff 负责。
+          maxRetries: 0,
+          abortSignal: requestTimeout(signal, 180_000),
+        })
+        recordUsage(args.usage, response.usage)
+        return normalizeDivergences(parseJsonFromText(response.text), items)
+      },
+      {
+        attempts: 2,
+        signal,
+        isRetryable: (error) => !signal.aborted && isRetryableError(error),
+      },
+    )
+  } catch (error) {
+    if (signal.aborted) throw error
+    args.onStageError?.('expand-cards', error instanceof Error ? error : new Error('卡片延伸失败'))
   }
-  args.onStageError?.('expand-cards', lastError ?? new Error('卡片延伸失败'))
   return new Map()
 }
 

@@ -5,6 +5,7 @@ import { env, pipeline } from '@huggingface/transformers'
 import type { FeatureExtractionPipeline } from '@huggingface/transformers'
 
 import {
+  getEmbeddingRevision,
   listNotesForEmbedding,
   listSemanticCandidates,
   listSemanticCandidatesAll,
@@ -87,6 +88,7 @@ export async function semanticRelatedNotes(
     debug('cache hit')
     return cached
   }
+  const revisionBefore = getEmbeddingRevision()
   const candidates = listSemanticCandidates(bookId, { excludeKinds })
   debug('start', { bookId, queryLength: query.length, candidates: candidates.length, model: hasModel(), warming: Boolean(warming) })
   if (candidates.length === 0) return []
@@ -103,7 +105,9 @@ export async function semanticRelatedNotes(
 
   try {
     await warm()
-    const ready = listSemanticCandidates(bookId, { excludeKinds }).filter(
+    // 候选只在 warm() 真的补建过向量（修订号变化）时重读一次；向量本身走 db-notes 的常驻缓存，
+    // 稳态下同一次查询不再全库读两遍 notes。
+    const ready = (getEmbeddingRevision() === revisionBefore ? candidates : listSemanticCandidates(bookId, { excludeKinds })).filter(
       (note) => note.vector && note.vector.length > 0 && note.model === MODEL,
     )
     debug('ready', { indexed: ready.length })
@@ -147,6 +151,7 @@ export async function semanticSearchNotes(queryText: string, limit = 8): Promise
   const cached = cachedResult(cacheKey)
   if (cached) return cached
 
+  const revisionBefore = getEmbeddingRevision()
   const candidates = listSemanticCandidatesAll()
   if (candidates.length === 0) return null
   if (!hasModel()) {
@@ -157,7 +162,8 @@ export async function semanticSearchNotes(queryText: string, limit = 8): Promise
 
   try {
     await warm()
-    const ready = listSemanticCandidatesAll().filter(
+    // 与 semanticRelatedNotes 同一口径：warm 没动过向量就直接复用首次读取的结果。
+    const ready = (getEmbeddingRevision() === revisionBefore ? candidates : listSemanticCandidatesAll()).filter(
       (note) => note.vector && note.vector.length > 0 && note.model === MODEL,
     )
     if (ready.length === 0) return null
@@ -265,7 +271,7 @@ function noteText(note: { title: string; content: string; tags: string[] }): str
   return `${note.title}\n${tags}\n${note.content}`.slice(0, 1200)
 }
 
-function dot(a: number[], b: number[]): number {
+function dot(a: ArrayLike<number>, b: ArrayLike<number>): number {
   if (a.length === 0 || a.length !== b.length) return 0
   let sum = 0
   for (let index = 0; index < a.length; index++) sum += a[index]! * b[index]!

@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { generateText } from 'ai'
+import { generateText, streamText } from 'ai'
 
 import { getAiBudget, getAiPricing } from '../settings.js'
 import { aiLimiter } from './limiter.js'
+import { MAX_RETRY_ATTEMPTS, isRetryableError, retryWithBackoff } from './retry.js'
 import { estimateTokenCost, priceOf, readAiUsage } from './usage.js'
 
 let traceDir: string | null = null
@@ -264,32 +265,74 @@ export async function traceAsync<T>(meta: TraceMeta, run: () => Promise<T>): Pro
 
 type GenerateTextOptions = Parameters<typeof generateText>[0]
 type GenerateTextResult = Awaited<ReturnType<typeof generateText>>
+type StreamTextOptions = Parameters<typeof streamText>[0]
+type StreamTextResult = ReturnType<typeof streamText>
 
-/** 包一层 generateText，记录每一步的耗时、token 和失败原因。 */
+interface UsageLike {
+  inputTokens?: number | undefined
+  outputTokens?: number | undefined
+  totalTokens?: number | undefined
+  inputTokenDetails?: { cacheReadTokens?: number | undefined; cacheWriteTokens?: number | undefined }
+}
+
+/**
+ * 把调用点传入的 SDK `maxRetries` 换算成 retryWithBackoff 的总尝试数，
+ * 并在发起请求前把 SDK 侧的 maxRetries 置 0：重试只由这里统一负责。
+ * 两层各自重试会相乘放大（3×3×2 这种嵌套），统一到一个有硬上限的框架后
+ * 429 的 `Retry-After`、指数退避 + 抖动、取消优先都只实现一遍。
+ */
+function retryAttempts(maxRetries: unknown): number {
+  const retries = Math.floor(Number(maxRetries))
+  if (!Number.isFinite(retries) || retries < 0) return 1
+  return Math.min(MAX_RETRY_ATTEMPTS, retries + 1)
+}
+
+/** 把父 signal 与硬超时合成一个 signal，返回（合并后的 options、controller）。 */
+function withRequestTimeout<T extends { abortSignal?: AbortSignal }>(
+  options: T,
+  timeoutMs: number,
+): { requestOptions: T; controller: AbortController | null; onParentAbort: (() => void) | null } {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return { requestOptions: options, controller: null, onParentAbort: null }
+  const controller = new AbortController()
+  const parent = options.abortSignal
+  let onParentAbort: (() => void) | null = null
+  if (parent) {
+    if (parent.aborted) controller.abort(parent.reason)
+    else {
+      onParentAbort = () => controller.abort(parent.reason)
+      parent.addEventListener('abort', onParentAbort, { once: true })
+    }
+  }
+  return { requestOptions: { ...options, abortSignal: controller.signal }, controller, onParentAbort }
+}
+
+/**
+ * 包一层 generateText，记录每一步的耗时、token 和失败原因；
+ * 排队（限流）、预算护栏、统一重试和计费累加都在这里完成。
+ */
 export async function tracedGenerateText(meta: TraceMeta, options: GenerateTextOptions): Promise<GenerateTextResult> {
   const release = await aiLimiter.acquire(options.abortSignal)
   const startedAt = Date.now()
   const timeoutMs = Number(meta.timeoutMs) || DEFAULT_HARD_TIMEOUT_MS
-  let controller: AbortController | null = null
-  let onParentAbort: (() => void) | null = null
-  let requestOptions = options
-  if (timeoutMs > 0) {
-    controller = new AbortController()
-    const parent = options.abortSignal
-    if (parent) {
-      if (parent.aborted) controller.abort(parent.reason)
-      else {
-        onParentAbort = () => controller?.abort(parent.reason)
-        parent.addEventListener('abort', onParentAbort, { once: true })
-      }
-    }
-    requestOptions = { ...options, abortSignal: controller.signal }
-  }
+  const { requestOptions, controller, onParentAbort } = withRequestTimeout(options, timeoutMs)
+  const retrySignal = controller?.signal ?? options.abortSignal
   try {
     if (options.abortSignal?.aborted) throw new Error('请求已取消')
-    assertBudget()
-    const request = generateText(requestOptions)
-    const result = await withHardTimeout(request, timeoutMs, () => controller?.abort())
+    const result = await withHardTimeout(
+      retryWithBackoff(
+        () => {
+          assertBudget()
+          return generateText({ ...requestOptions, maxRetries: 0 })
+        },
+        {
+          attempts: retryAttempts(options.maxRetries),
+          signal: retrySignal,
+          isRetryable: (error) => !retrySignal?.aborted && isRetryableError(error),
+        },
+      ),
+      timeoutMs,
+      () => controller?.abort(),
+    )
     traceAiStep({
       ...meta,
       ...usageFields(result.usage),
@@ -314,7 +357,69 @@ export async function tracedGenerateText(meta: TraceMeta, options: GenerateTextO
   }
 }
 
-/** 流式调用结束后补一条 trace；供 streamText 的 onFinish/手动收尾使用。 */
+/**
+ * 流式调用的统一入口：与非流式同口径的限流（aiLimiter）、预算护栏（assertBudget）、
+ * 计费累加（addSpent）、trace 记录和退避重试。trace 字段口径不变
+ * （step/model/latency/tokens，不记录正文）。
+ *
+ * `consume` 负责消费返回的流并把最终结果与 usage 交回来；
+ * `canRetry` 由调用方判定「当前失败是否还能重来」——已经向渲染层吐过增量的流绝不能重放，
+ * 否则用户会看到输出被截断后从头再来一遍。
+ */
+export async function tracedStreamText<R>(
+  meta: TraceMeta,
+  options: StreamTextOptions,
+  consume: (stream: StreamTextResult) => Promise<{ result: R; usage?: UsageLike | null }>,
+  canRetry?: (error: unknown) => boolean,
+): Promise<R> {
+  const release = await aiLimiter.acquire(options.abortSignal)
+  const startedAt = Date.now()
+  const timeoutMs = Number(meta.timeoutMs) || DEFAULT_HARD_TIMEOUT_MS
+  const { requestOptions, controller, onParentAbort } = withRequestTimeout(options, timeoutMs)
+  const retrySignal = controller?.signal ?? options.abortSignal
+  try {
+    if (options.abortSignal?.aborted) throw new Error('请求已取消')
+    const outcome = await withHardTimeout(
+      retryWithBackoff(
+        async () => {
+          assertBudget()
+          return consume(streamText({ ...requestOptions, maxRetries: 0 }))
+        },
+        {
+          attempts: retryAttempts(options.maxRetries),
+          signal: retrySignal,
+          isRetryable: (error) =>
+            !retrySignal?.aborted && isRetryableError(error) && (canRetry ? canRetry(error) : false),
+        },
+      ),
+      timeoutMs,
+      () => controller?.abort(),
+    )
+    traceAiStep({
+      ...meta,
+      ...usageFields(outcome.usage),
+      durationMs: Date.now() - startedAt,
+      ok: true,
+    })
+    addSpent(meta, outcome.usage)
+    return outcome.result
+  } catch (error) {
+    traceAiStep({
+      ...meta,
+      durationMs: Date.now() - startedAt,
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    throw error
+  } finally {
+    if (onParentAbort && options.abortSignal) {
+      options.abortSignal.removeEventListener('abort', onParentAbort)
+    }
+    release()
+  }
+}
+
+/** 流式调用结束后补一条 trace；供不走 tracedStreamText 的手动收尾使用，同样计入预算护栏。 */
 export function traceStreamUsage(
   meta: TraceMeta,
   startedAt: number,
@@ -336,4 +441,5 @@ export function traceStreamUsage(
     ok: !error,
     ...(error ? { error: error instanceof Error ? error.message : String(error) } : {}),
   })
+  if (!error) addSpent(meta, usage)
 }

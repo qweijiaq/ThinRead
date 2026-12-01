@@ -253,6 +253,12 @@ export interface NoteReport {
   images?: number
   /** 是否真的把图片作为视觉输入发送。 */
   visionUsed?: boolean
+  /**
+   * 断言回查实际覆盖的章节前缀长度（字符）。README 声明的限制：超长章节的尾部不在回查范围内；
+   * `auditTruncated` 标记尾部未审计，供结果消费方（数据层先行，UI 后续取数）区分「查过没漏」和「没查到尾部」。
+   */
+  auditCoveredChars?: number
+  auditTruncated?: boolean
   /** 本次直接复用了内容哈希缓存，没有调用模型。 */
   cached?: boolean
   /** 缓存命中时省下的 token。 */
@@ -492,6 +498,21 @@ export interface AiModelPrice {
 export type AiModelPricing = Record<string, AiModelPrice>
 
 /**
+ * 模型 id 与价目键的归一化。历史上价目表用点号版本名（`claude-haiku-5.5`），
+ * 而服务商真实模型 id 用连字符（`claude-haiku-5-5`，见 vision 候选与 opencode 预设），
+ * 键名漂移会让费用静默按 0 计。价目表统一用连字符形态；这里保留点号→连字符的别名归一，
+ * 让历史 trace / 用户手填的点号键仍能命中价格。
+ */
+/** 保留大小写的键名收敛：只把 claude 系历史上写成的点号版本名换成服务商真实用的连字符 id。 */
+export function canonicalPricingKey(model: string): string {
+  return model.trim().replace(/^(claude-(?:sonnet|opus|haiku)-\d)\.(\d+)/i, '$1-$2')
+}
+
+export function normalizeModelPricingKey(model: string): string {
+  return canonicalPricingKey(model).toLowerCase()
+}
+
+/**
  * 内置参考价（人民币 / 百万 token），用于首次打开时就有费用估算。
  * 数据来自各厂商 2026-11-08 前后的公开价目页；美元按 1 USD ≈ 6.73 CNY 折算。
  * DeepSeek 取高峰时段缓存未命中价，实际空闲时段会便宜一半。
@@ -512,11 +533,11 @@ export const REFERENCE_AI_PRICING: AiModelPricing = {
   'glm-5.2': { inputPerMTokens: 8, outputPerMTokens: 28 },
   'glm-4.6v': { inputPerMTokens: 1, outputPerMTokens: 3 },
   'claude-sonnet-5': { inputPerMTokens: 13.5, outputPerMTokens: 67.3 },
-  'claude-sonnet-5.5': { inputPerMTokens: 13.5, outputPerMTokens: 67.3 },
+  'claude-sonnet-5-5': { inputPerMTokens: 13.5, outputPerMTokens: 67.3 },
   'claude-opus-5': { inputPerMTokens: 33.7, outputPerMTokens: 168.3 },
-  'claude-opus-5.5': { inputPerMTokens: 26.9, outputPerMTokens: 134.6 },
+  'claude-opus-5-5': { inputPerMTokens: 26.9, outputPerMTokens: 134.6 },
   'claude-haiku-5': { inputPerMTokens: 0.7, outputPerMTokens: 3.4 },
-  'claude-haiku-5.5': { inputPerMTokens: 0.7, outputPerMTokens: 3.4 },
+  'claude-haiku-5-5': { inputPerMTokens: 0.7, outputPerMTokens: 3.4 },
   'gpt-5.6-sol': { inputPerMTokens: 26.9, outputPerMTokens: 134.6 },
   'gpt-6-sol': { inputPerMTokens: 13.5, outputPerMTokens: 67.3 },
   'gpt-6.1-sol': { inputPerMTokens: 13.5, outputPerMTokens: 67.3 },
@@ -578,7 +599,7 @@ export interface NoteQualitySummary {
 
 export interface AiUsageSummary {
   days: AiUsageDay[]
-  models: Array<AiUsageRow & { model: string }>
+  models: Array<AiUsageRow & { model: string; unpriced: boolean }>
   steps: Array<AiUsageRow & { step: string }>
   totalCalls: number
   totalFailed: number
@@ -586,6 +607,8 @@ export interface AiUsageSummary {
   totalInputTokens: number
   totalOutputTokens: number
   totalCost: number
+  /** 命中不了任何价目的调用次数（订阅制不算）：这些调用的 cost 是「未知计价」，不是 ¥0。 */
+  totalUnpricedCalls: number
   totalCacheHits: number
   totalCacheTokens: number
   totalCacheSavings: number
@@ -692,6 +715,10 @@ export interface LabRequest {
 export interface LabReport {
   title: string
   markdown: string
+  /** 跨书上下文超过 24k 预算被截断时为 true。 */
+  truncated?: boolean
+  /** 截断后实际进入模型的字符数。 */
+  auditedChars?: number
 }
 
 /** 关系图节点类型；数组为唯一来源（`shared/schemas.ts` 的 `z.enum` 读它）。 */
@@ -1457,6 +1484,19 @@ export interface XhsCoverageRequest {
   cards: Array<{ title: string; content: string; chapterTitle: string | null }>
 }
 
+/**
+ * XHS 覆盖检查的限额单一来源：主进程（electron/ai/xhs-coverage.ts）按它截断，
+ * 渲染层（XhsCarouselDialog）只照它估 token 与费用，两侧必须引用同一处。
+ */
+export const XHS_AUDIT_LIMITS = {
+  maxChapterChars: 10_000,
+  maxTotalChars: 36_000,
+  maxCardsChars: 12_000,
+  maxMissingItems: 20,
+  maxPointChars: 120,
+  maxEvidenceChars: 160,
+} as const
+
 export type BackupKind = 'auto' | 'manual'
 
 export interface BackupInfo {
@@ -1874,6 +1914,12 @@ export interface ReadingApi {
   saveImage(dataUrl: string, defaultName: string): Promise<SaveFileResult>
   saveImages(images: Array<{ dataUrl: string; name: string }>, defaultDirName: string): Promise<SaveImagesResult>
   saveAudio(base64: string, defaultName: string): Promise<SaveFileResult>
+  /**
+   * 整章音频导出的分段 Buffer 直写：渲染层把编码结果按 ≤2MB 分片追加到主进程暂存文件
+   * （IPC 结构化克隆传二进制，不再做整章 base64 往返——大书导出时那是 GB 级的字符串拷贝）。
+   * 写完后把 `staged:<token>:<ext>` 作为载荷交给 saveAudio，主进程从暂存目录直接拷贝。
+   */
+  stageAudioChunk(token: string, ext: 'wav' | 'mp3', chunk: Uint8Array): Promise<void>
   getReadingPosition(chapterId: string): Promise<ReadingPositionRecord | null>
   saveReadingPosition(input: ReadingPositionInput): Promise<void>
   saveReadingPage(chapterId: string, bookId: string, page: number): Promise<void>

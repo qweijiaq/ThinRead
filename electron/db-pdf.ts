@@ -1,5 +1,6 @@
 import { PDF_ANNOTATION_COLORS, type PdfAnnotation, type PdfAnnotationColor } from '../shared/types.js'
 import { getDb } from './db.js'
+import { withTransaction } from './database.js'
 
 /** 与 shared/ipc-schemas.ts 的 `pdfAnnotationSaveArgs` 保持一致的业务上限。 */
 const MAX_ANNOTATION_NOTE_LENGTH = 10_000
@@ -104,8 +105,7 @@ export function savePdfAnnotation(input: {
   const conn = getDb()
   // INSERT + 回读放在同一个写事务里，与其它 db-*.ts 一致：中途被并发删除时能整体回滚，
   // 而不是留下一条写进去了却读不出来的记录。
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  return withTransaction(() => {
     conn
       .prepare(
         `INSERT INTO pdf_annotations (${ANNOTATION_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -127,12 +127,8 @@ export function savePdfAnnotation(input: {
       | PdfAnnotationRow
       | undefined
     if (!row) throw new Error('保存标注失败：写入后读不到这条记录。')
-    conn.exec('COMMIT')
     return mapPdfAnnotation(row)
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 export function updatePdfAnnotation(

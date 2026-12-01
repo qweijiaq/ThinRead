@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { gzip, gunzipSync } from 'node:zlib'
+import { gunzip, gunzipSync, gzip } from 'node:zlib'
 
 import type { SearchResult } from '../shared/types.js'
 import type { SearchDocument } from './search.js'
@@ -28,6 +28,7 @@ interface SerializedIndex {
 
 const INDEX_VERSION = 2
 const gzipAsync = promisify(gzip)
+const gunzipAsync = promisify(gunzip)
 let cache: IndexCache | null = null
 let building: Promise<IndexCache> | null = null
 let cacheDir: string | null = null
@@ -72,11 +73,10 @@ function makeCache(
   }
 }
 
-function loadPersisted(): IndexCache | null {
-  const file = cacheFile()
-  if (!file || !fs.existsSync(file)) return null
+/** 已解开的 JSON → IndexCache；同步与异步两条加载路径共用同一套校验口径。 */
+function hydratePersisted(text: string): IndexCache | null {
   try {
-    const parsed = JSON.parse(gunzipSync(fs.readFileSync(file)).toString('utf8')) as SerializedIndex
+    const parsed = JSON.parse(text) as SerializedIndex
     if (parsed.version !== INDEX_VERSION) return null
     if (!Array.isArray(parsed.documents) || !parsed.inverted || !parsed.tokens) return null
     const inverted = new Map(
@@ -94,6 +94,32 @@ function loadPersisted(): IndexCache | null {
     if (parsed.documents.length > 0 && (inverted.size === 0 || tokensById.size === 0)) return null
     if (tokensById.size > 0 && tokensById.size !== parsed.documents.length) return null
     return makeCache(parsed.signature, parsed.documents, inverted, tokensById)
+  } catch {
+    return null
+  }
+}
+
+function loadPersisted(): IndexCache | null {
+  const file = cacheFile()
+  if (!file || !fs.existsSync(file)) return null
+  try {
+    return hydratePersisted(gunzipSync(fs.readFileSync(file)).toString('utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 异步加载持久化索引：`readFileSync + gunzipSync` 在大书库上是主进程同步阻塞的
+ * 最热路径之一（首次搜索 / 启动预热都会走到）。校验口径与同步版完全一致。
+ */
+async function loadPersistedAsync(): Promise<IndexCache | null> {
+  const file = cacheFile()
+  if (!file) return null
+  try {
+    const raw = await fsp.readFile(file)
+    const unzipped = await gunzipAsync(raw)
+    return hydratePersisted(unzipped.toString('utf8'))
   } catch {
     return null
   }
@@ -255,7 +281,7 @@ async function buildCacheAsync(): Promise<IndexCache> {
   building = (async () => {
     const signature = searchIndexSignature()
     if (cache && cache.signature === signature) return cache
-    const persisted = loadPersisted()
+    const persisted = await loadPersistedAsync()
     if (persisted?.signature === signature) {
       cache = persisted
       return persisted

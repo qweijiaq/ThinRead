@@ -204,6 +204,10 @@ export const noteReportSchema = z.object({
   // （撤销笔记恢复会用剥离后的 report 覆盖 saveNoteReport）。
   cached: z.boolean().optional(),
   cachedTokens: z.number().optional(),
+  // 覆盖审计的截断元数据同理：漏写会让缓存读回的 report 失去「尾部未审计」标记，
+  // 消费方分不清「查过没漏」和「没查到尾部」。
+  auditCoveredChars: z.number().optional(),
+  auditTruncated: z.boolean().optional(),
   degraded: z
     .array(
       z.object({

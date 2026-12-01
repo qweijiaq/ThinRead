@@ -3,8 +3,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import { streamText } from 'ai'
-
 import type {
   BookSummary,
   ChatTurn,
@@ -40,7 +38,7 @@ import { retrievePassages } from './context.js'
 import { genreRule } from './genre.js'
 import type { ModelConfig } from './provider.js'
 import { createLanguageModel } from './provider.js'
-import { tracedGenerateText, traceStreamUsage } from './trace.js'
+import { tracedGenerateText, tracedStreamText } from './trace.js'
 
 const LAB_PROMPT_VERSION = 'lab-v2'
 
@@ -51,6 +49,10 @@ interface LabContext {
   text: string
   bookTitle: string
   chapterTitle: string
+  /** 上下文是否被 24k 预算截断；随结果返回，消费方不必反推实现细节。 */
+  truncated?: boolean
+  /** 实际进入模型的字符数。 */
+  auditedChars?: number
 }
 
 const REPORT_SYSTEM = [
@@ -133,7 +135,8 @@ export async function runLab(args: {
   const instruction = REPORT_INSTRUCTIONS[request.tool]
   if (!instruction) throw new Error('这个工作台任务暂不支持。')
   const context = buildContext(request)
-  if (args.demo) return { title: reportTitle(request.tool), markdown: demoReport(request, context) }
+  const audit = context.truncated ? { truncated: true, auditedChars: context.auditedChars ?? 0 } : {}
+  if (args.demo) return { title: reportTitle(request.tool), markdown: demoReport(request, context), ...audit }
   const model = createLanguageModel(args.config)
   const prompt = [
     context.text,
@@ -167,7 +170,7 @@ export async function runLab(args: {
   }
   const markdown = response.text.trim()
   if (!markdown) throw new Error('模型没有返回内容，请重试。')
-  return { title: reportTitle(request.tool), markdown }
+  return { title: reportTitle(request.tool), markdown, ...audit }
 }
 
 export async function labChat(
@@ -201,31 +204,34 @@ export async function labChat(
 
   if (onDelta) {
     let emitted = false
-    const startedAt = Date.now()
     try {
-      const stream = streamText({
-        model,
-        system,
-        prompt,
-        temperature: 0.65,
-        maxOutputTokens: 2_500,
-        maxRetries: 1,
-        abortSignal: signal,
-      })
-      let text = ''
-      for await (const chunk of stream.textStream) {
-        text += chunk
-        if (text) {
-          emitted = true
-          onDelta(text)
-        }
-      }
-      const answer = text.trim()
-      if (!answer) throw new Error('模型没有返回内容，请重试。')
-      traceStreamUsage(traceMeta, startedAt, await stream.usage)
-      return { answer }
+      return await tracedStreamText(
+        traceMeta,
+        {
+          model,
+          system,
+          prompt,
+          temperature: 0.65,
+          maxOutputTokens: 2_500,
+          maxRetries: 1,
+          abortSignal: signal,
+        },
+        async (stream) => {
+          let text = ''
+          for await (const chunk of stream.textStream) {
+            text += chunk
+            if (text) {
+              emitted = true
+              onDelta(text)
+            }
+          }
+          const answer = text.trim()
+          if (!answer) throw new Error('模型没有返回内容，请重试。')
+          return { result: { answer } satisfies LabChatAnswer, usage: await stream.usage }
+        },
+        () => !emitted,
+      )
     } catch (error) {
-      traceStreamUsage(traceMeta, startedAt, undefined, error)
       if (emitted) throw error
     }
   }
@@ -617,8 +623,16 @@ function buildContext(request: LabRequest): LabContext {
     const books = request.bookIds
       .map((id) => getBookSummary(id))
       .filter((book): book is BookSummary => Boolean(book))
-    const text = books.map((book) => bookDigest(book)).join('\n\n---\n\n').slice(0, 24_000)
-    return { label: books.map((book) => `《${book.title}》`).join('、'), text, bookTitle: '', chapterTitle: '' }
+    const digest = books.map((book) => bookDigest(book)).join('\n\n---\n\n')
+    const text = digest.slice(0, 24_000)
+    return {
+      label: books.map((book) => `《${book.title}》`).join('、'),
+      text,
+      bookTitle: '',
+      chapterTitle: '',
+      truncated: digest.length > text.length,
+      auditedChars: text.length,
+    }
   }
   if (request.tool === 'knowledge-gaps') {
     const map = buildKnowledgeMap()

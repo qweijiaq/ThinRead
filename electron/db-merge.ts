@@ -2,7 +2,8 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { getDb } from './db.js'
+import { getDb, resetEmbeddingVectorCache } from './db.js'
+import { withTransaction } from './database.js'
 import { logWarn } from './logger.js'
 
 export interface MergeSnapshotResult {
@@ -220,43 +221,42 @@ export function mergeSnapshotDatabase(
         const chapterRowsOf = source.prepare(
           `SELECT ${chapterCols.join(', ')} FROM chapters WHERE book_id = ? ORDER BY idx`,
         )
-        conn.exec('BEGIN IMMEDIATE')
         try {
-          for (const row of bookRows) {
-            const bookId = String(row.id ?? '')
-            if (!bookId || books.has(bookId)) continue
-            // 快照是外部文件，id 可能是 `..` 或带分隔符：不挡住就会把 file_path 拼到 booksRoot 之外。
-            if (!isSafeBookFolder(bookId)) {
-              result.skipped += 1
-              continue
-            }
-            const values = bookCols.map((col) => {
-              if (col === 'file_path' && options.booksRoot) {
-                const srcFilePath = String(row.file_path ?? '')
-                return path.join(options.booksRoot, bookId, path.basename(srcFilePath || 'source'))
+          withTransaction(() => {
+            for (const row of bookRows) {
+              const bookId = String(row.id ?? '')
+              if (!bookId || books.has(bookId)) continue
+              // 快照是外部文件，id 可能是 `..` 或带分隔符：不挡住就会把 file_path 拼到 booksRoot 之外。
+              if (!isSafeBookFolder(bookId)) {
+                result.skipped += 1
+                continue
               }
-              return sqlValue(row[col])
-            })
-            insertBook.run(...values)
-            books.add(bookId)
-            result.books += 1
-            result.newBooks.push(bookId)
-          }
-          for (const bookId of result.newBooks) {
-            const chapterRows = chapterRowsOf.all(bookId) as unknown as Array<Record<string, unknown>>
-            for (const row of chapterRows) {
-              const chapterId = String(row.id ?? '')
-              if (!chapterId) continue
-              insertChapter.run(...chapterCols.map((col) => sqlValue(row[col])))
-              chapters.add(chapterId)
-              result.chapters += 1
+              const values = bookCols.map((col) => {
+                if (col === 'file_path' && options.booksRoot) {
+                  const srcFilePath = String(row.file_path ?? '')
+                  return path.join(options.booksRoot, bookId, path.basename(srcFilePath || 'source'))
+                }
+                return sqlValue(row[col])
+              })
+              insertBook.run(...values)
+              books.add(bookId)
+              result.books += 1
+              result.newBooks.push(bookId)
             }
-          }
-        conn.exec('COMMIT')
-      } catch (error) {
-        conn.exec('ROLLBACK')
-        failPartition('书籍与章节', error)
-      }
+            for (const bookId of result.newBooks) {
+              const chapterRows = chapterRowsOf.all(bookId) as unknown as Array<Record<string, unknown>>
+              for (const row of chapterRows) {
+                const chapterId = String(row.id ?? '')
+                if (!chapterId) continue
+                insertChapter.run(...chapterCols.map((col) => sqlValue(row[col])))
+                chapters.add(chapterId)
+                result.chapters += 1
+              }
+            }
+          })
+        } catch (error) {
+          failPartition('书籍与章节', error)
+        }
       } else {
         logWarn('db-merge', '书籍/章节列结构无法对齐，跳过快照里的书籍导入')
       }
@@ -276,29 +276,28 @@ export function mergeSnapshotDatabase(
         const update = conn.prepare(
           `UPDATE notes SET ${cols.filter((col) => col !== 'id').map((col) => `${col} = ?`).join(', ')} WHERE id = ?`,
         )
-        conn.exec('BEGIN IMMEDIATE')
         try {
-          for (const row of rows) {
-            const bookId = String(row.book_id ?? '')
-            const chapterId = row.chapter_id == null ? null : String(row.chapter_id)
-            if (!books.has(bookId) || (chapterId && !chapters.has(chapterId))) {
-              result.skipped += 1
-              continue
+          withTransaction(() => {
+            for (const row of rows) {
+              const bookId = String(row.book_id ?? '')
+              const chapterId = row.chapter_id == null ? null : String(row.chapter_id)
+              if (!books.has(bookId) || (chapterId && !chapters.has(chapterId))) {
+                result.skipped += 1
+                continue
+              }
+              const existing = find.get(String(row.id)) as unknown as { updated_at?: string } | undefined
+              if (!existing) {
+                insert.run(...cols.map((col) => sqlValue(row[col])))
+                result.notes += 1
+              } else if (isNewer(row.updated_at, existing.updated_at)) {
+                update.run(...cols.filter((col) => col !== 'id').map((col) => sqlValue(row[col])), String(row.id))
+                result.notes += 1
+              }
             }
-            const existing = find.get(String(row.id)) as unknown as { updated_at?: string } | undefined
-            if (!existing) {
-              insert.run(...cols.map((col) => sqlValue(row[col])))
-              result.notes += 1
-            } else if (isNewer(row.updated_at, existing.updated_at)) {
-              update.run(...cols.filter((col) => col !== 'id').map((col) => sqlValue(row[col])), String(row.id))
-              result.notes += 1
-            }
-          }
-        conn.exec('COMMIT')
-      } catch (error) {
-        conn.exec('ROLLBACK')
-        failPartition('笔记', error)
-      }
+          })
+        } catch (error) {
+          failPartition('笔记', error)
+        }
       } else {
         logWarn('db-merge', '笔记列结构无法对齐，跳过快照里的笔记合并')
         result.skipped += (source.prepare('SELECT COUNT(*) AS n FROM notes').get() as unknown as { n: number }).n
@@ -321,27 +320,26 @@ export function mergeSnapshotDatabase(
         const update = conn.prepare(
           `UPDATE pdf_annotations SET ${cols.filter((col) => col !== 'id').map((col) => `${col} = ?`).join(', ')} WHERE id = ?`,
         )
-        conn.exec('BEGIN IMMEDIATE')
         try {
-          for (const row of rows) {
-            if (!books.has(String(row.book_id ?? ''))) {
-              result.skipped += 1
-              continue
+          withTransaction(() => {
+            for (const row of rows) {
+              if (!books.has(String(row.book_id ?? ''))) {
+                result.skipped += 1
+                continue
+              }
+              const existing = find.get(String(row.id)) as unknown as { updated_at?: string } | undefined
+              if (!existing) {
+                insert.run(...cols.map((col) => cellValue(row, col)))
+                result.annotations += 1
+              } else if (isNewer(row.updated_at, existing.updated_at)) {
+                update.run(...cols.filter((col) => col !== 'id').map((col) => cellValue(row, col)), String(row.id))
+                result.annotations += 1
+              }
             }
-            const existing = find.get(String(row.id)) as unknown as { updated_at?: string } | undefined
-            if (!existing) {
-              insert.run(...cols.map((col) => cellValue(row, col)))
-              result.annotations += 1
-            } else if (isNewer(row.updated_at, existing.updated_at)) {
-              update.run(...cols.filter((col) => col !== 'id').map((col) => cellValue(row, col)), String(row.id))
-              result.annotations += 1
-            }
-          }
-        conn.exec('COMMIT')
-      } catch (error) {
-        conn.exec('ROLLBACK')
-        failPartition('PDF 标注', error)
-      }
+          })
+        } catch (error) {
+          failPartition('PDF 标注', error)
+        }
       } else {
         logWarn('db-merge', 'PDF 标注列结构无法对齐，跳过快照里的标注合并')
       }
@@ -360,50 +358,49 @@ export function mergeSnapshotDatabase(
       // 同一 chapter_id 在快照里出现多行时只保留最新一行（本表 chapter_id 是主键）。
       const deduped = dedupeNewestBy(rows, 'chapter_id')
       result.skipped += deduped.duplicates
-      conn.exec('BEGIN IMMEDIATE')
       try {
-        for (const row of deduped.rows) {
-          const chapterId = String(row.chapter_id ?? '').trim()
-          const bookId = String(row.book_id ?? '').trim()
-          if (!chapterId || !bookId || !books.has(bookId) || !chapters.has(chapterId)) {
-            result.skipped += 1
-            continue
-          }
-          // 逐行 try/catch：reading_positions 的 book_id/scroll_*/updated_at 都是 NOT NULL，
-          // 快照里一条缺列就足以让整个分区 ROLLBACK，把同批已合并的进度一起丢掉。
-          try {
-            const existing = find.get(chapterId) as unknown as { updated_at?: string } | undefined
-            if (!existing) {
-              insert.run(
-                chapterId,
-                bookId,
-                cellValue(row, 'scroll_ratio'),
-                cellValue(row, 'scroll_top'),
-                sqlValue(row.page),
-                cellValue(row, 'updated_at'),
-              )
-              result.positions += 1
-            } else if (isNewer(row.updated_at, existing.updated_at)) {
-              update.run(
-                bookId,
-                cellValue(row, 'scroll_ratio'),
-                cellValue(row, 'scroll_top'),
-                sqlValue(row.page),
-                cellValue(row, 'updated_at'),
-                chapterId,
-              )
-              result.positions += 1
+        withTransaction(() => {
+          for (const row of deduped.rows) {
+            const chapterId = String(row.chapter_id ?? '').trim()
+            const bookId = String(row.book_id ?? '').trim()
+            if (!chapterId || !bookId || !books.has(bookId) || !chapters.has(chapterId)) {
+              result.skipped += 1
+              continue
             }
-          } catch (error) {
-            result.skipped += 1
-            logWarn('db-merge', '阅读位置合并跳过一行', {
-              error: error instanceof Error ? error.message : String(error),
-            })
+            // 逐行 try/catch：reading_positions 的 book_id/scroll_*/updated_at 都是 NOT NULL，
+            // 快照里一条缺列就足以让整个分区回滚，把同批已合并的进度一起丢掉。
+            try {
+              const existing = find.get(chapterId) as unknown as { updated_at?: string } | undefined
+              if (!existing) {
+                insert.run(
+                  chapterId,
+                  bookId,
+                  cellValue(row, 'scroll_ratio'),
+                  cellValue(row, 'scroll_top'),
+                  sqlValue(row.page),
+                  cellValue(row, 'updated_at'),
+                )
+                result.positions += 1
+              } else if (isNewer(row.updated_at, existing.updated_at)) {
+                update.run(
+                  bookId,
+                  cellValue(row, 'scroll_ratio'),
+                  cellValue(row, 'scroll_top'),
+                  sqlValue(row.page),
+                  cellValue(row, 'updated_at'),
+                  chapterId,
+                )
+                result.positions += 1
+              }
+            } catch (error) {
+              result.skipped += 1
+              logWarn('db-merge', '阅读位置合并跳过一行', {
+                error: error instanceof Error ? error.message : String(error),
+              })
+            }
           }
-        }
-        conn.exec('COMMIT')
+        })
       } catch (error) {
-        conn.exec('ROLLBACK')
         failPartition('阅读位置', error)
       }
     }
@@ -422,35 +419,34 @@ export function mergeSnapshotDatabase(
         const insert = conn.prepare(
           `INSERT INTO bookmarks (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
         )
-        conn.exec('BEGIN IMMEDIATE')
         try {
-          for (const row of rows) {
-            const id = String(row.id ?? '').trim()
-            if (!id) {
-              result.skipped += 1
-              continue
+          withTransaction(() => {
+            for (const row of rows) {
+              const id = String(row.id ?? '').trim()
+              if (!id) {
+                result.skipped += 1
+                continue
+              }
+              if (!books.has(String(row.book_id ?? '')) || !chapters.has(String(row.chapter_id ?? ''))) {
+                result.skipped += 1
+                continue
+              }
+              // 已存在就是幂等合并，不算丢失。
+              if (exists.get(id)) continue
+              try {
+                insert.run(...cols.map((col) => cellValue(row, col)))
+                result.bookmarks += 1
+              } catch (error) {
+                result.skipped += 1
+                logWarn('db-merge', '书签合并跳过一行', {
+                  error: error instanceof Error ? error.message : String(error),
+                })
+              }
             }
-            if (!books.has(String(row.book_id ?? '')) || !chapters.has(String(row.chapter_id ?? ''))) {
-              result.skipped += 1
-              continue
-            }
-            // 已存在就是幂等合并，不算丢失。
-            if (exists.get(id)) continue
-            try {
-              insert.run(...cols.map((col) => cellValue(row, col)))
-              result.bookmarks += 1
-            } catch (error) {
-              result.skipped += 1
-              logWarn('db-merge', '书签合并跳过一行', {
-                error: error instanceof Error ? error.message : String(error),
-              })
-            }
-          }
-        conn.exec('COMMIT')
-      } catch (error) {
-        conn.exec('ROLLBACK')
-        failPartition('书签', error)
-      }
+          })
+        } catch (error) {
+          failPartition('书签', error)
+        }
       } else {
         logWarn('db-merge', '书签列结构无法对齐，跳过快照里的书签合并')
       }
@@ -467,23 +463,22 @@ export function mergeSnapshotDatabase(
          ON CONFLICT(day) DO UPDATE SET seconds = excluded.seconds
          WHERE excluded.seconds > reading_stats_days.seconds`,
       )
-      conn.exec('BEGIN IMMEDIATE')
       try {
-        for (const row of rows) {
-          const seconds = mergeSeconds(row.seconds)
-          if (seconds === null) {
-            result.skipped += 1
-            continue
+        withTransaction(() => {
+          for (const row of rows) {
+            const seconds = mergeSeconds(row.seconds)
+            if (seconds === null) {
+              result.skipped += 1
+              continue
+            }
+            if (Number(upsert.run(row.day, seconds).changes) === 0) {
+              result.skipped += 1
+              continue
+            }
+            result.stats += 1
           }
-          if (Number(upsert.run(row.day, seconds).changes) === 0) {
-            result.skipped += 1
-            continue
-          }
-          result.stats += 1
-        }
-        conn.exec('COMMIT')
+        })
       } catch (error) {
-        conn.exec('ROLLBACK')
         failPartition('阅读统计', error)
       }
     }
@@ -498,27 +493,26 @@ export function mergeSnapshotDatabase(
          ON CONFLICT(book_id) DO UPDATE SET seconds = excluded.seconds
          WHERE excluded.seconds > reading_stats_books.seconds`,
       )
-      conn.exec('BEGIN IMMEDIATE')
       try {
-        for (const row of rows) {
-          if (!books.has(String(row.book_id))) {
-            result.skipped += 1
-            continue
+        withTransaction(() => {
+          for (const row of rows) {
+            if (!books.has(String(row.book_id))) {
+              result.skipped += 1
+              continue
+            }
+            const seconds = mergeSeconds(row.seconds)
+            if (seconds === null) {
+              result.skipped += 1
+              continue
+            }
+            if (Number(upsert.run(row.book_id, seconds).changes) === 0) {
+              result.skipped += 1
+              continue
+            }
+            result.stats += 1
           }
-          const seconds = mergeSeconds(row.seconds)
-          if (seconds === null) {
-            result.skipped += 1
-            continue
-          }
-          if (Number(upsert.run(row.book_id, seconds).changes) === 0) {
-            result.skipped += 1
-            continue
-          }
-          result.stats += 1
-        }
-        conn.exec('COMMIT')
+        })
       } catch (error) {
-        conn.exec('ROLLBACK')
         failPartition('书籍阅读统计', error)
       }
     }
@@ -530,23 +524,22 @@ export function mergeSnapshotDatabase(
         `INSERT INTO reading_plans (book_id, plan, created_at, updated_at) VALUES (?, ?, ?, ?)
          ON CONFLICT(book_id) DO UPDATE SET plan = excluded.plan, updated_at = excluded.updated_at`,
       )
-      conn.exec('BEGIN IMMEDIATE')
       try {
-        for (const row of rows) {
-          const bookId = String(row.book_id ?? '')
-          if (!books.has(bookId)) {
-            result.skipped += 1
-            continue
+        withTransaction(() => {
+          for (const row of rows) {
+            const bookId = String(row.book_id ?? '')
+            if (!books.has(bookId)) {
+              result.skipped += 1
+              continue
+            }
+            const existing = find.get(bookId) as unknown as { updated_at?: string } | undefined
+            if (!existing || isNewer(row.updated_at, existing.updated_at)) {
+              upsert.run(bookId, sqlValue(row.plan), sqlValue(row.created_at), sqlValue(row.updated_at))
+              result.plans += 1
+            }
           }
-          const existing = find.get(bookId) as unknown as { updated_at?: string } | undefined
-          if (!existing || isNewer(row.updated_at, existing.updated_at)) {
-            upsert.run(bookId, sqlValue(row.plan), sqlValue(row.created_at), sqlValue(row.updated_at))
-            result.plans += 1
-          }
-        }
-        conn.exec('COMMIT')
+        })
       } catch (error) {
-        conn.exec('ROLLBACK')
         failPartition('阅读计划', error)
       }
     }
@@ -561,44 +554,45 @@ export function mergeSnapshotDatabase(
       const update = conn.prepare(
         'UPDATE weekly_reviews SET title = ?, content = ?, updated_at = ? WHERE week = ?',
       )
-      conn.exec('BEGIN IMMEDIATE')
       try {
-        for (const row of rows) {
-          const week = String(row.week ?? '')
-          if (!week) {
-            result.skipped += 1
-            continue
+        withTransaction(() => {
+          for (const row of rows) {
+            const week = String(row.week ?? '')
+            if (!week) {
+              result.skipped += 1
+              continue
+            }
+            const existing = find.get(week) as unknown as { updated_at?: string } | undefined
+            if (!existing) {
+              // id 是本地的主键、week 才是去重键：两台设备可能各自生成了相同 id 但不同周，
+              // 直接照抄 id 会撞主键并让整个分区回滚，这里换一个新 id 保住这条周复盘。
+              const incomingId = row.id == null ? crypto.randomUUID() : String(row.id)
+              const idOwner = findById.get(incomingId) as unknown as { week?: string } | undefined
+              const id = idOwner && idOwner.week !== week ? crypto.randomUUID() : incomingId
+              insert.run(
+                id,
+                week,
+                cellValue(row, 'title'),
+                cellValue(row, 'content'),
+                cellValue(row, 'created_at'),
+                cellValue(row, 'updated_at'),
+              )
+              result.reviews += 1
+            } else if (isNewer(row.updated_at, existing.updated_at)) {
+              update.run(cellValue(row, 'title'), cellValue(row, 'content'), cellValue(row, 'updated_at'), week)
+              result.reviews += 1
+            }
           }
-          const existing = find.get(week) as unknown as { updated_at?: string } | undefined
-          if (!existing) {
-            // id 是本地的主键、week 才是去重键：两台设备可能各自生成了相同 id 但不同周，
-            // 直接照抄 id 会撞主键并让整个分区回滚，这里换一个新 id 保住这条周复盘。
-            const incomingId = row.id == null ? crypto.randomUUID() : String(row.id)
-            const idOwner = findById.get(incomingId) as unknown as { week?: string } | undefined
-            const id = idOwner && idOwner.week !== week ? crypto.randomUUID() : incomingId
-            insert.run(
-              id,
-              week,
-              cellValue(row, 'title'),
-              cellValue(row, 'content'),
-              cellValue(row, 'created_at'),
-              cellValue(row, 'updated_at'),
-            )
-            result.reviews += 1
-          } else if (isNewer(row.updated_at, existing.updated_at)) {
-            update.run(cellValue(row, 'title'), cellValue(row, 'content'), cellValue(row, 'updated_at'), week)
-            result.reviews += 1
-          }
-        }
-        conn.exec('COMMIT')
+        })
       } catch (error) {
-        conn.exec('ROLLBACK')
         failPartition('周复盘', error)
       }
     }
 
   } finally {
     source.close()
+    // 快照可能带进了新的 note_embeddings 行（不经过 db-notes 的写路径），让向量缓存下次全量重建。
+    resetEmbeddingVectorCache()
   }
   return result
 }

@@ -1,4 +1,4 @@
-import { Output, streamText } from 'ai'
+import { Output } from 'ai'
 
 import type { ChatAnswer, ChatCitation, ChatMode, ChatTurn, FeynmanResult } from '../../shared/types.js'
 import { chatOutputSchema, feynmanResultSchema } from '../../shared/schemas.js'
@@ -6,7 +6,7 @@ import { normalizeForMatch } from '../html.js'
 import type { ModelConfig } from './provider.js'
 import { createLanguageModel } from './provider.js'
 import { queryTerms, retrievePassages, scoreText } from './context.js'
-import { tracedGenerateText, traceStreamUsage } from './trace.js'
+import { tracedGenerateText, tracedStreamText } from './trace.js'
 
 const TUTOR_PROMPT_VERSION = 'tutor-v2'
 const MAX_ANSWER_TOKENS = 1_200
@@ -140,30 +140,40 @@ export async function askChapter(
     let emitted = false
     const startedAt = Date.now()
     try {
-      const stream = streamText({
-        model,
-        system: args.mode === 'socratic' ? SOCRATIC_SYSTEM : ANSWER_SYSTEM,
-        prompt,
-        temperature: args.mode === 'socratic' ? 0.7 : 0.3,
-        maxOutputTokens: MAX_ANSWER_TOKENS,
-        maxRetries: 1,
-        abortSignal: requestSignal(args.signal, remainingMs),
-        output: Output.object({ schema: chatOutputSchema }),
-      })
-      let last = ''
-      for await (const partial of stream.partialOutputStream) {
-        const text = typeof partial?.answer === 'string' ? partial.answer : ''
-        if (text && text !== last) {
-          last = text
-          emitted = true
-          onDelta(text)
-        }
-      }
-      const final = await stream.output
-      traceStreamUsage(traceMeta, startedAt, await stream.usage)
-      return { answer: final.answer.trim(), citations: normalizeCitations(final.citations, args.context.chapterText) }
+      return await tracedStreamText(
+        traceMeta,
+        {
+          model,
+          system: args.mode === 'socratic' ? SOCRATIC_SYSTEM : ANSWER_SYSTEM,
+          prompt,
+          temperature: args.mode === 'socratic' ? 0.7 : 0.3,
+          maxOutputTokens: MAX_ANSWER_TOKENS,
+          maxRetries: 1,
+          abortSignal: requestSignal(args.signal, remainingMs),
+          output: Output.object({ schema: chatOutputSchema }),
+        },
+        async (stream) => {
+          let last = ''
+          for await (const partial of stream.partialOutputStream) {
+            const text = typeof partial?.answer === 'string' ? partial.answer : ''
+            if (text && text !== last) {
+              last = text
+              emitted = true
+              onDelta(text)
+            }
+          }
+          const final = await stream.output
+          return {
+            result: {
+              answer: final.answer.trim(),
+              citations: normalizeCitations(final.citations, args.context.chapterText),
+            } satisfies ChatAnswer,
+            usage: await stream.usage,
+          }
+        },
+        () => !emitted,
+      )
     } catch (error) {
-      traceStreamUsage(traceMeta, startedAt, undefined, error)
       // 某些 OpenAI-compatible 服务不支持结构化流式输出；尚未产生增量时才回退到普通请求。
       if (emitted || !isStructuredStreamUnsupported(error)) throw error
       remainingMs = Math.max(15_000, ANSWER_DEADLINE_MS - (Date.now() - startedAt))
@@ -230,31 +240,35 @@ export async function evaluateExplanation(
     let emitted = false
     const startedAt = Date.now()
     try {
-      const stream = streamText({
-        model,
-        system: FEYNMAN_SYSTEM,
-        prompt,
-        temperature: 0.2,
-        maxOutputTokens: MAX_ANSWER_TOKENS,
-        maxRetries: 1,
-        abortSignal: requestSignal(args.signal, remainingMs),
-        output: Output.object({ schema: feynmanResultSchema }),
-      })
-      let last = ''
-      for await (const partial of stream.partialOutputStream) {
-        const text = typeof partial?.feedback === 'string' ? partial.feedback : ''
-        if (text && text !== last) {
-          last = text
-          emitted = true
-          onDelta(text)
-        }
-      }
-      const output = await stream.output
-      traceStreamUsage(traceMeta, startedAt, await stream.usage)
-      // 与非流式分支走同一套归一化：schema 只声明 string[]，空串/超长列表要在这里收。
-      return normalizeFeynman(output)
+      return await tracedStreamText(
+        traceMeta,
+        {
+          model,
+          system: FEYNMAN_SYSTEM,
+          prompt,
+          temperature: 0.2,
+          maxOutputTokens: MAX_ANSWER_TOKENS,
+          maxRetries: 1,
+          abortSignal: requestSignal(args.signal, remainingMs),
+          output: Output.object({ schema: feynmanResultSchema }),
+        },
+        async (stream) => {
+          let last = ''
+          for await (const partial of stream.partialOutputStream) {
+            const text = typeof partial?.feedback === 'string' ? partial.feedback : ''
+            if (text && text !== last) {
+              last = text
+              emitted = true
+              onDelta(text)
+            }
+          }
+          const output = await stream.output
+          // 与非流式分支走同一套归一化：schema 只声明 string[]，空串/超长列表要在这里收。
+          return { result: normalizeFeynman(output), usage: await stream.usage }
+        },
+        () => !emitted,
+      )
     } catch (error) {
-      traceStreamUsage(traceMeta, startedAt, undefined, error)
       if (emitted || !isStructuredStreamUnsupported(error)) throw error
       remainingMs = Math.max(15_000, ANSWER_DEADLINE_MS - (Date.now() - startedAt))
     }

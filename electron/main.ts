@@ -12,7 +12,7 @@ import { initAiTrace } from './ai/trace.js'
 import { closeDatabase, createNote, getChapter, getChapters, initDatabase, insertBook, listBooks, markRunningOcrJobsInterrupted, optimizeDatabase, pruneBookTrash, pruneChapterTrash, pruneDeletedContent, pruneNoteTrash, replaceAiNotes, setProgress } from './db.js'
 import { ensureDailyBackup, recoverCorruptDatabase, recoverInterruptedRestore } from './backup.js'
 import { buildDiagnosticsArchive } from './diagnostics.js'
-import { registerIpc } from './ipc.js'
+import { drainBeforeQuit, registerIpc } from './ipc.js'
 import { logError, logInfo, logWarn, initLogger } from './logger.js'
 import { importBookFile, importUrlBook } from './import.js'
 import { parseEpub } from './parsers/epub.js'
@@ -569,36 +569,53 @@ function setupAutoUpdater(): void {
  * 这些任务都可能读写大量文件或 SQLite，放在 createWindow 之前会直接拖慢首屏。
  */
 function scheduleStartupMaintenance(dataDir: string): void {
-  setTimeout(() => {
-    try {
-      const trashRoot = path.resolve(dataDir, 'trash', 'books')
-      for (const relative of pruneBookTrash()) {
-        const target = path.resolve(dataDir, relative)
-        if (!target.startsWith(`${trashRoot}${path.sep}`)) {
-          // 越界路径（数据库里的旧相对路径、被改过的记录）原来直接静默跳过，
-          // 于是条目被认领了却没删掉，「回收站清不掉」无从排查。
-          logWarn('startup', '跳过非法的回收站路径', { relative })
-          continue
-        }
-        // 回收站里可能是整本 PDF/图片资源目录，同步递归删除会把主进程卡住数秒。
-        void fs.promises.rm(target, { recursive: true, force: true }).catch((error: unknown) => {
-          logWarn('startup', '删除回收站书籍目录失败', {
-            relative,
-            message: error instanceof Error ? error.message : String(error),
+  let started = false
+  const runMaintenance = (): void => {
+    if (started) return
+    started = true
+    // prune + wal_checkpoint(TRUNCATE) 都是同步 SQLite 操作：挂在窗口事件回调里
+    // 直接跑会拖住 ready-to-show / did-finish-load 本身，setImmediate 让首帧先画完。
+    setImmediate(() => {
+      try {
+        const trashRoot = path.resolve(dataDir, 'trash', 'books')
+        for (const relative of pruneBookTrash()) {
+          const target = path.resolve(dataDir, relative)
+          if (!target.startsWith(`${trashRoot}${path.sep}`)) {
+            // 越界路径（数据库里的旧相对路径、被改过的记录）原来直接静默跳过，
+            // 于是条目被认领了却没删掉，「回收站清不掉」无从排查。
+            logWarn('startup', '跳过非法的回收站路径', { relative })
+            continue
+          }
+          // 回收站里可能是整本 PDF/图片资源目录，同步递归删除会把主进程卡住数秒。
+          void fs.promises.rm(target, { recursive: true, force: true }).catch((error: unknown) => {
+            logWarn('startup', '删除回收站书籍目录失败', {
+              relative,
+              message: error instanceof Error ? error.message : String(error),
+            })
           })
+        }
+        pruneNoteTrash()
+        pruneChapterTrash()
+        pruneDeletedContent()
+        void optimizeDatabase()
+        if (listBooks().length > 0) ensureDailyBackup(dataDir)
+      } catch (error) {
+        logWarn('startup', '启动维护失败', {
+          message: error instanceof Error ? error.message : String(error),
         })
       }
-      pruneNoteTrash()
-      pruneChapterTrash()
-      pruneDeletedContent()
-      void optimizeDatabase()
-      if (listBooks().length > 0) ensureDailyBackup(dataDir)
-    } catch (error) {
-      logWarn('startup', '启动维护失败', {
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
-  }, 10_000).unref()
+    })
+  }
+  // 首帧之前不碰重 IO：ready-to-show / did-finish-load 先到者触发一次；
+  // 页面加载失败时两个事件可能都不来，30 秒兜底保证维护任务最终会跑。
+  const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed()) ?? null
+  if (win && win.webContents.isLoading()) {
+    win.once('ready-to-show', runMaintenance)
+    win.webContents.once('did-finish-load', runMaintenance)
+  } else {
+    runMaintenance()
+  }
+  setTimeout(runMaintenance, 30_000).unref()
 
   setInterval(() => {
     try {
@@ -874,6 +891,17 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
-  closeDatabase()
+// 退出前先取消在途 AI/导入，并给已排队的分批写入一个短窗口落完，再关库：
+// 直接 closeDatabase() 会让半写的事务随进程一起没了。设置项本身是同步落盘的，无需额外 flush。
+let quitDrained = false
+app.on('before-quit', (event) => {
+  if (quitDrained) return
+  quitDrained = true
+  event.preventDefault()
+  void drainBeforeQuit(4_000)
+    .catch(() => undefined)
+    .finally(() => {
+      closeDatabase()
+      app.quit()
+    })
 })

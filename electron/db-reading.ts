@@ -10,7 +10,7 @@ import type {
   ReadingPositionRecord,
   WeeklyReviewRecord,
 } from '../shared/types.js'
-import { getDatabase } from './database.js'
+import { getDatabase, withTransaction } from './database.js'
 import { logWarn } from './logger.js'
 
 const database = getDatabase
@@ -312,8 +312,7 @@ export function mergeReadingStatsRecord(raw: unknown): ReadingStatsRecord {
   const inputTotal = Math.min(MAX_TOTAL_SECONDS, Math.max(0, Math.floor(Number(input.total) || 0)))
   const total = Math.max(inputTotal, Object.values(days).reduce((sum, value) => sum + value, 0))
   const conn = database()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     const upsertDay = conn.prepare(
       `INSERT INTO reading_stats_days (day, seconds) VALUES (?, ?)
        ON CONFLICT(day) DO UPDATE SET seconds = MAX(reading_stats_days.seconds, excluded.seconds)`,
@@ -330,11 +329,7 @@ export function mergeReadingStatsRecord(raw: unknown): ReadingStatsRecord {
          ON CONFLICT(key) DO UPDATE SET value = CAST(MAX(CAST(reading_stats_meta.value AS INTEGER), CAST(excluded.value AS INTEGER)) AS TEXT)`,
       )
       .run(String(total))
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
   return getReadingStatsRecord()
 }
 
@@ -344,8 +339,7 @@ export function recordReadingStats(day: string, seconds: number, bookId?: string
   const value = Math.floor(Number(seconds))
   if (!Number.isFinite(value) || value <= 0) return
   const conn = database()
-  conn.exec('BEGIN IMMEDIATE')
-  try {
+  withTransaction(() => {
     conn
       .prepare(
         `INSERT INTO reading_stats_days (day, seconds) VALUES (?, ?)
@@ -387,11 +381,7 @@ export function recordReadingStats(day: string, seconds: number, bookId?: string
          ON CONFLICT(key) DO UPDATE SET value = CAST(? AS TEXT)`,
       )
       .run(String(nextTotal), String(nextTotal))
-    conn.exec('COMMIT')
-  } catch (error) {
-    conn.exec('ROLLBACK')
-    throw error
-  }
+  })
 }
 
 function isoWeekKey(date: Date): string {

@@ -15,7 +15,7 @@ import type {
   TextImportInput,
 } from '../shared/types.js'
 import { judgeChapter, shouldAutoHideChapter } from './ai/classify.js'
-import { appendChapter, createNote, createNotes, deleteBook as deleteBookRow, getBookSummary, getChapters, insertBook, listBooks } from './db.js'
+import { appendChapter, createNote, createNotes, deleteBook as deleteBookRow, getBookSummary, getChapters, insertBook, insertBookAsync, listBooks } from './db.js'
 import type { NewChapter } from './db.js'
 import { sanitizeChapterHtml } from './html.js'
 import { parseDocx, parseHtmlDocument, parseMarkdownDocument } from './parsers/document.js'
@@ -284,7 +284,7 @@ async function persistParsedBook(
       coverPath = null
     }
   }
-  return insertBook(
+  return insertBookAsync(
     {
       title: parsed.title.trim() || '未命名',
       author: parsed.author.trim(),

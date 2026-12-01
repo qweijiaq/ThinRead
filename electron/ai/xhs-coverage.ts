@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import type { XhsCoverageAudit } from '../../shared/types.js'
+import { XHS_AUDIT_LIMITS } from '../../shared/types.js'
 
 import { createLanguageModel, isMissingApiKey, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
@@ -19,18 +20,14 @@ export interface XhsCoverageCard {
 
 const XHS_COVERAGE_PROMPT_VERSION = 'xhs-coverage-v2'
 // 覆盖检查是辅助，不是形式化证明：默认只取每章开头和整本书的有限篇幅，避免一次烧掉近十万字符。
-const MAX_CHAPTER_CHARS = 10_000
-const MAX_TOTAL_CHARS = 36_000
-/**
- * 卡片/漏点的篇幅与条数上限。
- *
- * 这些数字原本散落在代码里，而 prompt 文案里另写着「最多 20 条 / point 不超过 80 字」，
- * 两边对不上：模型按 prompt 写、被代码悄悄截断。现在 prompt 直接插值引用同一组常量。
- */
-const MAX_CARDS_CHARS = 12_000
-const MAX_MISSING_ITEMS = 20
-const MAX_POINT_CHARS = 120
-const MAX_EVIDENCE_CHARS = 160
+// 限额的唯一来源在 `shared/types.ts` 的 `XHS_AUDIT_LIMITS`（渲染层费用估算引用同一处）。
+const MAX_CHAPTER_CHARS = XHS_AUDIT_LIMITS.maxChapterChars
+const MAX_TOTAL_CHARS = XHS_AUDIT_LIMITS.maxTotalChars
+/** 卡片/漏点的篇幅与条数上限：prompt 文案直接插值引用，代码截断与提示词永远一致。 */
+const MAX_CARDS_CHARS = XHS_AUDIT_LIMITS.maxCardsChars
+const MAX_MISSING_ITEMS = XHS_AUDIT_LIMITS.maxMissingItems
+const MAX_POINT_CHARS = XHS_AUDIT_LIMITS.maxPointChars
+const MAX_EVIDENCE_CHARS = XHS_AUDIT_LIMITS.maxEvidenceChars
 const COVERAGE_TIMEOUT_MS = 120_000
 
 /**

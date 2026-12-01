@@ -4,6 +4,7 @@ import path from 'node:path'
 import { readTailText } from '../fs-tail.js'
 
 import type { AiModelPrice, AiModelPricing, AiUsageRow, AiUsageSummary } from '../../shared/types.js'
+import { normalizeModelPricingKey } from '../../shared/types.js'
 
 interface TraceLine {
   at?: string
@@ -142,8 +143,22 @@ export function priceOf(pricing: AiModelPricing, model: string, provider?: strin
     const direct = validPrice(pricing[model])
     if (direct) return direct
   }
-  const key = Object.keys(pricing).find((item) => item.toLowerCase() === model.toLowerCase())
+  // 键名归一（点号/连字符别名 + 大小写）：历史 trace 与服务商 id 的差异不该让费用静默按 0。
+  const wanted = normalizeModelPricingKey(model)
+  const key = Object.keys(pricing).find((item) => normalizeModelPricingKey(item) === wanted)
   return key ? validPrice(pricing[key]) : null
+}
+
+/**
+ * 费用是否「可估算」的三态：有价目、订阅制（不按 token 计）、未知计价。
+ * 未知计价的调用不能显示成 ¥0——那是「没配价格」，不是「花了 0 元」。
+ */
+export type PriceLookupKind = 'priced' | 'subscription' | 'unknown'
+
+export function lookupPrice(pricing: AiModelPricing, model: string, provider?: string): { kind: PriceLookupKind; price: AiModelPrice | null } {
+  if (provider === 'opencode-go' || provider === 'opendesign') return { kind: 'subscription', price: null }
+  const price = priceOf(pricing, model, provider)
+  return price ? { kind: 'priced', price } : { kind: 'unknown', price: null }
 }
 
 // 提示词缓存的计价比例（相对输入价）：Anthropic 的 cache read 约 0.1x、cache write 约 1.25x。
@@ -194,12 +209,15 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
   const daysMap = new Map<string, AiUsageRow>()
   const models = new Map<string, AiUsageRow>()
   const steps = new Map<string, AiUsageRow>()
+  /** 模型 → 是否所有可计费调用都命中不了价目（订阅制不算未知）。 */
+  const modelPricing = new Map<string, { priced: boolean; unknown: boolean }>()
   let totalCalls = 0
   let totalFailed = 0
   let totalTokens = 0
   let totalInputTokens = 0
   let totalOutputTokens = 0
   let totalCost = 0
+  let totalUnpricedCalls = 0
   let totalCacheHits = 0
   let totalCacheTokens = 0
   let totalCacheSavings = 0
@@ -274,7 +292,17 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
       const cacheReadTokens = countOf(entry.cacheReadTokens)
       const cacheWriteTokens = countOf(entry.cacheWriteTokens)
       const tokens = Math.max(0, countOf(entry.totalTokens) || inputTokens + outputTokens)
-      const price = priceOf(pricing, model, entry.provider)
+      const lookup = lookupPrice(pricing, model, entry.provider)
+      const price = lookup.price
+      // 「未知计价」与订阅制分开统计：前者要提示用户补价目，后者本来就不按 token 计。
+      const state = modelPricing.get(model) ?? { priced: false, unknown: false }
+      if (lookup.kind === 'unknown') {
+        state.unknown = true
+        totalUnpricedCalls += 1
+      } else {
+        state.priced = true
+      }
+      modelPricing.set(model, state)
       // 提示词缓存是 inputTokens 的子集，按折扣价单独计价，不再重复收输入全价。
       const cost = estimateTokenCost(inputTokens, outputTokens, price, {
         read: cacheReadTokens,
@@ -326,7 +354,11 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
   return {
     days: daysOut,
     models: [...models.entries()]
-      .map(([model, row]) => ({ model, ...row }))
+      .map(([model, row]) => ({
+        model,
+        ...row,
+        unpriced: Boolean((modelPricing.get(model)?.unknown ?? false) && !(modelPricing.get(model)?.priced ?? false)),
+      }))
       .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens || b.calls - a.calls)
       .slice(0, 12),
     steps: [...steps.entries()]
@@ -339,6 +371,7 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
     totalInputTokens,
     totalOutputTokens,
     totalCost,
+    totalUnpricedCalls,
     totalCacheHits,
     totalCacheTokens,
     totalCacheSavings,
