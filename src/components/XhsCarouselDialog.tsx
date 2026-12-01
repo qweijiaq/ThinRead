@@ -54,24 +54,39 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 }
 
 interface XhsCarouselDialogProps {
-  bookId: string
-  bookTitle: string
-  author: string
-  chapters: ChapterMeta[]
+  bookId?: string
+  bookTitle?: string
+  author?: string
+  chapters?: ChapterMeta[]
   chapterId?: string | null
   chapterTitle?: string | null
-  initialScope: XhsScope
+  initialScope?: XhsScope
   onClose(): void
+  /**
+   * 外部排好的整套页面（年度报告走 `planYearReportCarousel`）。给了它就不再读笔记、不再本地排版：
+   * 「内容 / 检查」区块隐藏，预览与保存/复制链路复用同一套实现。
+   */
+  fixedPlan?: XhsCarouselPlan | null
+  /** 固定 plan 模式的弹窗标题（默认仍是「这一章/整本书的小红书图文」口径）。 */
+  headingOverride?: string
+  /** 导出文件名前缀（年度报告带年份）；缺省仍为「页边-」。 */
+  filePrefix?: string
+  /** 「保存全部」的默认目录名；缺省为 `{plan.title} - 小红书`。 */
+  exportFolderName?: string
 }
 
 export function XhsCarouselDialog({
-  bookId,
-  bookTitle,
-  author,
-  chapters,
+  bookId = '',
+  bookTitle = '',
+  author = '',
+  chapters = [],
   chapterId,
-  initialScope,
+  initialScope = 'chapter',
   onClose,
+  fixedPlan = null,
+  headingOverride,
+  filePrefix,
+  exportFolderName,
 }: XhsCarouselDialogProps): JSX.Element {
   useLocale()
   const chapterOptions = useMemo(
@@ -145,6 +160,13 @@ export function XhsCarouselDialog({
   )
 
   useEffect(() => {
+    // 固定 plan（年度报告等外部排版）模式：不读笔记、不清外部塞进来的 plan/previews，
+    // 只把 `loading` 落下来让预览链路开跑。
+    if (fixedPlan) {
+      setLoading(false)
+      setError(null)
+      return
+    }
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -195,7 +217,7 @@ export function XhsCarouselDialog({
     // 却会在章节改名 / 书名状态变化时把 `title`、`titleTouched`、`notice`、`audit`、`supplements`、
     // `plan`、`previews` 全部重置（用户手写的封面标题和刚加入的补漏卡被静默丢弃）。
     // `chapterOptions` 是 `chapters` 的 memo，用来判断「这一章」是否真的可排版（见上面的守卫）。
-  }, [bookId, chapterOptions, scope, selectedChapterId])
+  }, [bookId, chapterOptions, scope, selectedChapterId, fixedPlan])
 
   /**
    * 封面标题 / 署名做 320ms 防抖后再提交给排版：布局 effect 一旦重跑就会整册重新
@@ -213,6 +235,11 @@ export function XhsCarouselDialog({
   }, [title, titleTouched, brand])
 
   useEffect(() => {
+    // 固定 plan：直接采用外部排好的整套页面，不再从笔记本地排版。
+    if (fixedPlan) {
+      setPlan(fixedPlan)
+      return
+    }
     if (loading || error || notes.length === 0) {
       setPlan(null)
       return
@@ -241,7 +268,7 @@ export function XhsCarouselDialog({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     }
-  }, [author, bookTitle, chapters, concise, error, loading, notes, planBrand, planTitle, scope, selectedChapter?.title, selectedChapterId, supplements])
+  }, [author, bookTitle, chapters, concise, error, loading, notes, planBrand, planTitle, scope, selectedChapter?.title, selectedChapterId, supplements, fixedPlan])
 
   useEffect(() => {
     if (!plan || plan.totalCards === 0 || plan.pages.length === 0) {
@@ -341,11 +368,31 @@ export function XhsCarouselDialog({
       XHS_AUDIT_MAX_TOTAL_CHARS,
       scopeChapters.reduce((sum, chapter) => sum + Math.min(XHS_AUDIT_MAX_CHAPTER_CHARS, chapter.chars), 0),
     )
-    const cardChars = plan.cards.reduce((sum, card) => sum + (card.body || card.heading).length, 0)
-    const inputTokens = Math.ceil(
-      (chapterChars + Math.min(XHS_AUDIT_MAX_CARD_CHARS, cardChars)) * CHARS_PER_TOKEN_RATIO,
+    // Wave B：审计输入是笔记原文（排版截断只用于图片展示）。按主进程预算估算卡片字符：
+    // 单卡 ≤1600 字，超过单批 12k 预算自动分批（最多 4 批），章节正文每批重复计入输入。
+    const byNoteId = new Map<string, Note>()
+    for (const note of [...notes, ...supplements]) byNoteId.set(note.id, note)
+    const auditCards = plan.cards.map((card) => {
+      const source = byNoteId.get(card.id)
+      const content = source
+        ? `${source.title}\n${source.content}`.trim()
+        : `${card.heading}${card.body ? `\n${card.body}` : ''}`.trim()
+      return {
+        title: source?.title.trim() || card.heading,
+        content,
+        chapterTitle: card.chapterTitle,
+      }
+    })
+    const cardChars = auditCards.reduce(
+      (sum, card) => sum + Math.min(1_600, card.content.length + card.title.length) + 16,
+      0,
     )
-    const outputTokens = XHS_AUDIT_OUTPUT_TOKENS
+    const cardBatches = Math.min(4, Math.max(1, Math.ceil(cardChars / XHS_AUDIT_MAX_CARD_CHARS)))
+    const inputTokens = Math.ceil(
+      (chapterChars * cardBatches + Math.min(XHS_AUDIT_MAX_CARD_CHARS * cardBatches, cardChars)) *
+        CHARS_PER_TOKEN_RATIO,
+    )
+    const outputTokens = XHS_AUDIT_OUTPUT_TOKENS * cardBatches
     const settings = await bridge.getSettings().catch(() => null)
     const price = settings ? settings.aiPricing[settings.notesModel || settings.model] : null
     const costHint = price
@@ -356,7 +403,14 @@ export function XhsCarouselDialog({
       : ''
     const confirmed = await confirmDialog({
       title: t('AI 覆盖检查'),
-      message: `${t('本次会检查')} ${scopeChapters.length || 1} ${t('章，发起 1 次模型请求；预计输入约')} ${inputTokens.toLocaleString()} token，${t('输出约')} ${outputTokens.toLocaleString()} token${costHint}。${t('实际费用以你在设置里填写/配置的价格为准；继续？')}`,
+      message: `${t('本次会检查')} ${scopeChapters.length || 1} ${
+        cardBatches > 1
+          ? t('章；卡片较长，将分 {n} 次模型请求检查（章节正文每批重复计费）；预计输入约').replace(
+              '{n}',
+              String(cardBatches),
+            )
+          : t('章，发起 1 次模型请求；预计输入约')
+      } ${inputTokens.toLocaleString()} token，${t('输出约')} ${outputTokens.toLocaleString()} token${costHint}。${t('实际费用以你在设置里填写/配置的价格为准；继续？')}`,
       confirmLabel: t('开始检查'),
     })
     if (!confirmed) return
@@ -367,11 +421,7 @@ export function XhsCarouselDialog({
       const result = await bridge.auditXhsCoverage({
         bookId,
         chapterId: scope === 'chapter' ? selectedChapterId ?? null : null,
-        cards: plan.cards.map((card) => ({
-          title: card.heading,
-          content: card.body || card.heading,
-          chapterTitle: card.chapterTitle,
-        })),
+        cards: auditCards,
       })
       setAudit(result)
       setNotice(result.note)
@@ -422,10 +472,10 @@ export function XhsCarouselDialog({
       const images = await Promise.all(
         pageBlobsRef.current.map(async (blob, pageIndex) => ({
           dataUrl: await blobToDataUrl(blob),
-          name: xhsPageFilename(plan, pageIndex),
+          name: xhsPageFilename(plan, pageIndex, filePrefix),
         })),
       )
-      const result = await bridge.saveImages(images, `${plan.title}${t(' - 小红书')}`)
+      const result = await bridge.saveImages(images, exportFolderName ?? `${plan.title}${t(' - 小红书')}`)
       if (!result.saved) {
         // 用户在系统目录选择框里取消：主进程返回 `saved: false`，原来这里什么都不做，
         // 界面静默、用户以为已经保存（#79）。
@@ -452,7 +502,7 @@ export function XhsCarouselDialog({
     setActionError(null)
     setNotice(null)
     try {
-      const result = await bridge.saveImage(await blobToDataUrl(blob), xhsPageFilename(plan, index))
+      const result = await bridge.saveImage(await blobToDataUrl(blob), xhsPageFilename(plan, index, filePrefix))
       if (result.saved) setNotice(`${t('已保存到')} ${result.path}`)
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
@@ -478,7 +528,8 @@ export function XhsCarouselDialog({
   }
 
   const modalTitle =
-    plan?.scope === 'book' || (scope === 'book' && !plan) ? t('整本书的小红书图文') : t('这一章的小红书图文')
+    headingOverride ??
+    (plan?.scope === 'book' || (scope === 'book' && !plan) ? t('整本书的小红书图文') : t('这一章的小红书图文'))
   const emptyHint =
     scope === 'chapter'
       ? t('先在这一章的笔记面板生成读薄稿和核心卡片，再来做图文。')
@@ -496,16 +547,18 @@ export function XhsCarouselDialog({
       >
         <div className="xhs-head">
           <div>
-            <p className="xhs-kicker">XHS CAROUSEL / 3:4</p>
+            <p className="xhs-kicker">{fixedPlan ? 'YEAR REPORT / 3:4' : 'XHS CAROUSEL / 3:4'}</p>
             <h2>{modalTitle}</h2>
             <p>
-              {loading
-                ? t('正在读取知识点…')
-                : coverage
-                  ? concise && coverage.covered < coverage.total
-                    ? `${t('精选')} ${coverage.covered} / ${coverage.total} ${t('个知识点')} · ${coverage.pages} ${t('页')}`
-                    : `${t('全部')} ${coverage.total} ${t('个知识点')} · ${coverage.pages} ${t('页')}`
-                  : t('还没有可排的知识点')}
+              {fixedPlan
+                ? `${t('年度报告')} · ${fixedPlan.pages.length} ${t('页')}`
+                : loading
+                  ? t('正在读取知识点…')
+                  : coverage
+                    ? concise && coverage.covered < coverage.total
+                      ? `${t('精选')} ${coverage.covered} / ${coverage.total} ${t('个知识点')} · ${coverage.pages} ${t('页')}`
+                      : `${t('全部')} ${coverage.total} ${t('个知识点')} · ${coverage.pages} ${t('页')}`
+                    : t('还没有可排的知识点')}
             </p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
@@ -597,6 +650,10 @@ export function XhsCarouselDialog({
           <div className="xhs-controls">
             <section className="xhs-section">
               <h3>{t('内容')}</h3>
+            {fixedPlan ? (
+              <p className="share-hint">{t('报告卡片来自本机年度阅读数据：切主题、改署名后直接导出。')}</p>
+            ) : (
+            <>
             {chapterOptions.length > 0 ? (
               <div className="xhs-control-group">
                 <span className="xhs-control-label">{t('范围')}</span>
@@ -669,6 +726,8 @@ export function XhsCarouselDialog({
                 placeholder={bookTitle}
               />
             </div>
+            </>
+            )}
             </section>
 
             <section className="xhs-section">
@@ -707,8 +766,8 @@ export function XhsCarouselDialog({
             </section>
 
             <section className="xhs-section">
-              <h3>{t('检查')}</h3>
-            {coverage ? (
+              <h3>{fixedPlan ? t('提示') : t('检查')}</h3>
+            {!fixedPlan && coverage ? (
               <div className={`xhs-coverage${coverage.total > 0 && coverage.covered === coverage.total ? ' complete' : ''}`}>
                 <strong>{coverage.covered} / {coverage.total}</strong>
                 <span>{t('知识点已覆盖')}</span>
@@ -723,6 +782,7 @@ export function XhsCarouselDialog({
               </div>
             ) : null}
 
+            {fixedPlan ? null : (
             <div className="xhs-audit">
               <div className="xhs-audit-head">
                 <strong>{t('原书覆盖检查')}</strong>
@@ -757,9 +817,12 @@ export function XhsCarouselDialog({
                 </div>
               ) : null}
             </div>
+            )}
 
             <p className="share-hint">
-              {t('每一张卡片只出现一次；长卡片会自动续页，不截断正文。整本书会按章节顺序编排。')}
+              {fixedPlan
+                ? t('年度报告共 6–9 张：封面、数据卡、金句与结尾，每张只出现一次。')
+                : t('每一张卡片只出现一次；长卡片会自动续页，不截断正文。整本书会按章节顺序编排。')}
             </p>
 
             </section>

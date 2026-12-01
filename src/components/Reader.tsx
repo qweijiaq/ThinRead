@@ -22,9 +22,13 @@ import { CitationDialog } from './CitationDialog.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { CodeReviewDialog } from './CodeReviewDialog.js'
 import { EchoDialog } from './EchoDialog.js'
+import { GenerationPreflight } from './GenerationPreflight.js'
+import { ListenPanel, type ListenPodcastContext, type ListenPodcastEpisode } from './ListenPanel.js'
 import { PdfOriginalView } from './PdfOriginalView.js'
 import { ReadingSummaryDialog } from './ReadingSummaryDialog.js'
 import { TextDiffDialog } from './TextDiffDialog.js'
+import { saveLabArtifact } from '../lib/lab-artifacts.js'
+import { bookPodcastEstimate, groupPodcastEpisodes, useBookPodcast } from '../hooks/useBookPodcast.js'
 
 /**
  * 章节深链的唯一写点，格式与解析端（shared/deep-link.ts 的 parseDeepLink）成对维护：
@@ -371,6 +375,28 @@ export function Reader({
   const [summaryMinutes, setSummaryMinutes] = useState(1)
   const [moreOpen, setMoreOpen] = useState(false)
   const [localHtml, setLocalHtml] = useState<string | null>(null)
+  // —— 播客升级（v0.3）：本章双人播客入口（预检 → runLab → ListenPanel 播客视图）与整本书播客化 ——
+  const [podcastBusy, setPodcastBusy] = useState(false)
+  const [podcastError, setPodcastError] = useState<string | null>(null)
+  const [podcastPreflight, setPodcastPreflight] = useState<{
+    chars: number
+    model: string
+    provider: string
+    mode: 'fast' | 'standard' | 'deep'
+    pricing?: { inputPerMTokens: number; outputPerMTokens: number } | null
+  } | null>(null)
+  const [podcastPanel, setPodcastPanel] = useState<{
+    title: string
+    text: string
+    context: ListenPodcastContext
+    episodes?: ListenPodcastEpisode[]
+  } | null>(null)
+  const [bookDialog, setBookDialog] = useState<{ chapters: number; tokens: string; cost: string } | null>(null)
+  const [bookDialogBusy, setBookDialogBusy] = useState(false)
+  const bookPodcast = useBookPodcast({
+    notify: (toast) => onNotify?.(toast),
+    onDone: (event) => void applyBookRunDone(event),
+  })
   /**
    * 识图、讲解代码、保存正文、撤销、应用修复都是长耗时异步任务，回来时用户可能已经切走章节。
    * 这里记录当前章节 id，只有结果仍属于当前章节时才允许写进 localHtml，
@@ -1159,6 +1185,185 @@ export function Reader({
     return () => document.removeEventListener('keydown', onKey)
   }, [editing, savingBody, chapter?.id])
 
+  // —— 播客升级（v0.3）：本章播客 + 整本书播客化（纯接线，队列与段级重做在主进程）——
+
+  async function loadPodcastEpisodes(): Promise<ListenPodcastEpisode[]> {
+    const artifacts = await bridge.listLabArtifacts('podcast', 60)
+    return groupPodcastEpisodes(artifacts)
+  }
+
+  /** 无读薄稿时的引导复用听读空态的口径：先说清缺什么，再让用户决定是否继续。 */
+  async function requestChapterPodcast(): Promise<void> {
+    const snapshot = chapter
+    if (!snapshot || podcastBusy) return
+    setPodcastError(null)
+    try {
+      const settings = await bridge.getSettings()
+      if (settings.demo) {
+        void runChapterPodcast()
+        return
+      }
+      const notes = await bridge.listNotes(snapshot.bookId, snapshot.id)
+      const hasCondensed = notes.some((note) => note.kind === 'condensed')
+      if (!hasCondensed) {
+        const proceed = await confirmDialog({
+          title: t('本章还没有读薄稿'),
+          message: t('双人播客会更依赖原文本身，建议先「读薄」这一章再生成。仍要现在生成播客脚本？'),
+          confirmLabel: t('继续生成'),
+        })
+        if (!proceed) return
+      }
+      const model = settings.labModel || settings.model
+      setPodcastPreflight({
+        chars: snapshot.text.length,
+        model,
+        provider: settings.provider,
+        mode: settings.generationMode,
+        pricing: settings.aiPricing?.[model] ?? null,
+      })
+    } catch (err) {
+      setPodcastError(messageOf(err))
+    }
+  }
+
+  async function runChapterPodcast(): Promise<void> {
+    const snapshot = chapter
+    if (!snapshot) return
+    setPodcastBusy(true)
+    setPodcastError(null)
+    try {
+      const report = await bridge.runLab({ tool: 'podcast', chapterId: snapshot.id, bookIds: [snapshot.bookId] })
+      const meta = {
+        request: { tool: 'podcast' as const, chapterId: snapshot.id, bookIds: [snapshot.bookId] },
+        bookId: snapshot.bookId,
+        chapterId: snapshot.id,
+        label: snapshot.title,
+      }
+      let savedId: string | null = null
+      let savedMeta: string | null = null
+      try {
+        const saved = await saveLabArtifact('podcast', report.title, report.markdown, meta, `chapter:${snapshot.id}`)
+        savedId = saved.id
+        savedMeta = saved.meta
+      } catch (err) {
+        setPodcastError(`${t('播客脚本已生成，但写入历史失败（切走后会丢失）：')}${messageOf(err)}`)
+      }
+      if (chapterIdRef.current !== snapshot.id) {
+        onNotify?.({ kind: 'info', text: `${t('双人播客已生成')} · ${snapshot.title}` })
+        return
+      }
+      const context: ListenPodcastContext = {
+        chapterId: snapshot.id,
+        artifactId: savedId,
+        scope: `chapter:${snapshot.id}`,
+        meta: savedMeta ?? JSON.stringify(meta),
+        run: null,
+      }
+      let episodes: ListenPodcastEpisode[] = []
+      try {
+        episodes = await loadPodcastEpisodes()
+      } catch {
+        // 选集刷新失败不影响本章播放。
+      }
+      setPodcastPanel({
+        title: `${t('双人播客')} · ${bookTitle}`,
+        text: report.markdown,
+        context,
+        episodes: episodes.length > 1 ? episodes : undefined,
+      })
+    } catch (err) {
+      if (chapterIdRef.current === snapshot.id) setPodcastError(messageOf(err))
+      else onNotify?.({ kind: 'error', text: messageOf(err) })
+    } finally {
+      setPodcastBusy(false)
+    }
+  }
+
+  async function openBookPodcastDialog(): Promise<void> {
+    const snapshot = chapter
+    if (!snapshot) return
+    setPodcastError(null)
+    try {
+      const [settings, opened] = await Promise.all([bridge.getSettings(), bridge.openBook(snapshot.bookId)])
+      const visible = opened.chapters.filter((item) => !item.hidden)
+      if (visible.length === 0) {
+        setPodcastError(t('这本书没有可生成播客的章节。'))
+        return
+      }
+      const model = settings.labModel || settings.model
+      const estimate = bookPodcastEstimate({
+        chapterCount: visible.length,
+        totalChars: visible.reduce((sum, item) => sum + (Number.isFinite(item.chars) ? item.chars : 0), 0),
+        pricing: settings.aiPricing?.[model] ?? null,
+      })
+      setBookDialog({
+        chapters: visible.length,
+        tokens: `~${estimate.tokens.toLocaleString()} tokens`,
+        cost:
+          estimate.cost === null
+            ? t('未填写价格，无法估算')
+            : estimate.cost === 0
+              ? t('本地模型，不产生 token 费用')
+              : estimate.cost < 0.01
+                ? '< ¥0.01'
+                : `≈ ¥${estimate.cost.toFixed(2)}`,
+      })
+    } catch (err) {
+      setPodcastError(messageOf(err))
+    }
+  }
+
+  async function startBookPodcast(mode: 'script' | 'script-audio'): Promise<void> {
+    const snapshot = chapter
+    if (!snapshot) return
+    setBookDialogBusy(true)
+    setBookDialog(null)
+    await bookPodcast.start(snapshot.bookId, mode, false)
+    setBookDialogBusy(false)
+    onNotify?.({ kind: 'info', text: t('整本书播客已开始，进度见右下角任务中心；取消只停止后续章节。') })
+  }
+
+  /** 整本队列完成后刷新选集：run 信息（导出整本 MP3 用）挂到每一集上。 */
+  async function applyBookRunDone(event: { runId: string; mode: 'script' | 'script-audio' }): Promise<void> {
+    try {
+      const run = { runId: event.runId, mode: event.mode }
+      const episodes = (await loadPodcastEpisodes()).map((item) => ({ ...item, run }))
+      if (episodes.length === 0) return
+      setPodcastPanel((current) => {
+        const matched = episodes.find((item) => item.chapterId === current?.context.chapterId) ?? episodes[0]!
+        return {
+          title: `${t('双人播客')} · ${bookTitle}`,
+          text: matched.text,
+          context: {
+            chapterId: matched.chapterId,
+            artifactId: matched.artifactId,
+            scope: `chapter:${matched.chapterId}`,
+            meta: matched.meta ?? null,
+            run,
+          },
+          episodes: episodes.length > 1 ? episodes : undefined,
+        }
+      })
+    } catch (err) {
+      onNotify?.({ kind: 'error', text: `${t('选集刷新失败：')}${messageOf(err)}` })
+    }
+  }
+
+  /** 段级重做/编辑保存后刷新选集（保留 run 归属）。 */
+  async function refreshPanelEpisodes(): Promise<void> {
+    try {
+      const episodes = await loadPodcastEpisodes()
+      setPodcastPanel((current) => {
+        if (!current) return current
+        const run = current.episodes?.[0]?.run ?? null
+        const mapped = run ? episodes.map((item) => ({ ...item, run })) : episodes
+        return { ...current, episodes: mapped.length > 1 ? mapped : undefined }
+      })
+    } catch {
+      // 静默：下次打开面板会重新读。
+    }
+  }
+
   function handleMouseUp(): void {
     if (editing) return
     const current = window.getSelection()
@@ -1318,6 +1523,15 @@ export function Reader({
                 <button type="button" className="ghost-button small" onClick={onListen}>
                   {t('听读')}
                 </button>
+                <button
+                  type="button"
+                  className="ghost-button small"
+                  onClick={() => void requestChapterPodcast()}
+                  disabled={podcastBusy || bookPodcast.running}
+                  title={t('按本章生成双人播客脚本，生成后直接进听读面板播放')}
+                >
+                  {podcastBusy ? t('生成中…') : t('播客')}
+                </button>
                 <button type="button" className="ghost-button small" onClick={bookmarkHere}>
                   {t('书签')}
                 </button>
@@ -1438,6 +1652,17 @@ export function Reader({
                         <span className="reader-more-icon"><MoreMenuGlyph kind="echo" /></span>
                         <span>{t('相关笔记')}{echoes.length > 0 ? ` · ${echoes.length}` : ''}</span>
                       </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          void openBookPodcastDialog()
+                        }}
+                      >
+                        <span className="reader-more-icon"><MoreMenuGlyph kind="echo" /></span>
+                        <span>{t('整本书播客化')}</span>
+                      </button>
                       {bookForeign ? (
                         <button
                           type="button"
@@ -1553,6 +1778,23 @@ export function Reader({
                 </div>
               </div>
             </header>
+            {bookPodcast.running ? (
+              <div className="inline-notice reader-podcast-status" role="status">
+                {t('整本书播客进行中')} {bookPodcast.done}/{bookPodcast.total}
+                {bookPodcast.currentTitle ? ` · ${bookPodcast.currentTitle}` : ''}
+                <button type="button" className="text-button" onClick={() => void bookPodcast.cancel()}>
+                  {t('取消')}
+                </button>
+              </div>
+            ) : null}
+            {podcastError ? (
+              <div className="inline-error reader-podcast-status" role="alert">
+                {podcastError}
+                <button type="button" className="text-button" onClick={() => setPodcastError(null)}>
+                  {t('关闭')}
+                </button>
+              </div>
+            ) : null}
             {showTranslation && (translatedHtml || translatedText) ? (
               translatedHtml ? (
                 <div
@@ -1708,6 +1950,82 @@ export function Reader({
             onOpenEcho(echo)
           }}
           onClose={() => setEchoOpen(false)}
+        />
+      ) : null}
+
+      {podcastPreflight && chapter ? (
+        <GenerationPreflight
+          open
+          title={`${bookTitle} · ${chapter.title}`}
+          chars={podcastPreflight.chars}
+          model={podcastPreflight.model}
+          provider={podcastPreflight.provider}
+          mode={podcastPreflight.mode}
+          images={0}
+          pricing={podcastPreflight.pricing ?? undefined}
+          onConfirm={() => {
+            setPodcastPreflight(null)
+            void runChapterPodcast()
+          }}
+          onCancel={() => setPodcastPreflight(null)}
+          onOpenSettings={() => {
+            setPodcastPreflight(null)
+            onNotify?.({ kind: 'info', text: t('请在右上角设置里检查模型与价格。') })
+          }}
+        />
+      ) : null}
+
+      {bookDialog ? (
+        <div className="modal-backdrop" onMouseDown={() => setBookDialog(null)}>
+          <div
+            className="modal podcast-book-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('整本书播客化')}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="modal-head">
+              <div>
+                <h2>{t('整本书播客化')}</h2>
+                <p className="modal-subtitle">{bookTitle}</p>
+              </div>
+              <button type="button" className="icon-button" onClick={() => setBookDialog(null)} aria-label={t('关闭')}>
+                <CloseIcon />
+              </button>
+            </div>
+            <p>{t('将按章节排队生成双人播客脚本：已有脚本的章节直接复用，单集失败会记录并继续后面的章节；取消只停止后续章节，已完成集保留。')}</p>
+            <p className="podcast-book-estimate">
+              {t('共')} {bookDialog.chapters} {t('章')} · {t('预计 token')} {bookDialog.tokens} · {t('预计费用')} {bookDialog.cost}
+            </p>
+            <p className="field-hint">
+              {t('「脚本 + 合成 MP3」需要千问 TTS Key：合成在后台逐集进行，完成后可在播客面板导出整本或单集。')}
+            </p>
+            <div className="modal-footer">
+              <div className="modal-footer-actions">
+                <button type="button" className="ghost-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script')}>
+                  {t('仅生成脚本')}
+                </button>
+                <button type="button" className="primary-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script-audio')}>
+                  {t('脚本 + 合成 MP3')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {podcastPanel ? (
+        <ListenPanel
+          key={`${podcastPanel.context.chapterId}:${podcastPanel.context.run?.runId ?? 'single'}`}
+          title={podcastPanel.title}
+          text={podcastPanel.text}
+          scope={podcastPanel.context.chapterId}
+          contentId={podcastPanel.context.artifactId}
+          podcast={podcastPanel.context}
+          episodes={podcastPanel.episodes}
+          onPodcastChanged={() => void refreshPanelEpisodes()}
+          onPodcastWholeBook={() => void openBookPodcastDialog()}
+          onClose={() => setPodcastPanel(null)}
         />
       ) : null}
     </section>

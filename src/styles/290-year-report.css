@@ -1,0 +1,24 @@
+/*
+ * 年度读书报告入口（v0.3）：统计视图「年度报告」区块的一行控件。
+ * 报告预览与导出复用小红书轮播弹窗（xhs-modal）既有样式，这里只管 StatsView 里这一行。
+ */
+.stats-year-report .year-report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.stats-year-report .year-report-ai-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.stats-year-report .year-report-ai-toggle input[type='checkbox'] {
+  accent-color: var(--accent);
+}

@@ -6,11 +6,16 @@ import type {
   ContentApplyAction,
   ContentItem,
   ContentKind,
+  ContentSeries,
   ContentStatus,
+  Publication,
 } from '../../shared/types.js'
 import { notifyContentCurrent } from '../lib/content-events.js'
-import { countUnit, t, useLocale } from '../lib/i18n.js'
+import { usePublications } from '../hooks/usePublications.js'
+import { isSeriesOverdue, platformLabelOf, platformShortOf, publicationBadgeView } from '../lib/publish-tracking.js'
+import { countUnit, t, useLocale, useT } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { PublicationRecordPanel } from './PublishDialog.js'
 import { Select } from './Select.js'
 import { SkeletonBlock } from './Skeleton.js'
 import { CONTENT_KIND_LABELS, contentSnippet, contentToMarkdown } from '../lib/content-view.js'
@@ -111,6 +116,51 @@ function sourceLabel(item: ContentItem): string {
   return item.scope === 'library' || item.scope === 'all' || item.scope === 'latest' ? t('全库') : item.scope
 }
 
+/**
+ * 列表行的发表状态徽标：平台缩写（多于一条时补一个计数）、连载序号、逾期提醒。
+ *
+ * 单独导出是为了能在 Storybook 里脱离 IPC 看形态（真实数据要跑整个应用）。
+ * `title` 给完整信息：徽标本身只有一个字，读屏和悬停都得能说清「发在哪、几次、是否逾期」。
+ */
+export function PublicationBadges({
+  publications,
+  series,
+}: {
+  publications: readonly Publication[]
+  series?: ContentSeries | null
+}): JSX.Element | null {
+  const translate = useT()
+  const badge = publicationBadgeView(publications, translate)
+  const overdue = isSeriesOverdue(series?.seriesDate, publications.length)
+  if (!badge && !series?.seriesNo && !overdue) return null
+  const tips: string[] = []
+  if (badge) {
+    tips.push(
+      `${badge.labels.join(' · ')} · ${badge.count} ${translate('次发表')}`,
+    )
+  }
+  if (series?.seriesNo) tips.push(`${translate('连载')} ${series.seriesNo}`)
+  if (series?.seriesDate) {
+    tips.push(overdue ? translate('连载目标日期已过，还没有发表记录') : `${translate('目标日期')} ${series.seriesDate}`)
+  }
+  return (
+    <span className="pub-badges" title={tips.join(' · ')}>
+      {badge ? (
+        <>
+          {badge.shorts.map((short, index) => (
+            <span key={`${short}-${index}`} className="pub-badge">
+              {short}
+            </span>
+          ))}
+          {badge.count > 1 ? <span className="pub-badge pub-badge-count">{badge.count}</span> : null}
+        </>
+      ) : null}
+      {series?.seriesNo ? <span className="pub-badge pub-badge-series">{translate('连载')} {series.seriesNo}</span> : null}
+      {overdue ? <span className="pub-badge pub-badge-overdue">{translate('逾期')}</span> : null}
+    </span>
+  )
+}
+
 export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppliedSource }: ContentViewProps): JSX.Element {
   useLocale()
   const [items, setItems] = useState<ContentItem[]>([])
@@ -130,6 +180,13 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
   const [total, setTotal] = useState(0)
   const [undoToken, setUndoToken] = useState<string | null>(null)
   const [diffVersions, setDiffVersions] = useState<ContentItem[] | null>(null)
+  /** 发表台账（含连载设定）：整页一次取全量，列表与详情共用同一份派生 Map。 */
+  const ledger = usePublications()
+  /** 连载小表单的输入；`seriesFormFor` 记住它属于哪条内容，切换选中项时重置。 */
+  const [seriesNoInput, setSeriesNoInput] = useState('')
+  const [seriesDateInput, setSeriesDateInput] = useState('')
+  const [seriesFormFor, setSeriesFormFor] = useState('')
+  const [seriesBusy, setSeriesBusy] = useState(false)
   /**
    * 「对比版本」的请求序号：只接受最新一次请求的结果。
    * 请求在飞的时候用户可以改选中条目，先发的旧请求后回来会把弹窗内容换成上一条的版本集。
@@ -226,6 +283,55 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
   }, [initialItemId])
 
   const refresh = useCallback(() => setRefreshTick((value) => value + 1), [])
+
+  /**
+   * 连载小表单只在「选中项换了」时按台账里的值重置：
+   * 用户正在填的时候被一次刷新盖掉，比少填一格更让人放弃这个功能。
+   * `ledger.loading` 时不同步——首轮请求还没回来就把空值当成「这条没设过连载」记进 formFor，
+   * 之后永远不再回填。
+   */
+  useEffect(() => {
+    if (ledger.loading) return
+    const id = selected?.id ?? ''
+    if (!id || seriesFormFor === id) return
+    const row = ledger.seriesByContent.get(id)
+    setSeriesNoInput(row?.seriesNo != null ? String(row.seriesNo) : '')
+    setSeriesDateInput(row?.seriesDate ?? '')
+    setSeriesFormFor(id)
+  }, [selected?.id, seriesFormFor, ledger.loading, ledger.seriesByContent])
+
+  async function saveSeries(): Promise<void> {
+    if (!selected || seriesBusy) return
+    const rawNo = seriesNoInput.trim()
+    const nextNo = rawNo ? Number(rawNo) : null
+    if (nextNo !== null && (!Number.isInteger(nextNo) || nextNo < 1)) {
+      setError(t('连载序号要是不小于 1 的整数。'))
+      return
+    }
+    setError(null)
+    setSeriesBusy(true)
+    try {
+      const next = await ledger.setSeries(selected.id, nextNo, seriesDateInput.trim() || null)
+      if (next) {
+        setNotice(next.seriesNo || next.seriesDate ? t('已保存连载设定。') : t('已取消连载。'))
+      }
+    } finally {
+      setSeriesBusy(false)
+    }
+  }
+
+  async function removePublication(record: Publication): Promise<void> {
+    const confirmed = await confirmDialog({
+      title: t('删除发表记录'),
+      message: t('发表记录不进回收站：删掉就找不回来了，需要的话得重新登记一次。继续删除这条？'),
+      confirmLabel: t('删除'),
+      danger: true,
+    })
+    if (!confirmed) return
+    setError(null)
+    if (await ledger.removePublication(record.id)) setNotice(t('已删除这条发表记录。'))
+    else setError(ledger.error)
+  }
 
   function replaceItem(next: ContentItem): void {
     setItems((current) => current.map((item) => (item.id === next.id ? next : item)))
@@ -534,6 +640,10 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                 <span className={`content-kind kind-${item.kind}`}>{t(CONTENT_KIND_LABELS[item.kind])}</span>
                 <span className="content-row-title">{item.title}</span>
                 {item.favorite ? <span className="content-star">★</span> : null}
+                <PublicationBadges
+                  publications={ledger.byContent.get(item.id) ?? []}
+                  series={ledger.seriesByContent.get(item.id)}
+                />
               </span>
               <span className="content-row-meta">
                 {sourceLabel(item)} · {formatDate(item.updatedAt)} · {t(STATUS_LABEL[item.status])}
@@ -689,6 +799,81 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                     {busy === `purge:${selected.id}` ? t('删除中…') : t('彻底删除')}
                   </button>
                 )}
+              </div>
+
+              <div className="content-publish">
+                <div className="content-publish-head">
+                  <h3>{t('发表台账')}</h3>
+                  <span className="content-publish-count">
+                    {(ledger.byContent.get(selected.id) ?? []).length === 0
+                      ? t('还没有发表记录')
+                      : `${(ledger.byContent.get(selected.id) ?? []).length} ${t('次发表')}`}
+                  </span>
+                </div>
+                {ledger.error ? (
+                  <div className="inline-error" role="alert">
+                    {ledger.error}
+                    <button type="button" className="text-button" onClick={ledger.refresh}>
+                      {t('重试')}
+                    </button>
+                  </div>
+                ) : null}
+                {(ledger.byContent.get(selected.id) ?? []).map((record) => (
+                  <div key={record.id} className="content-publish-row">
+                    <span className="pub-badge" aria-hidden="true">
+                      {platformShortOf(record.platform, record.platformCustom)}
+                    </span>
+                    <span className="content-publish-main" title={record.url ?? undefined}>
+                      <strong>{t(platformLabelOf(record.platform, record.platformCustom))}</strong>
+                      <span>{record.publishedAt}</span>
+                      {record.note ? <span className="muted">{record.note}</span> : null}
+                      {record.url ? (
+                        <a className="content-publish-link" href={record.url} target="_blank" rel="noreferrer">
+                          {t('打开链接')}
+                        </a>
+                      ) : null}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-button danger"
+                      onClick={() => void removePublication(record)}
+                    >
+                      {t('删除')}
+                    </button>
+                  </div>
+                ))}
+                <PublicationRecordPanel
+                  contentId={selected.id}
+                  itemTitle={selected.title}
+                  onRecorded={() => ledger.refresh()}
+                  onRevoked={() => ledger.refresh()}
+                />
+                <div className="content-series">
+                  <span className="content-series-label">{t('连载')}</span>
+                  <input
+                    className="content-series-no"
+                    value={seriesNoInput}
+                    onChange={(event) => setSeriesNoInput(event.target.value)}
+                    inputMode="numeric"
+                    placeholder="1"
+                    aria-label={t('连载序号')}
+                  />
+                  <input
+                    className="content-series-date"
+                    type="date"
+                    value={seriesDateInput}
+                    onChange={(event) => setSeriesDateInput(event.target.value)}
+                    aria-label={t('目标日期')}
+                  />
+                  <button
+                    type="button"
+                    className="ghost-button small"
+                    onClick={() => void saveSeries()}
+                    disabled={seriesBusy}
+                  >
+                    {seriesBusy ? t('保存中…') : t('保存连载')}
+                  </button>
+                </div>
               </div>
 
               <div className="content-preview">

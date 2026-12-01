@@ -275,7 +275,7 @@ export function initDatabase(dataDir: string): void {
   }
 }
 
-export const SCHEMA_VERSION = 11
+export const SCHEMA_VERSION = 12
 
 interface SchemaMigration {
   version: number
@@ -450,6 +450,40 @@ const MIGRATIONS: SchemaMigration[] = [
           .prepare('UPDATE note_embeddings SET vector = ? WHERE note_id = ?')
           .run(encodeNoteVector(parsed as number[]), row.note_id)
       }
+    },
+  },
+  {
+    version: 12,
+    // 发表追踪（台账级）：一份生成内容（内容库里的 `lab_artifact_versions` 行，UI 上叫「内容」）
+    // 发到了哪些平台，加上内容自己的连载序号与目标日期。
+    //
+    // 可重入口径与前面的迁移一致：建表/建索引走 IF NOT EXISTS，补列先 PRAGMA table_info 预检，
+    // 靠 catch 错误文本判重会在下一次换 SQLite 版本的措辞时静默失效。
+    // `content_id` 外键带 CASCADE：彻底删除一份内容时台账跟着走（回收站里的内容行还在，
+    // 台账也留着，恢复后徽标不会凭空丢失）；而 `books`/`chapters` 的级联会间接删掉内容行，
+    // 于是也删掉台账，不会留下指向已不存在内容的孤儿记录。
+    run(conn) {
+      conn.exec(`
+        CREATE TABLE IF NOT EXISTS publications (
+          id TEXT PRIMARY KEY,
+          content_id TEXT NOT NULL REFERENCES lab_artifact_versions(id) ON DELETE CASCADE,
+          platform TEXT NOT NULL,
+          platform_custom TEXT,
+          url TEXT,
+          published_at TEXT NOT NULL,
+          note TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_publications_content ON publications(content_id);
+      `)
+      const columns = new Set(
+        (conn.prepare('PRAGMA table_info(lab_artifact_versions)').all() as unknown as Array<{ name: string }>).map(
+          (row) => row.name,
+        ),
+      )
+      if (!columns.has('series_no')) conn.exec('ALTER TABLE lab_artifact_versions ADD COLUMN series_no INTEGER')
+      if (!columns.has('series_date')) conn.exec('ALTER TABLE lab_artifact_versions ADD COLUMN series_date TEXT')
     },
   },
 ]

@@ -16,6 +16,12 @@ import type {
   WebDavInspection,
   PdfAnnotation,
   PdfAnnotationColor,
+  ContentSeries,
+  CompressedIllustration,
+  IllustrationCandidate,
+  Publication,
+  PublicationDraft,
+  PublicationPatch,
   AppNotice,
   AppInfo,
   UpdateCheckResult,
@@ -90,6 +96,8 @@ import type {
   LabQuiz,
   LabReport,
   LabRequest,
+  PodcastBookDoneEvent,
+  PodcastBookProgressEvent,
   RelationGraph,
   LibraryFilter,
   LocalModelDetection,
@@ -377,6 +385,18 @@ const api: ReadingApi = {
   updatePdfAnnotation: (id: string, patch: { note?: string; color?: PdfAnnotationColor }) =>
     ipcRenderer.invoke('pdf:annotation-update', id, patch) as Promise<PdfAnnotation>,
   deletePdfAnnotation: (id: string) => ipcRenderer.invoke('pdf:annotation-delete', id) as Promise<void>,
+  listPublications: (contentId?: string | null) =>
+    ipcRenderer.invoke('publications:list', contentId ?? null) as Promise<Publication[]>,
+  listPublicationsForBook: (bookId: string) =>
+    ipcRenderer.invoke('publications:for-book', bookId) as Promise<Publication[]>,
+  createPublication: (input: PublicationDraft) =>
+    ipcRenderer.invoke('publications:create', input) as Promise<Publication>,
+  updatePublication: (id: string, patch: PublicationPatch) =>
+    ipcRenderer.invoke('publications:update', id, patch) as Promise<Publication>,
+  deletePublication: (id: string) => ipcRenderer.invoke('publications:delete', id) as Promise<void>,
+  listContentSeries: () => ipcRenderer.invoke('content:series-list') as Promise<ContentSeries[]>,
+  setContentSeries: (contentId: string, seriesNo: number | null, seriesDate: string | null) =>
+    ipcRenderer.invoke('content:set-series', contentId, seriesNo, seriesDate) as Promise<ContentSeries>,
   getSyncStatus: () => ipcRenderer.invoke('sync:status') as Promise<SyncStatus>,
   getWebDavConfig: () => ipcRenderer.invoke('sync:webdav-config') as Promise<WebDavConfigView>,
   saveWebDavConfig: (input: WebDavConfigInput) =>
@@ -489,10 +509,24 @@ const api: ReadingApi = {
   findDuplicateNotes: () => ipcRenderer.invoke('lab:duplicates') as Promise<LabDuplicatePair[]>,
   mergeNotes: (keepId: string, mergeId: string) =>
     ipcRenderer.invoke('lab:merge-notes', keepId, mergeId) as Promise<Note>,
+  startBookPodcast: (input: { bookId: string; mode?: 'script' | 'script-audio'; refresh?: boolean }) =>
+    ipcRenderer.invoke('podcast:book-start', input) as Promise<{ runId: string; total: number }>,
+  cancelBookPodcast: (runId: string) => ipcRenderer.invoke('podcast:book-cancel', runId) as Promise<{ ok: boolean }>,
+  getBookPodcastRun: (runId: string) => ipcRenderer.invoke('podcast:book-status', runId) as Promise<PodcastBookDoneEvent | null>,
+  exportBookPodcastAudio: (input: { runId: string; target: string }) =>
+    ipcRenderer.invoke('podcast:audio-export', input) as Promise<{ saved: boolean; path: string | null }>,
+  regeneratePodcastSegment: (input: { chapterId: string; speaker: 'A' | 'B'; current: string; before: string[]; after: string[] }) =>
+    ipcRenderer.invoke('podcast:segment-regen', input) as Promise<string>,
   saveImage: (dataUrl: string, defaultName: string) =>
     ipcRenderer.invoke('app:save-image', dataUrl, defaultName) as Promise<SaveFileResult>,
   saveImages: (images: Array<{ dataUrl: string; name: string }>, defaultDirName: string) =>
     ipcRenderer.invoke('app:save-images', images, defaultDirName) as Promise<SaveImagesResult>,
+  listBookIllustrations: (bookId: string) =>
+    ipcRenderer.invoke('app:book-illustrations', bookId) as Promise<IllustrationCandidate[]>,
+  compressImages: (ids: string[], maxSide?: number | null, quality?: number | null) =>
+    ipcRenderer.invoke('app:compress-images', ids, maxSide ?? null, quality ?? null) as Promise<
+      CompressedIllustration[]
+    >,
   saveAudio: (base64: string, defaultName: string) =>
     ipcRenderer.invoke('app:save-audio', base64, defaultName) as Promise<SaveFileResult>,
   stageAudioChunk: (token: string, ext: 'wav' | 'mp3', chunk: Uint8Array) =>
@@ -579,6 +613,8 @@ const api: ReadingApi = {
   onBookTranslationDone: (cb) =>
     subscribe<BookTranslationDoneEvent>('book:translation:done', cb),
   onBookComposeProgress: (cb) => subscribe<BookComposeProgress>('book:compose:progress', cb),
+  onBookPodcastProgress: (cb) => subscribe<PodcastBookProgressEvent>('podcast:book:progress', cb),
+  onBookPodcastDone: (cb) => subscribe<PodcastBookDoneEvent>('podcast:book:done', cb),
   onSemanticReady: (cb) => subscribe<void>('semantic:ready', () => cb()),
   onAppNotice: (cb: (notice: AppNotice) => void) => subscribe<AppNotice>('app:notice', cb),
 }

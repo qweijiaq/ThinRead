@@ -2,6 +2,7 @@ import { t } from '../lib/i18n.js'
 import type { ChapterMeta, Note } from '../../shared/types.js'
 
 import { titleRepeatsContent } from './note-display.js'
+import type { YearReport, YearReportSlide } from './year-report.js'
 
 import {
   SHARE_SANS,
@@ -44,6 +45,23 @@ export interface XhsCarouselPage {
   parts: XhsCarouselPart[]
 }
 
+/**
+ * 封面/结尾的文案覆盖，供年度报告这类「不是一本书」的整套图复用同一版式。
+ * 全部可选；缺省时 `drawCover` / `drawClosing` 走原来的读书笔记文案，逐像素不变。
+ */
+export interface XhsCarouselOverlay {
+  /** 封面标题上方的小字（替代「整本书的读书笔记」）。 */
+  kicker?: string
+  /** 封面标题下的说明行（替代 `《书名》· 作者`）。 */
+  meta?: string
+  /** 封面底部大数字行（替代 `N 条划重点`）。 */
+  stat?: string
+  /** 结尾大标题（替代「先收藏，再慢慢读。」）。 */
+  closingHeading?: string
+  /** 结尾行动号召（替代「哪一句最戳你？评论区聊聊。」）。 */
+  closingCta?: string
+}
+
 export interface XhsCarouselPlan {
   scope: XhsScope
   title: string
@@ -57,6 +75,8 @@ export interface XhsCarouselPlan {
   totalCards: number
   coveredCards: number
   warnings: string[]
+  /** 见 `XhsCarouselOverlay`；读书笔记链路不带（undefined 即原文案）。 */
+  overlay?: XhsCarouselOverlay
 }
 
 interface MeasureContext {
@@ -895,9 +915,10 @@ function drawCover(ctx: CanvasRenderingContext2D, plan: XhsCarouselPlan, palette
   drawTopBar(ctx, '页边 · 读书笔记', `${total}${t(' 页')}`, 'rgba(255, 248, 239, 0.78)')
 
   const chapterLine =
-    plan.scope === 'chapter'
+    plan.overlay?.kicker ??
+    (plan.scope === 'chapter'
       ? plan.cards[0]?.chapterTitle ?? ''
-      : t('整本书的读书笔记')
+      : t('整本书的读书笔记'))
   if (chapterLine && chapterLine !== plan.title) {
     ctx.globalAlpha = 0.82
     drawTracked(ctx, chapterLine, LEFT, 196, `600 23px ${SANS}`, ink, 1.4)
@@ -925,7 +946,7 @@ function drawCover(ctx: CanvasRenderingContext2D, plan: XhsCarouselPlan, palette
   ctx.fillStyle = palette.highlight
   ctx.fillRect(LEFT, titleBottom + 28, 190, 10)
 
-  const meta = `《${plan.bookTitle}》${plan.author ? ` · ${plan.author}` : ''}`
+  const meta = plan.overlay?.meta ?? `《${plan.bookTitle}》${plan.author ? ` · ${plan.author}` : ''}`
   ctx.globalAlpha = 0.86
   ctx.font = `500 27px ${SANS}`
   ctx.fillStyle = ink
@@ -966,7 +987,7 @@ function drawCover(ctx: CanvasRenderingContext2D, plan: XhsCarouselPlan, palette
   strokeRoundRect(ctx, LEFT, PAGE_HEIGHT - 360, CONTENT_WIDTH, 220, 28, 'rgba(255, 248, 239, 0.22)')
   ctx.fillStyle = ink
   ctx.font = `800 52px ${SANS}`
-  ctx.fillText(`${plan.totalCards}${t(' 条划重点')}`, LEFT + 40, PAGE_HEIGHT - 300)
+  ctx.fillText(plan.overlay?.stat ?? `${plan.totalCards}${t(' 条划重点')}`, LEFT + 40, PAGE_HEIGHT - 300)
   ctx.globalAlpha = 0.78
   ctx.font = `500 25px ${SANS}`
   ctx.fillText(`${total}${t(' 页 · 向右滑 →')}`, LEFT + 40, PAGE_HEIGHT - 228)
@@ -1249,7 +1270,7 @@ function drawClosing(ctx: CanvasRenderingContext2D, plan: XhsCarouselPlan, palet
   drawTracked(ctx, t('LAST PAGE / 先收藏'), LEFT, 190, `700 22px ${SANS}`, ink, 2.2)
   ctx.globalAlpha = 1
 
-  const title = fitText(ctx, t('先收藏，再慢慢读。'), CONTENT_WIDTH, 240, 82, 54, 1.16, SANS, '800')
+  const title = fitText(ctx, plan.overlay?.closingHeading ?? t('先收藏，再慢慢读。'), CONTENT_WIDTH, 240, 82, 54, 1.16, SANS, '800')
   ctx.fillStyle = ink
   ctx.font = title.font
   title.lines.forEach((line, index) => ctx.fillText(line, LEFT, 240 + index * title.lineHeight))
@@ -1285,7 +1306,7 @@ function drawClosing(ctx: CanvasRenderingContext2D, plan: XhsCarouselPlan, palet
 
   ctx.fillStyle = ink
   ctx.font = `700 30px ${SANS}`
-  ctx.fillText(t('哪一句最戳你？评论区聊聊。'), LEFT, ctaTop)
+  ctx.fillText(plan.overlay?.closingCta ?? t('哪一句最戳你？评论区聊聊。'), LEFT, ctaTop)
   ctx.globalAlpha = 0.72
   ctx.font = `500 20px ${SANS}`
   ctx.fillText(
@@ -1320,7 +1341,7 @@ export function renderXhsPage(
   else drawContent(ctx, plan, page, pageIndex, plan.pages.length, palette)
 }
 
-export function xhsPageFilename(plan: XhsCarouselPlan, pageIndex: number): string {
+export function xhsPageFilename(plan: XhsCarouselPlan, pageIndex: number, prefix?: string): string {
   const page = plan.pages[pageIndex]
   const number = String(pageIndex + 1).padStart(2, '0')
   const title = (page?.kind === 'cover' ? t('封面') : page?.kind === 'closing' ? t('结尾') : page?.chapterTitle ?? t('知识点'))
@@ -1328,5 +1349,81 @@ export function xhsPageFilename(plan: XhsCarouselPlan, pageIndex: number): strin
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 16)
-  return `${t('页边-')}${number}-${title || t('小红书')}.png`
+  return `${prefix ?? t('页边-')}${number}-${title || t('小红书')}.png`
+}
+
+/** 年度报告一张内容卡在排版上的上限（封面 + 结尾之外）。 */
+const YEAR_REPORT_MAX_PAGES = 9
+
+/**
+ * 年度报告复用小红书轮播管线出整套 1080×1440 卡：封面 / 内容卡各一页 / 结尾。
+ *
+ * 与 `planXhsCarousel` 的区别只在「卡片来源」：笔记卡要先做标题切分与摘要压缩，年度报告卡
+ * 的标题和正文行在 `buildYearReport` 里已经按版式预算裁剪好，这里直接进同一套
+ * `packCards` 装箱与 `renderXhsPage` 绘制，导出链路（保存/复制/发布）与轮播完全一致。
+ * `overlay` 把封面/结尾的「读书笔记专属文案」换成年度报告文案，版式不动。
+ */
+export function planYearReportCarousel(report: YearReport, input: { brand?: string; measure: MeasureContext }): XhsCarouselPlan {
+  const cover = report.slides.find((slide) => slide.kind === 'cover')
+  const closing = report.slides.find((slide) => slide.kind === 'closing')
+  const contentSlides = report.slides.filter((slide) => slide.kind !== 'cover' && slide.kind !== 'closing')
+  const yearLabel = `${report.year} ${t('年度报告')}`
+  const cards: XhsCarouselCard[] = contentSlides.map((slide, index) => cardFromSlide(slide, index + 1, yearLabel))
+  const cache = new Map<string, WrappedCard>()
+  // 每卡独占一页（perPage=1）：一张卡 = 一个统计区块，不把两块拼一页，
+  // 6–9 张的目标页数由 `buildYearReport` 的卡数上限保证。
+  const contentPages = cards.flatMap((card) => packCards([card], null, input.measure, 1, cache))
+  const pages: XhsCarouselPage[] = [
+    { kind: 'cover', chapterTitle: null, parts: [] },
+    ...contentPages,
+    { kind: 'closing', chapterTitle: null, parts: [] },
+  ]
+  const overlay: XhsCarouselOverlay = {
+    kicker: cover?.lines[0] ?? '',
+    meta: cover?.lines.slice(1).join(' · ') ?? '',
+    stat: cover?.lines[2] ?? `${report.stats.cardsCreated}${t(' 条划重点')}`,
+    closingHeading: closing?.heading ?? t('先收藏，再慢慢读。'),
+    closingCta: closing?.lines[0] ?? t('哪一句最戳你？评论区聊聊。'),
+  }
+  const warnings: string[] = []
+  if (cards.length === 0) warnings.push(t('这一年还没有可进报告的数据。'))
+  if (pages.length > YEAR_REPORT_MAX_PAGES) {
+    warnings.push(
+      `${t('共 ')}${pages.length}${t(' 页，超出年度报告 ')}${YEAR_REPORT_MAX_PAGES}${t(' 张上限，长卡片被自动续页；建议精简正文行数。')}`,
+    )
+  }
+  const covered = new Set(contentPages.flatMap((page) => page.parts.map((part) => part.cardId))).size
+  return {
+    scope: 'book',
+    title: cover?.heading ?? yearLabel,
+    subtitle: overlay.kicker ?? '',
+    bookTitle: `${report.year}`,
+    author: t('页边'),
+    cards,
+    pages,
+    chapterTitles: [],
+    brand: input.brand?.trim() ?? '',
+    totalCards: cards.length,
+    coveredCards: covered,
+    warnings,
+    overlay,
+  }
+}
+
+/** 年度报告卡 → 轮播卡：标题/正文已是最终文案，只做空白归一与兜底。 */
+function cardFromSlide(slide: YearReportSlide, number: number, bookTitle: string): XhsCarouselCard {
+  const body = flatten(slide.lines.join(' '))
+  const heading = flatten(slide.heading) || body.slice(0, 28)
+  return {
+    id: slide.id,
+    number,
+    heading: heading.length > 28 ? `${heading.slice(0, 27)}…` : heading,
+    body,
+    quote: slide.quote ? flatten(slide.quote) : null,
+    role: slide.kind === 'ai' ? t('AI 生成') : null,
+    tags: slide.tags.slice(0, 4),
+    chapterId: null,
+    chapterTitle: null,
+    bookTitle,
+  }
 }

@@ -431,3 +431,205 @@
   gap: 10px;
 }
 
+
+/* ─── 发表追踪（台账级）：徽标、记录区、连载表单 ─────────────── */
+/* 尺寸/颜色全部走 token（space/text/radius/warn 系列），不写魔法值；
+   新增层放在最后（见 src/styles.css 的级联顺序），覆盖 140/150 的同名规则。 */
+
+.pub-badges {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pub-badge {
+  display: inline-flex;
+  min-width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--paper-3);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pub-badge-count {
+  background: color-mix(in srgb, var(--accent) 14%, var(--paper-3));
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.pub-badge-series {
+  background: var(--ai-soft);
+  color: var(--ai);
+}
+
+/* 逾期是「提醒」而不是「错误」：用 --warn 琥珀，别抢 danger 的红。 */
+.pub-badge-overdue {
+  background: color-mix(in srgb, var(--warn) 18%, var(--paper-2));
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.content-publish {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+}
+
+.content-publish-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.content-publish-head h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.content-publish-count {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.content-publish-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.content-publish-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.content-publish-main strong {
+  font-size: var(--text-base);
+}
+
+.content-publish-main span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.content-publish-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.content-publish-link:hover {
+  text-decoration: underline;
+}
+
+.content-series {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.content-series-label {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.content-series-no {
+  width: 56px;
+}
+
+.content-series-date {
+  width: 148px;
+}
+
+/* 记录区：导出弹窗与听读面板共用（见 PublishDialog 的 PublicationRecordPanel）。 */
+.publish-record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+}
+
+.publish-record-head {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.publish-record-head strong {
+  font-size: var(--text-base);
+}
+
+.publish-record-sub {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.publish-record-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.publish-platform-chip {
+  min-width: 30px;
+  justify-content: center;
+  font-size: var(--text-sm);
+}
+
+.publish-record-fields {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 2fr);
+}
+
+@media (max-width: 720px) {
+  .publish-record-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.publish-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.publish-record-feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.listen-full-audio .publish-record {
+  margin-top: var(--space-4);
+}

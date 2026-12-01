@@ -1211,6 +1211,223 @@ export async function analyzePdfPage(args: {
   return { title: `页面理解 · 第 ${page} 页`, markdown: response.text.trim() }
 }
 
+// —— 播客升级（v0.3）：整本书播客化队列、段级重做、主进程对白分段 ——
+
+/**
+ * 整本书播客化队列的单集结果。
+ * - `cached`：这一章已有播客脚本产物（吃 Lab 既有缓存），未再调模型；
+ * - `done`：本次生成成功；
+ * - `failed`：这一章失败（记录后队列继续跑后面的章节）。
+ */
+export interface PodcastQueueEpisodeResult {
+  chapterId: string
+  title: string
+  status: 'cached' | 'done' | 'failed'
+  artifactId?: string
+  audioPath?: string
+  error?: string
+}
+
+export interface PodcastQueueEpisodeInput {
+  chapterId: string
+  title: string
+}
+
+export type PodcastQueueEvent =
+  | { phase: 'episode-start'; chapterId: string; title: string; done: number; total: number }
+  | { phase: PodcastQueueEpisodeResult['status']; chapterId: string; title: string; done: number; total: number; error?: string }
+
+export interface PodcastQueueDeps {
+  /** 这一章是否已有可复用的播客脚本（Lab artifact 缓存）；`refresh` 时由调用方返回 false。 */
+  hasExisting(chapterId: string): boolean | Promise<boolean>
+  /** 生成这一章的脚本（并合成音频，若开启）；抛错按单集失败处理，不中断队列。 */
+  generate(chapterId: string, title: string): Promise<{ artifactId: string; audioPath?: string }>
+  /** 每集开始前检查一次；true 表示用户已取消，剩余章节不再执行。 */
+  isCancelled(): boolean
+  onEvent?(event: PodcastQueueEvent): void
+}
+
+export interface PodcastQueueOutcome {
+  cancelled: boolean
+  results: PodcastQueueEpisodeResult[]
+  failures: Array<{ chapterId: string; title: string; message: string }>
+}
+
+/**
+ * 整本书播客化的任务队列状态机（纯编排，依赖全部注入，可脱离 IPC/DB 单测）。
+ *
+ * 语义约束（与产品口径一致）：
+ * - 按章**串行**排队（复用 Lab 缓存与限流，不并发轰炸模型）；
+ * - 逐章失败记录并续跑，不让一章错误废掉整本书；
+ * - 取消 = 停止后续章节，已完成集保留（产物在 `generate` 里已落库，这里不回滚）。
+ */
+export async function runBookPodcastQueue(
+  deps: PodcastQueueDeps,
+  episodes: PodcastQueueEpisodeInput[],
+): Promise<PodcastQueueOutcome> {
+  const results: PodcastQueueEpisodeResult[] = []
+  const failures: PodcastQueueOutcome['failures'] = []
+  let cancelled = false
+  let done = 0
+  for (const episode of episodes) {
+    if (deps.isCancelled()) {
+      cancelled = true
+      break
+    }
+    deps.onEvent?.({ phase: 'episode-start', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length })
+    try {
+      if (await deps.hasExisting(episode.chapterId)) {
+        done += 1
+        results.push({ chapterId: episode.chapterId, title: episode.title, status: 'cached' })
+        deps.onEvent?.({ phase: 'cached', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length })
+        continue
+      }
+      const out = await deps.generate(episode.chapterId, episode.title)
+      done += 1
+      results.push({ chapterId: episode.chapterId, title: episode.title, status: 'done', artifactId: out.artifactId, ...(out.audioPath ? { audioPath: out.audioPath } : {}) })
+      deps.onEvent?.({ phase: 'done', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length })
+    } catch (error) {
+      // 取消时抛出的中止不是「这一章失败」：停止队列，别把它记成 failure。
+      if (deps.isCancelled()) {
+        cancelled = true
+        break
+      }
+      const message = error instanceof Error ? error.message : String(error)
+      done += 1
+      failures.push({ chapterId: episode.chapterId, title: episode.title, message })
+      results.push({ chapterId: episode.chapterId, title: episode.title, status: 'failed', error: message })
+      deps.onEvent?.({ phase: 'failed', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length, error: message })
+    }
+  }
+  return { cancelled, results, failures }
+}
+
+/** 主进程侧的对白分段：只服务音频合成与段级重做，口径与渲染层 `parseListenScript` 保持「A/B 行 + 折行拼接」。 */
+export interface PodcastSegment {
+  speaker: 'A' | 'B' | null
+  text: string
+}
+
+const PODCAST_SPEAKER_LINE = /^\s*(?:[-*]\s*)?(?:主持人\s*)?([AB])\s*(?:[（(][^）)]{0,20}[）)])?\s*[：:]\s*(.*)$/
+const PODCAST_SENTENCE_SPLIT = /(?<=[。！？!?；;])/
+
+/**
+ * 把播客稿切成可合成的分段。模型输出的折行按续行并入上一段；
+ * 非对白行（标题、shownotes、分隔线）不朗读——与渲染层解析的行为一致，
+ * 但这里是主进程（音频合成发生在主进程），不能 import 渲染层的 `listen-script`（边界检查会拦）。
+ */
+export function podcastSegments(script: string): PodcastSegment[] {
+  const turns: PodcastSegment[] = []
+  let current: PodcastSegment | null = null
+  for (const rawLine of script.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = rawLine.trim().replace(/^[*_`#>]+/, '').replace(/[*_`]+$/, '').trim()
+    // 非对白行：标题、分隔线、shownotes，以及 `（笑）`「[音乐]」这类整行舞台指示——
+    // 与渲染层 `parseListenScript` 的 NON_DIALOGUE_LINE 同口径，不能当折行续句拼进台词。
+    if (
+      !line ||
+      /^[-*_]{3,}$/.test(line) ||
+      /^[#>|（(【\[]/.test(line) ||
+      /^\d+[.、]\s/.test(line) ||
+      /^(本期|参考|嘉宾|时间轴|制作|剪辑|音乐|BGM|片头|片尾|开场|结束|完$|THE END|Shownotes|简介|标题|封面)/i.test(line)
+    ) {
+      continue
+    }
+    const match = PODCAST_SPEAKER_LINE.exec(line)
+    if (match) {
+      current = { speaker: match[1] === 'A' ? 'A' : 'B', text: (match[2] ?? '').trim() }
+      turns.push(current)
+      continue
+    }
+    if (!current) continue
+    const joiner = /[A-Za-z0-9]$/.test(current.text) && /^[A-Za-z0-9]/.test(line) ? ' ' : ''
+    current.text = current.text ? `${current.text}${joiner}${line}` : line
+  }
+  const segments: PodcastSegment[] = []
+  for (const turn of turns) {
+    if (!turn.text) continue
+    for (const sentence of splitForSpeech(turn.text)) {
+      segments.push({ speaker: turn.speaker, text: sentence })
+    }
+  }
+  return segments
+}
+
+/** 句级切分 + 超长硬切：`synthesizeTts` 单段上限 2000 字，超了要切开而不是整段抛错。 */
+function splitForSpeech(text: string): string[] {
+  const cleaned = text.replace(/^[#>\s*\-+]+/g, '').replace(/\s+/g, ' ').trim()
+  if (!cleaned) return []
+  const parts = cleaned.split(PODCAST_SENTENCE_SPLIT).map((item) => item.trim()).filter(Boolean)
+  const out: string[] = []
+  for (const part of parts) {
+    if (part.length <= 1_800) {
+      out.push(part)
+      continue
+    }
+    for (let offset = 0; offset < part.length; offset += 1_800) out.push(part.slice(offset, offset + 1_800))
+  }
+  return out
+}
+
+/**
+ * 段级重做：只重写对白稿中的**一个说话轮次**，上下文带上相邻轮次以保持衔接，
+ * 并带上本章读薄稿/卡片作为事实来源（复用章节上下文，不重发全书）。
+ * 返回归一化后的单行（`A：…` / `B：…`），由渲染层拼回脚本并覆盖 artifact。
+ */
+export async function regeneratePodcastSegment(args: {
+  signal?: AbortSignal
+  config: ModelConfig
+  demo: boolean
+  chapterId: string
+  speaker: 'A' | 'B'
+  current: string
+  before: string[]
+  after: string[]
+}): Promise<string> {
+  const speaker = args.speaker === 'B' ? 'B' : 'A'
+  const current = args.current.trim()
+  if (!current && !args.before.length && !args.after.length) throw new Error('这一段是空的，先重新生成整篇播客稿。')
+  if (args.demo) {
+    return `${speaker}：（演示重做）围绕「${current.slice(0, 24) || '这一段'}」换一种说法重讲。`
+  }
+  const context = buildChapterContext(args.chapterId)
+  const model = createLanguageModel(args.config)
+  const response = await tracedGenerateText(
+    { step: 'lab-podcast-segment-regen', provider: args.config.provider, model: args.config.model, promptVersion: LAB_PROMPT_VERSION },
+    {
+      model,
+      system: [
+        '你是中文双人播客的编剧，正在重写一篇播客稿里的一段对白。',
+        '只输出替换这一段的**一行**台词，严格以「A：」或「B：」开头（按指定说话人），不要标题、括号动作、解释或引号。',
+        '保持与相邻台词的衔接自然，不要重复上一段的内容；口语短句，只用提供的章节材料，不编造。',
+      ].join('\n'),
+      prompt: [
+        context.text,
+        [
+          '这是这段对白在稿子里的上下文（可能为空）：',
+          ...args.before.map((line) => `上一段 ${line}`),
+          `要重做的这段（说话人 ${speaker}）：${current}`,
+          ...args.after.map((line) => `下一段 ${line}`),
+        ].join('\n'),
+        `请只重写「${speaker}」的这一句，保持它在对话流中的职能（${speaker === 'A' ? '主持人的提问/串场' : '嘉宾的回答与展开'}），换一个说法或补充书里的依据。`,
+        `只输出一行，以「${speaker}：」开头。`,
+      ].join('\n\n'),
+      temperature: 0.7,
+      maxOutputTokens: 1_200,
+      maxRetries: 1,
+      abortSignal: labTimeout(args.signal, 90_000),
+    },
+  )
+  const line = response.text
+    .split('\n')
+    .map((item) => item.trim())
+    .find((item) => PODCAST_SPEAKER_LINE.test(item))
+  if (!line) throw new Error('重做失败：模型没有按对白格式返回，请重试。')
+  const match = PODCAST_SPEAKER_LINE.exec(line)!
+  const text = (match[2] ?? '').trim()
+  if (!text) throw new Error('重做失败：模型返回的台词是空的，请重试。')
+  return `${match[1] === 'A' ? 'A' : 'B'}：${text}`
+}
+
 function findPdfPageScript(): string {
   const resources = (process as unknown as { resourcesPath?: string }).resourcesPath
   const candidates = [

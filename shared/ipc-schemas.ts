@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { BOOK_SHELF_STATUSES, NOTE_KINDS, PDF_ANNOTATION_COLORS, READER_THEMES } from './types.js'
+import { BOOK_SHELF_STATUSES, NOTE_KINDS, PDF_ANNOTATION_COLORS, PUBLISH_PLATFORMS, READER_THEMES } from './types.js'
 
 /**
  * IPC 边界校验。渲染层是可被攻破的，主进程不能假设参数形状正确。
@@ -490,6 +490,22 @@ export const saveImagesArgs = z.tuple([
   z.string().max(MAX_FILE_NAME).nullish(),
 ])
 
+/**
+ * 分享页插图：候选清单按书枚举（渲染层只有 bookId）。
+ * `app:compress-images` 的入参是 `chapterId:sha256(src)[0:16]` 引用（见 `electron/image-compress.ts`），
+ * 主进程按 id 回源查章节正文定位原图，渲染层不在 IPC 里往返搬运几 MB 的 data URL。
+ * 批量上限同时约束单次压缩的最坏耗时（每张都要解码 + 降采样）。
+ */
+export const bookIllustrationsArgs = z.tuple([idSchema])
+const illustrationRefSchema = z
+  .string()
+  .regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{16}$/, '图片引用无效。')
+export const compressImagesArgs = z.tuple([
+  z.array(illustrationRefSchema).min(1, '请至少选择一张图片。').max(60, '一次最多压缩 60 张图片。'),
+  z.number().int().min(320).max(4096).nullish(),
+  z.number().int().min(40).max(100).nullish(),
+])
+
 // —— AI 任务 / 模型 / 用量 ——
 
 /** 任务 id 形如 `ai-notes:<uuid>` / `format:<uuid>`，不是裸 UUID，按字符串限长。 */
@@ -743,6 +759,123 @@ export const contentStatusArgs = z.tuple([idSchema, z.enum(['draft', 'adopted', 
 export const contentVersionsArgs = z.tuple([toolNameSchema, scopeNameSchema])
 /** 撤销令牌是主进程发的 UUID，按字符串限长回传即可。 */
 export const contentUndoArgs = z.tuple([z.string().min(1).max(200)])
+
+// —— 发表追踪（台账） ——
+
+/** 平台取值来自 `shared/types.ts` 的 `PUBLISH_PLATFORMS`，不在这里重抄一遍。 */
+export const publishPlatformSchema = z.enum(PUBLISH_PLATFORMS)
+
+const MAX_PUBLISH_NOTE = 500
+const MAX_PUBLISH_URL = 2_048
+const MAX_PUBLISH_PLATFORM_CUSTOM = 80
+
+/**
+ * 台账日期：`YYYY-MM-DD`，容忍带时间的 ISO 串（主进程再归一化成日历日）。
+ *
+ * 正则只挡形状，`2026-13-40` 这种形状合法但日历上不存在的值必须一起拒掉：
+ * 它会原样写进 `published_at`，之后「逾期」判定和排序都按这个假日期算，徽标永远不正确。
+ */
+export const publishDateSchema = z
+  .string()
+  .min(8, '日期格式不正确')
+  .max(40, '日期格式不正确')
+  .regex(
+    /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/,
+    '日期格式不正确',
+  )
+  .refine((value) => !Number.isNaN(new Date(value).getTime()), '日期不存在于日历上')
+
+/** 可空短文本：把渲染层透传的 `null`/空串统一成 `null`，主进程拿到的只有「有值」和「没值」两种。 */
+const nullableText = (max: number, message: string) =>
+  z
+    .string()
+    .max(max, message)
+    .trim()
+    .nullish()
+    .transform((value) => (value && value.length > 0 ? value : null))
+
+/**
+ * 补丁用的可空短文本：`undefined` 必须原样留下（主进程据此「不改这个字段」），
+ * `null` 与空串才表示清空。与 `nullableText` 的区别只在这一档：把两者混成一个 helper
+ * 会让「只改备注」的请求顺手把链接清成 null。
+ */
+const patchableText = (max: number, message: string) =>
+  z
+    .string()
+    .max(max, message)
+    .trim()
+    .nullish()
+    .transform((value) => (value === undefined ? undefined : value && value.length > 0 ? value : null))
+
+/** 只允许 http/https：不做网络请求，也不放行 `file:` / `javascript:` 这类会被渲染层当链接用的 scheme。 */
+const publishUrlSchema = nullableText(MAX_PUBLISH_URL, '链接过长').refine(
+  (value) => value === null || /^https?:\/\/\S+$/i.test(value),
+  '只支持 http / https 链接',
+)
+
+const patchUrlSchema = patchableText(MAX_PUBLISH_URL, '链接过长').refine(
+  (value) => value === undefined || value === null || /^https?:\/\/\S+$/i.test(value),
+  '只支持 http / https 链接',
+)
+
+const publishPlatformCustomSchema = nullableText(MAX_PUBLISH_PLATFORM_CUSTOM, '平台名过长')
+const publishNoteSchema = nullableText(MAX_PUBLISH_NOTE, '备注过长')
+
+export const publicationsListArgs = z.tuple([idSchema.nullish()])
+
+export const publicationsForBookArgs = z.tuple([idSchema])
+
+export const publicationCreateArgs = z.tuple([
+  z
+    .object({
+      contentId: idSchema,
+      platform: publishPlatformSchema,
+      platformCustom: publishPlatformCustomSchema,
+      url: publishUrlSchema,
+      publishedAt: publishDateSchema,
+      note: publishNoteSchema,
+    })
+    .superRefine((value, ctx) => {
+      if (value.platform === 'other' && !value.platformCustom) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: '选「其他」时要填平台名' })
+      }
+    }),
+])
+
+/**
+ * 更新补丁：缺省字段表示「不改」（主进程回填原值），`null` 表示清空。
+ * 只有 patch 里出现 platform 时才复查「其他必须有自填名」——把记录改成非「其他」时
+ * 不该因为原记录留着的自定义名而失败，改成「其他」时则必须一起给出名字。
+ */
+export const publicationUpdateArgs = z.tuple([
+  idSchema,
+  z
+    .object({
+      platform: publishPlatformSchema.optional(),
+      platformCustom: patchableText(MAX_PUBLISH_PLATFORM_CUSTOM, '平台名过长').optional(),
+      url: patchUrlSchema.optional(),
+      publishedAt: publishDateSchema.optional(),
+      note: patchableText(MAX_PUBLISH_NOTE, '备注过长').optional(),
+    })
+    .superRefine((value, ctx) => {
+      if (value.platform === 'other' && !value.platformCustom) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: '选「其他」时要填平台名' })
+      }
+    }),
+])
+
+export const contentSeriesSetArgs = z.tuple([
+  idSchema,
+  z
+    .number()
+    .int()
+    .min(1, '连载序号至少是 1')
+    .max(100_000, '连载序号过大')
+    .nullish()
+    .transform((value) => value ?? null),
+  publishDateSchema.nullish().transform((value) => value ?? null),
+])
+
 export const notesListArgs = z.tuple([idSchema, idSchema.nullish()])
 export const notesRelatedArgs = z.tuple([
   idSchema,
@@ -784,6 +917,37 @@ export const labMergeNotesArgs = z.tuple([idSchema, idSchema])
 export const labArtifactGetArgs = z.tuple([toolNameSchema, z.string().max(200).optional()])
 export const labArtifactListArgs = z.tuple([toolNameSchema, optionalInt(1, 500)])
 export const labPdfPageArgs = z.tuple([idSchema, z.number().int().min(1).max(200_000)])
+
+// —— 播客升级（v0.3）：整本书播客化 + 段级重做 ——
+
+/** 对白轮次行（`A：…` / `B：…`）：段级重做只回传相邻轮次，单行长度与脚本一致收敛。 */
+const podcastTurnLine = z.string().min(1).max(4_000)
+export const podcastBookStartArgs = z.tuple([
+  z.object({
+    bookId: idSchema,
+    mode: z.enum(['script', 'script-audio']).nullish().transform((value) => value ?? undefined),
+    /** true 时忽略既有脚本缓存，逐章重新生成。 */
+    refresh: z.boolean().nullish().transform((value) => value ?? undefined),
+  }),
+])
+export const podcastBookRunIdArgs = z.tuple([z.string().min(1).max(80)])
+export const podcastAudioExportArgs = z.tuple([
+  z.object({
+    runId: z.string().min(1).max(80),
+    /** `'book'` 打包整本；其余为章节 id，导出该集。 */
+    target: z.string().min(1).max(200),
+  }),
+])
+export const podcastSegmentRegenArgs = z.tuple([
+  z.object({
+    chapterId: idSchema,
+    speaker: z.enum(['A', 'B']),
+    current: z.string().max(4_000),
+    before: z.array(podcastTurnLine).max(6),
+    after: z.array(podcastTurnLine).max(6),
+  }),
+])
+
 export const tutorAskStreamArgs = z.tuple([
   idSchema,
   z.string().min(1, '问题不能为空').max(MAX_SESSION_QUESTION, '问题过长'),

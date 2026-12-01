@@ -169,7 +169,7 @@ function bulkRunningTask(spec: {
   }
 }
 
-const TASK_KINDS = new Set<BackgroundTask['kind']>(['notes', 'format', 'compose', 'translate', 'import'])
+const TASK_KINDS = new Set<BackgroundTask['kind']>(['notes', 'format', 'compose', 'translate', 'import', 'podcast'])
 const RETRY_KINDS = new Set<TaskRetry['kind']>(['notes', 'format', 'compose', 'translate'])
 /**
  * 状态白名单读 shared 的 `TASK_STATUSES`（数组即唯一来源），不再手抄一遍五个字面量。
@@ -693,6 +693,39 @@ export function useTasks(options: {
       patch('ocr', { status: event.cancelled ? 'cancelled' : 'error', detail: event.message })
       notify({ kind: event.cancelled ? 'info' : 'error', text: event.message })
     })
+    // —— 整本书播客化（v0.3）：主进程队列的 progress/done 事件接进任务中心 ——
+    // 任务 id 就是 runId：同一本书重复发起会各自成一行，互不覆盖（旧行由「清除已结束」回收）。
+    const offPodcastProgress = bridge.onBookPodcastProgress((event) => {
+      upsert(
+        bulkRunningTask({
+          id: event.runId,
+          kind: 'podcast',
+          title: t('整本书播客'),
+          detail: bulkProgressDetail(event.chapterTitle, `${event.done}/${event.total}`),
+          done: event.done,
+          total: event.total,
+        }),
+      )
+    })
+    const offPodcastDone = bridge.onBookPodcastDone((event) => {
+      const failedCount = event.failures.length
+      patch(event.runId, {
+        status: event.cancelled ? 'cancelled' : failedCount > 0 ? 'error' : 'done',
+        done: event.done,
+        total: event.total,
+        bookId: event.bookId,
+        detail: event.cancelled
+          ? `${t('已取消')} · ${t('已完成集保留')}`
+          : failedCount > 0
+            ? `${t('已生成')} ${event.episodes.length} ${t('集')} · ${failureSummary(event.failures)}`
+            : `${t('已完成')} ${event.episodes.length}/${event.total} ${t('集')}`,
+        failures: event.failures,
+      })
+      desktopNotify(
+        t('整本书播客'),
+        event.cancelled ? t('已取消') : failedCount > 0 ? t('有章节失败') : t('已完成'),
+      )
+    })
     return () => {
       offAiJob()
       offNotesProgress()
@@ -704,6 +737,8 @@ export function useTasks(options: {
       offOcrProgress()
       offOcrDone()
       offOcrError()
+      offPodcastProgress()
+      offPodcastDone()
     }
   }, [refreshDurableTasks, notify, onBooksChanged])
 

@@ -25,7 +25,7 @@ export interface TaskRetry {
 
 export interface BackgroundTask {
   id: string
-  kind: 'notes' | 'format' | 'compose' | 'translate' | 'import'
+  kind: 'notes' | 'format' | 'compose' | 'translate' | 'import' | 'podcast'
   title: string
   detail: string
   done: number
@@ -155,6 +155,18 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
   const running = runningTasks.length
   const finished = finishedTasks.length
 
+  /**
+   * 整本书播客任务是主进程队列（`podcast:book-cancel`），任务中心自己就能取消，
+   * 不经过宿主的 `onCancel`（宿主按 kind 分发的取消逻辑没有这个新类型）。
+   */
+  function cancelTask(task: BackgroundTask): void {
+    if (task.kind === 'podcast') {
+      void bridge.cancelBookPodcast(task.id).catch(() => undefined)
+      return
+    }
+    onCancel(task)
+  }
+
   /** 「清除已结束」：角标计数与真正被清掉的任务必须是同一个列表，否则会多清。 */
   function dismissFinished(): void {
     finishedTasks.forEach((task) => onDismiss(task.id))
@@ -242,8 +254,8 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                     </span>
                   ) : <span />}
                   {task.status === 'running' ? (
-                    <button type="button" className="text-button muted" onClick={() => onCancel(task)}>
-                      {task.kind === 'import' || task.kind === 'compose' || task.chapterId ? t('取消') : t('暂停')}
+                    <button type="button" className="text-button muted" onClick={() => cancelTask(task)}>
+                      {task.kind === 'import' || task.kind === 'compose' || task.kind === 'podcast' || task.chapterId ? t('取消') : t('暂停')}
                     </button>
                   ) : (
                     <span className="task-row-buttons">

@@ -2,8 +2,17 @@ import { strToU8, zipSync } from 'fflate'
 
 import { bookDescription, buildBookBlogHtml } from './blog-export.js'
 import { apaCitation, bibtexCitation, risCitation } from './citations.js'
+import { escapeHtml } from './escape-html.js'
 import { t } from './i18n.js'
 import type { PublishCoverStyle } from './publish-cover.js'
+
+/** 一张要内联进分享页的插图（已在主进程压缩成 data URL）。 */
+export interface PublishIllustrationInput {
+  dataUrl: string
+  alt?: string
+  caption?: string
+  chapterTitle?: string
+}
 
 export interface PublishPackageInput {
   bookTitle: string
@@ -16,6 +25,10 @@ export interface PublishPackageInput {
   includeCover: boolean
   includeMarkdown: boolean
   coverStyle?: PublishCoverStyle
+  /** 分享页插图（按用户调序后的顺序内联到正文末尾的「插图」节）。 */
+  illustrations?: PublishIllustrationInput[]
+  /** 内联插图总预算（解码后字节）；默认 3MB。超预算抛错阻止导出。 */
+  illustrationBudgetBytes?: number
 }
 
 export interface PublishPackage {
@@ -25,6 +38,73 @@ export interface PublishPackage {
 }
 
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
+
+/** 分享页内联插图的默认总预算（压缩后字节，即 base64 还原后的图片体积）。 */
+export const DEFAULT_ILLUSTRATION_BUDGET_BYTES = 3 * 1024 * 1024
+/** 允许内联的图片 MIME：与选图管线产出的集合一致，挡住混进发布包的任意 data URL。 */
+const ILLUSTRATION_MIME = /^data:image\/(png|jpeg|jpg|webp|gif)(?:;[^,;]*)*;base64,/i
+
+/** 解码后的字节数：base64 每 4 字符 3 字节，尾部 `=` 各减 1。非法输入返回 null。 */
+function decodedByteLength(dataUrl: string): number | null {
+  const match = ILLUSTRATION_MIME.exec(dataUrl)
+  if (!match) return null
+  const payload = dataUrl.slice(match[0].length).replace(/\s+/g, '')
+  if (!payload || !BASE64_PATTERN.test(payload) || payload.length % 4 !== 0) return null
+  const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0
+  return Math.floor((payload.length * 3) / 4) - padding
+}
+
+function formatMb(bytes: number): string {
+  return (bytes / 1024 / 1024).toFixed(1)
+}
+
+/**
+ * 插图节 HTML：追加在正文末尾（`</article>` 前）。
+ *
+ * 位置方案的取舍：成书正文 Markdown 由 AI 生成，不含图片占位符，逐图对齐到「正文适当位置」
+ * 没有可靠的锚点可依据；而用户已在弹窗里手动勾选并调过顺序，「按调序追加一节」是既符合
+ * 所见即所得（列表顺序 = 页面顺序）又可解释的实现。样式内联进片段，不动 blog-export 的模板。
+ */
+function illustrationsSection(
+  illustrations: PublishIllustrationInput[],
+  budgetBytes: number,
+): string {
+  const figures: string[] = []
+  let total = 0
+  for (const item of illustrations) {
+    const size = decodedByteLength(item.dataUrl)
+    if (size === null) throw new Error(t('有一张插图数据无效，请重新选择插图后再导出。'))
+    total += size
+    if (total > budgetBytes) {
+      throw new Error(
+        t('插图压缩后共约 {size} MB，超过 {budget} MB 预算，请减少图片或调高预算。')
+            .replace('{size}', formatMb(total))
+            .replace('{budget}', formatMb(budgetBytes)),
+        )
+    }
+    const captionParts = [item.caption?.trim() || item.alt?.trim() || '', item.chapterTitle?.trim() ? t('出自《{chapter}》').replace('{chapter}', item.chapterTitle.trim()) : ''].filter(Boolean)
+    const alt = escapeHtml(item.alt?.trim() || item.caption?.trim() || t('插图'))
+    const figcaption = captionParts.length
+      ? `<figcaption>${escapeHtml(captionParts.join(' · '))}</figcaption>`
+      : ''
+    figures.push(
+      `<figure><img src="${escapeHtml(item.dataUrl.trim())}" alt="${alt}" loading="lazy" />${figcaption}</figure>`,
+    )
+  }
+  return [
+    '<style>',
+    '.publish-illustrations{margin:2.6em 0 0}',
+    '.publish-illustrations h2{margin-top:0}',
+    '.publish-illustrations figure{margin:1.6em 0}',
+    '.publish-illustrations img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:12px}',
+    '.publish-illustrations figcaption{margin-top:.5em;color:var(--muted);font-family:"PingFang SC","Noto Sans CJK SC",sans-serif;font-size:13px}',
+    '</style>',
+    '<section class="publish-illustrations">',
+    `<h2>${escapeHtml(t('插图'))}</h2>`,
+    ...figures,
+    '</section>',
+  ].join('')
+}
 
 /**
  * 兜底摘要长度上限。
@@ -73,7 +153,7 @@ function safeName(value: string): string {
   return base || 'reading-notes'
 }
 
-function readme(input: PublishPackageInput): string {
+function readme(input: PublishPackageInput, illustrationCount = 0): string {
   return [
     // 整句一个 key：分成 `《`/`》`/`读书笔记发布包` 三段翻译，英文拼接后是
     // `“Dune”Reading notes package`（右引号和单词之间没有空格），也无法处理语序差异。
@@ -81,6 +161,9 @@ function readme(input: PublishPackageInput): string {
     '',
     t('把整个文件夹上传到任意静态托管即可（GitHub Pages、Netlify、Vercel、Cloudflare Pages 等）。'),
     t('index.html 是文章首页；cover.png 同时用作页面封面和 Open Graph 图片。'),
+    illustrationCount > 0
+      ? t('页面末尾的「插图」节内联了 {count} 张已压缩图片，不依赖外部资源。').replace('{count}', String(illustrationCount))
+      : '',
     t('citation.bib / citation.ris / citation.txt 提供 BibTeX、RIS 和 APA 引用。'),
     input.includeMarkdown ? t('notes.md 是未套版式的 Markdown 原稿，方便再编辑。') : '',
     t('页面不依赖外部字体、脚本或图片，可以直接离线打开。'),
@@ -103,9 +186,18 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
     description,
     coverSrc,
   })
+  // 插图节插在正文末尾（`</article>` 前）。notes.md 走原始 markdown，PDF 走各自的导出通道：
+  // 插图只影响 index.html，其余产物保持原行为。
+  const illustrations = (input.illustrations ?? []).filter((item) => item.dataUrl.trim())
+  let pageHtml = html
+  if (illustrations.length > 0) {
+    const budget = input.illustrationBudgetBytes ?? DEFAULT_ILLUSTRATION_BUDGET_BYTES
+    const section = illustrationsSection(illustrations, budget)
+    pageHtml = html.replace('</article>', `${section}</article>`)
+  }
   const files: Record<string, Uint8Array> = {
-    'index.html': strToU8(html),
-    'README.txt': strToU8(readme(input)),
+    'index.html': strToU8(pageHtml),
+    'README.txt': strToU8(readme(input, illustrations.length)),
     'metadata.json': strToU8(
       JSON.stringify(
         {
@@ -116,6 +208,7 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
           source: t('页边 ThinRead'),
           cover: coverSrc ?? null,
           coverStyle: input.coverStyle ?? 'paper',
+          ...(illustrations.length > 0 ? { illustrations: illustrations.length } : {}),
         },
         null,
         2,

@@ -3,8 +3,11 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { SettingsView, TtsStatus } from '../../shared/types.js'
+import { PODCAST_PUBLISH_PLATFORMS } from '../../shared/types.js'
 import { combineAudioSegments } from '../lib/audio-export.js'
 import { messageOf } from '../lib/errors.js'
+import { saveLabArtifact } from '../lib/lab-artifacts.js'
+import { resolvePublicationAnchor } from '../hooks/usePublications.js'
 import { reportRendererError } from '../lib/report-error.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { chooseTtsVoice, parseListenScript } from '../lib/listen-script.js'
@@ -12,6 +15,7 @@ import { estimateSpeechCost } from '../lib/tts-cost.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { PublicationRecordPanel } from './PublishDialog.js'
 import { Select } from './Select.js'
 
 interface ListenPanelProps {
@@ -19,8 +23,45 @@ interface ListenPanelProps {
   text: string
   scope?: string
   demo?: boolean
+  /**
+   * 发表台账挂靠的内容 id。不传时面板按 `scope`（整章朗读时就是章节 id）自行解析最近一条内容；
+   * 解析不到就不显示「记录这次发表」区。
+   */
+  contentId?: string | null
+  /**
+   * 播客升级（v0.3）：播客稿上下文。给了才显示「编辑脚本」「重新生成此段」「整本书播客化」，
+   * 编辑与段级重做都会把新脚本覆盖式存回同一 artifact scope（版本快照由既有
+   * `lab_artifact_versions` 逐次 save 承担）。
+   */
+  podcast?: ListenPodcastContext | null
+  /** 整本书播客化的选集列表（每集 = 一章的最新脚本）；多于一条时显示选集条与整本打包导出。 */
+  episodes?: ListenPodcastEpisode[]
+  /** 编辑保存 / 段级重做后通知宿主刷新选集与状态。 */
+  onPodcastChanged?(): void
+  /** 「整本书播客化」入口回调（由 Reader 提供确认弹窗与队列启动）。 */
+  onPodcastWholeBook?(): void
   onSettingsChanged?(settings: SettingsView): void
   onClose(): void
+}
+
+export interface ListenPodcastContext {
+  chapterId: string
+  artifactId: string | null
+  /** artifact scope（`chapter:<id>`），编辑后的脚本覆盖写回这里。 */
+  scope: string
+  /** 原 artifact 的 meta JSON；覆盖保存时透传，保留 request/label 归属。 */
+  meta?: string | null
+  /** 本次整本书播客运行（音频模式下给出整本/本集 MP3 导出）。 */
+  run?: { runId: string; mode: 'script' | 'script-audio' } | null
+}
+
+export interface ListenPodcastEpisode {
+  chapterId: string
+  artifactId: string
+  title: string
+  text: string
+  meta?: string | null
+  run?: { runId: string; mode: 'script' | 'script-audio' } | null
 }
 
 const RESUME_PREFIX = 'reading-notes-listen-'
@@ -114,21 +155,156 @@ function clearResumeIndex(scope: string | undefined): void {
   }
 }
 
+// —— 播客脚本编辑与段级重做的纯函数（导出供确定性测试） ——
+
+/** 与 `listen-script` 的 SPEAKER_LINE 同形的行级判据：编辑器只需要「这是不是某人的台词行」。 */
+const PODCAST_TURN_LINE = /^\s*(?:[-*]\s*)?(?:主持人\s*)?([AB])\s*(?:[（(][^）)]{0,20}[）)])?\s*[：:]\s*(.*)$/
+
+export interface PodcastTurnRange {
+  /** 轮次序号（连续同说话人的行合并为一轮，与段级重做的「这一段」口径一致）。 */
+  index: number
+  /** 覆盖的原始行区间 [start, end)，删除/替换时按它回写。 */
+  start: number
+  end: number
+  speaker: 'A' | 'B'
+  text: string
+}
+
+/** 按行把播客稿切成说话轮次（含行号），供「重新生成此段」定位替换范围。 */
+export function podcastTurnRanges(script: string): PodcastTurnRange[] {
+  const lines = script.replace(/\r\n?/g, '\n').split('\n')
+  const turns: PodcastTurnRange[] = []
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? ''
+    const match = PODCAST_TURN_LINE.exec(line)
+    if (!match) {
+      // 折行接在上一轮末尾（与 `parseListenScript` 的续行口径一致：英文两侧才补空格）。
+      const previous = turns[turns.length - 1]
+      if (previous && line.trim()) {
+        const rest = line.trim()
+        previous.end = index + 1
+        previous.text = previous.text
+          ? /[A-Za-z0-9]$/.test(previous.text) && /^[A-Za-z0-9]/.test(rest)
+            ? `${previous.text} ${rest}`
+            : `${previous.text}${rest}`
+          : rest
+      }
+      continue
+    }
+    const speaker: 'A' | 'B' = match[1] === 'A' ? 'A' : 'B'
+    const body = (match[2] ?? '').trim()
+    const previous = turns[turns.length - 1]
+    const between = previous ? lines.slice(previous.end, index) : []
+    const onlyBlankBetween = between.every((item) => !item.trim())
+    if (previous && previous.speaker === speaker && onlyBlankBetween) {
+      previous.end = index + 1
+      previous.text = previous.text ? `${previous.text}${body}` : body
+      continue
+    }
+    turns.push({ index: 0, start: index, end: index + 1, speaker, text: body })
+  }
+  return turns.map((turn, index) => ({ ...turn, index }))
+}
+
+/** 用新台词行替换该轮覆盖的原始行；只动这一轮，其余行原样保留。 */
+export function splicePodcastTurn(script: string, range: PodcastTurnRange, newLine: string): string {
+  const lines = script.replace(/\r\n?/g, '\n').split('\n')
+  lines.splice(range.start, range.end - range.start, newLine)
+  return lines.join('\n')
+}
+
+/**
+ * 编辑脚本的行级提示：列出「会被解析丢弃」的行（标题、列表、括注、shownotes 等，
+ * 与 `parseListenScript` 的 NON_DIALOGUE_LINE 同口径）。解析本身按既有容错继续，
+ * 这里只做可见性提示，不阻止保存。
+ */
+const PODCAST_DROPPED_LINE =
+  /^(?:#{1,6}\s|[-*_]{3,}$|\||>|[-*+]\s|\d+\.\s|[（(【\[]|本期|参考|嘉宾|时间轴|制作|剪辑|音乐|BGM|片头|片尾|开场|结束|完$|THE END|Shownotes|简介|标题|封面)/i
+
+export function podcastScriptIssues(script: string, segmentsCount: number): string[] {
+  const issues: string[] = []
+  if (segmentsCount === 0) {
+    issues.push(t('解析不出任何对白：每行请以「A：」或「B：」开头。'))
+    return issues
+  }
+  const lines = script.replace(/\r\n?/g, '\n').split('\n')
+  let speakerLines = 0
+  for (const line of lines) {
+    if (PODCAST_TURN_LINE.test(line)) speakerLines += 1
+  }
+  if (speakerLines === 0) issues.push(t('这一版没有 A/B 台词行，播放会退回单音色朗读。'))
+  const dropped = lines.filter((line) => line.trim() && !PODCAST_TURN_LINE.test(line) && PODCAST_DROPPED_LINE.test(line.trim()))
+  for (const line of dropped.slice(0, 5)) {
+    issues.push(`${t('这些行没有 A/B 标记，不会朗读：')}${line.trim().slice(0, 30)}`)
+  }
+  return issues
+}
+
+/** 台账备注关联导出文件名：已有备注保留，追加「导出文件：x.mp3」，重复关联不叠加。 */
+export function mergePublicationNote(existing: string | null | undefined, fileName: string): string {
+  const stamp = `${t('导出文件')}：${fileName}`
+  const trimmed = existing?.trim() ?? ''
+  if (!trimmed) return stamp
+  if (trimmed.includes(fileName)) return trimmed
+  return `${trimmed}（${stamp}）`
+}
+
 export function ListenPanel({
   title,
   text,
   scope,
   demo = false,
+  contentId = null,
+  podcast = null,
+  episodes,
+  onPodcastChanged,
+  onPodcastWholeBook,
   onSettingsChanged,
   onClose,
 }: ListenPanelProps): JSX.Element {
   useLocale()
+  // —— 播客升级（v0.3）：选集 / 脚本编辑 / 段级重做的状态 ——
+  const [epIndex, setEpIndex] = useState(0)
+  const episode = episodes && episodes.length > 0 ? (episodes[Math.min(epIndex, episodes.length - 1)] ?? null) : null
+  const baseText = episode ? episode.text : text
+  const podcastCtx: ListenPodcastContext | null = episode
+    ? {
+        chapterId: episode.chapterId,
+        artifactId: episode.artifactId,
+        scope: `chapter:${episode.chapterId}`,
+        meta: episode.meta ?? null,
+        run: episode.run ?? null,
+      }
+    : podcast
+  // `podcastCtx` 每次渲染都可能是新对象（宿主常传内联字面量），需要重置时的快照走 ref，
+  // 避免把它放进 effect 依赖后每次渲染都触发复位（切章会丢编辑草稿与续听位置）。
+  const podcastCtxRef = useRef(podcastCtx)
+  useEffect(() => {
+    podcastCtxRef.current = podcastCtx
+  })
+  const [scriptOverride, setScriptOverride] = useState<string | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(podcastCtx?.artifactId ?? null)
+  const [regenBusy, setRegenBusy] = useState<number | null>(null)
+  const [savedFileName, setSavedFileName] = useState<string | null>(null)
+  const [bookAudioBusy, setBookAudioBusy] = useState(false)
+  // 换集 / 换内容时丢弃未保存的编辑与覆盖稿，并把台账锚点切到新集上。
+  useEffect(() => {
+    setScriptOverride(null)
+    setEditing(false)
+    setRegenBusy(null)
+    setSavedFileName(null)
+    setActiveArtifactId(podcastCtxRef.current?.artifactId ?? null)
+  }, [baseText])
   // 截断状态由内容派生，不放 state：切章节时 `text` 变了它就自己跟着变，
   // 不会像 `notice` 那样被复位逻辑覆盖掉。
-  const { text: spokenText, truncated } = useMemo(() => listenSourceText(text), [text])
+  const { text: spokenText, truncated } = useMemo(() => listenSourceText(scriptOverride ?? baseText), [scriptOverride, baseText])
   const segments = useMemo(() => parseListenScript(spokenText), [spokenText])
   const dialogue = segments.some((segment) => segment.speaker !== null)
-  const initialResume = useMemo(() => readResumeIndex(scope, segments.length), [scope, segments.length])
+  const activeTitle = episode ? episode.title : title
+  const resumeScope = episode ? `chapter:${episode.chapterId}` : scope
+  const initialResume = useMemo(() => readResumeIndex(resumeScope, segments.length), [resumeScope, segments.length])
   const [index, setIndex] = useState(initialResume)
   const [playing, setPlaying] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -158,6 +334,13 @@ export function ListenPanel({
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
   const [minimized, setMinimized] = useState(false)
+  /**
+   * 发表台账：`anchorId` 是这次音频对应的那份生成内容（没有就不显示记录区），
+   * `audioSaved` 表示整章音频已经真的落到磁盘上——只有那一刻才出现记录区，
+   * 生成完但没保存的状态下让用户登记「发表」会记下一件其实没发生的事。
+   */
+  const [anchorId, setAnchorId] = useState<string | null>(contentId)
+  const [audioSaved, setAudioSaved] = useState(false)
   const exportCancelRef = useRef(false)
   const currentRef = useRef<HTMLButtonElement | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
@@ -289,7 +472,29 @@ export function ListenPanel({
     setFullAudioBase64(null)
     setFullAudioMp3Base64(null)
     setFullAudioDuration(0)
+    // 刚丢掉的音频不属于「已导出」了：记录区跟着一起收起来，否则会停在一份已经作废的导出上。
+    setAudioSaved(false)
   }, [speed, voiceA, voiceB, voiceEn, gapSeconds])
+
+  /** 台账锚点：播客稿覆盖保存后的最新版优先，其次调用方传的 id，再按 `scope`（整章朗读传的就是章节 id）找最近一条生成内容。 */
+  useEffect(() => {
+    if (activeArtifactId) {
+      setAnchorId(activeArtifactId)
+      return
+    }
+    if (contentId) {
+      setAnchorId(contentId)
+      return
+    }
+    const chapterId = resumeScope && /^[0-9a-f-]{36}$/i.test(resumeScope) ? resumeScope : null
+    let cancelled = false
+    void resolvePublicationAnchor({ chapterId }).then((id) => {
+      if (!cancelled) setAnchorId(id)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [contentId, resumeScope, activeArtifactId])
 
   /**
    * 内容 / scope 变化时复位播放位置。
@@ -307,12 +512,13 @@ export function ListenPanel({
     setError(null)
     userPausedRef.current = false
     setNotice(initialResume > 0 ? t('已从上次位置继续') : null)
+    setAudioSaved(false)
   }, [initialResume, segments])
 
   useEffect(() => {
     // 写入前 clamp：换章节的那一帧 `index` 还是旧值，越界的续听位置没有意义。
-    saveResumeIndex(scope, Math.min(index, Math.max(0, segments.length - 1)), segments.length)
-  }, [scope, index, segments.length])
+    saveResumeIndex(resumeScope, Math.min(index, Math.max(0, segments.length - 1)), segments.length)
+  }, [resumeScope, index, segments.length])
 
   useEffect(() => {
     if (!sleepMinutes) return
@@ -360,7 +566,7 @@ export function ListenPanel({
           if (watchdog) window.clearInterval(watchdog)
           if (index + 1 < segments.length) setIndex(index + 1)
           else {
-            clearResumeIndex(scope)
+            clearResumeIndex(resumeScope)
             setSleepMinutes(0)
             setPlaying(false)
             setPaused(false)
@@ -450,7 +656,7 @@ export function ListenPanel({
       userPausedRef.current = false
       setAudioLoading(false)
     }
-  }, [playing, index, segments, speed, voiceA, voiceB, voiceEn, scope, ttsStatus, prefetch])
+  }, [playing, index, segments, speed, voiceA, voiceB, voiceEn, resumeScope, ttsStatus, prefetch])
 
   useEffect(
     () => () => {
@@ -613,11 +819,15 @@ export function ListenPanel({
    */
   async function saveFullAudio(): Promise<void> {
     if (!fullAudioBase64) return
+    const fileName = `${t('页边')}-${activeTitle}-${t('整章')}.wav`
     try {
-      const result = await bridge.saveAudio(fullAudioBase64, `${t('页边')}-${title}-${t('整章')}.wav`)
+      const result = await bridge.saveAudio(fullAudioBase64, fileName)
       if (result.saved) {
         setError(null)
         setFullAudioBase64(null)
+        setAudioSaved(true)
+        setSavedFileName(result.path ?? fileName)
+        setNotice(`${t('已导出')} ${result.path ?? fileName}`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -626,11 +836,15 @@ export function ListenPanel({
 
   async function saveFullAudioMp3(): Promise<void> {
     if (!fullAudioMp3Base64) return
+    const fileName = `${t('页边')}-${activeTitle}-${t('整章')}.mp3`
     try {
-      const result = await bridge.saveAudio(fullAudioMp3Base64, `${t('页边')}-${title}-${t('整章')}.mp3`)
+      const result = await bridge.saveAudio(fullAudioMp3Base64, fileName)
       if (result.saved) {
         setError(null)
         setFullAudioMp3Base64(null)
+        setAudioSaved(true)
+        setSavedFileName(result.path ?? fileName)
+        setNotice(`${t('已导出')} ${result.path ?? fileName}`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -639,6 +853,215 @@ export function ListenPanel({
 
   function cancelFullAudio(): void {
     exportCancelRef.current = true
+  }
+
+  /**
+   * 台账联动（升级项四）：用户在面板里记一笔后，把刚才导出的文件名补写进该条备注。
+   * 走既有 `publications:update`，不新增表；失败只提示，不影响已经写好的台账。
+   */
+  async function linkPublicationFile(publication: { id: string; note: string | null }): Promise<void> {
+    const fileName = savedFileName
+    if (!fileName) return
+    const nextNote = mergePublicationNote(publication.note, fileName)
+    if (nextNote === (publication.note ?? '').trim()) return
+    try {
+      await bridge.updatePublication(publication.id, { note: nextNote })
+    } catch (err) {
+      reportRendererError('listen-publication-note', err)
+      setNotice(t('发表已记录，但导出文件名写入备注失败，可在内容库里手动补充。'))
+    }
+  }
+
+  /**
+   * 播客稿覆盖保存（升级项三）：走既有 `lab:artifact-save`，同 tool+scope 每次 save 追加一行，
+   * `lab_artifact_versions` 天然就是版本快照（内容版本历史可回看），不做第二套存盘路径。
+   */
+  async function persistPodcastScript(next: string): Promise<boolean> {
+    const ctx = podcastCtxRef.current
+    if (!ctx) return false
+    let metaObject: Record<string, unknown> = {}
+    if (ctx.meta) {
+      try {
+        const parsed = JSON.parse(ctx.meta) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) metaObject = parsed as Record<string, unknown>
+      } catch {
+        // 旧 meta 是坏 JSON：覆盖保存时重建最小 meta，而不是让编辑失败。
+      }
+    }
+    const meta = {
+      ...metaObject,
+      request: metaObject.request ?? { tool: 'podcast' as const, chapterId: ctx.chapterId },
+      chapterId: ctx.chapterId,
+      label: typeof metaObject.label === 'string' && metaObject.label ? metaObject.label : activeTitle,
+    }
+    try {
+      const saved = await saveLabArtifact('podcast', activeTitle, next, meta as unknown as Parameters<typeof saveLabArtifact>[3], ctx.scope)
+      setScriptOverride(next)
+      setActiveArtifactId(saved.id)
+      onPodcastChanged?.()
+      return true
+    } catch (err) {
+      reportRendererError('podcast-script-save', err)
+      setError(`${t('脚本保存失败：')}${messageOf(err)}`)
+      return false
+    }
+  }
+
+  function startEditing(): void {
+    setDraft(scriptOverride ?? baseText)
+    setEditing(true)
+    setError(null)
+  }
+
+  async function saveDraft(): Promise<void> {
+    const parsedCount = parseListenScript(listenSourceText(draft).text).length
+    if (parsedCount === 0) {
+      setError(podcastScriptIssues(draft, 0)[0] ?? t('解析不出任何对白：每行请以「A：」或「B：」开头。'))
+      return
+    }
+    if (await persistPodcastScript(draft)) {
+      setEditing(false)
+      setNotice(t('脚本已保存，旧版本保留在内容版本历史里。'))
+    }
+  }
+
+  /** 段级重做（升级项三）：只重写这一个说话轮次，其余句子文本不变、单句缓存原样复用。 */
+  async function regenerateTurn(segmentIndex: number): Promise<void> {
+    const ctx = podcastCtxRef.current
+    if (!ctx || regenBusy !== null) return
+    const script = scriptOverride ?? baseText
+    const turns = podcastTurnRanges(script)
+    if (turns.length === 0) {
+      setError(t('这份脚本不是 A/B 对白格式，无法按段重做；可以先编辑脚本。'))
+      return
+    }
+    // 句 → 轮：按「连续同说话人」分组，再用组内首句在行级轮次里前缀定位（失败退回位置对齐）。
+    let groupStart = segmentIndex
+    while (groupStart > 0 && segments[groupStart - 1]?.speaker === segments[segmentIndex]?.speaker) groupStart -= 1
+    let groupEnd = segmentIndex
+    while (groupEnd + 1 < segments.length && segments[groupEnd + 1]?.speaker === segments[segmentIndex]?.speaker) groupEnd += 1
+    let groupIndex = 0
+    for (let i = 0; i < groupStart; i++) {
+      if (i > 0 && segments[i]?.speaker !== segments[i - 1]?.speaker) groupIndex += 1
+    }
+    const groupText = segments.slice(groupStart, groupEnd + 1).map((item) => item.text).join('').replace(/\s+/g, '')
+    const matched =
+      turns.find((turn) => groupText && turn.text.replace(/\s+/g, '').startsWith(groupText.slice(0, 12))) ??
+      turns[Math.min(groupIndex, turns.length - 1)]!
+    const turnPosition = turns.indexOf(matched)
+    setRegenBusy(turnPosition)
+    setError(null)
+    try {
+      const before = turns.slice(Math.max(0, turnPosition - 3), turnPosition).map((turn) => `${turn.speaker}：${turn.text}`)
+      const after = turns.slice(turnPosition + 1, turnPosition + 4).map((turn) => `${turn.speaker}：${turn.text}`)
+      const line = await bridge.regeneratePodcastSegment({
+        chapterId: ctx.chapterId,
+        speaker: matched.speaker,
+        current: matched.text,
+        before,
+        after,
+      })
+      const spliced = splicePodcastTurn(script, matched, line)
+      const saved = await persistPodcastScript(spliced)
+      if (saved) setNotice(t('这一段已重新生成；其余段音频复用缓存，播放到这一段会重新合成。'))
+      else setError(t('重做结果没有保存成功，请重试。'))
+    } catch (err) {
+      setError(`${t('这段重做失败：')}${messageOf(err)}`)
+    } finally {
+      setRegenBusy(null)
+    }
+  }
+
+  /**
+   * 整本打包导出（升级项二）：把选集里每一章的脚本按段合成（逐句走主进程 TTS 缓存，
+   * 听过的句子不再计费），拼成一个 MP3 一次性保存。并发与取消语义同「生成整章音频」。
+   */
+  async function generateBookPodcastAudio(): Promise<void> {
+    if (!episodes || episodes.length < 2 || bookAudioBusy) return
+    if (!qwenConfigured) {
+      setError(t('千问 TTS 还没有配置，无法生成整本音频。'))
+      return
+    }
+    const lists = episodes.map((item) => parseListenScript(listenSourceText(item.text).text))
+    const flat = lists.flat()
+    const chars = flat.reduce((sum, item) => sum + item.text.length, 0)
+    const pricePerK = Math.max(0, Number(ttsStatus?.qwen.pricePerK) || 0)
+    const cost = estimateSpeechCost(chars, pricePerK)
+    const estimate = cost === null ? '' : `，${t('按当前设置估算约')} ¥${cost.toFixed(2)}`
+    const confirmed = await confirmDialog({
+      title: t('导出整本播客音频'),
+      message: `${t('将按')} ${episodes.length} ${t('集')}、${t('共')} ${chars.toLocaleString()} ${t('字')}${t('请求千问 TTS 合成整本音频（已合成过的句子复用缓存不再计费）')}${estimate}${t('。实际费用以百炼账单为准，继续？')}`,
+      confirmLabel: t('继续生成'),
+    })
+    if (!confirmed) return
+    setBookAudioBusy(true)
+    setExporting(true)
+    setExportProgress(0)
+    setError(null)
+    setNotice(null)
+    exportCancelRef.current = false
+    let parts: Array<{ base64: string; mime: string } | undefined> = []
+    try {
+      parts = new Array(flat.length)
+      let nextIndex = 0
+      let finished = 0
+      const worker = async (): Promise<void> => {
+        for (;;) {
+          if (exportCancelRef.current) throw new Error('cancelled')
+          const globalIndex = nextIndex
+          nextIndex += 1
+          if (globalIndex >= flat.length) return
+          // 反查该段属于哪一集（保持每集自己的上下文与音色分配）。
+          let episodeIndex = 0
+          let localIndex = globalIndex
+          while (localIndex >= lists[episodeIndex]!.length) {
+            localIndex -= lists[episodeIndex]!.length
+            episodeIndex += 1
+          }
+          const segment = lists[episodeIndex]![localIndex]!
+          const audio = await bridge.synthesizeTts({
+            text: segment.text,
+            voice: remoteVoice(segment.speaker, segment.text),
+          })
+          parts[globalIndex] = { base64: audio.base64, mime: audio.mime }
+          finished += 1
+          setExportProgress(finished)
+        }
+      }
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(FULL_AUDIO_CONCURRENCY, flat.length)) }, worker))
+      if (exportCancelRef.current) throw new Error('cancelled')
+      const combined = await combineAudioSegments(parts.filter(Boolean) as Parameters<typeof combineAudioSegments>[0], gapSeconds)
+      const fileName = `${t('页边')}-${title}-${t('整本播客')}.mp3`
+      const result = await bridge.saveAudio(combined.mp3Base64, fileName)
+      if (result.saved) {
+        setSavedFileName(result.path ?? fileName)
+        setAudioSaved(true)
+        setNotice(`${t('整本播客已导出')} · ${result.path ?? fileName}`)
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === 'cancelled') setNotice(t('已取消生成整本音频。'))
+      else setError(`${t('整本音频导出失败')}：${messageOf(err)}`)
+    } finally {
+      parts.length = 0
+      setBookAudioBusy(false)
+      setExporting(false)
+    }
+  }
+
+  /** 主进程队列（脚本+合成 MP3 模式）产出的整集音频导出：直接取队列文件保存到磁盘。 */
+  async function exportRunAudio(target: 'book' | string): Promise<void> {
+    const runId = podcastCtxRef.current?.run?.runId
+    if (!runId) return
+    try {
+      const result = await bridge.exportBookPodcastAudio({ runId, target })
+      if (result.saved) {
+        setSavedFileName(result.path)
+        setAudioSaved(true)
+        setNotice(`${t('已导出')} ${result.path ?? ''}`)
+      }
+    } catch (err) {
+      setError(`${t('导出失败：')}${messageOf(err)}`)
+    }
   }
 
   const dialogRef = useDialogFocus<HTMLDivElement>(!minimized, onClose, 'button')
@@ -718,8 +1141,20 @@ export function ListenPanel({
         <div className="listen-head">
           <div>
             <h2>{dialogue ? t('双人播客') : t('听读')}</h2>
-            <p>{title}</p>
+            <p>{activeTitle}</p>
           </div>
+          {podcastCtx && episodes && episodes.length > 1 ? (
+            <div className="listen-episode-bar">
+              <span>{t('选集')}</span>
+              <Select
+                className="listen-speed"
+                value={String(Math.min(epIndex, episodes.length - 1))}
+                onChange={(value) => setEpIndex(Number(value) || 0)}
+                ariaLabel={t('选择播客集')}
+                options={episodes.map((item, itemIndex) => ({ value: String(itemIndex), label: `${itemIndex + 1}. ${item.title}` }))}
+              />
+            </div>
+          ) : null}
           <div className="listen-controls">
             <button type="button" className="ghost-button small" onClick={() => jump(index - 1)} disabled={index === 0}>
               {t('上一句')}
@@ -860,15 +1295,41 @@ export function ListenPanel({
                   {t('取消')}
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="ghost-button small"
-                  onClick={() => void generateFullAudio()}
-                  disabled={segments.length === 0 || !configured}
-                  title={!configured ? t('还没有可用的语音合成') : undefined}
-                >
-                  {t('生成整章音频')}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="ghost-button small"
+                    onClick={() => void generateFullAudio()}
+                    disabled={segments.length === 0 || !configured || (bookAudioBusy ? true : exporting)}
+                    title={!configured ? t('还没有可用的语音合成') : undefined}
+                  >
+                    {t('生成整章音频')}
+                  </button>
+                  {episodes && episodes.length > 1 && !exporting ? (
+                    <button
+                      type="button"
+                      className="ghost-button small"
+                      onClick={() => void generateBookPodcastAudio()}
+                      disabled={bookAudioBusy || !qwenConfigured}
+                    >
+                      {bookAudioBusy ? t('生成中…') : t('整本打包导出')}
+                    </button>
+                  ) : null}
+                  {podcastCtx?.run?.mode === 'script-audio' && !exporting && !bookAudioBusy ? (
+                    <>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => void exportRunAudio(podcastCtx.chapterId)}
+                      >
+                        {t('导出本集 MP3')}
+                      </button>
+                      <button type="button" className="text-button" onClick={() => void exportRunAudio('book')}>
+                        {t('导出整本 MP3')}
+                      </button>
+                    </>
+                  ) : null}
+                </>
               )}
               {fullAudioUrl && fullAudioBase64 ? (
                 <button type="button" className="ghost-button small" onClick={() => void saveFullAudio()}>
@@ -894,6 +1355,14 @@ export function ListenPanel({
             <audio className="listen-full-audio-player" controls src={fullAudioUrl} preload="metadata" />
           ) : null}
           {fullAudioDuration > 0 ? <span className="listen-full-audio-meta">{t('约')} {Math.ceil(fullAudioDuration / 60)} {t('分钟')}</span> : null}
+          {audioSaved ? (
+            <PublicationRecordPanel
+              contentId={anchorId}
+              itemTitle={activeTitle}
+              preferredPlatforms={PODCAST_PUBLISH_PLATFORMS}
+              onRecorded={(publication) => void linkPublicationFile(publication)}
+            />
+          ) : null}
         </div>
 
         {ttsStatus && !configured ? (
@@ -913,24 +1382,78 @@ export function ListenPanel({
         {notice ? <div className="inline-notice" role="status">{notice}</div> : null}
         {error ? <div className="inline-error" role="alert">{error}</div> : null}
 
+        {podcastCtx ? (
+          <div className="listen-podcast-actions">
+            <button type="button" className="text-button" onClick={startEditing} disabled={editing}>
+              {editing ? t('编辑中…') : t('编辑脚本')}
+            </button>
+            {onPodcastWholeBook ? (
+              <button type="button" className="text-button" onClick={onPodcastWholeBook}>
+                {t('整本书播客化')}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="listen-body">
-          {segments.length === 0 ? (
+          {editing ? (
+            <div className="listen-script-edit">
+              <textarea
+                className="listen-script-textarea"
+                value={draft}
+                rows={16}
+                onChange={(event) => setDraft(event.target.value)}
+                aria-label={t('编辑播客脚本')}
+              />
+              {podcastScriptIssues(draft, parseListenScript(listenSourceText(draft).text).length).map((issue) => (
+                <p key={issue} className="listen-script-issue">
+                  {issue}
+                </p>
+              ))}
+              <div className="listen-script-edit-actions">
+                <button type="button" className="primary-button small" onClick={() => void saveDraft()}>
+                  {t('保存脚本')}
+                </button>
+                <button type="button" className="ghost-button small" onClick={() => setEditing(false)}>
+                  {t('取消')}
+                </button>
+              </div>
+            </div>
+          ) : segments.length === 0 ? (
             <p className="listen-empty">{t('这一章没有可朗读的文字。')}</p>
           ) : (
-            segments.map((segment, segmentIndex) => (
-              <button
-                key={segmentIndex}
-                ref={segmentIndex === index ? currentRef : undefined}
-                type="button"
-                className={`listen-sentence${segmentIndex === index ? ' is-current' : ''}`}
-                onClick={() => jump(segmentIndex)}
-              >
-                {segment.speaker ? (
-                  <span className={`listen-speaker speaker-${segment.speaker.toLowerCase()}`}>{segment.speaker}</span>
-                ) : null}
-                <span className="listen-sentence-text">{segment.text}</span>
-              </button>
-            ))
+            segments.map((segment, segmentIndex) => {
+              const isTurnEnd =
+                dialogue &&
+                podcastCtx &&
+                (segmentIndex === segments.length - 1 || segments[segmentIndex + 1]?.speaker !== segment.speaker)
+              return (
+                <div className={`listen-sentence-row${segmentIndex === index ? ' is-current' : ''}`} key={segmentIndex}>
+                  <button
+                    ref={segmentIndex === index ? currentRef : undefined}
+                    type="button"
+                    className={`listen-sentence${segmentIndex === index ? ' is-current' : ''}`}
+                    onClick={() => jump(segmentIndex)}
+                  >
+                    {segment.speaker ? (
+                      <span className={`listen-speaker speaker-${segment.speaker.toLowerCase()}`}>{segment.speaker}</span>
+                    ) : null}
+                    <span className="listen-sentence-text">{segment.text}</span>
+                  </button>
+                  {isTurnEnd ? (
+                    <button
+                      type="button"
+                      className="listen-turn-regen text-button"
+                      disabled={regenBusy !== null}
+                      title={t('只重写这一段对白并重新合成这一段音频，其余段复用缓存')}
+                      onClick={() => void regenerateTurn(segmentIndex)}
+                    >
+                      {regenBusy !== null ? t('重做中…') : t('重新生成此段')}
+                    </button>
+                  ) : null}
+                </div>
+              )
+            })
           )}
         </div>
         <p className="listen-foot">

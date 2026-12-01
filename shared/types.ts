@@ -721,6 +721,39 @@ export interface LabReport {
   auditedChars?: number
 }
 
+/** 播客升级（v0.3）：整本书播客化的单集产出（章节脚本 artifact + 可选已合成音频文件）。 */
+export interface PodcastRunEpisode {
+  chapterId: string
+  title: string
+  /** 'cached' 复用既有脚本；'done' 本次生成；'failed' 失败（记录后继续跑）。 */
+  status: 'cached' | 'done' | 'failed'
+  artifactId?: string
+  audioPath?: string
+  error?: string
+}
+
+export interface PodcastBookProgressEvent {
+  runId: string
+  bookId: string
+  phase: 'episode-start' | 'cached' | 'done' | 'failed'
+  chapterId: string
+  chapterTitle: string
+  done: number
+  total: number
+  error?: string
+}
+
+export interface PodcastBookDoneEvent {
+  runId: string
+  bookId: string
+  mode: 'script' | 'script-audio'
+  cancelled: boolean
+  done: number
+  total: number
+  episodes: PodcastRunEpisode[]
+  failures: Array<{ chapterId: string; title: string; message: string }>
+}
+
 /** 关系图节点类型；数组为唯一来源（`shared/schemas.ts` 的 `z.enum` 读它）。 */
 export const RELATION_NODE_KINDS = ['person', 'organization', 'place', 'event', 'concept'] as const
 
@@ -1391,6 +1424,29 @@ export interface SaveImagesResult {
   count: number
 }
 
+/** 分享页插图候选：从章节 HTML 里收集的内联 `<img>`（`electron/image-compress.ts`）。 */
+export interface IllustrationCandidate {
+  /** `chapterId:sha256(src)[0:16]`，压缩通道按它回源定位原图。 */
+  id: string
+  chapterId: string
+  chapterTitle: string
+  alt: string
+  caption: string
+  mime: string
+  originalBytes: number
+  /** 选图弹窗用的缩略图（长边 ≤240 的 data URL）；生成失败时为空串。 */
+  thumbDataUrl: string
+}
+
+/** `app:compress-images` 的返回：可直接内联进分享页的压缩图。 */
+export interface CompressedIllustration {
+  id: string
+  dataUrl: string
+  mime: string
+  originalBytes: number
+  compressedBytes: number
+}
+
 export interface ReadingPositionRecord {
   chapterId: string
   bookId: string
@@ -1439,6 +1495,111 @@ export interface PdfAnnotation {
   color: PdfAnnotationColor
   createdAt: string
   updatedAt: string
+}
+
+/**
+ * 发表平台白名单（台账级发表追踪的唯一来源）。
+ *
+ * `shared/ipc-schemas.ts` 的 `z.enum` 与 UI 的平台 chips 都从这里派生：以前这类枚举
+ * （`PDF_ANNOTATION_COLORS`、`BOOK_SHELF_STATUSES`）的经验是，一旦在 schema / 组件里各抄一份，
+ * 加一个平台就会出现「主进程用『参数无效』拒绝合法操作」的漂移。
+ */
+export const PUBLISH_PLATFORMS = [
+  'wechat',
+  'zhihu',
+  'xiaohongshu',
+  'jike',
+  'douban',
+  'bilibili',
+  'blog',
+  'newsletter',
+  'xiaoyuzhou',
+  'apple-podcast',
+  'ximalaya',
+  'other',
+] as const
+
+export type PublishPlatform = (typeof PUBLISH_PLATFORMS)[number]
+
+/**
+ * 平台显示名。存的是**中文原文**（i18n key），渲染处再 `t()`：
+ * 模块顶层调 `t()` 会把 import 那一刻的语言固化（`check:i18n-scope` 会拦）。
+ */
+export const PUBLISH_PLATFORM_LABELS: Record<PublishPlatform, string> = {
+  wechat: '公众号',
+  zhihu: '知乎',
+  xiaohongshu: '小红书',
+  jike: '即刻',
+  douban: '豆瓣',
+  bilibili: 'B站',
+  blog: '博客',
+  newsletter: 'Newsletter',
+  xiaoyuzhou: '小宇宙',
+  'apple-podcast': '苹果播客',
+  ximalaya: '喜马拉雅',
+  other: '其他',
+}
+
+/** 列表徽标用的单字缩写；「其他」在徽标位置显示自填名，取不到时回退这里。 */
+export const PUBLISH_PLATFORM_SHORTS: Record<PublishPlatform, string> = {
+  wechat: '微',
+  zhihu: '知',
+  xiaohongshu: '红',
+  jike: '刻',
+  douban: '瓣',
+  bilibili: 'B',
+  blog: '博',
+  newsletter: 'N',
+  xiaoyuzhou: '宇',
+  'apple-podcast': '播',
+  ximalaya: '喜',
+  other: '他',
+}
+
+/** 播客系平台：音频导出后的记录区默认预选这些，用户不必在一堆图文平台里找。 */
+export const PODCAST_PUBLISH_PLATFORMS: readonly PublishPlatform[] = [
+  'xiaoyuzhou',
+  'apple-podcast',
+  'ximalaya',
+]
+
+/** 一条发表台账：一份内容在某个平台的一次发布。删除即硬删，不进回收站。 */
+export interface Publication {
+  id: string
+  contentId: string
+  platform: PublishPlatform
+  /** `platform === 'other'` 时的自填平台名，其余为 null。 */
+  platformCustom: string | null
+  url: string | null
+  /** 发表日期，`YYYY-MM-DD`（本地日历日，不带时分秒）。 */
+  publishedAt: string
+  note: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PublicationDraft {
+  contentId: string
+  platform: PublishPlatform
+  platformCustom?: string | null
+  url?: string | null
+  publishedAt: string
+  note?: string | null
+}
+
+export interface PublicationPatch {
+  platform?: PublishPlatform
+  platformCustom?: string | null
+  url?: string | null
+  publishedAt?: string
+  note?: string | null
+}
+
+/** 内容的连载设定（`lab_artifact_versions` 上的 series_no / series_date）。 */
+export interface ContentSeries {
+  contentId: string
+  seriesNo: number | null
+  seriesDate: string | null
 }
 
 export interface ReadingBookmark {
@@ -1911,8 +2072,30 @@ export interface ReadingApi {
   mergeNoteTags(tags: string[], canonical: string): Promise<number>
   findDuplicateNotes(): Promise<LabDuplicatePair[]>
   mergeNotes(keepId: string, mergeId: string): Promise<Note>
+  /** 播客升级（v0.3）：整本书播客化任务。`mode='script-audio'` 时每章脚本完成后在后台合成整集 MP3。 */
+  startBookPodcast(input: {
+    bookId: string
+    mode?: 'script' | 'script-audio'
+    refresh?: boolean
+  }): Promise<{ runId: string; total: number }>
+  cancelBookPodcast(runId: string): Promise<{ ok: boolean }>
+  getBookPodcastRun(runId: string): Promise<PodcastBookDoneEvent | null>
+  /** `target='book'` 打包整本；否则按章节 id 导出单集。弹保存对话框，取消时 saved=false。 */
+  exportBookPodcastAudio(input: { runId: string; target: string }): Promise<{ saved: boolean; path: string | null }>
+  /** 段级重做：只重写播客稿中的一个说话轮次，返回归一化的单行（`A：…`/`B：…`）。 */
+  regeneratePodcastSegment(input: {
+    chapterId: string
+    speaker: 'A' | 'B'
+    current: string
+    before: string[]
+    after: string[]
+  }): Promise<string>
   saveImage(dataUrl: string, defaultName: string): Promise<SaveFileResult>
   saveImages(images: Array<{ dataUrl: string; name: string }>, defaultDirName: string): Promise<SaveImagesResult>
+  /** 分享页插图：列出本书可内联的图片（带缩略图，按章节顺序）。 */
+  listBookIllustrations(bookId: string): Promise<IllustrationCandidate[]>
+  /** 分享页插图：把选中的图片引用压缩成可内联的 data URL（长边降采样 + WebP/PNG 启发式）。 */
+  compressImages(ids: string[], maxSide?: number | null, quality?: number | null): Promise<CompressedIllustration[]>
   saveAudio(base64: string, defaultName: string): Promise<SaveFileResult>
   /**
    * 整章音频导出的分段 Buffer 直写：渲染层把编码结果按 ≤2MB 分片追加到主进程暂存文件
@@ -2009,6 +2192,22 @@ export interface ReadingApi {
   }): Promise<PdfAnnotation>
   updatePdfAnnotation(id: string, patch: { note?: string; color?: PdfAnnotationColor }): Promise<PdfAnnotation>
   deletePdfAnnotation(id: string): Promise<void>
+  /**
+   * 发表台账（台账级发表追踪）。删除是硬删：发表记录只是一次「发到了哪里」的事实登记，
+   * 进回收站会让「已发表」徽标在回收站里继续闪烁，所以 `deletePublication` 不可撤销。
+   */
+  listPublications(contentId?: string | null): Promise<Publication[]>
+  listPublicationsForBook(bookId: string): Promise<Publication[]>
+  createPublication(input: PublicationDraft): Promise<Publication>
+  updatePublication(id: string, patch: PublicationPatch): Promise<Publication>
+  deletePublication(id: string): Promise<void>
+  /** 全部连载设定（只返回设过序号或目标日期的内容），供内容库徽标与逾期判定使用。 */
+  listContentSeries(): Promise<ContentSeries[]>
+  setContentSeries(
+    contentId: string,
+    seriesNo: number | null,
+    seriesDate: string | null,
+  ): Promise<ContentSeries>
   getNoteQuality(): Promise<NoteQualitySummary>
   getSyncStatus(): Promise<SyncStatus>
   getWebDavConfig(): Promise<WebDavConfigView>
@@ -2065,6 +2264,8 @@ export interface ReadingApi {
   onBookTranslationProgress(cb: (event: BookTranslationProgress) => void): () => void
   onBookTranslationDone(cb: (event: BookTranslationDoneEvent) => void): () => void
   onBookComposeProgress(cb: (event: BookComposeProgress) => void): () => void
+  onBookPodcastProgress(cb: (event: PodcastBookProgressEvent) => void): () => void
+  onBookPodcastDone(cb: (event: PodcastBookDoneEvent) => void): () => void
   onSemanticReady(cb: () => void): () => void
   onAppNotice(cb: (notice: AppNotice) => void): () => void
 }

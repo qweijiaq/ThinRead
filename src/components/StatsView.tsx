@@ -4,7 +4,14 @@ import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { AiUsageSummary, BookSummary, NoteQualitySummary } from '../../shared/types.js'
 import { sharePalette, type ShareTheme } from '../lib/share-card.js'
 import { messageOf } from '../lib/errors.js'
+import { usePublications } from '../hooks/usePublications.js'
+import { platformDistribution } from '../lib/publish-tracking.js'
 import { t, useLocale } from '../lib/i18n.js'
+import { confirmDialog } from './ConfirmDialog.js'
+import { Select } from './Select.js'
+import { XhsCarouselDialog } from './XhsCarouselDialog.js'
+import { defaultMeasureContext, planYearReportCarousel, type XhsCarouselPlan } from '../lib/xhs-carousel.js'
+import { buildYearReport, extractSummaryLine, type YearReportInput } from '../lib/year-report.js'
 import {
   getReadingMonth,
   getReadingSummary,
@@ -59,6 +66,13 @@ const HEATMAP_RANGES: ReadonlyArray<{ days: number; label: string }> = [
  */
 const HEAT_THRESHOLDS = [300, 900, 1800] as const
 const HEAT_LEVELS = [0, 1, 2, 3, 4] as const
+
+/**
+ * AI 一句话年度总结的 token 预算估算（与小红书覆盖检查同一套粗算口径）：
+ * lab `annual-report` 在主进程取全库最近 300 条笔记、`notesDigest` 截到 2.4 万字符，按 0.7 token/字估。
+ */
+const AI_SUMMARY_INPUT_TOKENS = 18_000
+const AI_SUMMARY_OUTPUT_TOKENS = 2_000
 
 function heatLevel(seconds: number): number {
   if (seconds <= 0) return 0
@@ -299,6 +313,12 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
   const [offset, setOffset] = useState(0)
   const [heatmapDays, setHeatmapDays] = useState(365)
   const [yearOffset, setYearOffset] = useState(0)
+  // 年度报告入口状态：年份默认今年；AI 总结开关默认关（开着会在生成前明示成本）。
+  const [reportYear, setReportYear] = useState(() => new Date().getFullYear())
+  const [withAiSummary, setWithAiSummary] = useState(false)
+  const [reportBusy, setReportBusy] = useState<'reading' | 'ai' | null>(null)
+  const [reportPlan, setReportPlan] = useState<XhsCarouselPlan | null>(null)
+  const [reportOpen, setReportOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [imageBusy, setImageBusy] = useState<ImageBusy | null>(null)
   const [savingReview, setSavingReview] = useState(false)
@@ -313,6 +333,15 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
   const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null)
   const [noteQuality, setNoteQuality] = useState<NoteQualitySummary | null>(null)
   const [qualityError, setQualityError] = useState<string | null>(null)
+  /**
+   * 产出：发表台账（全量）+ 已采纳草稿数。
+   *
+   * `usePublications` 一次拉全库台账，`platformDistribution` 在前端聚合，
+   * 不新增统计通道——台账本机规模小，聚合口径又能跟内容库共用同一份行数据。
+   * 已采纳草稿数走 `listContentPage` 的 `total`（服务端计数），不取回整页条目。
+   */
+  const ledger = usePublications()
+  const [adoptedCount, setAdoptedCount] = useState<number | null>(null)
   /**
    * 失效刷新计数（#156）。统计来自三处会变的来源：本机 localStorage 里的阅读记录、
    * 主进程的 AI 用量表、笔记表。原来 `summary`/`heatmap`/`month`/`year` 全部 `useMemo(..., [])`、
@@ -331,6 +360,25 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
     const map = new Map(books.map((book) => [book.id, book.title]))
     return (bookId: string) => map.get(bookId) ?? t('已移除的书')
   }, [books])
+
+  /**
+   * 年份下拉的候选：轻量来源（书目时间、发表台账、本机阅读统计逐年回扫 10 年）取并集，
+   * 挂载时不再为「列年份」拉全库笔记；点生成后 `buildYearReport` 才是权威口径。
+   */
+  const reportYears = useMemo(() => {
+    const years = new Set<number>([new Date().getFullYear()])
+    const pushYear = (value: string | null | undefined): void => {
+      const parsed = Number((value ?? '').slice(0, 4))
+      if (Number.isInteger(parsed) && parsed >= 1970) years.add(parsed)
+    }
+    for (const book of books) pushYear(book.lastOpenedAt ?? book.createdAt)
+    for (const item of ledger.publications) pushYear(item.publishedAt)
+    for (let scan = 0; scan >= -10; scan--) {
+      const scanned = getReadingYear(scan)
+      if (scan === 0 || scanned.seconds > 0) years.add(scanned.year)
+    }
+    return [...years].sort((left, right) => right - left)
+  }, [books, ledger.publications, statsTick])
 
   useEffect(() => {
     let cancelled = false
@@ -355,6 +403,16 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         if (cancelled) return
         setNoteQuality(null)
         setQualityError(`${t('读取笔记质量失败：')}${messageOf(error)}`)
+      })
+    void bridge
+      .listContentPage({ status: 'adopted', limit: 1 })
+      .then((page) => {
+        if (!cancelled) setAdoptedCount(page.total)
+      })
+      .catch(() => {
+        // 产出区块的另一半（发表次数）来自 ledger，这里失败只让「已采纳」显示成占位符，
+        // 不抢 `qualityError` 的坑：那个文案挂在 AI 用量/笔记质量两处，混用会指错原因。
+        if (!cancelled) setAdoptedCount(null)
       })
     return () => {
       cancelled = true
@@ -410,6 +468,96 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
     await runImageExport(mode, name, () => drawStatsImage(summary, month, year, previousYear, titleOf, mode))
   }
 
+  /**
+   * 年度报告（v0.3）。数据组装全程本地：书目（props 里已有）、全库笔记、按天阅读秒数
+   * （`getReadingStats`）、发表台账（`ledger`）、活跃内容创建时间；「AI 一句话年度总结」
+   * 是默认关闭的可选项，走既有 lab 工具通道 `runLab('annual-report')`，发起前明示成本。
+   */
+  async function collectDraftCreatedAts(): Promise<string[]> {
+    const createdAts: string[] = []
+    let offset = 0
+    // `status='active'` 与内容库默认视图同口径（排除归档/删除）；封顶 2 000 条，
+    // 再多样本年份的「产出草稿」也只影响这一个数字，不值得把渲染线程挂住。
+    for (;;) {
+      const page = await bridge.listContentPage({ status: 'active', limit: 200, offset })
+      createdAts.push(...page.items.map((item) => item.createdAt))
+      offset += page.items.length
+      if (page.items.length === 0 || offset >= Math.min(page.total, 2000)) break
+    }
+    return createdAts
+  }
+
+  /** 确认后生成一句话总结；失败或用户取消返回 null，报告本体照常生成。 */
+  async function generateAiSummaryLine(): Promise<string | null> {
+    const settings = await bridge.getSettings().catch(() => null)
+    const price = settings ? settings.aiPricing[settings.notesModel || settings.model] : null
+    const costHint = price
+      ? `，${t('估算约')} ¥${(
+          (AI_SUMMARY_INPUT_TOKENS / 1_000_000) * price.inputPerMTokens +
+          (AI_SUMMARY_OUTPUT_TOKENS / 1_000_000) * price.outputPerMTokens
+        ).toFixed(3)}`
+      : ''
+    const confirmed = await confirmDialog({
+      title: t('AI 一句话年度总结'),
+      message: `${t('这会调用工作台模型生成一次年度总结：按全库最近 300 条笔记取样，预计输入约')} ${AI_SUMMARY_INPUT_TOKENS.toLocaleString()} token，${t('输出约')} ${AI_SUMMARY_OUTPUT_TOKENS.toLocaleString()} token${costHint}。${t('实际费用以你在设置里填写/配置的价格为准；继续？')}`,
+      confirmLabel: t('生成总结'),
+    })
+    if (!confirmed) return null
+    setReportBusy('ai')
+    try {
+      const labReport = await bridge.runLab({ tool: 'annual-report' })
+      return extractSummaryLine(labReport.markdown)
+    } catch (error) {
+      setNotice(`${t('AI 年度总结生成失败：')}${messageOf(error)}${t('报告将不带 AI 总结。')}`)
+      return null
+    }
+  }
+
+  async function generateYearReport(): Promise<void> {
+    if (reportBusy !== null) return
+    setReportBusy('reading')
+    setNotice(null)
+    try {
+      const [readingStats, libraryNotes, publications] = await Promise.all([
+        bridge.getReadingStats(),
+        bridge.listLibraryNotes({ limit: 4000 }),
+        ledger.publications.length > 0 ? Promise.resolve(ledger.publications) : bridge.listPublications(),
+      ])
+      const draftCreatedAts = await collectDraftCreatedAts().catch(() => [] as string[])
+      let aiSummary: string | null = null
+      if (withAiSummary) {
+        aiSummary = await generateAiSummaryLine()
+        setReportBusy('reading')
+      }
+      const input: YearReportInput = {
+        books,
+        notes: libraryNotes,
+        readingDays: readingStats.days,
+        publications,
+        contentCreatedAts: draftCreatedAts,
+        aiSummary,
+      }
+      const report = buildYearReport(input, reportYear)
+      if (!report.hasData) {
+        setNotice(`${reportYear} ${t('年还没有可进报告的阅读数据。')}`)
+        return
+      }
+      let brand = ''
+      try {
+        brand = localStorage.getItem('reading-notes-share-brand') ?? ''
+      } catch {
+        // 忽略存储失败。
+      }
+      const plan = planYearReportCarousel(report, { brand, measure: defaultMeasureContext() })
+      setReportPlan(plan)
+      setReportOpen(true)
+    } catch (error) {
+      setNotice(messageOf(error))
+    } finally {
+      setReportBusy(null)
+    }
+  }
+
   function weeklyMarkdown(): string {
     const activeDays = summary.days.slice(-7).filter((day) => day.seconds > 0).length
     const lines = [
@@ -441,6 +589,8 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
     { label: month.label, value: month.seconds },
     { label: t('累计'), value: summary.totalSeconds },
   ]
+  /** 发表按平台的分布（「其他」按自填名分开计），产出区块用它。 */
+  const distribution = platformDistribution(ledger.publications)
 
   return (
     <main className="stats-view">
@@ -800,6 +950,109 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
       </section>
 
       <section className="stats-section">
+        <h3>{t('产出')}</h3>
+        {ledger.error ? (
+          <div className="inline-error" role="alert">
+            {ledger.error}
+            <button type="button" className="text-button" onClick={ledger.refresh}>
+              {t('重试')}
+            </button>
+          </div>
+        ) : adoptedCount === null && ledger.publications.length === 0 ? (
+          <>
+            <p className="muted">{t('还没有可统计的产出。')}</p>
+            <p className="field-hint">{t('让 AI 生成内容并采用，再在内容库里记下它发到了哪个平台，这里就会汇总。')}</p>
+          </>
+        ) : (
+          <>
+            <div className="stats-cards">
+              <div className="stats-card">
+                <span>{t('已采纳草稿')}</span>
+                <strong>{adoptedCount === null ? '—' : adoptedCount.toLocaleString()}</strong>
+              </div>
+              <div className="stats-card">
+                <span>{t('发表总次数')}</span>
+                <strong>{ledger.publications.length.toLocaleString()}</strong>
+              </div>
+              <div className="stats-card">
+                <span>{t('发表过的内容')}</span>
+                <strong>{new Set(ledger.publications.map((item) => item.contentId)).size.toLocaleString()}</strong>
+              </div>
+              <div className="stats-card">
+                <span>{t('涉及平台')}</span>
+                <strong>{distribution.length.toLocaleString()}</strong>
+              </div>
+            </div>
+            {distribution.length > 0 ? (
+              <div className="stats-usage-list">
+                <span className="stats-usage-label">{t('按平台')}</span>
+                {distribution.slice(0, 8).map((item) => (
+                  <div key={`${item.platform}:${item.platformCustom ?? ''}`} className="stats-usage-row">
+                    <span>
+                      <span className="pub-badge" aria-hidden="true">
+                        {item.short}
+                      </span>
+                      {t(item.label)}
+                    </span>
+                    <span>
+                      {item.count.toLocaleString()} {t('次发表')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="field-hint">{t('还没有发表记录：导出之后在弹窗里记一笔，或在内容库里点「记一笔」。')}</p>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="stats-section stats-year-report">
+        <div className="stats-section-head">
+          <h3>{t('年度报告')}</h3>
+        </div>
+        <p>
+          {t('把今年的书、时间、卡片、产出和金句排成 6–9 张小红书图文；数据全部来自本机，默认不调用模型。')}
+        </p>
+        <div className="year-report-controls">
+          <Select
+            ariaLabel={t('选择年份')}
+            value={String(reportYear)}
+            onChange={(value) => {
+              const parsed = Number(value)
+              if (Number.isInteger(parsed)) setReportYear(parsed)
+            }}
+            options={reportYears.map((value) => ({ value: String(value), label: String(value) }))}
+          />
+          <label className="year-report-ai-toggle">
+            <input
+              type="checkbox"
+              checked={withAiSummary}
+              onChange={(event) => setWithAiSummary(event.target.checked)}
+            />
+            {t('AI 一句话年度总结')}
+          </label>
+          <button
+            type="button"
+            className="primary-button small"
+            disabled={reportBusy !== null}
+            onClick={() => void generateYearReport()}
+          >
+            {reportBusy === 'ai'
+              ? t('AI 总结生成中…')
+              : reportBusy === 'reading'
+                ? t('正在汇总年度报告…')
+                : `${t('生成')} ${reportYear} ${t('年度报告')}`}
+          </button>
+        </div>
+        <p className="field-hint">
+          {withAiSummary
+            ? t('AI 总结会调用工作台模型并产生费用（发起前会再确认一次）；关闭时整个报告全程不调用模型。')
+            : t('可选打开「AI 一句话年度总结」：那一步会调用模型并明示估算费用。')}
+        </p>
+      </section>
+
+      <section className="stats-section">
         <h3>{t('笔记质量')}</h3>
         {noteQuality && noteQuality.total > 0 ? (
           <>
@@ -918,6 +1171,16 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         </div>
       ) : null}
       {summary.totalSeconds === 0 ? <p className="field-hint">{t('阅读满 15 秒后才会开始记录。')}</p> : null}
+
+      {reportOpen && reportPlan ? (
+        <XhsCarouselDialog
+          fixedPlan={reportPlan}
+          headingOverride={`${reportYear} ${t('年度读书报告')}`}
+          filePrefix={`${t('页边-')}${reportYear}-`}
+          exportFolderName={`${reportYear} ${t('年度读书报告')}`}
+          onClose={() => setReportOpen(false)}
+        />
+      ) : null}
     </main>
   )
 }
