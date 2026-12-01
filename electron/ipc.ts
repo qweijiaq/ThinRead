@@ -87,7 +87,7 @@ import {
   mergeNotes,
   mergeNoteTags,
   replaceAiNotes,
-  replaceBookChapters,
+  replaceBookChaptersAsync,
   resetChapterFormat,
   renameBook,
   renameChapter,
@@ -110,6 +110,7 @@ import {
   updateBackgroundTask,
 } from './db.js'
 import { searchLibrary } from './search.js'
+import type { SearchResult } from '../shared/types.js'
 import {
   dismissAiJob,
   getAiJob,
@@ -145,6 +146,7 @@ import type { ModelConfig } from './ai/provider.js'
 import { askChapter, createRequestSlot, evaluateExplanation } from './ai/tutor.js'
 import { generateSessionSummary } from './ai/session-summary.js'
 import { traceAsync, tracedGenerateText } from './ai/trace.js'
+import { priceOf } from './ai/usage.js'
 import { getPdfPageCount } from './parsers/pdf.js'
 import { parsePageSelection, VISION_BATCH_SIZE } from './parsers/pdf-vision.js'
 import { classifyImportedChapters, importBookFile, importHighlightEntries, importHighlightsFile, importScannedPdf, importTextBook, importUrlBook, reparseBookFile } from './import.js'
@@ -166,32 +168,21 @@ import { searchIndexAsync, searchIndexIds } from './search-index.js'
 import type {
   AiJobCancelTarget,
   AiJobSnapshot,
-  AiModelListInput,
   BookComposeProgress,
   BookComposeResult,
   BookFormatDoneEvent,
   BookFormatProgress,
   BookTranslationDoneEvent,
   BookTranslationProgress,
-  BookGenre,
   FormatChapterOptions,
   FormatResult,
   BookGenerationDoneEvent,
   BookGenerationProgress,
-  ChapterFlag,
-  ChatMode,
-  ContentApplyAction,
-  ContentFilter,
-  ContentStatus,
-  ChatTurn,
-  CompareComposeInput,
-  CompareNotesInput,
-  ComposeSectionRewriteInput,
   GeneratePartial,
   HighlightImportResult,
   ImportBookOptions,
   LabRequest,
-  LibraryFilter,
+  LabToolId,
   LocalModelDetection,
   Note,
   NoteReport,
@@ -199,32 +190,66 @@ import type {
   OcrErrorEvent,
   OcrImportOptions,
   OcrImportStarted,
-  ReaderStyle,
-  ReadingPlanInput,
   SaveFileResult,
   SaveImagesResult,
-  SessionSummaryInput,
   TestResult,
-  TtsSynthesisRequest,
   ReadingBookmark,
-  ReadingBookmarkDraft,
-  XhsCoverageRequest,
-  RendererErrorReport,
 } from '../shared/types.js'
 import type { TutorContext } from './ai/tutor.js'
 import {
+  aiBookJobsArgs,
+  aiJobCancelArgs,
+  aiJobIdArgs,
+  aiJobStateArgs,
+  aiModelListArgs,
+  appLockArgs,
+  backupIdArgs,
+  bookmarkDraftArgs,
+  bookChapterArgs,
+  bookComposeCompareArgs,
   bookComposeArgs,
+  booksGenreArgs,
   bookFormatArgs,
   bookGenerateArgs,
   bookIdArgs,
   bookTranslateArgs,
   bookReparseArgs,
+  chapterFlagsArgs,
   chapterFormatArgs,
   chapterIdArgs,
   chapterIdsArgs,
+  composeRewriteSectionArgs,
+  contentApplyArgs,
+  contentFavoriteArgs,
+  contentFilterArgs,
+  contentStatusArgs,
+  contentUndoArgs,
+  contentVersionsArgs,
+  copyImageArgs,
+  copyTextArgs,
+  importBookOptionsArgs,
+  importUrlArgs,
+  highlightImportOptionsArgs,
+  idArgs,
+  labArtifactGetArgs,
+  labArtifactListArgs,
   labArtifactArgs,
   labArtifactUpdateArgs,
+  labChatStreamArgs,
+  labMarginNoteArgs,
+  labMergeNotesArgs,
+  labMergeTagsArgs,
+  labPdfPageArgs,
+  labQuizArgs,
+  labQuizCheckArgs,
+  labRunArgs,
+  libraryFilterArgs,
+  libraryTagsArgs,
+  markCreateArgs,
   mergeBooksArgs,
+  notesCompareArgs,
+  notesListArgs,
+  notesRelatedArgs,
   noteDraftArgs,
   noteIdArgs,
   chapterUnderstandImageArgs,
@@ -233,16 +258,78 @@ import {
   chapterSaveContentArgs,
   notePatchArgs,
   notesGenerateArgs,
+  notifyArgs,
+  ocrImportOptionsArgs,
+  openReleaseArgs,
+  partsRenameArgs,
+  preferencesSaveArgs,
+  readerStyleArgs,
+  readerSummaryArgs,
+  readingPageSaveArgs,
+  readingPlanSaveArgs,
   readingPositionArgs,
+  readingStatsMergeArgs,
+  readingStatsRecordArgs,
+  readwiseTestArgs,
+  rendererErrorReportArgs,
+  booksRenameArgs,
+  renameChapterArgs,
+  saveAudioArgs,
+  saveBinaryArgs,
+  saveImageArgs,
+  saveImagesArgs,
   saveTextArgs,
   saveTextFileArgs,
+  searchArgs,
   settingsPatchArgs,
+  shareCopyArgs,
   splitBookArgs,
+  stageAudioChunkArgs,
+  MAX_STAGED_AUDIO_BYTES,
   textImportArgs,
+  ttsSynthesizeArgs,
+  tutorAskStreamArgs,
+  tutorEvaluateArgs,
+  tutorEvaluateStreamArgs,
+  verifyLockArgs,
+  weeklySaveArgs,
+  xhsCoverageArgs,
 } from '../shared/ipc-schemas.js'
 
 import { registerExtrasIpc } from './ipc/extras.js'
 import { parseIpc } from './ipc/parse.js'
+
+/**
+ * 整章音频导出的暂存通道（app:stage-audio-chunk → app:save-audio）。
+ *
+ * 渲染层把 WAV/MP3 编码结果按 ≤2MB 的 Buffer 分片直接追加进临时目录，`combineAudioSegments`
+ * 返回 `staged:<token>:<ext>` 引用；保存时这里认引用、弹既有保存对话框、从暂存目录 copyFile。
+ * 整章音频不再做 base64 往返（45 分钟章节曾是 GB 级峰值内存的主因）。
+ * token 锁死 UUIDv4 形态：暂存文件名由它拼出，不给路径穿越留口子。
+ */
+const AUDIO_STAGED_REF = /^staged:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(wav|mp3)$/
+
+function audioStageDir(): string {
+  return path.join(app.getPath('temp'), 'thinread-audio-stages')
+}
+
+function audioStagePath(token: string, ext: string): string {
+  return path.join(audioStageDir(), `${token}.${ext}`)
+}
+
+function parseStagedAudioRef(value: string): { token: string; ext: 'wav' | 'mp3' } | null {
+  const match = AUDIO_STAGED_REF.exec(value)
+  return match ? { token: match[1]!, ext: match[2] as 'wav' | 'mp3' } : null
+}
+
+/**
+ * `LabRequest.tool` 是 `LabToolId` 联合类型，但 `shared/types.ts` 没有为它维护可派生
+ * `z.enum` 的常量数组；边界 schema 只约束类型与长度，未注册的 tool 由 `runLab`/`labChat`
+ * 的注册表查找回「这个工作台任务暂不支持」拒掉，这里只做类型归一。
+ */
+function asLabRequest(request: Omit<LabRequest, 'tool'> & { tool: string }): LabRequest {
+  return { ...request, tool: request.tool as LabToolId }
+}
 
 type ReadwiseProbe = { status: number } | { error: string }
 
@@ -389,7 +476,7 @@ function cancelTranslations(target?: AiJobCancelTarget, sender?: JobSender | nul
   }
 }
 
-function cancelAllAiJobs(): void {
+export function cancelAllAiJobs(): void {
   cancelNotesRuns()
   cancelFormats()
   cancelTranslations()
@@ -611,6 +698,29 @@ function tutorContextFor(chapterId: string): TutorContext {
 }
 
 let activeImport: AbortController | null = null
+/**
+ * 进行中的长写入（整本导入 / 重新解析）：abort 只能挡住下一批，
+ * 已排队的分批事务要等它落完，退出前靠这个集合做短超时排空。
+ */
+const pendingWrites = new Set<Promise<unknown>>()
+
+function trackedWrite<T>(task: () => Promise<T>): Promise<T> {
+  const promise = task()
+  pendingWrites.add(promise)
+  void promise.catch(() => undefined).then(() => pendingWrites.delete(promise))
+  return promise
+}
+
+/** 退出前调用：取消在途 AI/导入任务，并最多等 timeoutMs 让已开始的写入落完。 */
+export async function drainBeforeQuit(timeoutMs = 4_000): Promise<void> {
+  cancelAllAiJobs()
+  if (pendingWrites.size === 0) return
+  await Promise.race([
+    Promise.allSettled([...pendingWrites]),
+    new Promise((resolve) => setTimeout(resolve, timeoutMs).unref()),
+  ])
+}
+
 /** 正文保存/还原前的上一版 HTML，用于一次「撤销」；不跨重启保存。 */
 const chapterHtmlUndo = new Map<string, { html: string; chars: number }>()
 
@@ -632,6 +742,8 @@ function rememberChapterHtml(chapterId: string): void {
 }
 
 export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: string): void {
+  // 音频暂存目录是随进程的一次性状态：上一次运行留下的残片（导出中断、崩溃、强退）启动即清空。
+  void fs.rm(audioStageDir(), { recursive: true, force: true }).catch(() => undefined)
   configureSemantic(dataDir, () => {
     getWindow()?.webContents.send('semantic:ready')
   })
@@ -711,7 +823,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     activeImport?.abort()
   })
 
-  ipcMain.handle('books:import', async (event, importOptions?: ImportBookOptions) => {
+  ipcMain.handle('books:import', async (event, rawOptions: ImportBookOptions | undefined = undefined) => {
+    const [importOptions] = parseIpc('books:import', importBookOptionsArgs, [rawOptions])
     const win = getWindow()
     const result = win
       ? await dialog.showOpenDialog(win, {
@@ -734,9 +847,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         const pages = parsePageSelection(importOptions.visionPdfPages, total)
         const settings = getActiveSettings('notes')
         const pricing = getAiPricing()
-        const price =
-          pricing[settings.model] ??
-          pricing[Object.keys(pricing).find((key) => key.toLowerCase() === settings.model.toLowerCase()) ?? '']
+        const price = priceOf(pricing, settings.model, settings.provider)
         const cost = price
           ? (pages.length * (2_000 * price.inputPerMTokens + 1_200 * price.outputPerMTokens)) / 1_000_000
           : null
@@ -775,21 +886,23 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     const controller = new AbortController()
     activeImport = controller
     try {
-      return await importBookFile(
-        result.filePaths[0]!,
-        dataDir,
-        {
-          skipReferences: importOptions?.skipReferences === true,
-          deepPdf: importOptions?.deepPdf === true,
-          visionPdf: importOptions?.visionPdf === true,
-          visionPdfMaintainFormat: importOptions?.visionPdfMaintainFormat === true,
-          visionPdfPages: importOptions?.visionPdfPages,
-          visionPdfStructure: importOptions?.visionPdfStructure !== false,
-        },
-        (progress) => {
-          if (!event.sender.isDestroyed()) event.sender.send('docling:progress', progress)
-        },
-        controller.signal,
+      return await trackedWrite(() =>
+        importBookFile(
+          result.filePaths[0]!,
+          dataDir,
+          {
+            skipReferences: importOptions?.skipReferences === true,
+            deepPdf: importOptions?.deepPdf === true,
+            visionPdf: importOptions?.visionPdf === true,
+            visionPdfMaintainFormat: importOptions?.visionPdfMaintainFormat === true,
+            visionPdfPages: importOptions?.visionPdfPages,
+            visionPdfStructure: importOptions?.visionPdfStructure !== false,
+          },
+          (progress) => {
+            if (!event.sender.isDestroyed()) event.sender.send('docling:progress', progress)
+          },
+          controller.signal,
+        ),
       )
     } finally {
       if (activeImport === controller) activeImport = null
@@ -803,14 +916,15 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return importTextBook(input, dataDir)
   })
 
-  ipcMain.handle('books:import-url', async (_event, url: string, importOptions?: ImportBookOptions) => {
-    if (typeof url !== 'string') throw new Error('网址无效。')
+  ipcMain.handle('books:import-url', async (_event, rawUrl: unknown, rawOptions: unknown) => {
+    const [url, importOptions] = parseIpc('books:import-url', importUrlArgs, [rawUrl, rawOptions])
     return importUrlBook(url, dataDir, {
       skipReferences: importOptions?.skipReferences === true,
     })
   })
 
-  ipcMain.handle('books:import-highlights', async (_event, importOptions?: { mergeExisting?: boolean }): Promise<HighlightImportResult | null> => {
+  ipcMain.handle('books:import-highlights', async (_event, rawOptions: unknown): Promise<HighlightImportResult | null> => {
+    const [importOptions] = parseIpc('books:import-highlights', highlightImportOptionsArgs, [rawOptions])
     const win = getWindow()
     const options: OpenDialogOptions = {
       title: '导入划线',
@@ -822,7 +936,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return importHighlightsFile(result.filePaths[0]!, dataDir, { mergeExisting: importOptions?.mergeExisting === true })
   })
 
-  ipcMain.handle('books:import-wechat-highlights', async (_event, importOptions?: { mergeExisting?: boolean }): Promise<HighlightImportResult | null> => {
+  ipcMain.handle('books:import-wechat-highlights', async (_event, rawOptions: unknown): Promise<HighlightImportResult | null> => {
+    const [importOptions] = parseIpc('books:import-wechat-highlights', highlightImportOptionsArgs, [rawOptions])
     const win = getWindow()
     const options: OpenDialogOptions = {
       title: '导入微信读书笔记',
@@ -839,7 +954,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return importHighlightEntries(entries, dataDir, { mergeExisting: importOptions?.mergeExisting === true })
   })
 
-  ipcMain.handle('books:import-ocr', async (event, range?: OcrImportOptions): Promise<OcrImportStarted | null> => {
+  ipcMain.handle('books:import-ocr', async (event, rawRange: OcrImportOptions | undefined = undefined): Promise<OcrImportStarted | null> => {
+    const [range] = parseIpc('books:import-ocr', ocrImportOptionsArgs, [rawRange])
     const win = getWindow()
     const options: OpenDialogOptions = {
       title: '导入扫描版 PDF',
@@ -855,8 +971,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     activeOcr?.controller.abort()
   })
 
-  ipcMain.handle('readwise:test', async (_event, inputToken?: string): Promise<TestResult> => {
-    const token = typeof inputToken === 'string' && inputToken.trim() ? inputToken.trim() : getReadwiseToken()
+  ipcMain.handle('readwise:test', async (_event, rawToken: unknown): Promise<TestResult> => {
+    const [inputToken] = parseIpc('readwise:test', readwiseTestArgs, [rawToken])
+    const token = inputToken?.trim() ? inputToken.trim() : getReadwiseToken()
     if (!token) return { ok: false, message: '还没有配置 Readwise API Token。' }
 
     const classic: string[] = []
@@ -906,46 +1023,61 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('ocr:jobs', () => listOcrJobs())
 
-  ipcMain.handle('ocr:resume', (event, id: string): OcrImportStarted | null => {
-    if (typeof id !== 'string') throw new Error('OCR 任务无效。')
+  ipcMain.handle('ocr:resume', (event, rawId: unknown): OcrImportStarted | null => {
+    const [id] = parseIpc('ocr:resume', idArgs, [rawId])
     const job = getOcrJob(id)
     if (!job) return null
     return startOcrImport(event.sender, job.filePath, { startPage: job.startPage, endPage: job.endPage }, job)
   })
 
-  ipcMain.handle('books:open', (_event, bookId: string) => {
+  ipcMain.handle('books:open', (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('books:open', bookIdArgs, [rawBookId])
     const book = getBookSummary(bookId)
     if (!book) throw new Error('找不到这本书')
     return { book, chapters: getChapters(bookId), style: getBookStyle(bookId) }
   })
 
-  ipcMain.handle('reading-plan:get', (_event, bookId: string) => getReadingPlan(bookId))
+  ipcMain.handle('reading-plan:get', (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('reading-plan:get', bookIdArgs, [rawBookId])
+    return getReadingPlan(bookId)
+  })
 
   ipcMain.handle('reading-plan:list', () => listReadingPlans())
 
-  ipcMain.handle('reading-plan:save', (_event, input: ReadingPlanInput) => saveReadingPlan(input))
+  ipcMain.handle('reading-plan:save', (_event, rawInput: unknown) => {
+    const [input] = parseIpc('reading-plan:save', readingPlanSaveArgs, [rawInput])
+    return saveReadingPlan(input)
+  })
 
-  ipcMain.handle('reading-plan:delete', (_event, bookId: string) => {
+  ipcMain.handle('reading-plan:delete', (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('reading-plan:delete', bookIdArgs, [rawBookId])
     deleteReadingPlan(bookId)
   })
 
-  ipcMain.handle('books:rename', (_event, bookId: string, title: string, author?: string) =>
-    renameBook(bookId, title, typeof author === 'string' ? author : undefined),
-  )
+  ipcMain.handle('books:rename', (_event, rawBookId: unknown, rawTitle: unknown, rawAuthor: unknown) => {
+    const [bookId, title, author] = parseIpc('books:rename', booksRenameArgs, [rawBookId, rawTitle, rawAuthor])
+    return renameBook(bookId, title, author ?? undefined)
+  })
 
-  ipcMain.handle('books:genre', (_event, bookId: string, genre: BookGenre) => setBookGenre(bookId, genre))
+  ipcMain.handle('books:genre', (_event, rawBookId: unknown, rawGenre: unknown) => {
+    const [bookId, genre] = parseIpc('books:genre', booksGenreArgs, [rawBookId, rawGenre])
+    return setBookGenre(bookId, genre)
+  })
 
-  ipcMain.handle('chapters:rename', (_event, chapterId: string, title: string) => {
+  ipcMain.handle('chapters:rename', (_event, rawChapterId: unknown, rawTitle: unknown) => {
+    const [chapterId, title] = parseIpc('chapters:rename', renameChapterArgs, [rawChapterId, rawTitle])
     renameChapter(chapterId, title)
   })
 
-  ipcMain.handle('parts:rename', (_event, bookId: string, partIndex: number, title: string) => {
+  ipcMain.handle('parts:rename', (_event, rawBookId: unknown, rawPartIndex: unknown, rawTitle: unknown) => {
+    const [bookId, partIndex, title] = parseIpc('parts:rename', partsRenameArgs, [rawBookId, rawPartIndex, rawTitle])
     renamePart(bookId, partIndex, title)
   })
 
-  ipcMain.handle('books:save-style', (_event, bookId: string, style: ReaderStyle) =>
-    saveBookStyle(bookId, style),
-  )
+  ipcMain.handle('books:save-style', (_event, rawBookId: unknown, rawStyle: unknown) => {
+    const [bookId, style] = parseIpc('books:save-style', readerStyleArgs, [rawBookId, rawStyle])
+    return saveBookStyle(bookId, style)
+  })
 
   ipcMain.handle('chapters:understand-image', async (_event, rawChapterId: unknown, rawImageSrc: unknown) => {
     const [chapterId, imageSrc] = parseIpc('chapters:understand-image', chapterUnderstandImageArgs, [
@@ -1007,8 +1139,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return { html: clean, chars }
   })
 
-  ipcMain.handle('chapters:undo-content', (_event, chapterId: string) => {
-    if (typeof chapterId !== 'string') throw new Error('章节无效。')
+  ipcMain.handle('chapters:undo-content', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('chapters:undo-content', chapterIdArgs, [rawChapterId])
     const previous = chapterHtmlUndo.get(chapterId)
     if (!previous) throw new Error('没有可撤销的正文修改。')
     chapterHtmlUndo.delete(chapterId)
@@ -1333,7 +1465,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     })()
   })
 
-  ipcMain.handle('chapters:format-cancel', (event, target?: AiJobCancelTarget) => {
+  ipcMain.handle('chapters:format-cancel', (event, rawTarget: AiJobCancelTarget | undefined = undefined) => {
+    const [target] = parseIpc('chapters:format-cancel', aiJobCancelArgs, [rawTarget])
     cancelFormats(target, event.sender)
   })
 
@@ -1438,7 +1571,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     })()
   })
 
-  ipcMain.handle('chapters:translate-cancel', (event, target?: AiJobCancelTarget) => {
+  ipcMain.handle('chapters:translate-cancel', (event, rawTarget: AiJobCancelTarget | undefined = undefined) => {
+    const [target] = parseIpc('chapters:translate-cancel', aiJobCancelArgs, [rawTarget])
     cancelTranslations(target, event.sender)
   })
 
@@ -1550,22 +1684,28 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('ai:jobs-list', () => listAiJobs())
 
-  ipcMain.handle('ai:job-state', (_event, chapterId: string) => ({
-    notes: getAiJob(`ai-notes:${chapterId}`) ?? null,
-    format: getAiJob(`ai-format:${chapterId}`) ?? null,
-    translate: getAiJob(`ai-translate:${chapterId}`) ?? null,
-  }))
+  ipcMain.handle('ai:job-state', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('ai:job-state', aiJobStateArgs, [rawChapterId])
+    return {
+      notes: getAiJob(`ai-notes:${chapterId}`) ?? null,
+      format: getAiJob(`ai-format:${chapterId}`) ?? null,
+      translate: getAiJob(`ai-translate:${chapterId}`) ?? null,
+    }
+  })
 
-  ipcMain.handle('ai:book-jobs', (_event, bookId: string) => ({
-    compose: getAiJob(`ai-compose:${bookId}`) ?? null,
-  }))
+  ipcMain.handle('ai:book-jobs', (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('ai:book-jobs', aiBookJobsArgs, [rawBookId])
+    return { compose: getAiJob(`ai-compose:${bookId}`) ?? null }
+  })
 
-  ipcMain.handle('ai:job-dismiss', (_event, id: string) => {
+  ipcMain.handle('ai:job-dismiss', (_event, rawId: unknown) => {
+    const [id] = parseIpc('ai:job-dismiss', aiJobIdArgs, [rawId])
     if (!dismissAiJob(id)) return
     deleteBackgroundTask(id)
   })
 
-  ipcMain.handle('chapters:reset-format', (_event, chapterId: string) => {
+  ipcMain.handle('chapters:reset-format', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('chapters:reset-format', chapterIdArgs, [rawChapterId])
     rememberChapterHtml(chapterId)
     return resetChapterFormat(chapterId)
   })
@@ -1598,7 +1738,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         controller.signal,
       )
       const chapters = classifyImportedChapters(parsed.chapters)
-      return replaceBookChapters(bookId, { title: parsed.title, author: parsed.author, chapters })
+      return await trackedWrite(() =>
+        replaceBookChaptersAsync(bookId, { title: parsed.title, author: parsed.author, chapters }),
+      )
     } finally {
       if (activeImport === controller) activeImport = null
     }
@@ -1806,15 +1948,20 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     await Promise.all(dirs.map((relative) => removeTrashDir(relative)))
   })
 
-  ipcMain.handle('chapters:get', (_event, chapterId: string) => getChapter(chapterId))
+  ipcMain.handle('chapters:get', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('chapters:get', chapterIdArgs, [rawChapterId])
+    return getChapter(chapterId)
+  })
 
-  ipcMain.handle('books:progress', (_event, bookId: string, chapterId: string) => {
+  ipcMain.handle('books:progress', (_event, rawBookId: unknown, rawChapterId: unknown) => {
+    const [bookId, chapterId] = parseIpc('books:progress', bookChapterArgs, [rawBookId, rawChapterId])
     setProgress(bookId, chapterId)
   })
 
-  ipcMain.handle('reading:position-get', (_event, chapterId: string) =>
-    typeof chapterId === 'string' ? getReadingPosition(chapterId) : null,
-  )
+  ipcMain.handle('reading:position-get', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('reading:position-get', chapterIdArgs, [rawChapterId])
+    return getReadingPosition(chapterId)
+  })
 
   ipcMain.handle('reading:position-save', (_event, rawInput: unknown) => {
     // 原来只做 String()/Number() 转换：渲染层传 `{}` 会写成 `bookId: "undefined"`，
@@ -1823,18 +1970,29 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     saveReadingPosition(input)
   })
 
-  ipcMain.handle('reading:page-save', (_event, chapterId: string, bookId: string, page: number) => {
-    if (typeof chapterId !== 'string' || typeof bookId !== 'string') throw new Error('阅读页码无效。')
-    saveReadingPage(chapterId, bookId, Number(page))
+  ipcMain.handle('reading:page-save', (_event, rawChapterId: unknown, rawBookId: unknown, rawPage: unknown) => {
+    const [chapterId, bookId, page] = parseIpc('reading:page-save', readingPageSaveArgs, [
+      rawChapterId,
+      rawBookId,
+      rawPage,
+    ])
+    saveReadingPage(chapterId, bookId, page)
   })
 
   ipcMain.handle('reading:stats-get', () => getReadingStatsRecord())
 
-  ipcMain.handle('reading:stats-merge', (_event, raw: unknown) => mergeReadingStatsRecord(raw))
+  ipcMain.handle('reading:stats-merge', (_event, raw: unknown) => {
+    const [stats] = parseIpc('reading:stats-merge', readingStatsMergeArgs, [raw])
+    return mergeReadingStatsRecord(stats)
+  })
 
-  ipcMain.handle('reading:stats-record', (_event, day: string, seconds: number, bookId?: string | null) => {
-    if (typeof day !== 'string') throw new Error('阅读日期无效。')
-    recordReadingStats(day, Number(seconds), typeof bookId === 'string' ? bookId : null)
+  ipcMain.handle('reading:stats-record', (_event, rawDay: unknown, rawSeconds: unknown, rawBookId: unknown) => {
+    const [day, seconds, bookId] = parseIpc('reading:stats-record', readingStatsRecordArgs, [
+      rawDay,
+      rawSeconds,
+      rawBookId,
+    ])
+    recordReadingStats(day, seconds, bookId ?? null)
   })
 
   ipcMain.handle('settings:detect-local', async (): Promise<LocalModelDetection> => {
@@ -1847,52 +2005,43 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('preferences:get', () => getUiPreferences())
 
-  ipcMain.handle('preferences:save', (_event, patch: unknown) => {
-    if (!patch || typeof patch !== 'object') throw new Error('偏好设置无效。')
-    const input = patch as { autoNext?: unknown; dailyGoal?: unknown }
-    return saveUiPreferences({
-      ...(typeof input.autoNext === 'boolean' ? { autoNext: input.autoNext } : {}),
-      ...(input.dailyGoal !== undefined ? { dailyGoal: Number(input.dailyGoal) } : {}),
-    })
+  ipcMain.handle('preferences:save', (_event, rawPatch: unknown) => {
+    const [patch] = parseIpc('preferences:save', preferencesSaveArgs, [rawPatch])
+    return saveUiPreferences(patch)
   })
 
-  ipcMain.handle('weekly:save', (_event, input: { week: string; title: string; content: string }) => {
-    if (!input || typeof input.week !== 'string' || typeof input.content !== 'string') {
-      throw new Error('周复盘参数无效。')
-    }
-    return saveWeeklyReview({
-      week: input.week,
-      title: typeof input.title === 'string' ? input.title : '',
-      content: input.content,
-    })
+  ipcMain.handle('weekly:save', (_event, rawInput: unknown) => {
+    const [input] = parseIpc('weekly:save', weeklySaveArgs, [rawInput])
+    return saveWeeklyReview(input)
   })
 
   ipcMain.handle('weekly:list', () => listWeeklyReviews())
 
-  ipcMain.handle('bookmarks:list', (_event, bookId: string) =>
-    typeof bookId === 'string' ? listBookmarks(bookId) : [],
-  )
+  ipcMain.handle('bookmarks:list', (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('bookmarks:list', bookIdArgs, [rawBookId])
+    return listBookmarks(bookId)
+  })
 
-  ipcMain.handle('bookmarks:create', (_event, input: ReadingBookmarkDraft) => {
-    if (!input || typeof input !== 'object') throw new Error('书签参数无效。')
+  ipcMain.handle('bookmarks:create', (_event, rawInput: unknown) => {
+    const [input] = parseIpc('bookmarks:create', bookmarkDraftArgs, [rawInput])
     return createBookmark({
-      bookId: String(input.bookId),
-      chapterId: String(input.chapterId),
-      scrollRatio: Number(input.scrollRatio),
-      scrollTop: Number(input.scrollTop),
-      page: input.page == null ? null : Number(input.page),
-      label: String(input.label ?? '书签'),
-      quote: input.quote == null ? null : String(input.quote),
+      bookId: input.bookId,
+      chapterId: input.chapterId,
+      scrollRatio: input.scrollRatio,
+      scrollTop: input.scrollTop,
+      page: input.page ?? null,
+      label: input.label?.trim() || '书签',
+      quote: input.quote ?? null,
     }) satisfies ReadingBookmark
   })
 
-  ipcMain.handle('bookmarks:delete', (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('书签无效。')
+  ipcMain.handle('bookmarks:delete', (_event, rawId: unknown) => {
+    const [id] = parseIpc('bookmarks:delete', idArgs, [rawId])
     deleteBookmark(id)
   })
 
-  ipcMain.handle('books:file', async (_event, bookId: string) => {
-    if (typeof bookId !== 'string') throw new Error('书籍参数无效。')
+  ipcMain.handle('books:file', async (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('books:file', bookIdArgs, [rawBookId])
     const record = getBookRecord(bookId)
     if (!record || (record.format !== 'pdf' && record.format !== 'pdf-ocr')) {
       throw new Error('这本书没有可查看的原始 PDF。')
@@ -1902,13 +2051,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('tts:status', () => getTtsStatus())
 
-  ipcMain.handle('tts:synthesize', async (_event, request: TtsSynthesisRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('语音参数无效。')
+  ipcMain.handle('tts:synthesize', async (_event, rawRequest: unknown) => {
+    const [request] = parseIpc('tts:synthesize', ttsSynthesizeArgs, [rawRequest])
     return synthesizeTts(request)
   })
 
-  ipcMain.handle('books:cover', async (_event, bookId: string) => {
-    if (typeof bookId !== 'string') return null
+  ipcMain.handle('books:cover', async (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('books:cover', bookIdArgs, [rawBookId])
     const stored = getBookCover(bookId)
     if (stored) return stored
     const record = getBookRecord(bookId)
@@ -1926,7 +2075,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     }
   })
 
-  ipcMain.handle('chapters:classify', async (_event, bookId: string) => {
+  ipcMain.handle('chapters:classify', async (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('chapters:classify', bookIdArgs, [rawBookId])
     const chapters = getChapters(bookId).map((chapter) => ({
       id: chapter.id,
       idx: chapter.idx,
@@ -1936,7 +2086,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return classifyChapters(chapters, getActiveSettings())
   })
 
-  ipcMain.handle('chapters:flags', (_event, flags: ChapterFlag[]) => {
+  ipcMain.handle('chapters:flags', (_event, rawFlags: unknown) => {
+    const [flags] = parseIpc('chapters:flags', chapterFlagsArgs, [rawFlags])
     applyChapterFlags(flags)
   })
 
@@ -1953,13 +2104,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('chapters:trash-list', () => listTrashedChapters())
 
-  ipcMain.handle('chapters:trash-restore', (_event, chapterId: string) => {
-    if (typeof chapterId !== 'string') throw new Error('章节无效。')
+  ipcMain.handle('chapters:trash-restore', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('chapters:trash-restore', chapterIdArgs, [rawChapterId])
     return restoreTrashedChapter(chapterId)
   })
 
-  ipcMain.handle('chapters:trash-purge', (_event, chapterId: string) => {
-    if (typeof chapterId !== 'string') throw new Error('章节无效。')
+  ipcMain.handle('chapters:trash-purge', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('chapters:trash-purge', chapterIdArgs, [rawChapterId])
     purgeTrashedChapter(chapterId)
   })
 
@@ -1967,15 +2118,35 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('tasks:list', () => listBackgroundTasks())
 
-  ipcMain.handle('library:search', async (_event, query: string) => {
-    if (typeof query !== 'string') return []
+  // 搜索框每敲一个字都会打进来：同 term 的在途请求合并，结果再做 2 秒短缓存，
+  // 避免 LIKE 回退扫描随击键重复执行。
+  const searchInFlight = new Map<string, Promise<SearchResult[]>>()
+  const searchCache = new Map<string, { at: number; value: SearchResult[] }>()
+  ipcMain.handle('library:search', async (_event, rawQuery: unknown) => {
+    const [query] = parseIpc('library:search', searchArgs, [rawQuery])
     const term = query.replace(/\s+/g, ' ').trim()
     if (!term) return []
-    return (await searchIndexAsync(term)) ?? searchLibrary(term)
+    const cached = searchCache.get(term)
+    if (cached && Date.now() - cached.at < 2_000) return cached.value
+    const running = searchInFlight.get(term)
+    if (running) return running
+    const request = (async (): Promise<SearchResult[]> => {
+      try {
+        return (await searchIndexAsync(term)) ?? searchLibrary(term)
+      } finally {
+        searchInFlight.delete(term)
+      }
+    })()
+    searchInFlight.set(term, request)
+    const value = await request
+    if (searchCache.size > 32) searchCache.clear()
+    searchCache.set(term, { at: Date.now(), value })
+    return value
   })
 
-  ipcMain.handle('library:search-semantic', async (_event, query: string) => {
-    if (typeof query !== 'string' || query.trim().length < 4) return []
+  ipcMain.handle('library:search-semantic', async (_event, rawQuery: unknown) => {
+    const [query] = parseIpc('library:search-semantic', searchArgs, [rawQuery])
+    if (query.trim().length < 4) return []
     const semantic = await semanticSearchNotes(query, 12).catch(() => null)
     return (semantic ?? []).map((note) => ({
       type: 'note' as const,
@@ -1992,24 +2163,28 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     }))
   })
 
-  ipcMain.handle('library:notes', (_event, filter?: LibraryFilter) =>
-    listLibraryNotes(filter && typeof filter === 'object' ? filter : {}),
-  )
+  ipcMain.handle('library:notes', (_event, rawFilter: unknown) => {
+    const [filter] = parseIpc('library:notes', libraryFilterArgs, [rawFilter])
+    return listLibraryNotes(filter ?? {})
+  })
 
-  ipcMain.handle('library:notes-page', (_event, filter?: LibraryFilter) =>
-    listLibraryNotesPage(filter && typeof filter === 'object' ? filter : {}),
-  )
+  ipcMain.handle('library:notes-page', (_event, rawFilter: unknown) => {
+    const [filter] = parseIpc('library:notes-page', libraryFilterArgs, [rawFilter])
+    return listLibraryNotesPage(filter ?? {})
+  })
 
-  ipcMain.handle('library:notes-audit', (_event, filter?: LibraryFilter) =>
-    getLibraryNoteAudit(filter && typeof filter === 'object' ? filter : {}),
-  )
+  ipcMain.handle('library:notes-audit', (_event, rawFilter: unknown) => {
+    const [filter] = parseIpc('library:notes-audit', libraryFilterArgs, [rawFilter])
+    return getLibraryNoteAudit(filter ?? {})
+  })
 
-  ipcMain.handle('library:tags', (_event, bookId?: string | null) =>
-    listLibraryTags(typeof bookId === 'string' ? bookId : null),
-  )
+  ipcMain.handle('library:tags', (_event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('library:tags', libraryTagsArgs, [rawBookId])
+    return listLibraryTags(bookId ?? null)
+  })
 
-  ipcMain.handle('tutor:evaluate', async (_event, chapterId: string, explanation: string) => {
-    if (typeof chapterId !== 'string' || typeof explanation !== 'string') throw new Error('解释无效。')
+  ipcMain.handle('tutor:evaluate', async (_event, rawChapterId: unknown, rawExplanation: unknown) => {
+    const [chapterId, explanation] = parseIpc('tutor:evaluate', tutorEvaluateArgs, [rawChapterId, rawExplanation])
     const config = getActiveSettings()
     return traceAsync(
       { step: 'tutor-feynman', scope: chapterId, model: config.model, promptVersion: 'tutor-v1' },
@@ -2027,14 +2202,17 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     'tutor:ask-stream',
     async (
       event,
-      chapterId: string,
-      question: string,
-      history: ChatTurn[],
-      mode: ChatMode,
-      requestId: string,
+      rawChapterId: unknown,
+      rawQuestion: unknown,
+      rawHistory: unknown,
+      rawMode: unknown,
+      rawRequestId: unknown,
     ) => {
-      if (typeof chapterId !== 'string' || typeof question !== 'string') throw new Error('问题无效。')
-      if (typeof requestId !== 'string') throw new Error('请求无效。')
+      const [chapterId, question, history, mode, requestId] = parseIpc(
+        'tutor:ask-stream',
+        tutorAskStreamArgs,
+        [rawChapterId, rawQuestion, rawHistory, rawMode, rawRequestId],
+      )
       const send = (text: string): void => {
         if (!event.sender.isDestroyed()) event.sender.send('tutor:ask-delta', { id: requestId, text })
       }
@@ -2052,8 +2230,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
                 demo: isDemoMode(),
                 context: tutorContextFor(chapterId),
                 question,
-                history: Array.isArray(history) ? history : [],
-                mode: mode === 'socratic' ? 'socratic' : 'answer',
+                history,
+                mode,
                 signal,
               },
               send,
@@ -2065,9 +2243,12 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     },
   )
 
-  ipcMain.handle('tutor:evaluate-stream', async (event, chapterId: string, explanation: string, requestId: string) => {
-    if (typeof chapterId !== 'string' || typeof explanation !== 'string') throw new Error('解释无效。')
-    if (typeof requestId !== 'string') throw new Error('请求无效。')
+  ipcMain.handle('tutor:evaluate-stream', async (event, rawChapterId: unknown, rawExplanation: unknown, rawRequestId: unknown) => {
+    const [chapterId, explanation, requestId] = parseIpc('tutor:evaluate-stream', tutorEvaluateStreamArgs, [
+      rawChapterId,
+      rawExplanation,
+      rawRequestId,
+    ])
     const send = (text: string): void => {
       if (!event.sender.isDestroyed()) event.sender.send('tutor:feynman-delta', { id: requestId, text })
     }
@@ -2094,8 +2275,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     }
   })
 
-  ipcMain.handle('reader:summary', async (_event, input: SessionSummaryInput) => {
-    if (!input || typeof input.chapterId !== 'string') throw new Error('阅读小结参数无效。')
+  ipcMain.handle('reader:summary', async (_event, rawInput: unknown) => {
+    const [input] = parseIpc('reader:summary', readerSummaryArgs, [rawInput])
     const chapter = getChapter(input.chapterId)
     const book = getBookSummary(chapter.bookId)
     if (!book) throw new Error('找不到章节所属的书。')
@@ -2135,18 +2316,21 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return map
   })
 
-  ipcMain.handle('lab:run', async (event, request: LabRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('任务无效。')
+  ipcMain.handle('lab:run', async (event, rawRequest: unknown) => {
+    const [request] = parseIpc('lab:run', labRunArgs, [rawRequest])
     const config = getActiveSettings('lab')
     return traceAsync(
       { step: `lab-run:${request.tool}`, model: config.model, promptVersion: 'lab-v1' },
-      () => runLab({ config, demo: isDemoMode(), request, signal: beginLabSignal(event.sender) }),
+      () => runLab({ config, demo: isDemoMode(), request: asLabRequest(request), signal: beginLabSignal(event.sender) }),
     )
   })
 
-  ipcMain.handle('lab:chat-stream', async (event, request: LabRequest, history: ChatTurn[], requestId: string) => {
-    if (!request || typeof request !== 'object') throw new Error('任务无效。')
-    if (typeof requestId !== 'string') throw new Error('请求无效。')
+  ipcMain.handle('lab:chat-stream', async (event, rawRequest: unknown, rawHistory: unknown, rawRequestId: unknown) => {
+    const [request, history, requestId] = parseIpc('lab:chat-stream', labChatStreamArgs, [
+      rawRequest,
+      rawHistory,
+      rawRequestId,
+    ])
     const config = getActiveSettings('lab')
     const send = (text: string): void => {
       if (!event.sender.isDestroyed()) event.sender.send('lab:chat-delta', { id: requestId, text })
@@ -2158,8 +2342,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
           {
             config,
             demo: isDemoMode(),
-            request,
-            history: Array.isArray(history) ? history : [],
+            request: asLabRequest(request),
+            history,
             signal: beginLabSignal(event.sender),
           },
           send,
@@ -2167,8 +2351,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     )
   })
 
-  ipcMain.handle('lab:margin-note', async (event, chapterId: string, quote: string) => {
-    if (typeof chapterId !== 'string' || typeof quote !== 'string') throw new Error('边注参数无效。')
+  ipcMain.handle('lab:margin-note', async (event, rawChapterId: unknown, rawQuote: unknown) => {
+    const [chapterId, quote] = parseIpc('lab:margin-note', labMarginNoteArgs, [rawChapterId, rawQuote])
     const config = getActiveSettings('lab')
     return traceAsync(
       { step: 'lab-margin-note', scope: chapterId, model: config.model, promptVersion: 'lab-v1' },
@@ -2176,8 +2360,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     )
   })
 
-  ipcMain.handle('lab:quiz', async (event, chapterId: string) => {
-    if (typeof chapterId !== 'string') throw new Error('章节无效。')
+  ipcMain.handle('lab:quiz', async (event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('lab:quiz', labQuizArgs, [rawChapterId])
     const config = getActiveSettings('lab')
     return traceAsync(
       { step: 'lab-quiz', scope: chapterId, model: config.model, promptVersion: 'lab-quiz-v1' },
@@ -2185,10 +2369,12 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     )
   })
 
-  ipcMain.handle('lab:quiz-check', async (event, chapterId: string, question: string, answer: string) => {
-    if (typeof chapterId !== 'string' || typeof question !== 'string' || typeof answer !== 'string') {
-      throw new Error('答案参数无效。')
-    }
+  ipcMain.handle('lab:quiz-check', async (event, rawChapterId: unknown, rawQuestion: unknown, rawAnswer: unknown) => {
+    const [chapterId, question, answer] = parseIpc('lab:quiz-check', labQuizCheckArgs, [
+      rawChapterId,
+      rawQuestion,
+      rawAnswer,
+    ])
     const config = getActiveSettings('lab')
     return traceAsync(
       { step: 'lab-quiz-check', scope: chapterId, model: config.model, promptVersion: 'lab-quiz-v1' },
@@ -2212,21 +2398,22 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     )
   })
 
-  ipcMain.handle('lab:merge-tags', async (_event, tags: string[], canonical: string) => {
+  ipcMain.handle('lab:merge-tags', async (_event, rawTags: unknown, rawCanonical: unknown) => {
+    const [tags, canonical] = parseIpc('lab:merge-tags', labMergeTagsArgs, [rawTags, rawCanonical])
     await autoBackup('合并概念标签前')
-    return mergeNoteTags(Array.isArray(tags) ? tags : [], typeof canonical === 'string' ? canonical : '')
+    return mergeNoteTags(tags, canonical)
   })
 
   ipcMain.handle('lab:duplicates', () => findDuplicateNotes())
 
-  ipcMain.handle('lab:merge-notes', async (_event, keepId: string, mergeId: string) => {
-    if (typeof keepId !== 'string' || typeof mergeId !== 'string') throw new Error('卡片参数无效。')
+  ipcMain.handle('lab:merge-notes', async (_event, rawKeepId: unknown, rawMergeId: unknown) => {
+    const [keepId, mergeId] = parseIpc('lab:merge-notes', labMergeNotesArgs, [rawKeepId, rawMergeId])
     await autoBackup('合并卡片前')
     return mergeNotes(keepId, mergeId)
   })
 
-  ipcMain.handle('lab:relation-graph', async (event, bookId: string) => {
-    if (typeof bookId !== 'string') throw new Error('书籍无效。')
+  ipcMain.handle('lab:relation-graph', async (event, rawBookId: unknown) => {
+    const [bookId] = parseIpc('lab:relation-graph', bookIdArgs, [rawBookId])
     const config = getActiveSettings('lab')
     const graph = await traceAsync(
       { step: 'lab-relation-graph', scope: bookId, model: config.model, promptVersion: 'relation-v2' },
@@ -2253,8 +2440,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return graph
   })
 
-  ipcMain.handle('lab:pdf-page', async (event, bookId: string, page: number) => {
-    if (typeof bookId !== 'string' || typeof page !== 'number') throw new Error('页面参数无效。')
+  ipcMain.handle('lab:pdf-page', async (event, rawBookId: unknown, rawPage: unknown) => {
+    const [bookId, page] = parseIpc('lab:pdf-page', labPdfPageArgs, [rawBookId, rawPage])
     const config = getActiveSettings('lab')
     return traceAsync(
       { step: 'lab-pdf-page', scope: `${bookId}:${page}`, model: config.model, promptVersion: 'lab-v1' },
@@ -2267,23 +2454,19 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     activeLab = null
   })
 
-  ipcMain.handle('share:optimize-copy', async (_event, input: { title?: unknown; body?: unknown; kind?: unknown }) => {
-    if (!input || typeof input !== 'object' || typeof input.body !== 'string') {
-      throw new Error('文案参数无效。')
-    }
+  ipcMain.handle('share:optimize-copy', async (_event, rawInput: unknown) => {
+    const [input] = parseIpc('share:optimize-copy', shareCopyArgs, [rawInput])
     return optimizeShareCopy({
       config: getActiveSettings('notes'),
       demo: isDemoMode(),
-      title: typeof input.title === 'string' ? input.title.slice(0, 120) : '',
+      title: input.title?.slice(0, 120) ?? '',
       body: input.body.slice(0, 20_000),
-      kind: typeof input.kind === 'string' ? input.kind.slice(0, 20) : undefined,
+      kind: input.kind?.slice(0, 20),
     })
   })
 
-  ipcMain.handle('xhs:coverage', async (event, input: XhsCoverageRequest) => {
-    if (!input || typeof input !== 'object' || typeof input.bookId !== 'string') {
-      throw new Error('覆盖检查参数无效。')
-    }
+  ipcMain.handle('xhs:coverage', async (event, rawInput: unknown) => {
+    const [input] = parseIpc('xhs:coverage', xhsCoverageArgs, [rawInput])
     const book = getBookSummary(input.bookId)
     if (!book) throw new Error('找不到这本书。')
     // 一次批量查询取正文（原来是 getChapters().map(getChapter) 的 N+1），
@@ -2301,7 +2484,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         title: chapter.title,
         text: chapter.text,
       })),
-      cards: Array.isArray(input.cards) ? input.cards : [],
+      cards: input.cards,
       // 原来这里没有 signal：模型卡住时用户只能干等 120s 超时。用户重新发起检查或
       // 关掉任务时，上一次请求应该立刻停下。
       signal: beginLabSignal(event.sender),
@@ -2312,13 +2495,15 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       : audit
   })
 
-  ipcMain.handle('lab:artifact-get', (_event, tool: string, scope?: string) =>
-    typeof tool === 'string' ? getLabArtifact(tool, typeof scope === 'string' ? scope : 'latest') : null,
-  )
+  ipcMain.handle('lab:artifact-get', (_event, rawTool: unknown, rawScope: unknown) => {
+    const [tool, scope] = parseIpc('lab:artifact-get', labArtifactGetArgs, [rawTool, rawScope])
+    return getLabArtifact(tool, scope ?? 'latest')
+  })
 
-  ipcMain.handle('lab:artifact-list', (_event, tool: string, limit?: number) =>
-    typeof tool === 'string' ? listLabArtifacts(tool, typeof limit === 'number' ? limit : 30) : [],
-  )
+  ipcMain.handle('lab:artifact-list', (_event, rawTool: unknown, rawLimit: unknown) => {
+    const [tool, limit] = parseIpc('lab:artifact-list', labArtifactListArgs, [rawTool, rawLimit])
+    return listLabArtifacts(tool, limit ?? 30)
+  })
 
   ipcMain.handle('lab:artifact-save', (_event, rawInput: unknown) => {
     const [input] = parseIpc('lab:artifact-save', labArtifactArgs, [rawInput])
@@ -2331,12 +2516,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return updateLabArtifact(id, patch)
   })
 
-  ipcMain.handle('content:list', (_event, filter?: ContentFilter) =>
-    listContent(filter && typeof filter === 'object' ? filter : {}),
-  )
+  ipcMain.handle('content:list', (_event, rawFilter: unknown) => {
+    const [filter] = parseIpc('content:list', contentFilterArgs, [rawFilter])
+    return listContent(filter ?? {})
+  })
 
-  ipcMain.handle('content:list-page', async (_event, filter?: ContentFilter) => {
-    const safe = filter && typeof filter === 'object' ? filter : {}
+  ipcMain.handle('content:list-page', async (_event, rawFilter: unknown) => {
+    const [parsedFilter] = parseIpc('content:list-page', contentFilterArgs, [rawFilter])
+    const safe = parsedFilter ?? {}
     const query = safe.query?.trim()
     if (query) {
       const ids = await searchIndexIds(query, 'content')
@@ -2345,66 +2532,70 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return listContentPage(safe)
   })
 
-  ipcMain.handle('content:get', (_event, id: string) => (typeof id === 'string' ? getContent(id) : null))
+  ipcMain.handle('content:get', (_event, rawId: unknown) => {
+    const [id] = parseIpc('content:get', idArgs, [rawId])
+    return getContent(id)
+  })
 
-  ipcMain.handle('content:versions', (_event, tool: string, scope: string) =>
-    typeof tool === 'string' && typeof scope === 'string' ? listContentVersions(tool, scope) : [],
-  )
+  ipcMain.handle('content:versions', (_event, rawTool: unknown, rawScope: unknown) => {
+    const [tool, scope] = parseIpc('content:versions', contentVersionsArgs, [rawTool, rawScope])
+    return listContentVersions(tool, scope)
+  })
 
-  ipcMain.handle('content:favorite', (_event, id: string, favorite: boolean) => {
-    if (typeof id !== 'string' || typeof favorite !== 'boolean') throw new Error('收藏参数无效。')
+  ipcMain.handle('content:favorite', (_event, rawId: unknown, rawFavorite: unknown) => {
+    const [id, favorite] = parseIpc('content:favorite', contentFavoriteArgs, [rawId, rawFavorite])
     return setContentFavorite(id, favorite)
   })
 
-  ipcMain.handle('content:status', (_event, id: string, status: ContentStatus) => {
-    if (typeof id !== 'string') throw new Error('内容参数无效。')
+  ipcMain.handle('content:status', (_event, rawId: unknown, rawStatus: unknown) => {
+    const [id, status] = parseIpc('content:status', contentStatusArgs, [rawId, rawStatus])
     return setContentStatus(id, status)
   })
 
-  ipcMain.handle('content:delete', (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('内容参数无效。')
+  ipcMain.handle('content:delete', (_event, rawId: unknown) => {
+    const [id] = parseIpc('content:delete', idArgs, [rawId])
     deleteContent(id)
   })
 
-  ipcMain.handle('content:apply', (_event, id: string, action: ContentApplyAction) => {
-    if (typeof id !== 'string') throw new Error('内容参数无效。')
+  ipcMain.handle('content:apply', (_event, rawId: unknown, rawAction: unknown) => {
+    const [id, action] = parseIpc('content:apply', contentApplyArgs, [rawId, rawAction])
     return applyContent(id, action)
   })
 
-  ipcMain.handle('content:purge', (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('内容参数无效。')
+  ipcMain.handle('content:purge', (_event, rawId: unknown) => {
+    const [id] = parseIpc('content:purge', idArgs, [rawId])
     purgeContent(id)
   })
 
   ipcMain.handle('content:purge-all', () => purgeDeletedContent())
 
-  ipcMain.handle('content:undo', (_event, token: string) => {
-    if (typeof token !== 'string') throw new Error('撤销参数无效。')
+  ipcMain.handle('content:undo', (_event, rawToken: unknown) => {
+    const [token] = parseIpc('content:undo', contentUndoArgs, [rawToken])
     return undoContentApply(token)
   })
 
-  ipcMain.handle('marks:list', (_event, chapterId: string) => {
-    if (typeof chapterId !== 'string') return []
+  ipcMain.handle('marks:list', (_event, rawChapterId: unknown) => {
+    const [chapterId] = parseIpc('marks:list', chapterIdArgs, [rawChapterId])
     return listChapterMarks(chapterId)
   })
 
-  ipcMain.handle('marks:create', (_event, input: { chapterId: string; quote: string; style: 'highlight' | 'underline' | 'strikethrough' }) => {
-    if (!input || typeof input.chapterId !== 'string' || typeof input.quote !== 'string') {
-      throw new Error('标记参数无效。')
-    }
+  ipcMain.handle('marks:create', (_event, rawInput: unknown) => {
+    const [input] = parseIpc('marks:create', markCreateArgs, [rawInput])
     return createChapterMark(input)
   })
 
-  ipcMain.handle('marks:delete', (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('标记无效。')
+  ipcMain.handle('marks:delete', (_event, rawId: unknown) => {
+    const [id] = parseIpc('marks:delete', idArgs, [rawId])
     deleteChapterMark(id)
   })
 
-  ipcMain.handle('notes:list', (_event, bookId: string, chapterId?: string | null) =>
-    listNotes(bookId, chapterId ?? null),
-  )
+  ipcMain.handle('notes:list', (_event, rawBookId: unknown, rawChapterId: unknown) => {
+    const [bookId, chapterId] = parseIpc('notes:list', notesListArgs, [rawBookId, rawChapterId])
+    return listNotes(bookId, chapterId ?? null)
+  })
 
-  ipcMain.handle('notes:export-markdown', async (_event, filter?: LibraryFilter) => {
+  ipcMain.handle('notes:export-markdown', async (_event, rawFilter: unknown) => {
+    const [filter] = parseIpc('notes:export-markdown', libraryFilterArgs, [rawFilter])
     const win = getWindow()
     const options: OpenDialogOptions = {
       title: '导出笔记为 Markdown',
@@ -2414,18 +2605,19 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     if (result.canceled || result.filePaths.length === 0) {
       return { saved: false, path: null, count: 0, canceled: true }
     }
-    return exportNotesMarkdown(result.filePaths[0]!, filter && typeof filter === 'object' ? filter : {})
+    return exportNotesMarkdown(result.filePaths[0]!, filter ?? {})
   })
 
-  ipcMain.handle('notes:related', async (_event, bookId: string, tags: string[], queryText?: string) => {
+  ipcMain.handle('notes:related', async (_event, rawBookId: unknown, rawTags: unknown, rawQueryText: unknown) => {
+    const [bookId, tags, queryText] = parseIpc('notes:related', notesRelatedArgs, [rawBookId, rawTags, rawQueryText])
     try {
-      const query = typeof queryText === 'string' ? queryText : ''
+      const query = queryText ?? ''
       // 回声只参考知识点/用户笔记；读薄稿和章节小结不是独立知识点。
       const semantic = await semanticRelatedNotes(bookId, query, 6, {
         excludeKinds: ['condensed', 'summary', 'question'],
       })
       if (semantic && semantic.length > 0) return semantic
-      return listRelatedNotes(bookId, Array.isArray(tags) ? tags : [], 6, {
+      return listRelatedNotes(bookId, tags, 6, {
         excludeKinds: ['summary'],
       })
     } catch (error) {
@@ -2444,20 +2636,20 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return updateNote(noteId, patch)
   })
 
-  ipcMain.handle('notes:delete', (_event, noteId: string) => {
-    if (typeof noteId !== 'string') throw new Error('笔记无效。')
+  ipcMain.handle('notes:delete', (_event, rawNoteId: unknown) => {
+    const [noteId] = parseIpc('notes:delete', noteIdArgs, [rawNoteId])
     return trashNote(noteId)
   })
 
-  ipcMain.handle('notes:restore', (_event, noteId: string) => {
-    if (typeof noteId !== 'string') throw new Error('笔记无效。')
+  ipcMain.handle('notes:restore', (_event, rawNoteId: unknown) => {
+    const [noteId] = parseIpc('notes:restore', noteIdArgs, [rawNoteId])
     return restoreTrashedNote(noteId)
   })
 
   ipcMain.handle('notes:trash-list', () => listTrashedNotes())
 
-  ipcMain.handle('notes:trash-purge', (_event, noteId: string) => {
-    if (typeof noteId !== 'string') throw new Error('笔记无效。')
+  ipcMain.handle('notes:trash-purge', (_event, rawNoteId: unknown) => {
+    const [noteId] = parseIpc('notes:trash-purge', noteIdArgs, [rawNoteId])
     purgeTrashedNote(noteId)
   })
 
@@ -2734,14 +2926,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       })
   })
 
-  ipcMain.handle('notes:cancel', (event, target?: AiJobCancelTarget) => {
+  ipcMain.handle('notes:cancel', (event, rawTarget: AiJobCancelTarget | undefined = undefined) => {
+    const [target] = parseIpc('notes:cancel', aiJobCancelArgs, [rawTarget])
     cancelNotesRuns(target, event.sender)
   })
 
-  ipcMain.handle('notes:compare', async (event, input: CompareNotesInput) => {
-    if (!input || typeof input.chapterId !== 'string' || typeof input.model !== 'string') {
-      throw new Error('模型对比参数无效。')
-    }
+  ipcMain.handle('notes:compare', async (event, rawInput: unknown) => {
+    const [input] = parseIpc('notes:compare', notesCompareArgs, [rawInput])
     if (isDemoMode()) throw new Error('演示模式不支持模型对比，请先配置真实模型。')
     const model = input.model.trim()
     if (!model) throw new Error('请填写对比模型 ID。')
@@ -2838,13 +3029,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
 
   ipcMain.handle('backup:list', () => listBackups(dataDir))
 
-  ipcMain.handle('backup:delete', (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('备份编号无效。')
+  ipcMain.handle('backup:delete', (_event, rawId: unknown) => {
+    const [id] = parseIpc('backup:delete', backupIdArgs, [rawId])
     deleteBackup(dataDir, id)
   })
 
-  ipcMain.handle('backup:export', async (_event, id: string): Promise<SaveFileResult> => {
-    if (typeof id !== 'string') throw new Error('备份编号无效。')
+  ipcMain.handle('backup:export', async (_event, rawId: unknown): Promise<SaveFileResult> => {
+    const [id] = parseIpc('backup:export', backupIdArgs, [rawId])
     const info = listBackups(dataDir).find((item) => item.id === id)
     if (!info) throw new Error('找不到这个备份。')
     const win = getWindow()
@@ -2922,20 +3113,18 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return { saved: true, path: destination }
   })
 
-  ipcMain.handle('app:log-renderer-error', (_event, report: RendererErrorReport) => {
-    if (!report || typeof report !== 'object') return
-    const scope = typeof report.scope === 'string' && report.scope.trim() ? report.scope.trim().slice(0, 60) : 'app'
-    logErrorEvent(`renderer:${scope}`, String(report.message ?? '未知错误').slice(0, 2000), {
-      ...(typeof report.stack === 'string' ? { stack: report.stack.slice(0, 6000) } : {}),
-      ...(typeof report.componentStack === 'string'
-        ? { componentStack: report.componentStack.slice(0, 4000) }
-        : {}),
-      ...(typeof report.url === 'string' ? { url: report.url.slice(0, 300) } : {}),
+  ipcMain.handle('app:log-renderer-error', (_event, rawReport: unknown) => {
+    const [report] = parseIpc('app:log-renderer-error', rendererErrorReportArgs, [rawReport])
+    const scope = report.scope.trim().slice(0, 60) || 'app'
+    logErrorEvent(`renderer:${scope}`, report.message, {
+      ...(report.stack ? { stack: report.stack.slice(0, 6000) } : {}),
+      ...(report.componentStack ? { componentStack: report.componentStack.slice(0, 4000) } : {}),
+      ...(report.url ? { url: report.url.slice(0, 300) } : {}),
     })
   })
 
-  ipcMain.handle('backup:restore', async (_event, id: string) => {
-    if (typeof id !== 'string') throw new Error('备份编号无效。')
+  ipcMain.handle('backup:restore', async (_event, rawId: unknown) => {
+    const [id] = parseIpc('backup:restore', backupIdArgs, [rawId])
     cancelAllAiJobs()
     // 先手动备份一次就够了：`restoreBackup` 的 `safetyBackup` 会在内部再创建一份完全相同的
     // 快照（复制数据库 + 扫描书文件 + zipSync 都是主进程同步 IO）。两份快照之间还夹着恢复动作，
@@ -2953,13 +3142,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return saveSettings(patch)
   })
 
-  ipcMain.handle('app:set-lock', (_event, passcode: string | null) => {
-    if (passcode !== null && typeof passcode !== 'string') throw new Error('应用锁密码无效。')
-    return setAppLockPasscode(passcode)
+  ipcMain.handle('app:set-lock', (_event, rawPasscode: unknown) => {
+    const [passcode] = parseIpc('app:set-lock', appLockArgs, [rawPasscode])
+    return setAppLockPasscode(passcode ?? null)
   })
 
-  ipcMain.handle('app:verify-lock', (_event, passcode: string) => {
-    if (typeof passcode !== 'string') return false
+  ipcMain.handle('app:verify-lock', (_event, rawPasscode: unknown) => {
+    const [passcode] = parseIpc('app:verify-lock', verifyLockArgs, [rawPasscode])
     return verifyAppLockPasscode(passcode)
   })
 
@@ -2990,12 +3179,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     }
   })
 
-  ipcMain.handle('ai:list-models', async (_event, input?: AiModelListInput) => {
+  ipcMain.handle('ai:list-models', async (_event, rawInput: unknown) => {
+    const [input] = parseIpc('ai:list-models', aiModelListArgs, [rawInput])
     const provider = input?.provider ?? getActiveSettings().provider
     const apiKey = input?.apiKey?.trim() || getProviderApiKey(provider)
     return listProviderModels({
       provider,
-      baseUrl: typeof input?.baseUrl === 'string' ? input.baseUrl : undefined,
+      baseUrl: input?.baseUrl,
       apiKey: apiKey ?? undefined,
     })
   })
@@ -3049,8 +3239,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     }
   })
 
-  ipcMain.handle('app:open-release', async (_event, url: unknown) => {
-    const target = typeof url === 'string' ? url : ''
+  ipcMain.handle('app:open-release', async (_event, rawUrl: unknown) => {
+    const [target] = parseIpc('app:open-release', openReleaseArgs, [rawUrl])
     if (!/^https:\/\/github\.com\/qweijiaq\/ThinRead(\/|$)/i.test(target)) {
       throw new Error('更新地址无效。')
     }
@@ -3197,14 +3387,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     },
   )
 
-  ipcMain.handle('book:compose-cancel', (event, target?: AiJobCancelTarget) => {
+  ipcMain.handle('book:compose-cancel', (event, rawTarget: AiJobCancelTarget | undefined = undefined) => {
+    const [target] = parseIpc('book:compose-cancel', aiJobCancelArgs, [rawTarget])
     cancelComposeRuns(target, event.sender)
   })
 
-  ipcMain.handle('book:compose-compare', async (event, input: CompareComposeInput) => {
-    if (!input || typeof input.bookId !== 'string' || typeof input.model !== 'string') {
-      throw new Error('成稿对比参数无效。')
-    }
+  ipcMain.handle('book:compose-compare', async (event, rawInput: unknown) => {
+    const [input] = parseIpc('book:compose-compare', bookComposeCompareArgs, [rawInput])
     if (isDemoMode()) throw new Error('演示模式不支持模型对比，请先配置真实模型。')
     const model = input.model.trim()
     if (!model) throw new Error('请填写对比模型 ID。')
@@ -3277,14 +3466,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     }
   })
 
-  ipcMain.handle('compose:rewrite-section', async (event, input: ComposeSectionRewriteInput) => {
-    if (!input || typeof input !== 'object') throw new Error('重写参数无效。')
-    if (typeof input.bookId !== 'string' || typeof input.fullText !== 'string') {
-      throw new Error('重写参数无效。')
-    }
+  ipcMain.handle('compose:rewrite-section', async (event, rawInput: unknown) => {
+    const [input] = parseIpc('compose:rewrite-section', composeRewriteSectionArgs, [rawInput])
     const fullText = input.fullText.slice(0, 200_000)
-    const start = Math.max(0, Math.min(fullText.length, Math.floor(Number(input.start) || 0)))
-    const end = Math.max(start, Math.min(fullText.length, Math.floor(Number(input.end) || 0)))
+    const start = Math.max(0, Math.min(fullText.length, input.start))
+    const end = Math.max(start, Math.min(fullText.length, input.end))
     if (end <= start) throw new Error('先选中要重写的文字。')
     const book = getBookSummary(input.bookId)
     if (!book) throw new Error('找不到这本书。')
@@ -3318,13 +3504,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
   })
 
   ipcMain.handle('app:notify', (_event, rawTitle: unknown, rawBody: unknown) => {
-    if (typeof rawTitle !== 'string' || typeof rawBody !== 'string') return
+    const [title, body] = parseIpc('app:notify', notifyArgs, [rawTitle, rawBody])
     if (!Notification.isSupported()) return
-    new Notification({ title: rawTitle.slice(0, 80), body: rawBody.slice(0, 240) }).show()
+    new Notification({ title: title.slice(0, 80), body: body.slice(0, 240) }).show()
   })
 
-  ipcMain.handle('app:copy-text', (_event, text: string) => {
-    if (typeof text !== 'string') throw new Error('复制内容无效。')
+  ipcMain.handle('app:copy-text', (_event, rawText: unknown) => {
+    const [text] = parseIpc('app:copy-text', copyTextArgs, [rawText])
     clipboard.writeText(text)
   })
 
@@ -3380,12 +3566,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     return { saved: true, path: filePath }
   })
 
-  ipcMain.handle('app:save-image', async (_event, dataUrl: string, defaultName: string): Promise<SaveFileResult> => {
-    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+  ipcMain.handle('app:save-image', async (_event, rawDataUrl: unknown, rawDefaultName: unknown): Promise<SaveFileResult> => {
+    const [dataUrl, defaultName] = parseIpc('app:save-image', saveImageArgs, [rawDataUrl, rawDefaultName])
+    if (!dataUrl.startsWith('data:image/png;base64,')) {
       throw new Error('图片数据无效。')
     }
     const win = getWindow()
-    const suggested = path.basename(typeof defaultName === 'string' && defaultName.trim() ? defaultName : 'reading-card.png')
+    const suggested = path.basename(defaultName?.trim() ? defaultName : 'reading-card.png')
     const options = {
       title: '保存分享卡',
       defaultPath: suggested.endsWith('.png') ? suggested : `${suggested}.png`,
@@ -3397,12 +3584,42 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     await fs.writeFile(filePath, Buffer.from(dataUrl.slice('data:image/png;base64,'.length), 'base64'))
     return { saved: true, path: filePath }
   })
-  ipcMain.handle('app:save-audio', async (_event, base64: string, defaultName: string): Promise<SaveFileResult> => {
-    if (typeof base64 !== 'string' || !base64.trim()) throw new Error('音频数据无效。')
-    const buffer = Buffer.from(base64, 'base64')
-    if (buffer.length === 0) throw new Error('音频数据为空。')
+  ipcMain.handle('app:stage-audio-chunk', async (_event, token: unknown, ext: unknown, chunk: unknown): Promise<void> => {
+    const [safeToken, safeExt, bytes] = parseIpc('app:stage-audio-chunk', stageAudioChunkArgs, [token, ext, chunk])
+    const dir = audioStageDir()
+    await fs.mkdir(dir, { recursive: true })
+    const file = audioStagePath(safeToken, safeExt)
+    // 总量熔断：失控的渲染层不能靠无限分片把临时盘写满。
+    try {
+      const stat = await fs.stat(file)
+      if (stat.size + bytes.byteLength > MAX_STAGED_AUDIO_BYTES) throw new Error('音频数据无效。')
+    } catch (error) {
+      if (error instanceof Error && error.message === '音频数据无效。') throw error
+      // ENOENT = 首片，正常继续。
+    }
+    await fs.appendFile(file, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+  })
+  ipcMain.handle('app:save-audio', async (_event, rawPayload: unknown, rawDefaultName: unknown): Promise<SaveFileResult> => {
+    const [payload, defaultName] = parseIpc('app:save-audio', saveAudioArgs, [rawPayload, rawDefaultName])
+    if (!payload.trim()) throw new Error('音频数据无效。')
+    // 新链路是 `staged:<token>:<ext>` 引用：字节已分片暂存，这里只选路径并拷贝；
+    // 旧式整段 base64 字符串仍然兼容（非分段的调用方），行为与报错文案保持不变。
+    const staged = parseStagedAudioRef(payload)
+    let legacyBuffer: Buffer | null = null
+    if (staged) {
+      let size = 0
+      try {
+        size = (await fs.stat(audioStagePath(staged.token, staged.ext))).size
+      } catch {
+        throw new Error('音频数据无效。')
+      }
+      if (size === 0) throw new Error('音频数据为空。')
+    } else {
+      legacyBuffer = Buffer.from(payload, 'base64')
+      if (legacyBuffer.length === 0) throw new Error('音频数据为空。')
+    }
     const win = getWindow()
-    const suggested = path.basename(typeof defaultName === 'string' && defaultName.trim() ? defaultName : 'reading-audio.wav')
+    const suggested = path.basename(defaultName.trim() ? defaultName : 'reading-audio.wav')
     const wantsMp3 = suggested.toLowerCase().endsWith('.mp3')
     const extension = wantsMp3 ? 'mp3' : 'wav'
     const options = {
@@ -3414,24 +3631,27 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     if (result.canceled || !result.filePath) return { saved: false, path: null }
     const filePath =
       path.extname(result.filePath).toLowerCase() === `.${extension}` ? result.filePath : `${result.filePath}.${extension}`
-    await fs.writeFile(filePath, buffer)
+    if (staged) {
+      await fs.copyFile(audioStagePath(staged.token, staged.ext), filePath)
+    } else {
+      await fs.writeFile(filePath, legacyBuffer!)
+    }
     return { saved: true, path: filePath }
   })
 
   ipcMain.handle(
     'app:save-images',
-    async (_event, images: unknown, defaultDirName: string): Promise<SaveImagesResult> => {
-      if (!Array.isArray(images) || images.length === 0 || images.length > 100) {
-        throw new Error('图片列表无效。')
-      }
+    async (_event, rawImages: unknown, rawDefaultDirName: unknown): Promise<SaveImagesResult> => {
+      const [images, defaultDirName] = parseIpc('app:save-images', saveImagesArgs, [
+        rawImages,
+        rawDefaultDirName,
+      ])
       const validated = images.map((item, index) => {
-        if (!item || typeof item !== 'object') throw new Error('图片数据无效。')
-        const dataUrl = (item as { dataUrl?: unknown }).dataUrl
-        const name = (item as { name?: unknown }).name
-        if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+        const dataUrl = item.dataUrl
+        if (!dataUrl.startsWith('data:image/png;base64,')) {
           throw new Error('图片数据无效。')
         }
-        const raw = typeof name === 'string' && name.trim() ? path.basename(name.trim()) : `page-${index + 1}.png`
+        const raw = item.name?.trim() ? path.basename(item.name.trim()) : `page-${index + 1}.png`
         const safe = raw.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
         return {
           dataUrl,
@@ -3445,7 +3665,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       }
       const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
       if (result.canceled || result.filePaths.length === 0) return { saved: false, path: null, count: 0 }
-      const folder = (typeof defaultDirName === 'string' ? defaultDirName : '')
+      const folder = defaultDirName ?? ''
         .replace(/[\\/:*?"<>|#%{}]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
@@ -3463,10 +3683,8 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     },
   )
 
-  ipcMain.handle('app:copy-image', async (_event, dataUrl: string) => {
-    if (typeof dataUrl !== 'string' || !/^data:image\//i.test(dataUrl)) {
-      throw new Error('图片数据无效。')
-    }
+  ipcMain.handle('app:copy-image', async (_event, rawDataUrl: unknown) => {
+    const [dataUrl] = parseIpc('app:copy-image', copyImageArgs, [rawDataUrl])
     let image = nativeImage.createFromDataURL(dataUrl)
     if (image.isEmpty()) {
       // nativeImage 对 SVG/部分 WebP 支持不稳定，用 canvas 先栅格化再写入剪贴板。
@@ -3492,12 +3710,13 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     ])
   })
 
-  ipcMain.handle('app:save-binary', async (_event, defaultName: string, base64: string): Promise<SaveFileResult> => {
-    if (typeof base64 !== 'string' || !base64.trim()) throw new Error('导出内容无效。')
+  ipcMain.handle('app:save-binary', async (_event, rawDefaultName: unknown, rawBase64: unknown): Promise<SaveFileResult> => {
+    const [defaultName, base64] = parseIpc('app:save-binary', saveBinaryArgs, [rawDefaultName, rawBase64])
+    if (!base64.trim()) throw new Error('导出内容无效。')
     const buffer = Buffer.from(base64, 'base64')
     if (buffer.length === 0) throw new Error('导出内容为空。')
     const win = getWindow()
-    const suggested = path.basename(typeof defaultName === 'string' && defaultName.trim() ? defaultName : 'reading-notes.zip')
+    const suggested = path.basename(defaultName.trim() ? defaultName : 'reading-notes.zip')
     const options = {
       title: '导出发布包',
       defaultPath: suggested.toLowerCase().endsWith('.zip') ? suggested : `${suggested}.zip`,

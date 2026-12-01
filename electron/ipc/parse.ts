@@ -42,8 +42,15 @@ function issueDetail(issue: z.ZodIssue): string {
   return `${issue.path.join('.') || 'args'} ${issue.code}: ${issue.message}`
 }
 
-/** 校验一组 IPC 参数；失败时写日志并抛出可读错误，不把原始 zod 错误抛给渲染层。 */
-export function parseIpc<T>(channel: string, schema: z.ZodType<T>, args: unknown[]): T {
+/**
+ * 校验一组 IPC 参数；失败时写日志并抛出可读错误，不把原始 zod 错误抛给渲染层。
+ *
+ * 第二、三个类型参数必须写出来：zod 的 `ZodEffects`（`.transform()`，schema 里用来把
+ * 渲染层透传的 `null` 归一化成 `undefined`）同时带 Output 与 Input 两个类型位，
+ * 只写 `z.ZodType<T>` 时 TS 会从 Input 位推断，`T` 变成含 `null` 的入参类型，
+ * handler 拿到的就不再是校验归一化后的值。`Input = any` 强制 T 只从 Output 位推断。
+ */
+export function parseIpc<T>(channel: string, schema: z.ZodType<T, z.ZodTypeDef, any>, args: unknown[]): T {
   const parsed = schema.safeParse(args)
   if (parsed.success) return parsed.data
   const issues = parsed.error.issues

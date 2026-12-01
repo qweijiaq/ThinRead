@@ -2,6 +2,7 @@ import { dialog, ipcMain, shell } from 'electron'
 import type { BrowserWindow, OpenDialogOptions } from 'electron'
 
 import {
+  aiUsageArgs,
   bookIdArgs,
   bookShelfStatusArgs,
   idArgs,
@@ -10,7 +11,9 @@ import {
   pdfAnnotationSaveArgs,
   pdfAnnotationUpdateArgs,
   pdfAnnotationsArgs,
-  syncPassphraseArgs,
+  syncPushArgs,
+  syncSnapshotArgs,
+  syncSnapshotNameArgs,
   webdavSaveArgs,
 } from '../../shared/ipc-schemas.js'
 import { getNoteQuality, setBookShelfStatus } from '../db.js'
@@ -35,17 +38,6 @@ export interface ExtrasContext {
   cancelAllAiJobs(): void
 }
 
-/**
- * 各路同步通道统一读加密口令。
- *
- * 之前只有 WebDAV 系列把非字符串静默降级成 `''`——用户以为推的是加密快照，实际是明文，
- * 与本地 `sync:*` 抛错的行为也不一致。现在统一走同一份校验。
- */
-function readPassphrase(channel: string, value: unknown): string {
-  const [passphrase] = parseIpc(channel, syncPassphraseArgs, [value])
-  return passphrase ?? ''
-}
-
 /** 书架状态、用量/质量统计、文件夹同步和 PDF 标注；从 ipc.ts 拆出的独立领域。 */
 export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: ExtrasContext): void {
   ipcMain.handle('books:set-shelf-status', (_event, bookId: unknown, status: unknown) => {
@@ -53,7 +45,10 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     return setBookShelfStatus(id, next)
   })
 
-  ipcMain.handle('ai:usage', (_event, days?: number) => readAiUsage(dataDir, days, getAiPricing()))
+  ipcMain.handle('ai:usage', (_event, rawDays: unknown) => {
+    const [days] = parseIpc('ai:usage', aiUsageArgs, [rawDays])
+    return readAiUsage(dataDir, days, getAiPricing())
+  })
 
   ipcMain.handle('stats:note-quality', () => getNoteQuality())
 
@@ -77,35 +72,41 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     return saveWebDavConfig(input)
   })
   ipcMain.handle('sync:webdav-test', () => testWebDavConnection())
-  ipcMain.handle('sync:webdav-push', (_event, passphrase?: unknown) =>
-    pushWebDavSnapshot(dataDir, readPassphrase('sync:webdav-push', passphrase)),
-  )
-  ipcMain.handle('sync:webdav-push-notes', (_event, passphrase?: unknown) =>
-    pushWebDavNotesSnapshot(dataDir, readPassphrase('sync:webdav-push-notes', passphrase)),
-  )
+  ipcMain.handle('sync:webdav-push', (_event, rawPassphrase: unknown) => {
+    const [passphrase] = parseIpc('sync:webdav-push', syncPushArgs, [rawPassphrase])
+    return pushWebDavSnapshot(dataDir, passphrase ?? '')
+  })
+  ipcMain.handle('sync:webdav-push-notes', (_event, rawPassphrase: unknown) => {
+    const [passphrase] = parseIpc('sync:webdav-push-notes', syncPushArgs, [rawPassphrase])
+    return pushWebDavNotesSnapshot(dataDir, passphrase ?? '')
+  })
   ipcMain.handle('sync:webdav-list', () => listWebDavSnapshots())
-  ipcMain.handle('sync:webdav-pull', async (_event, name: unknown, passphrase?: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
+  ipcMain.handle('sync:webdav-pull', async (_event, rawName: unknown, rawPassphrase: unknown) => {
+    const [name, passphrase] = parseIpc('sync:webdav-pull', syncSnapshotArgs, [rawName, rawPassphrase])
+    if (!name.trim()) throw new Error('同步快照名称无效。')
     // 与本地 sync:pull 对齐：整库替换前先停掉 AI/OCR/导入任务，恢复后重载渲染进程，
     // 否则在跑的任务会把结果写回刚恢复的库，界面也还在显示旧数据。
     cancelAllAiJobs()
-    await pullWebDavSnapshot(dataDir, name, readPassphrase('sync:webdav-pull', passphrase))
+    await pullWebDavSnapshot(dataDir, name, passphrase ?? '')
     const window = getWindow()
     reloadWindowSoon(window)
     return { ok: true }
   })
-  ipcMain.handle('sync:webdav-inspect', async (_event, name: unknown, passphrase?: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
-    return inspectWebDavSnapshot(name, readPassphrase('sync:webdav-inspect', passphrase))
+  ipcMain.handle('sync:webdav-inspect', async (_event, rawName: unknown, rawPassphrase: unknown) => {
+    const [name, passphrase] = parseIpc('sync:webdav-inspect', syncSnapshotArgs, [rawName, rawPassphrase])
+    if (!name.trim()) throw new Error('同步快照名称无效。')
+    return inspectWebDavSnapshot(name, passphrase ?? '')
   })
 
-  ipcMain.handle('sync:webdav-merge', async (_event, name: unknown, passphrase?: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
-    return mergeWebDavSnapshot(dataDir, name, readPassphrase('sync:webdav-merge', passphrase))
+  ipcMain.handle('sync:webdav-merge', async (_event, rawName: unknown, rawPassphrase: unknown) => {
+    const [name, passphrase] = parseIpc('sync:webdav-merge', syncSnapshotArgs, [rawName, rawPassphrase])
+    if (!name.trim()) throw new Error('同步快照名称无效。')
+    return mergeWebDavSnapshot(dataDir, name, passphrase ?? '')
   })
 
-  ipcMain.handle('sync:webdav-delete', (_event, name: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
+  ipcMain.handle('sync:webdav-delete', (_event, rawName: unknown) => {
+    const [name] = parseIpc('sync:webdav-delete', syncSnapshotNameArgs, [rawName])
+    if (!name.trim()) throw new Error('同步快照名称无效。')
     return deleteWebDavSnapshot(name)
   })
 
@@ -115,8 +116,9 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     await shell.openPath(folder)
   })
 
-  ipcMain.handle('sync:delete', (_event, name: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
+  ipcMain.handle('sync:delete', (_event, rawName: unknown) => {
+    const [name] = parseIpc('sync:delete', syncSnapshotNameArgs, [rawName])
+    if (!name.trim()) throw new Error('同步快照名称无效。')
     deleteSyncSnapshot(name)
     return getSyncStatus()
   })
@@ -132,19 +134,22 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     return chooseSyncFolder(result.filePaths[0]!)
   })
 
-  ipcMain.handle('sync:push', (_event, passphrase?: unknown) =>
-    pushSyncSnapshot(dataDir, readPassphrase('sync:push', passphrase)),
-  )
-
-  ipcMain.handle('sync:merge', (_event, name: unknown, passphrase?: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
-    return mergeSyncSnapshot(dataDir, name, readPassphrase('sync:merge', passphrase))
+  ipcMain.handle('sync:push', (_event, rawPassphrase: unknown) => {
+    const [passphrase] = parseIpc('sync:push', syncPushArgs, [rawPassphrase])
+    return pushSyncSnapshot(dataDir, passphrase ?? '')
   })
 
-  ipcMain.handle('sync:pull', async (_event, name: unknown, passphrase?: unknown) => {
-    if (typeof name !== 'string' || !name.trim()) throw new Error('同步快照名称无效。')
+  ipcMain.handle('sync:merge', (_event, rawName: unknown, rawPassphrase: unknown) => {
+    const [name, passphrase] = parseIpc('sync:merge', syncSnapshotArgs, [rawName, rawPassphrase])
+    if (!name.trim()) throw new Error('同步快照名称无效。')
+    return mergeSyncSnapshot(dataDir, name, passphrase ?? '')
+  })
+
+  ipcMain.handle('sync:pull', async (_event, rawName: unknown, rawPassphrase: unknown) => {
+    const [name, passphrase] = parseIpc('sync:pull', syncSnapshotArgs, [rawName, rawPassphrase])
+    if (!name.trim()) throw new Error('同步快照名称无效。')
     cancelAllAiJobs()
-    pullSyncSnapshot(dataDir, name, readPassphrase('sync:pull', passphrase))
+    pullSyncSnapshot(dataDir, name, passphrase ?? '')
     const window = getWindow()
     reloadWindowSoon(window)
     return { ok: true }

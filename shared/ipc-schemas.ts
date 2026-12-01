@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { BOOK_SHELF_STATUSES, NOTE_KINDS, PDF_ANNOTATION_COLORS } from './types.js'
+import { BOOK_SHELF_STATUSES, NOTE_KINDS, PDF_ANNOTATION_COLORS, READER_THEMES } from './types.js'
 
 /**
  * IPC 边界校验。渲染层是可被攻破的，主进程不能假设参数形状正确。
@@ -268,6 +268,28 @@ export const saveTextFileArgs = z.tuple([
   z.enum(['bib', 'ris', 'txt']),
 ])
 
+/**
+ * 整章音频导出的分段 Buffer 直写（`app:stage-audio-chunk`）：渲染层把编码结果按分片追加进
+ * 主进程暂存文件，保存时 `app:save-audio` 认 `staged:<token>:<ext>` 引用并从暂存目录拷贝——
+ * 取代整章音频的 base64 往返（大书导出时是 GB 级字符串拷贝）。上限与
+ * `src/lib/audio-export.ts` 的分片大小保持一致，超大分片说明调用方没走分段路径。
+ */
+export const MAX_AUDIO_STAGE_CHUNK = 2_000_000
+/** 暂存文件名由 token 拼出，必须锁死为渲染层 crypto.randomUUID() 的 UUIDv4 形态，杜绝路径穿越。 */
+export const audioStageTokenSchema = z
+  .string()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+export const audioStageExtSchema = z.enum(['wav', 'mp3'])
+/** 单个暂存音频的总量上限：45 分钟 24kHz 单声道 WAV ≈ 130MB，留足余量但仍拒绝失控写入。 */
+export const MAX_STAGED_AUDIO_BYTES = 500_000_000
+export const stageAudioChunkArgs = z.tuple([
+  audioStageTokenSchema,
+  audioStageExtSchema,
+  z
+    .instanceof(Uint8Array)
+    .refine((chunk) => chunk.byteLength > 0 && chunk.byteLength <= MAX_AUDIO_STAGE_CHUNK, '音频分片无效'),
+])
+
 /** 与服务商预设保持一致；枚举外的 provider 会让后续所有 AI 调用带着坏配置执行。 */
 export const providerIdSchema = z.enum([
   'demo',
@@ -368,3 +390,483 @@ export const webdavSaveArgs = z.tuple([
 
 /** WebDAV 系列通道的口令：非字符串一律拒绝，避免「以为加密、实际推了明文」。 */
 export const syncPassphraseArgs = z.tuple([z.string().max(MAX_SYNC_PASSPHRASE).optional()])
+
+/**
+ * ---------------------------------------------------------------------------
+ * 第二阶段清偿（审计项 J）：把 baseline 里剩余的 114 个存量通道全部收进显式 schema。
+ * ---------------------------------------------------------------------------
+ *
+ * 通用约定（与文件前半段一致）：
+ *   - 字符串一律有上限；数组一律有 max items；嵌套对象逐字段约束；
+ *   - 目标 TS 类型里「不允许 null 的可选字段」（如 `query?: string`）用
+ *     `optionalText()/optionalInt()/optionalBool()`：`.nullish()` 先把渲染层透传的
+ *     `null` 归一化掉（跨进程契约里 null/undefined 常混用），再 transform 回
+ *     `T | undefined`，parse 结果才能直接喂给既有函数签名；
+ *   - 类型本身允许 null 的字段保持 `.nullish()`，让 handler 用 `x ?? 默认值` 取值。
+ */
+
+const MAX_SEARCH_QUERY = 1_000
+const MAX_SESSION_QUESTION = 20_000
+const MAX_CHAT_TURN_CONTENT = 200_000
+const MAX_CHAT_HISTORY_TURNS = 50
+const MAX_REQUEST_ID = 80
+const MAX_CLIPBOARD_TEXT = 5_000_000
+/** 图片 data URL / 二进制 base64 的边界上限：分享卡与导出包都是本机生成，20MB 已远超正常值。 */
+const MAX_BINARY_PAYLOAD = 200_000_000
+/** 文件名建议值（进 `showSaveDialog.defaultPath` 前还会走 suggestedFileNameSchema 净化或 basename）。 */
+const MAX_FILE_NAME = 300
+/** 快照文件名：`sync.ts` 自己会 `path.basename` + 前后缀校验，这里先收敛长度和空值。 */
+const snapshotNameSchema = z.string().min(1).max(300)
+const requestIdSchema = z.string().min(1).max(MAX_REQUEST_ID)
+const toolNameSchema = z.string().min(1).max(80)
+const scopeNameSchema = z.string().min(1).max(200)
+
+const optionalText = (max: number) =>
+  z.string().max(max).nullish().transform((value) => value ?? undefined)
+const optionalInt = (min: number, max: number) =>
+  z.number().int().min(min).max(max).nullish().transform((value) => value ?? undefined)
+const optionalBool = () => z.boolean().nullish().transform((value) => value ?? undefined)
+
+/** 会话历史：渲染层拼装的 user/assistant 轮次，逐轮限长并限制轮数，防无界 prompt 注入。 */
+export const chatTurnsSchema = z
+  .array(
+    z.object({
+      role: z.enum(['user', 'assistant']),
+      content: z.string().max(MAX_CHAT_TURN_CONTENT),
+    }),
+  )
+  .max(MAX_CHAT_HISTORY_TURNS, '会话历史过长')
+
+// —— 应用杂项（剪贴板 / 通知 / 锁屏 / 导出）——
+
+export const copyTextArgs = z.tuple([z.string().max(MAX_CLIPBOARD_TEXT, '复制内容过大')])
+/** 剪贴板图片：与 `app:copy-image` 的既有前缀检查同形，超长 data URL 直接拒绝。 */
+export const copyImageArgs = z.tuple([
+  z
+    .string()
+    .min(1)
+    .max(MAX_BINARY_PAYLOAD)
+    .regex(/^data:image\//i, '图片数据无效。'),
+])
+export const notifyArgs = z.tuple([z.string().max(500), z.string().max(5000)])
+/** 更新地址：handler 仍按 GitHub releases 白名单正则复核，这里先收敛类型与长度。 */
+export const openReleaseArgs = z.tuple([z.string().min(1).max(2_048)])
+/** 渲染层崩溃上报：字段上限与 handler 里的 slice 预算一致，防止日志被撑爆。 */
+export const rendererErrorReportArgs = z.tuple([
+  z.object({
+    scope: z.string().max(200),
+    message: z.string().max(4_000),
+    stack: z.string().max(8_000).nullish(),
+    componentStack: z.string().max(8_000).nullish(),
+    url: z.string().max(1_000).nullish(),
+  }),
+])
+/** 应用锁口令：`null` 是合法值（关闭锁屏），类型收敛到 `string | null` 即可。 */
+export const appLockArgs = z.tuple([z.string().max(MAX_SYNC_PASSPHRASE).nullish()])
+export const verifyLockArgs = z.tuple([z.string().max(MAX_SYNC_PASSPHRASE)])
+export const saveImageArgs = z.tuple([
+  z.string().min(1).max(MAX_BINARY_PAYLOAD, '图片数据无效。'),
+  z.string().max(MAX_FILE_NAME).nullish(),
+])
+export const saveBinaryArgs = z.tuple([
+  z.string().max(MAX_FILE_NAME),
+  z.string().min(1).max(MAX_BINARY_PAYLOAD, '导出内容无效。'),
+])
+/** 整章音频：新链路传 `staged:<token>:<ext>` 短引用；旧式整段 base64 仍兼容但要有限。 */
+export const saveAudioArgs = z.tuple([
+  z.string().min(1).max(MAX_BINARY_PAYLOAD, '音频数据无效。'),
+  z.string().max(MAX_FILE_NAME),
+])
+export const saveImagesArgs = z.tuple([
+  z
+    .array(
+      z.object({
+        dataUrl: z.string().min(1).max(MAX_BINARY_PAYLOAD, '图片数据无效。'),
+        name: optionalText(MAX_FILE_NAME),
+      }),
+    )
+    .min(1, '图片列表无效。')
+    .max(100, '一次最多保存 100 张图片。'),
+  z.string().max(MAX_FILE_NAME).nullish(),
+])
+
+// —— AI 任务 / 模型 / 用量 ——
+
+/** 任务 id 形如 `ai-notes:<uuid>` / `format:<uuid>`，不是裸 UUID，按字符串限长。 */
+export const aiJobIdArgs = z.tuple([z.string().min(1).max(300)])
+export const aiJobStateArgs = z.tuple([idSchema])
+export const aiBookJobsArgs = z.tuple([idSchema])
+/** 取消目标：chapterId/bookId 都是 UUID；渲染层不传时为 undefined（`null` 归一化掉，直接喂给 cancel* 函数）。 */
+export const aiJobCancelArgs = z.tuple([
+  z
+    .object({
+      chapterId: idSchema.optional(),
+      bookId: idSchema.optional(),
+    })
+    .nullish()
+    .transform((value) => value ?? undefined),
+])
+export const aiUsageArgs = z.tuple([optionalInt(1, 3_660)])
+export const aiModelListArgs = z.tuple([
+  z
+    .object({
+      provider: providerIdSchema.nullish().transform((value) => value ?? undefined),
+      baseUrl: optionalText(MAX_BASE_URL),
+      apiKey: optionalText(MAX_SECRET),
+    })
+    .nullish(),
+])
+
+// —— 书籍 / 章节 / 导入 ——
+
+export const booksRenameArgs = z.tuple([
+  idSchema,
+  z.string().min(1).max(MAX_TITLE),
+  z.string().max(MAX_AUTHOR).nullish(),
+])
+/** 与 `shared/types.ts` 的 `BookGenre` 联合保持一致（该类型没有导出常量数组）。 */
+export const booksGenreArgs = z.tuple([
+  idSchema,
+  z.enum([
+    'auto',
+    'nonfiction',
+    'history',
+    'historical-fiction',
+    'fiction',
+    'detective',
+    'biography',
+    'myth',
+    'other',
+  ]),
+])
+export const bookChapterArgs = z.tuple([idSchema, idSchema])
+export const renameChapterArgs = z.tuple([idSchema, z.string().min(1).max(MAX_TITLE)])
+export const partsRenameArgs = z.tuple([
+  idSchema,
+  z.number().int().min(0).max(10_000),
+  z.string().min(1).max(MAX_TITLE),
+])
+/** 阅读样式数值全部钳到可读区间：坏值会让正文不可读且永久落库。 */
+export const readerStyleArgs = z.tuple([
+  idSchema,
+  z.object({
+    fontFamily: z.enum(['serif', 'sans']),
+    fontSize: z.number().finite().min(8).max(96),
+    lineHeight: z.number().finite().min(1).max(4),
+    paragraphSpacing: z.number().finite().min(0).max(10),
+    letterSpacing: z.number().finite().min(-2).max(10),
+    fontWeight: z.number().finite().min(100).max(900),
+    indent: z.boolean(),
+    theme: z.enum(READER_THEMES),
+    maxWidth: z.number().finite().min(240).max(4_000),
+  }),
+])
+/** 与 `ImportBookOptions`（shared/types.ts）逐字段对应；页码范围是 "1-20,25" 式短串。 */
+export const importBookOptionsArgs = z.tuple([
+  z
+    .object({
+      skipReferences: optionalBool(),
+      deepPdf: optionalBool(),
+      visionPdf: optionalBool(),
+      visionPdfMaintainFormat: optionalBool(),
+      visionPdfPages: optionalText(200),
+      visionPdfStructure: optionalBool(),
+    })
+    .nullish(),
+])
+export const importUrlArgs = z.tuple([
+  httpUrlSchema,
+  z
+    .object({
+      skipReferences: optionalBool(),
+    })
+    .nullish(),
+])
+export const highlightImportOptionsArgs = z.tuple([
+  z.object({ mergeExisting: optionalBool() }).nullish(),
+])
+export const ocrImportOptionsArgs = z.tuple([
+  z
+    .object({
+      startPage: optionalInt(1, 200_000),
+      endPage: optionalInt(1, 200_000),
+    })
+    .nullish(),
+])
+export const readwiseTestArgs = z.tuple([z.string().max(MAX_SECRET).nullish()])
+/** `chapters:flags` 的批量开关：条数钳到章数量级，kind/来源枚举与 types.ts 对齐。 */
+export const chapterFlagsArgs = z.tuple([
+  z
+    .array(
+      z.object({
+        chapterId: idSchema,
+        hidden: z.boolean(),
+        kind: z
+          .enum(['content', 'front', 'nav', 'cover', 'copyright', 'ad', 'index', 'unknown'])
+          .nullish()
+          .transform((value) => value ?? undefined),
+        reason: z.string().max(500).nullish(),
+        classifiedBy: z
+          .enum(['heuristic', 'ai', 'user'])
+          .nullish()
+          .transform((value) => value ?? undefined),
+      }),
+    )
+    .max(5_000, '一次最多处理 5000 章'),
+])
+
+// —— 阅读进度 / 计划 / 书签 / 标记 ——
+
+export const readingPageSaveArgs = z.tuple([
+  idSchema,
+  idSchema,
+  z.number().int().min(1).max(200_000),
+])
+/** 阅读统计合并：天数/书目数钳到合理规模，秒数按单日 24 小时封顶。 */
+export const readingStatsMergeArgs = z.tuple([
+  z
+    .object({
+      total: z.number().finite().min(0).max(1_000_000_000_000),
+      days: z.record(z.string().max(40), z.number().finite().min(0).max(86_400)),
+      books: z.record(z.string().max(200), z.number().finite().min(0).max(1_000_000_000)),
+    })
+    .superRefine((value, ctx) => {
+      if (Object.keys(value.days).length > 5_000) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: '统计天数过多' })
+      }
+      if (Object.keys(value.books).length > 5_000) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: '统计书目过多' })
+      }
+    }),
+])
+export const readingStatsRecordArgs = z.tuple([
+  z.string().min(1).max(40),
+  z.number().finite().min(0).max(86_400),
+  idSchema.nullish(),
+])
+export const readingPlanSaveArgs = z.tuple([
+  z.object({
+    bookId: idSchema,
+    startDate: z.string().min(1).max(20),
+    dailyMinutes: z.number().int().min(1).max(1_440),
+    days: z
+      .array(
+        z.object({
+          date: z.string().min(1).max(20),
+          chapterIds: z.array(idSchema).max(2_000),
+          chars: z.number().int().min(0).max(10_000_000),
+        }),
+      )
+      .max(3_650, '计划天数过多'),
+    done: z.array(z.string().max(60)).max(3_650),
+  }),
+])
+export const weeklySaveArgs = z.tuple([
+  z.object({
+    week: z.string().min(1).max(40),
+    title: z.string().max(MAX_TITLE),
+    content: z.string().max(MAX_NOTE_CONTENT, '周复盘超过 20 万字上限'),
+  }),
+])
+export const preferencesSaveArgs = z.tuple([
+  z.object({
+    autoNext: optionalBool(),
+    dailyGoal: optionalInt(0, 100_000),
+  }),
+])
+export const bookmarkDraftArgs = z.tuple([
+  z.object({
+    bookId: idSchema,
+    chapterId: idSchema,
+    scrollRatio: z.number().finite().min(0).max(1),
+    scrollTop: z.number().finite().min(0),
+    page: z.number().int().min(1).max(200_000).nullish(),
+    label: optionalText(MAX_TITLE),
+    quote: z.string().max(20_000).nullish(),
+  }),
+])
+export const markCreateArgs = z.tuple([
+  z.object({
+    chapterId: idSchema,
+    quote: z.string().min(1).max(50_000),
+    style: z.enum(['highlight', 'underline', 'strikethrough']),
+  }),
+])
+
+// —— 搜索 / 笔记库 / 内容库 ——
+
+export const searchArgs = z.tuple([z.string().max(MAX_SEARCH_QUERY, '搜索词过长')])
+export const libraryTagsArgs = z.tuple([idSchema.nullish()])
+/** 笔记库筛选器：与 `LibraryFilter`（shared/types.ts）同构，分页参数 clamp。 */
+export const libraryFilterArgs = z.tuple([
+  z
+    .object({
+      bookId: idSchema.nullish(),
+      tag: z.string().max(80).nullish(),
+      untagged: optionalBool(),
+      kind: noteKindSchema.nullish(),
+      query: optionalText(500),
+      audit: z.enum(['unverified', 'noQuote', 'edited']).nullish(),
+      ids: z.array(idSchema).max(10_000).nullish().transform((value) => value ?? undefined),
+      limit: optionalInt(1, 10_000),
+      offset: optionalInt(0, 1_000_000),
+      sort: z
+        .enum(['updated', 'created', 'title', 'book'])
+        .nullish()
+        .transform((value) => value ?? undefined),
+    })
+    .nullish(),
+])
+/** 内容库筛选器：ids 是主进程内部注入的搜索命中集（内容为 UUID，但按字符串限长即可）。 */
+export const contentFilterArgs = z.tuple([
+  z
+    .object({
+      query: optionalText(500),
+      kind: contentKindSchema.nullish().transform((value) => value ?? undefined),
+      tool: optionalText(80),
+      bookId: idSchema.nullish().transform((value) => value ?? undefined),
+      chapterId: idSchema.nullish().transform((value) => value ?? undefined),
+      favorite: optionalBool(),
+      status: z
+        .enum(['active', 'draft', 'adopted', 'archived', 'deleted', 'all'])
+        .nullish()
+        .transform((value) => value ?? undefined),
+      limit: optionalInt(1, 5_000),
+      offset: optionalInt(0, 1_000_000),
+      ids: z.array(z.string().max(200)).max(10_000).nullish().transform((value) => value ?? undefined),
+    })
+    .nullish(),
+])
+export const contentApplyArgs = z.tuple([idSchema, z.enum(['note', 'source', 'current'])])
+export const contentFavoriteArgs = z.tuple([idSchema, z.boolean()])
+export const contentStatusArgs = z.tuple([idSchema, z.enum(['draft', 'adopted', 'archived', 'deleted'])])
+export const contentVersionsArgs = z.tuple([toolNameSchema, scopeNameSchema])
+/** 撤销令牌是主进程发的 UUID，按字符串限长回传即可。 */
+export const contentUndoArgs = z.tuple([z.string().min(1).max(200)])
+export const notesListArgs = z.tuple([idSchema, idSchema.nullish()])
+export const notesRelatedArgs = z.tuple([
+  idSchema,
+  z.array(z.string().max(80)).max(100),
+  optionalText(MAX_SEARCH_QUERY),
+])
+export const notesCompareArgs = z.tuple([
+  z.object({
+    chapterId: idSchema,
+    // 允许空串透传给 handler：那里给出「请填写对比模型 ID。」这类可操作文案。
+    model: z.string().max(MAX_MODEL_NAME),
+  }),
+])
+
+// —— 实验台 / 导师 / 成书 / 分享 ——
+
+/** `LabRequest.tool` 是 LabToolId 联合；主进程按注册表分发，非法 tool 会在 runLab 里报错，这里只收敛类型与长度。 */
+export const labRequestArgs = z.object({
+  tool: z.string().min(1).max(60),
+  bookIds: z.array(idSchema).max(50).nullish().transform((value) => value ?? undefined),
+  chapterId: optionalText(200),
+  question: optionalText(MAX_SESSION_QUESTION),
+  text: optionalText(200_000),
+})
+export const labRunArgs = z.tuple([labRequestArgs])
+export const labChatStreamArgs = z.tuple([labRequestArgs, chatTurnsSchema, requestIdSchema])
+export const labMarginNoteArgs = z.tuple([idSchema, z.string().min(1).max(50_000)])
+export const labQuizArgs = z.tuple([idSchema])
+export const labQuizCheckArgs = z.tuple([
+  idSchema,
+  z.string().min(1).max(MAX_SESSION_QUESTION),
+  z.string().max(MAX_SESSION_QUESTION),
+])
+export const labMergeTagsArgs = z.tuple([
+  z.array(z.string().max(80)).min(1, '至少选择一个标签').max(200),
+  z.string().min(1).max(80),
+])
+export const labMergeNotesArgs = z.tuple([idSchema, idSchema])
+export const labArtifactGetArgs = z.tuple([toolNameSchema, z.string().max(200).optional()])
+export const labArtifactListArgs = z.tuple([toolNameSchema, optionalInt(1, 500)])
+export const labPdfPageArgs = z.tuple([idSchema, z.number().int().min(1).max(200_000)])
+export const tutorAskStreamArgs = z.tuple([
+  idSchema,
+  z.string().min(1, '问题不能为空').max(MAX_SESSION_QUESTION, '问题过长'),
+  chatTurnsSchema,
+  z.enum(['answer', 'socratic']),
+  requestIdSchema,
+])
+export const tutorEvaluateArgs = z.tuple([idSchema, z.string().min(1).max(MAX_NOTE_CONTENT)])
+export const tutorEvaluateStreamArgs = z.tuple([
+  idSchema,
+  z.string().min(1).max(MAX_NOTE_CONTENT),
+  requestIdSchema,
+])
+export const readerSummaryArgs = z.tuple([
+  z.object({
+    chapterId: idSchema,
+    // 不用 `.int()`：渲染层偶有浮点时长，handler 自己会 round + clamp。
+    minutes: z.number().finite().min(0).max(1_440),
+  }),
+])
+export const shareCopyArgs = z.tuple([
+  z.object({
+    title: optionalText(500),
+    body: z.string().min(1).max(50_000),
+    kind: optionalText(50),
+  }),
+])
+export const xhsCoverageArgs = z.tuple([
+  z.object({
+    bookId: idSchema,
+    chapterId: idSchema.nullish(),
+    cards: z
+      .array(
+        z.object({
+          title: z.string().max(MAX_TITLE),
+          content: z.string().max(MAX_NOTE_CONTENT),
+          // `XhsCoverageCard.chapterTitle` 要求 `string | null`，缺省归一化为 null。
+          chapterTitle: z.string().max(MAX_TITLE).nullish().transform((value) => value ?? null),
+        }),
+      )
+      .max(200, '一次最多检查 200 张卡片'),
+  }),
+])
+export const bookComposeCompareArgs = z.tuple([
+  z.object({
+    bookId: idSchema,
+    // 同 notesCompareArgs：空模型 ID 由 handler 给出可读提示。
+    model: z.string().max(MAX_MODEL_NAME),
+    options: z
+      .object({
+        length: z.enum(['tight', 'full']).optional(),
+        voice: z.enum(['calm', 'personal', 'sharp']).optional(),
+      })
+      .nullish(),
+  }),
+])
+/** fullText 由主进程再截到 20 万字；边界先给 2 倍余量，防失控字符串。 */
+export const composeRewriteSectionArgs = z.tuple([
+  z.object({
+    bookId: idSchema,
+    fullText: z.string().max(400_000),
+    start: z.number().int().min(0).max(400_000),
+    end: z.number().int().min(0).max(400_000),
+  }),
+])
+export const ttsSynthesizeArgs = z.tuple([
+  z.object({
+    // 合成业务层自带 2000 字分段约束；边界只挡失控大段。
+    text: z.string().min(1).max(100_000),
+    // 空串是合法值：`tts.ts` 按 `voice || config.voiceA` 回落到默认音色。
+    voice: z.string().max(MAX_VOICE_NAME),
+  }),
+])
+
+// —— 备份 / 同步 ——
+
+/** 备份 id 会拼进 `backups/` 路径：与 `backup.ts` 的 `archivePathFor` 正则保持一致。 */
+export const backupIdArgs = z.tuple([
+  z.string().regex(/^backup-[A-Za-z0-9-]+$/, '备份编号无效。'),
+])
+export const syncSnapshotNameArgs = z.tuple([snapshotNameSchema])
+export const syncPushArgs = z.tuple([z.string().max(MAX_SYNC_PASSPHRASE).nullish()])
+export const syncSnapshotArgs = z.tuple([
+  snapshotNameSchema,
+  z.string().max(MAX_SYNC_PASSPHRASE).nullish(),
+])
