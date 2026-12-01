@@ -1,13 +1,50 @@
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { LabReport as LabReportData, LabRequest, LabToolId } from '../../shared/types.js'
-import { listLabArtifacts, loadLabArtifact, parseArtifactMeta, saveLabArtifact } from '../lib/lab-artifacts.js'
+import { listLabArtifacts, loadLabArtifact, parseArtifactMeta, saveLabArtifact, type LabArtifactMeta } from '../lib/lab-artifacts.js'
 import { labReportScope } from '../lib/lab-scope.js'
 import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Markdown } from './Markdown.js'
 import { Select } from './Select.js'
+
+/**
+ * Wave B「Lab 截断标志落库」：`runLab` 返回的 `truncated/auditedChars`（上下文被预算
+ * 截断的标记与实际送入字符数）此前在存盘时被丢掉，重开历史就看不出「这份结论只基于
+ * 前半部分材料」。这两个字段随 artifact meta 一起落盘，读取时在这里归一化。
+ * （`shared/schemas.ts` 有同口径的 `parseLabAuditMeta`；渲染层不引 zod，组件内保留这份
+ * 轻量实现。）
+ */
+export function labAuditFieldsForMeta(
+  next: { truncated?: boolean; auditedChars?: number },
+): { truncated?: true; auditedChars?: number } {
+  if (next.truncated !== true) return {}
+  return {
+    truncated: true,
+    ...(typeof next.auditedChars === 'number' && Number.isFinite(next.auditedChars)
+      ? { auditedChars: Math.max(0, Math.floor(next.auditedChars)) }
+      : {}),
+  }
+}
+
+export function readLabAuditMeta(
+  metaJson: string | null | undefined,
+): { truncated?: boolean; auditedChars?: number } {
+  if (!metaJson) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(metaJson)
+  } catch {
+    return {}
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+  const record = parsed as Record<string, unknown>
+  return labAuditFieldsForMeta({
+    truncated: record.truncated === true,
+    auditedChars: typeof record.auditedChars === 'number' ? record.auditedChars : undefined,
+  })
+}
 
 interface LabReportProps {
   tool: LabToolId
@@ -98,7 +135,7 @@ export function LabReport({
     void loadLabArtifact(tool, scopeKey)
       .then((artifact) => {
         if (cancelled || !artifact) return
-        setResult({ title: artifact.title, markdown: artifact.content })
+        setResult({ title: artifact.title, markdown: artifact.content, ...readLabAuditMeta(artifact.meta) })
         setResultScope(artifact.scope)
         setSelectedId(artifact.id)
         const meta = parseArtifactMeta(artifact)
@@ -186,7 +223,15 @@ export function LabReport({
         : scopeKey
       // 自动落库是本组件唯一的保存路径，失败必须可见：旧写法 `.catch(() => undefined)`
       // 让写库失败时界面一切正常，切走 scope（result 被重置）后内容就彻底消失了。
-      void saveLabArtifact(tool, next.title, next.markdown, { request, label: sourceLabel }, saveScope)
+      void saveLabArtifact(
+        tool,
+        next.title,
+        next.markdown,
+        // Wave B：截断标志随 meta 落库（`LabArtifactMeta` 由其它代理维护、未声明这两个
+        // 键，运行时 JSON 原样带上；读取走 `readLabAuditMeta`）。
+        { request, label: sourceLabel, ...labAuditFieldsForMeta(next) } as LabArtifactMeta,
+        saveScope,
+      )
         .then((saved) => {
           if (stale()) return
           setSelectedId(saved.id)
@@ -312,7 +357,7 @@ export function LabReport({
                 onChange={(value) => {
                   const artifact = history.find((item) => item.id === value)
                   if (!artifact) return
-                  setResult({ title: artifact.title, markdown: artifact.content })
+                  setResult({ title: artifact.title, markdown: artifact.content, ...readLabAuditMeta(artifact.meta) })
                   setResultScope(artifact.scope)
                   setSelectedId(artifact.id)
                   setNotice(null)
@@ -329,6 +374,14 @@ export function LabReport({
                   }
                 })}
               />
+            </div>
+          ) : null}
+          {/* Wave B：重开历史也能看到「这份结论只基于截断后的上下文」。 */}
+          {result.truncated === true ? (
+            <div className="inline-notice" role="status">
+              {result.auditedChars
+                ? t('上下文超出模型预算：本次仅送入前 {n} 字，结论可能未覆盖被截掉的部分。').replace('{n}', result.auditedChars.toLocaleString())
+                : t('上下文超出模型预算：本次生成未读入全部内容，结论可能未覆盖被截掉的部分。')}
             </div>
           ) : null}
           <div className="lab-result-head">
