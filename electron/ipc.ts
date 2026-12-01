@@ -77,6 +77,7 @@ import {
   listBooks,
   listChapterMarks,
   listContent,
+  listContentByScope,
   listContentPage,
   listLibraryNotes,
   listLibraryNotesPage,
@@ -97,6 +98,10 @@ import {
   saveChapterContent,
   saveChapterTranslation,
   saveLabArtifact,
+  // 成书质量元数据与译文台账（`electron/db-content.ts`）。
+  chapterTranslationIsComplete,
+  composeCompareScope,
+  recordChapterTranslationOutcome,
   setBookGenre,
   setContentFavorite,
   setContentStatus,
@@ -124,7 +129,7 @@ import { classifyChapters } from './ai/classify.js'
 import { listProviderModels } from './ai/models.js'
 import { optimizeShareCopy } from './ai/share-copy.js'
 import { auditXhsCoverage } from './ai/xhs-coverage.js'
-import { formatChapter as formatChapterWithAI } from './ai/format.js'
+import { formatChapter as formatChapterWithAI, FORMAT_PROMPT_VERSION } from './ai/format.js'
 import { translateChapter } from './ai/translate.js'
 import { runBookTranslation, selectTranslatableChapters } from './book-translate.js'
 import {
@@ -138,7 +143,7 @@ import {
   runLab,
   suggestConceptMerges,
 } from './ai/lab.js'
-import { composeBook } from './ai/book-compose.js'
+import { composeBook, composeCardsWithQuotes } from './ai/book-compose.js'
 import { rewriteComposeSection } from './ai/section-rewrite.js'
 import { expandPoint, generateChapterNotes } from './ai/notes.js'
 import { createLanguageModel, isMissingApiKey } from './ai/provider.js'
@@ -361,10 +366,13 @@ interface ActiveNotesRun {
 }
 
 /**
- * 整书覆盖度检查最多读入的章节数。`auditXhsCoverage` 内部只有 3.6 万字的 prompt 预算，
- * 上千章的书全读进内存没有任何收益；超出的部分会在结果说明里明确告知用户。
+ * 整书覆盖度检查单页读入的章节数。`auditXhsCoverage` 内部只有 3.6 万字的 prompt 预算，
+ * 上千章的书一次全读进内存没有任何收益。Wave B 起这不是「硬砍」：审计结果带
+ * `cursor/totalChapters`，调用方按页续查即可覆盖全书（渲染层透传 `cursor` 需要
+ * `shared/ipc-schemas.ts` 给 `xhsCoverageArgs` 加 `cursor: xhsCoverageCursorSchema.optional()`，
+ * 该文件由其它代理维护；主进程这里缺省按 0 处理，透传一旦落地即端到端可用）。
  */
-const MAX_COVERAGE_CHAPTERS = 120
+const COVERAGE_PAGE_CHAPTERS = 120
 
 const activeComposes = new Map<string, AbortController>()
 let activeFormat: AbortController | null = null
@@ -638,7 +646,7 @@ async function formatChapterToDb(
   const sourceHtml = formatSourceHtml(chapter)
   const sourceText = sourceHtml.includes('image-understanding') ? htmlToText(sourceHtml) : chapter.text
   const result = await traceAsync(
-    { step: 'format-chapter', scope: chapterId, model: config.model, promptVersion: 'format-v3' },
+    { step: 'format-chapter', scope: chapterId, model: config.model, promptVersion: FORMAT_PROMPT_VERSION },
     () =>
       formatChapterWithAI({
         chapterTitle: chapter.title,
@@ -1484,7 +1492,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     if (!getBookTranslationInfo(chapter.bookId).foreign) {
       throw new Error('这本书看起来主要是中文，不需要翻译。')
     }
-    if (!force && (chapter.translatedHtml?.trim() || chapter.translatedText?.trim())) {
+    // 有失败段的章节不算「已翻译」：直接回缓存等于把那几段外语永久留在译文里，
+    // 用户再怎么点也拿不到完整中文。没有台账记录的旧译文仍按原逻辑跳过，不重复付费。
+    const alreadyTranslated = Boolean(chapter.translatedHtml?.trim() || chapter.translatedText?.trim())
+    if (!force && alreadyTranslated && chapterTranslationIsComplete(chapterId)) {
       if (!event.sender.isDestroyed()) {
         event.sender.send('chapter:translated', {
           chapterId,
@@ -1539,6 +1550,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         })
         if (controller.signal.aborted || activeTranslations.get(chapterId) !== controller) return
         const { translatedAt } = saveChapterTranslation(chapterId, result.html, result.text)
+        // 单章翻译也要记失败段数：全书「只补未完成章节」的判断依据是这份台账，
+        // 漏记的话这一章会被当成已经翻好，失败的那几段永远留成原文。
+        recordChapterTranslationOutcome({
+          chapterId,
+          bookId: chapter.bookId,
+          failedUnits: result.failedUnits,
+          totalUnits: result.totalUnits,
+        })
         send('chapter:translated', {
           chapterId,
           text: result.text,
@@ -2469,12 +2488,25 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     const [input] = parseIpc('xhs:coverage', xhsCoverageArgs, [rawInput])
     const book = getBookSummary(input.bookId)
     if (!book) throw new Error('找不到这本书。')
-    // 一次批量查询取正文（原来是 getChapters().map(getChapter) 的 N+1），
-    // 并限制章数：覆盖检查本身只有 3.6 万字的预算，把上千章正文全读进内存只是白占内存。
+    // Wave B 分页：不再「只取前 120 章」硬砍全书。`cursor` 是页首章节在全书中的下标
+    // （渲染层透传依赖 `shared/ipc-schemas.ts` 给 `xhsCoverageArgs` 补 `cursor` 字段，
+    // 该文件由其它代理维护；这里对未透传的情况按 0 处理，行为与旧版第一页一致）。
+    const start = Math.max(0, Math.floor(Number((input as { cursor?: unknown }).cursor ?? 0) || 0))
     const visible = input.chapterId ? null : getChapters(input.bookId).filter((chapter) => !chapter.hidden)
-    const chapters = input.chapterId
-      ? [getChapter(input.chapterId)]
-      : getChapterTexts(input.bookId, { limit: MAX_COVERAGE_CHAPTERS })
+    let chapters: { id: string; title: string; text: string }[]
+    let pageEnd = start
+    if (input.chapterId) {
+      chapters = [getChapter(input.chapterId)]
+      pageEnd = start + 1
+    } else {
+      // 只取本页窗口内的章节正文（每页 ≤120 次查询），不把上千章正文读进内存。
+      const page = (visible ?? []).slice(start, start + COVERAGE_PAGE_CHAPTERS)
+      chapters = page.map((chapter) => {
+        const full = getChapter(chapter.id)
+        return { id: full.id, title: full.title, text: full.text }
+      })
+      pageEnd = start + page.length
+    }
     const audit = await auditXhsCoverage({
       config: getActiveSettings('notes'),
       demo: isDemoMode(),
@@ -2485,14 +2517,17 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         text: chapter.text,
       })),
       cards: input.cards,
+      cursor: start,
       // 原来这里没有 signal：模型卡住时用户只能干等 120s 超时。用户重新发起检查或
       // 关掉任务时，上一次请求应该立刻停下。
       signal: beginLabSignal(event.sender),
     })
-    const omitted = visible ? Math.max(0, visible.length - chapters.length) : 0
-    return omitted > 0
-      ? { ...audit, note: `${audit.note}本书共 ${visible!.length} 章正文，本次只检查了前 ${chapters.length} 章。` }
-      : audit
+    // 审计模块的游标只看到这里送进来的页；页读完了但全书还有下一章时，把游标顺延到页尾。
+    const continued =
+      visible && audit.cursor === null && pageEnd < visible.length
+        ? { ...audit, cursor: pageEnd, note: `${audit.note}本书共 ${visible.length} 章正文，本次检查到第 ${pageEnd} 章，可继续检查后面的 ${visible.length - pageEnd} 章。` }
+        : audit
+    return continued
   })
 
   ipcMain.handle('lab:artifact-get', (_event, rawTool: unknown, rawScope: unknown) => {
@@ -3268,12 +3303,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
       const sources = chapters.flatMap((chapter) => {
         const condensed = notes.find((note) => note.chapterId === chapter.id && note.kind === 'condensed')
         if (!condensed || !condensed.content.trim()) return []
-        const cards = notes
-          .filter((note) => note.chapterId === chapter.id && (note.kind === 'point' || note.kind === 'claim'))
-          .map((note) => note.title)
-          .filter(Boolean)
-          .slice(0, 12)
-        return [{ title: chapter.title, content: condensed.content.trim(), cards }]
+        // Wave B：卡片携带「已校验的原文引用」（旧口径只有 title，模型拿不到可引用原话，
+        // 成稿引文回查也没有对照物）。
+        const cards = composeCardsWithQuotes(
+          notes.filter((note) => note.chapterId === chapter.id && (note.kind === 'point' || note.kind === 'claim')),
+        )
+        // 篇/部标题要一起给：只有 `chapter.title` 时模型看不出「第 3 章属于第二部」，
+        // 分部结构的书于是被压平成一条流水账。
+        return [{ title: chapter.title, partTitle: chapter.partTitle ?? '', content: condensed.content.trim(), cards }]
       })
       if (sources.length === 0) throw new Error('这本书还没有读薄稿。先在「成书」里给章节生成笔记。')
 
@@ -3323,7 +3360,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
             step: 'book-compose',
             scope: bookId,
             model: settings.model,
-            promptVersion: settings.generationMode === 'deep' ? 'compose-v5-deep' : 'compose-v5',
+            promptVersion: settings.generationMode === 'deep' ? 'compose-v6-deep' : 'compose-v6',
           },
           () =>
             composeBook({
@@ -3360,7 +3397,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
         })
         publish({
           status: 'done',
-          detail: `完成 · ${result.outputChars.toLocaleString()} 字`,
+          // 降级原因带进任务详情：切走再回来、或在任务中心里看这次合并时，
+          // 用户能看到「有成稿，但某几组章节是原样回退的」，而不是一个干巴巴的「完成」。
+          detail: result.degraded
+            ? `完成 · ${result.outputChars.toLocaleString()} 字（${result.degradedReason ?? '部分内容已回退'}）`
+            : `完成 · ${result.outputChars.toLocaleString()} 字`,
           done: 1,
           total: 1,
           composeProgress: undefined,
@@ -3399,7 +3440,10 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     if (!model) throw new Error('请填写对比模型 ID。')
     const book = getBookSummary(input.bookId)
     if (!book) throw new Error('找不到这本书。')
-    const base = listContent({ tool: 'book-compose', bookId: book.id, limit: 1 })[0]
+    // 当前稿必须按 `book:<id>` 精确取：模型对比稿现在写在 `compare:book:<id>`，
+    // 但历史上（本修复之前）它和成稿同 scope，`listContent` 按 tool+bookId 取最新可能拿到对比稿，
+    // 于是「拿对比稿当基准去对比另一个模型」。这里只认成稿 scope，历史脏数据不猜也不动。
+    const base = listContentByScope('book-compose', `book:${book.id}`, 1)[0]
     if (!base) throw new Error('这本书还没有成稿，先生成一版再对比。')
     const settings = { ...getActiveSettings('compose'), model }
     if (isMissingApiKey(settings)) throw new Error('对比模型还没有配置 API Key。')
@@ -3408,12 +3452,11 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     const sources = chapters.flatMap((chapter) => {
       const condensed = notes.find((note) => note.chapterId === chapter.id && note.kind === 'condensed')
       if (!condensed || !condensed.content.trim()) return []
-      const cards = notes
-        .filter((note) => note.chapterId === chapter.id && (note.kind === 'point' || note.kind === 'claim'))
-        .map((note) => note.title)
-        .filter(Boolean)
-        .slice(0, 12)
-      return [{ title: chapter.title, content: condensed.content.trim(), cards }]
+      // 同 `book:compose`：卡片带已校验引文（Wave B）。
+      const cards = composeCardsWithQuotes(
+        notes.filter((note) => note.chapterId === chapter.id && (note.kind === 'point' || note.kind === 'claim')),
+      )
+      return [{ title: chapter.title, partTitle: chapter.partTitle ?? '', content: condensed.content.trim(), cards }]
     })
     if (sources.length === 0) throw new Error('这本书还没有读薄稿。先给章节生成笔记。')
     if (activeComposeCompare) notifyPreviousTaskCancelled(event.sender)
@@ -3451,12 +3494,14 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
             onProgress: () => undefined,
           }),
       )
+      // 对比稿写独立 scope：`getLabArtifact('book-compose', 'book:<id>')` 取的是「该作用域最新一条」，
+      // 与成稿同 scope 时，一次模型对比会把界面上的当前稿换成另一个模型的产物。
       const artifact = saveLabArtifact({
         tool: 'book-compose',
-        scope: `book:${book.id}`,
+        scope: composeCompareScope(book.id),
         title: `${result.title} · 对比 ${model}`,
         content: JSON.stringify(result),
-        meta: JSON.stringify({ bookId: book.id, model }),
+        meta: JSON.stringify({ bookId: book.id, model, compare: true }),
       })
       const compare = getContent(artifact.id)
       if (!compare) throw new Error('对比结果保存失败。')

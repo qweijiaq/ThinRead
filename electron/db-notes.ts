@@ -1059,6 +1059,32 @@ export function parseNoteReport(raw: string | null): NoteReport | null {
           ]
         })
       : undefined
+    // Wave B：notes 端随 report 持久化的审计/回退元数据必须穿过 DB 往返。此前
+    // `auditCoveredChars/auditTruncated/cached/cachedTokens` 在这里就被剥掉，
+    // 撤销恢复后消费方分不清「查过没漏」和「没查到尾部」；Wave A 的
+    // `auditSupplement/fallbackChunks` 与 Wave B 的补审标记同走这份透传，
+    // 形状与 `shared/schemas.ts` 的 `noteReportSchema` 对齐。
+    const auditSupplementRaw =
+      record.auditSupplement && typeof record.auditSupplement === 'object' && !Array.isArray(record.auditSupplement)
+        ? (record.auditSupplement as Record<string, unknown>)
+        : null
+    const auditSupplementPoints = Array.isArray(auditSupplementRaw?.points)
+      ? (auditSupplementRaw!.points as unknown[])
+          .filter(
+            (item): item is { section: unknown; point: string } =>
+              Boolean(item) &&
+              typeof item === 'object' &&
+              typeof (item as { point?: unknown }).point === 'string' &&
+              ((item as { point: string }).point.trim().length > 0 ||
+                typeof (item as { section?: unknown }).section === 'string'),
+          )
+          .map((item) => ({ section: typeof item.section === 'string' ? item.section : '', point: item.point }))
+          .slice(0, 32)
+      : []
+    const auditSupplement =
+      auditSupplementRaw && typeof auditSupplementRaw.text === 'string' && auditSupplementPoints.length > 0
+        ? { text: auditSupplementRaw.text, points: auditSupplementPoints }
+        : null
     return {
       originalChars: num('originalChars'),
       condensedChars: num('condensedChars'),
@@ -1075,6 +1101,18 @@ export function parseNoteReport(raw: string | null): NoteReport | null {
       ...(typeof record.promptVersion === 'string' ? { promptVersion: record.promptVersion } : {}),
       ...(typeof record.images === 'number' ? { images: record.images } : {}),
       ...(typeof record.visionUsed === 'boolean' ? { visionUsed: record.visionUsed } : {}),
+      ...(typeof record.auditCoveredChars === 'number' ? { auditCoveredChars: record.auditCoveredChars } : {}),
+      ...(typeof record.auditTruncated === 'boolean' ? { auditTruncated: record.auditTruncated } : {}),
+      ...(typeof record.cached === 'boolean' ? { cached: record.cached } : {}),
+      ...(typeof record.cachedTokens === 'number' ? { cachedTokens: record.cachedTokens } : {}),
+      ...(typeof record.fallbackChunks === 'number' && record.fallbackChunks > 0
+        ? { fallbackChunks: Math.floor(record.fallbackChunks) }
+        : {}),
+      ...(auditSupplement ? { auditSupplement } : {}),
+      ...(typeof record.auditSupplemented === 'boolean' ? { auditSupplemented: record.auditSupplemented } : {}),
+      ...(typeof record.auditTailWindows === 'number' && record.auditTailWindows > 0
+        ? { auditTailWindows: Math.floor(record.auditTailWindows) }
+        : {}),
       ...(degraded && degraded.length > 0 ? { degraded } : {}),
       model: typeof record.model === 'string' ? record.model : '',
       createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',

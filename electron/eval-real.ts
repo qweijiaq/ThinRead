@@ -2,10 +2,22 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import type { BookGenre } from '../shared/types.js'
+import { composeBook, composeCardsWithQuotes } from './ai/book-compose.js'
 import { generateChapterNotes } from './ai/notes.js'
 import { isMissingApiKey } from './ai/provider.js'
 import { getChapter, getChapters, listBooks } from './db.js'
 import { getActiveSettings } from './settings.js'
+import {
+  buildLongSampleChapter,
+  buildMixedSampleChapter,
+  computeComposeFidelityMetrics,
+  computeNotesQualityMetrics,
+  evalBaselinePath,
+  fidelityViolations,
+  notesViolations,
+  readEvalMetrics,
+  updateBaselineMetricsFile,
+} from './eval-metrics.js'
 
 interface EvalFixture {
   name: string
@@ -13,7 +25,12 @@ interface EvalFixture {
   text: string
   html: string
   genre?: BookGenre
+  /** 单 fixture 的 AbortSignal 上限；长篇样章（>40k 字）在真实模型下远超短章。 */
+  timeoutMs?: number
 }
+
+const LONG_SAMPLE = buildLongSampleChapter()
+const MIXED_SAMPLE = buildMixedSampleChapter()
 
 const FIXTURES: EvalFixture[] = [
   {
@@ -47,13 +64,38 @@ const FIXTURES: EvalFixture[] = [
   },
 ]
 
+export const EVAL_FIXTURES: EvalFixture[] = FIXTURES
+
+/** B5 评测扩容（v0.3）：长篇嵌套论证（>40k 字）+ 中英混排各 1 个合成样章。 */
+FIXTURES.push(
+  {
+    name: 'long-argument',
+    title: LONG_SAMPLE.title,
+    genre: LONG_SAMPLE.genre,
+    text: LONG_SAMPLE.text,
+    html: LONG_SAMPLE.html,
+    timeoutMs: 420_000,
+  },
+  {
+    name: 'mixed-zh-en',
+    title: MIXED_SAMPLE.title,
+    genre: MIXED_SAMPLE.genre,
+    text: MIXED_SAMPLE.text,
+    html: MIXED_SAMPLE.html,
+    timeoutMs: 240_000,
+  },
+)
+
 /** 真实模型固定样例评测；需要用户在设置里配置 API Key，会消耗 token。 */
 export async function runRealEval(dataDir: string): Promise<void> {
   const settings = getActiveSettings('notes')
   if (settings.provider === 'demo' || isMissingApiKey(settings)) {
     throw new Error('SETUP REQUIRED：请先在设置里配置真实模型和 API Key。')
   }
+  // B5：断言从「非空」升级为质量指标门槛，阈值取自 docs/ai-baseline.json 的 metrics（缺省用默认值）。
+  const thresholds = readEvalMetrics().thresholds.notes
   const results: Array<Record<string, unknown>> = []
+  const violations: string[] = []
   let failures = 0
   for (const fixture of FIXTURES) {
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
@@ -79,12 +121,19 @@ export async function runRealEval(dataDir: string): Promise<void> {
           usage,
         },
         () => undefined,
-        AbortSignal.timeout(180_000),
+        AbortSignal.timeout(fixture.timeoutMs ?? 180_000),
       )
       const condensed = result.notes.find((note) => note.kind === 'condensed')
       if (!condensed?.content.trim()) throw new Error(`${fixture.name}：没有生成读薄稿。`)
       const withQuote = result.notes.filter((note) => note.quote?.trim())
       const verified = withQuote.filter((note) => note.quoteVerified)
+      // B5 质量指标：引文通过率 / 每千字卡片密度 / 清单化率 / fallback 率。
+      const metrics = computeNotesQualityMetrics({
+        notes: result.notes,
+        report: result.report,
+        inputChars: fixture.text.length,
+      })
+      violations.push(...notesViolations(fixture.name, metrics, thresholds))
       results.push({
         fixture: fixture.name,
         durationMs: Date.now() - startedAt,
@@ -92,6 +141,7 @@ export async function runRealEval(dataDir: string): Promise<void> {
         cards: result.report.cards,
         quotes: withQuote.length,
         verifiedQuotes: verified.length,
+        metrics,
         usage,
         promptVersion: result.report.promptVersion,
         model: result.report.model,
@@ -112,9 +162,17 @@ export async function runRealEval(dataDir: string): Promise<void> {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const file = path.join(dataDir, `eval-real-${stamp}.json`)
   fs.mkdirSync(dataDir, { recursive: true })
-  fs.writeFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), fixtures: FIXTURES.length, failures, results }, null, 2)}\n`, 'utf8')
-  console.log(`[eval-real] ${JSON.stringify({ file, fixtures: FIXTURES.length, failures, results })}`)
+  fs.writeFileSync(
+    file,
+    `${JSON.stringify({ at: new Date().toISOString(), fixtures: FIXTURES.length, failures, violations, results }, null, 2)}\n`,
+    'utf8',
+  )
+  console.log(`[eval-real] ${JSON.stringify({ file, fixtures: FIXTURES.length, failures, violations })}`)
   if (failures === FIXTURES.length) throw new Error(`全部 ${failures} 个 fixture 都失败，详细结果见 ${file}`)
+  // B5 门槛：任一 fixture 的质量指标低于基线阈值即整轮失败（结果已落盘，便于对照）。
+  if (violations.length > 0) {
+    throw new Error(`质量指标低于基线门槛（${violations.length} 项）：\n  ${violations.join('\n  ')}\n详细结果见 ${file}`)
+  }
 }
 
 
@@ -132,6 +190,10 @@ export interface RealBookEvalSummary {
   passRate: number
   totalTokens: number
   totalMs: number
+  /** B5：本轮跑了成书忠实度环节。 */
+  fidelity?: boolean
+  /** B5：成书忠实度指标低于基线阈值的条目（仅告警，不影响 passRate 门槛）。 */
+  fidelityIssues?: string[]
 }
 
 /**
@@ -177,6 +239,9 @@ export async function runRealBookEval(
     apiKey: settings.apiKey,
   }
   const results: Array<Record<string, unknown>> = []
+  // B5 任务三：章节循环顺带收集成书素材（读薄稿 + 卡片），循环后跑一次 composeBook，
+  // 把 quoteCheck 聚合成 4 项成书忠实度指标。`THINREAD_EVAL_COMPOSE=0` 跳过成书环节。
+  const composeSources: Array<{ title: string; content: string; cards: string[] }> = []
   let failures = 0
   for (const [chapterIndex, meta] of chapters.entries()) {
     const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
@@ -220,6 +285,15 @@ export async function runRealBookEval(
       const withQuote = cards.filter((note) => note.quote?.trim())
       const normalized = cards.map((note) => note.content.replace(/\s|[，。！？；：、,.!?;:]/g, ''))
       const duplicateCards = normalized.length - new Set(normalized).size
+      // B5 任务三：成书素材 = 读薄稿正文 + 带已校验引文的卡片标题。
+      const condensedNote = result.notes.find((note) => note.kind === 'condensed')
+      if (condensedNote?.content.trim()) {
+        composeSources.push({
+          title: chapter.title,
+          content: condensedNote.content,
+          cards: composeCardsWithQuotes(result.notes),
+        })
+      }
       results.push({
         chapter: chapter.title,
         inputChars: chapter.text.length,
@@ -231,6 +305,11 @@ export async function runRealBookEval(
         withQuotes: withQuote.length,
         verifiedQuotes: withQuote.filter((note) => note.quoteVerified).length,
         duplicateCards,
+        metrics: computeNotesQualityMetrics({
+          notes: result.notes,
+          report: result.report,
+          inputChars: chapter.text.length,
+        }),
         divergences: result.report.divergences,
         fidelityMissing: result.report.fidelityMissing,
         degraded: result.report.degraded?.length ?? 0,
@@ -254,6 +333,68 @@ export async function runRealBookEval(
   const totalTokens = results.reduce((sum, item) => sum + ((item.tokens as { totalTokens?: number }).totalTokens ?? 0), 0)
   const totalMs = results.reduce((sum, item) => sum + Number(item.durationMs), 0)
   const passRate = results.length > 0 ? (results.length - failures) / results.length : 0
+
+  // ── B5 任务三：成书忠实度自动分（引文可核对率 / fallback 率 / 字数达标率 / 章节序保持度） ──
+  const thresholds = readEvalMetrics().thresholds
+  let fidelity: Record<string, unknown> | null = null
+  const fidelityIssues: string[] = []
+  if (process.env.THINREAD_EVAL_COMPOSE !== '0' && composeSources.length >= 2) {
+    try {
+      // 忠实度自动分只需一轮成稿：fast 档控制 token，可用 THINREAD_EVAL_COMPOSE_MODE 覆盖。
+      const composeMode = (process.env.THINREAD_EVAL_COMPOSE_MODE || 'fast') as 'fast' | 'standard' | 'deep'
+      const composed = await composeBook({
+        bookTitle: `${book.title}（评测）`,
+        author: book.author ?? '评测',
+        sources: composeSources,
+        options: { length: 'tight', voice: 'calm' },
+        mode: composeMode,
+        config,
+        demo: false,
+        signal: AbortSignal.timeout(600_000),
+        onProgress: () => undefined,
+      })
+      const fidelityMetrics = computeComposeFidelityMetrics({
+        outputChars: composed.outputChars,
+        sourceChars: composed.sourceChars,
+        sourceChapters: composed.sourceChapters,
+        quoteCheck: composed.quoteCheck ?? null,
+        degradedSteps: composed.degradedSteps ?? null,
+        markdown: composed.markdown,
+        chapterTitles: composeSources.map((source) => source.title),
+        lengthOption: 'tight',
+        mode: composeMode,
+      })
+      fidelity = fidelityMetrics as unknown as Record<string, unknown>
+      fidelityIssues.push(
+        ...fidelityViolations(`${book.title} 成书`, fidelityMetrics, thresholds.fidelity),
+      )
+    } catch (error) {
+      // 成书环节失败不能毁掉章节基线：留痕后继续落盘。
+      fidelity = { error: error instanceof Error ? error.message : String(error) }
+      console.warn('[eval-book] 成书忠实度环节失败', error instanceof Error ? error.message : error)
+    }
+  }
+
+  const notesRows = results
+    .map((item) => item.metrics as ReturnType<typeof computeNotesQualityMetrics> | undefined)
+    .filter((metrics): metrics is ReturnType<typeof computeNotesQualityMetrics> => Boolean(metrics))
+  const notesSummary = {
+    fixtures: notesRows.length,
+    quoted: notesRows.reduce((sum, m) => sum + m.quoted, 0),
+    verified: notesRows.reduce((sum, m) => sum + m.verified, 0),
+    quotePassRate:
+      notesRows.reduce((sum, m) => sum + m.quoted, 0) > 0
+        ? notesRows.reduce((sum, m) => sum + m.verified, 0) / notesRows.reduce((sum, m) => sum + m.quoted, 0)
+        : null,
+    cardsPer1k: notesRows.length > 0 ? notesRows.reduce((sum, m) => sum + m.cardsPer1k, 0) / notesRows.length : 0,
+    listyRate: notesRows.reduce((sum, m) => sum + m.listyCandidates, 0) > 0
+        ? notesRows.reduce((sum, m) => sum + m.listy, 0) / notesRows.reduce((sum, m) => sum + m.listyCandidates, 0)
+        : 0,
+    fallbackRate: notesRows.reduce((sum, m) => sum + m.degradedTotal, 0) > 0
+        ? notesRows.reduce((sum, m) => sum + m.degradedFailed, 0) / notesRows.reduce((sum, m) => sum + m.degradedTotal, 0)
+        : 0,
+  }
+
   const output = {
     at: new Date().toISOString(),
     provider: settings.provider,
@@ -265,6 +406,7 @@ export async function runRealBookEval(
     passRate,
     totalTokens,
     totalMs,
+    metrics: { notes: notesSummary, fidelity, fidelityIssues },
     results,
   }
   // 文件名带时间戳，不再每次覆盖上一次基线；过滤词全是非法字符时不再退化成 `recheck-.json`。
@@ -273,6 +415,17 @@ export async function runRealBookEval(
   const file = path.join(outputDir, `${baseName}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, `${JSON.stringify(output, null, 2)}\n`, 'utf8')
+  // B5：把本轮观测写进 docs/ai-baseline.json 的 metrics.observed（旧字段原样保留）。
+  const baselineFile = evalBaselinePath()
+  const observedGroups: Record<string, Record<string, number | null | boolean>> = {
+    'real-book': notesSummary as unknown as Record<string, number | null | boolean>,
+  }
+  if (fidelity && !('error' in fidelity)) {
+    observedGroups['real-book-fidelity'] = fidelity as Record<string, number | null | boolean>
+  }
+  if (!updateBaselineMetricsFile(observedGroups, baselineFile)) {
+    console.warn(`[eval-book] 基线文件写入失败（保留原文件）：${baselineFile}`)
+  }
   const summary: RealBookEvalSummary = {
     file,
     book: book.title,
@@ -281,6 +434,8 @@ export async function runRealBookEval(
     passRate,
     totalTokens,
     totalMs,
+    ...(fidelity ? { fidelity: true } : {}),
+    ...(fidelityIssues.length > 0 ? { fidelityIssues } : {}),
   }
   console.log(`[eval-book] ${JSON.stringify(summary)}`)
   // 原先全章失败也只是把 error 写进 JSON 后正常返回，调用方拿到「成功」、退出码仍是 0。

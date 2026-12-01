@@ -216,3 +216,19 @@ test('prunes expired notes cache and checkpoint files', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('语种判定采样头+中+尾三点，不再只看前 12k（审计项六）', () => {
+  const chinese = '注意力是有限资源，环境设计比意志力更重要，每一次抵抗都会留下认知残留。'
+  const english = 'Attention residue compounds through the day; every switch quietly steals focus that never comes back. '
+  // 长中文序言 + 英文正文的外文书：旧实现只扫前 12k，会把后续所有章节
+  // 都错标成中文输出；三点采样后正文占比胜出，语言指令保持一致。
+  const foreignBook = chinese.repeat(400) + english.repeat(400)
+  assert.ok(chinese.repeat(400).length > 12_000)
+  assert.equal(detectSourceLanguage(foreignBook).foreign, true)
+  // 中文为主、尾部混少量英文术语的书：三点采样仍判中文，不会因尾部翻转指令。
+  const mostlyChinese = chinese.repeat(900) + english.repeat(60)
+  assert.equal(detectSourceLanguage(mostlyChinese).foreign, false)
+  // 短文本（不足三个窗口）仍按全量判定，行为与旧版一致。
+  assert.equal(detectSourceLanguage(chinese).foreign, false)
+  assert.equal(detectSourceLanguage(english.repeat(3)).foreign, true)
+})

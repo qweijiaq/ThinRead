@@ -9,7 +9,16 @@ import type { Chunk, CondenseOutput, GenerateArgs, GenerateResult } from './note
 export const NOTES_PROMPT_VERSION = 'notes-v8'
 
 const NOTES_CACHE_VERSION = 1
-const NOTES_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000
+/**
+ * AI 结果缓存的统一 TTL（14 天）。集中在这里导出，各链路向这个口径收敛：
+ * - notes（读薄）：本文件，14 天（章节级结果缓存 + 块级 checkpoint 都用它）；
+ * - format（排版段级缓存）：复用本常量，段缓存与整章缓存同进同退；
+ * - book-compose（成稿）：目前自带 30 天口径（`electron/ai/book-compose.ts`，并行域本波不动）；
+ * - lab 产物：目前不失效，会一直留在库里。
+ * 后续统一建议：让 book-compose 与 lab 也从这里取 TTL（lab 可给更长的独立 TTL），
+ * 并把过期清理统一并入 `pruneNotesCache`，避免每个链路各写一份 mtime 扫描。
+ */
+export const NOTES_CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000
 /** 缓存目录名只在这里定义：写入与读取各抄一份字符串时，很容易「写一个目录、读另一个目录」。 */
 const NOTES_DIR = 'notes'
 const NOTES_CHECKPOINT_DIR = 'notes-checkpoint'
@@ -235,6 +244,67 @@ export function createCoalescedWriter(write: () => Promise<void>): {
 }
 
 /**
+ * 通用「段级/块级」缓存原语（v0.3 Wave C 排版工程引入，AI 排版段缓存是第一个消费方）。
+ *
+ * 与整章级 `writeNotesCache` 的分工：整章缓存要求结果完整可用（degraded 不写）；
+ * 段级缓存只存「这一段自己的结果」，某一段失败/被完整性校验拒绝不影响其它段落盘，
+ * 重跑时只补缺失或失败的段——这正是「降级结果块级复用」需要的形态。
+ * 读薄链路的 `readNotesCheckpoint`/`writeNotesCheckpoint` 已是同思路的专用实现；
+ * 后续若再有链路需要块级复用，优先迁到这组通用 API，而不是再复制一份 JSON 读写。
+ */
+export const SEGMENT_CACHE_VERSION = 1
+/** 排版段缓存的目录名（在 notes-cache 根目录下，与 `notes`/`notes-checkpoint` 并列，随 `pruneNotesCache` 一起清理）。 */
+export const FORMAT_SEGMENT_DIR = 'format-segments'
+
+export function hashSegmentCacheKey(parts: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+}
+
+interface SegmentCacheEntry {
+  version: number
+  createdAt: string
+  payload: unknown
+}
+
+/**
+ * 读段级缓存：版本不符、时间戳缺失/非法（见 `isFresh`）、超 TTL、结构损坏都按未命中处理。
+ * payload 的形状由调用方自己校验（例如排版侧会重新跑一遍完整性校验后才采信）。
+ */
+export async function readSegmentCache(
+  cacheDir: string,
+  folder: string,
+  key: string,
+  version = SEGMENT_CACHE_VERSION,
+): Promise<{ createdAt: string; payload: unknown } | null> {
+  try {
+    const file = path.join(cacheDir, folder, `${key}.json`)
+    const entry = JSON.parse(await readFile(file, 'utf8')) as SegmentCacheEntry
+    if (entry.version !== version) return null
+    if (!isFresh(entry.createdAt)) return null
+    if (!entry.payload || typeof entry.payload !== 'object') return null
+    return { createdAt: entry.createdAt, payload: entry.payload }
+  } catch {
+    return null
+  }
+}
+
+export async function writeSegmentCache(
+  cacheDir: string,
+  folder: string,
+  key: string,
+  payload: unknown,
+  version = SEGMENT_CACHE_VERSION,
+): Promise<void> {
+  const dir = path.join(cacheDir, folder)
+  const entry: SegmentCacheEntry = {
+    version,
+    createdAt: new Date().toISOString(),
+    payload,
+  }
+  await writeAtomicJson(dir, path.join(dir, `${key}.json`), entry)
+}
+
+/**
  * 启动时清理过期的读薄缓存和检查点，避免 userData 长期膨胀。
  *
  * `*.tmp` 也要一起扫：`writeAtomically` 的临时文件在写入中途崩溃/被 kill 时会留下来，
@@ -248,7 +318,7 @@ export async function pruneNotesCache(
   maxAgeMs = NOTES_CACHE_TTL_MS,
 ): Promise<number> {
   let removed = 0
-  for (const folder of [NOTES_DIR, NOTES_CHECKPOINT_DIR]) {
+  for (const folder of [NOTES_DIR, NOTES_CHECKPOINT_DIR, FORMAT_SEGMENT_DIR]) {
     const dir = path.join(cacheDir, folder)
     let names: string[] = []
     try {

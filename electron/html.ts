@@ -1,11 +1,45 @@
 import * as cheerio from 'cheerio'
 import sanitizeHtml from 'sanitize-html'
 
+/**
+ * MathML 常用标签：净化白名单缺 `math` 会把整块公式连标签吃掉、只剩散落文本，
+ * 触发排版完整性校验的「内容丢失」误杀（EPUB/学术书的公式段几乎全是 MathML）。
+ * 只放布局/内容类标签；`maction`（可执行动作）、`script` 一类不进白名单，
+ * 未知/危险标签仍会被剥掉，净化后 `<math>` 内只剩 MathML 结构。
+ */
+const MATHML_TAGS = [
+  'math', 'semantics', 'annotation-xml',
+  'mrow', 'mi', 'mn', 'mo', 'ms', 'mtext', 'mspace', 'msline',
+  'mfrac', 'msqrt', 'mroot', 'msub', 'msup', 'msubsup', 'mmultiscripts',
+  'munder', 'mover', 'munderover', 'mprescripts', 'none',
+  'mstyle', 'mpadded', 'mphantom', 'menclose', 'merror', 'mfenced',
+  'mtable', 'mtr', 'mtd', 'mlabeledtr',
+]
+
+const MATHML_ATTRS = [
+  // 数学语义类属性：都是枚举/长度/布尔值，不含 URL 或事件处理器。
+  'display', 'dir', 'mathvariant', 'mathsize', 'mathcolor', 'mathbackground',
+  'scriptlevel', 'displaystyle', 'scriptminsize', 'scriptsizemultiplier',
+  'stretchy', 'fence', 'separator', 'lspace', 'rspace', 'minsize', 'maxsize',
+  'largeop', 'symmetric', 'accent', 'accentunder', 'form', 'linethickness',
+  'width', 'height', 'depth', 'voffset', 'hoffset', 'position', 'translate',
+  'columnalign', 'columnspacing', 'columnlines', 'rowalign', 'rowspacing',
+  'rowlines', 'groupalign', 'framespacing', 'frame', 'equalrows', 'equalcolumns',
+  'align', 'alignmentscope', 'side', 'notation', 'edge', 'insets', 'valign',
+  'encoding', 'definitionURL', 'cd', 'name', 'format',
+]
+
 const ALLOWED_TAGS = [
   'p', 'div', 'span', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'ul', 'ol', 'li',
   'em', 'strong', 'i', 'b', 'u', 's', 'br', 'hr', 'table', 'thead', 'tbody', 'tr', 'td', 'th',
   'figure', 'figcaption', 'img', 'aside', 'sup', 'sub', 'code', 'pre', 'dl', 'dt', 'dd',
+  ...MATHML_TAGS,
 ]
+
+/** 白名单转成 sanitize-html 需要的 Record（标签名 → 允许属性列表）。 */
+const MATHML_ALLOWED_ATTRIBUTES: Record<string, string[]> = Object.fromEntries(
+  MATHML_TAGS.map((tag) => [tag, [...MATHML_ATTRS, ...(tag === 'math' ? ['xmlns', 'alt', 'title'] : [])]]),
+)
 
 /**
  * `<a>` 被改写成 `<span title=href>` 后，`allowedSchemes` 就不再作用于它（span 没有 href），
@@ -33,6 +67,8 @@ export function sanitizeChapterHtml(html: string): string {
       // transformTags 会把 <a> 改写成 <span class="epub-inline-link" title=href>；
       // 这里保留该 span 的 class/title，让「已净化过的 html 再净化一次」幂等。
       span: ['class', 'title'],
+      // MathML：布局/语义属性放行，style/on*/href 等仍会被剥掉。
+      ...MATHML_ALLOWED_ATTRIBUTES,
     },
     allowedClasses: {
       '*': [

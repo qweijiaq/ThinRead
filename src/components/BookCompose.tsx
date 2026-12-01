@@ -43,8 +43,52 @@ const COMPOSE_BATCH_CHARS = 12_000
 const COMPOSE_OUTPUT_RATIO: Record<BookComposeOptions['length'], number> = { tight: 0.55, full: 0.82 }
 /** 与主进程 `outputTarget()` 的下限对齐：极短的书也至少给到 1500 字。 */
 const COMPOSE_MIN_OUTPUT_CHARS = 1_500
-/** 历史版本下拉一次取多少条（与 `listLabArtifacts` 调用处一致，提出来免得两处漂移）。 */
+/** 历史版本下拉一次取多少条（与 `listContent` 调用处一致，提出来免得两处漂移）。 */
 const COMPOSE_HISTORY_LIMIT = 40
+
+/**
+ * 成稿降级信息（`electron/ai/book-compose.ts` 的 `ComposeQuality`）。
+ *
+ * `BookComposeResult` 定义在 `shared/types.ts`（本轮改动边界之外），字段没有随主进程一起加，
+ * 所以这里按结构从 IPC 返回值 / 落库 JSON 里读，而不是依赖类型。`src/lib/book-compose.ts`
+ * 的 `parseComposeArtifact` 会把未知字段丢掉，因此历史版本要直接读 artifact 原文。
+ */
+export interface ComposeDegradation {
+  degraded: boolean
+  reason: string
+}
+
+function parseJsonRecord(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    // 旧版本存的是纯 Markdown，不是 JSON：按「没有降级信息」处理。
+    return null
+  }
+}
+
+export function readComposeDegradation(source: unknown): ComposeDegradation {
+  const record = typeof source === 'string' ? parseJsonRecord(source) : source
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return { degraded: false, reason: '' }
+  const row = record as { degraded?: unknown; degradedReason?: unknown }
+  if (row.degraded !== true) return { degraded: false, reason: '' }
+  const reason = typeof row.degradedReason === 'string' ? row.degradedReason.trim() : ''
+  return { degraded: true, reason }
+}
+
+/**
+ * 历史版本下拉的取数：只认成稿 scope（`book:<id>`）。
+ * 模型对比稿写在 `compare:book:<id>`，既不能当当前稿覆盖编辑器，也不该混进版本列表。
+ */
+export function selectComposeHistory(items: LabArtifact[], scope: string): LabArtifact[] {
+  return items.filter((artifact) => artifact.scope === scope)
+}
+
+/** 降级提示文案：主进程没给出原因时也要说清楚「这份成稿有内容没被整理过」。 */
+export function composeDegradedNotice(degradation: ComposeDegradation): string {
+  if (!degradation.degraded) return ''
+  return degradation.reason || '部分章节内容是原样回退的，没有经过改写'
+}
 
 /**
  * 合并请求次数估算。
@@ -140,6 +184,8 @@ export function BookCompose({
   const [compareDiff, setCompareDiff] = useState<{ before: string; after: string } | null>(null)
   const [history, setHistory] = useState<LabArtifact[]>([])
   const [selectedVersion, setSelectedVersion] = useState('')
+  /** 当前展示的成稿是否有降级内容（批次回退、结尾兜底归位、终审失败）。 */
+  const [degradedNotice, setDegradedNotice] = useState('')
   const latestVersionId = history[0]?.id ?? ''
   const selectedIsHistorical = Boolean(selectedVersion && latestVersionId && selectedVersion !== latestVersionId)
   const [editing, setEditing] = useState(false)
@@ -231,14 +277,19 @@ export function BookCompose({
   const loadCompose = useCallback(async (): Promise<void> => {
     const scope = `book:${book.id}`
     try {
+      // 历史列表按书取（`content:list` 带 bookId，SQL 侧先过滤再 limit）。
+      // 之前是 `listLabArtifacts('book-compose', 40)` 全局取 40 条再在前端过滤 scope：
+      // 书架上几十本书各几个版本时，本书的版本会被别的书挤光，历史下拉直接空掉。
       const [latest, versions] = await Promise.all([
         bridge.getLabArtifact('book-compose', scope),
-        bridge.listLabArtifacts('book-compose', COMPOSE_HISTORY_LIMIT),
+        bridge.listContent({ tool: 'book-compose', bookId: book.id, limit: COMPOSE_HISTORY_LIMIT }),
       ])
-      const scoped = versions.filter((artifact) => artifact.scope === scope)
+      // 模型对比稿写在 `compare:book:<id>`：与成稿分开，既不覆盖当前稿，也不进历史下拉。
+      const scoped = selectComposeHistory(versions, scope)
       setHistory(scoped)
       const parsed = parseComposeArtifact(latest)
       setResult(parsed)
+      setDegradedNotice(composeDegradedNotice(readComposeDegradation(latest?.content)))
       setSelectedVersion(latest?.id ?? scoped[0]?.id ?? '')
       if (dirtyRef.current || editingRef.current) {
         // 编辑器里有未保存的手改：只刷新历史与汇总，不用库里的版本覆盖草稿。
@@ -570,7 +621,16 @@ export function BookCompose({
       setResult(next)
       setArticle(next.markdown)
       setDirty(false)
-      setNotice(t('整本成稿已生成并保存。'))
+      // 降级必须在界面上露出来：批次改写失败会回退成读薄稿原文、终审失败会跳过润色，
+      // 以前这些只体现在「文本长得不太一样」上，用户以为整本都润色过了。
+      // 原因文案由主进程给出（与进度、错误提示同一口径），不再新增待翻译的字面量。
+      const degradation = readComposeDegradation(next)
+      setDegradedNotice(composeDegradedNotice(degradation))
+      setNotice(
+        degradation.degraded
+          ? `${t('整本成稿已生成并保存。')}（${composeDegradedNotice(degradation)}）`
+          : t('整本成稿已生成并保存。'),
+      )
       await loadCompose()
     } catch (err) {
       if (isCancellationError(err)) setNotice(t('已取消合并。'))
@@ -615,6 +675,7 @@ export function BookCompose({
     const parsed = parseComposeArtifact(artifact)
     setSelectedVersion(id)
     setResult(parsed)
+    setDegradedNotice(composeDegradedNotice(readComposeDegradation(artifact.content)))
     setArticle(parsed?.markdown ?? '')
     setEditing(false)
     setDirty(false)
@@ -1203,6 +1264,12 @@ export function BookCompose({
                   ) : null}
                 </div>
               </div>
+
+              {degradedNotice ? (
+                <p className="compose-warning" role="status">
+                  {degradedNotice}
+                </p>
+              ) : null}
 
               {editing ? (
                 <>

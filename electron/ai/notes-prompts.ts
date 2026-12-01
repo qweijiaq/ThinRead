@@ -19,6 +19,23 @@ export interface SourceLanguage {
  */
 const MIN_SAMPLE_CHARS = 60
 const MIN_SCRIPT_CHARS = 30
+/** 三点采样的每段窗口长度；头 + 中 + 尾共 12k，与旧版单窗口的采样成本一致。 */
+const SAMPLE_WINDOW_CHARS = 4_000
+
+/**
+ * 语种采样不再只看前 12k（审计项六）：外文书前面挂长中文序言、
+ * 或中英混排书前后段占比不同时，只看开头会让后段所有章节拿到
+ * 一致但错误的语言指令。改为头 + 中 + 尾三点各取 4k，总扫描量不变。
+ */
+function languageSample(text: string): string {
+  if (text.length <= SAMPLE_WINDOW_CHARS * 3) return text
+  const middle = Math.max(0, Math.floor(text.length / 2) - SAMPLE_WINDOW_CHARS)
+  return [
+    text.slice(0, SAMPLE_WINDOW_CHARS),
+    text.slice(middle, middle + SAMPLE_WINDOW_CHARS),
+    text.slice(-SAMPLE_WINDOW_CHARS),
+  ].join('\n\n')
+}
 
 /**
  * 语言判定的 memo。
@@ -43,7 +60,7 @@ export function detectSourceLanguage(text: string): SourceLanguage {
 }
 
 function detectSourceLanguageUncached(text: string): SourceLanguage {
-  const sample = text.slice(0, 12_000)
+  const sample = languageSample(text)
   const cjk = (sample.match(/[\u3400-\u9fff]/g) ?? []).length
   const kana = (sample.match(/[\u3040-\u30ff]/g) ?? []).length
   const hangul = (sample.match(/[\uac00-\ud7af]/g) ?? []).length
@@ -122,15 +139,25 @@ function oneLine(value: string, limit: number): string {
   return flat.length > limit ? flat.slice(0, limit) : flat
 }
 
-export function condensePrompt(args: GenerateArgs, chunk: Chunk): string {
+/**
+ * 读薄分段提示词（v0.3 Wave B「段间衔接」）。
+ * `prevTail` 传入上一段读薄稿的末尾 1–2 句（来自上一次成功结果的原样截取，不调模型）：
+ * 分章并行读薄时各段互不知情，合稿后常见「同一例子换词讲两遍、语气断崖」。带上尾部
+ * 要点让本段开头自然承接，并明确禁止复述，避免把衔接写成复读。
+ */
+export function condensePrompt(args: GenerateArgs, chunk: Chunk, prevTail = ''): string {
   const numbered = numberParagraphs(chunk.text)
   const hint = genreRule(args.genre)
+  const tail = prevTail.replace(/\s+/g, ' ').trim().slice(0, 240)
 
   return [
     `你在把一本书读薄，目标是写成一篇连贯、可读的读薄文章，而不是缩写或要点清单。书名《${oneLine(args.bookTitle, 120)}》，本章「${oneLine(args.chapterTitle, 120)}」，小节「${oneLine(chunk.title, 120) || '正文'}」。`,
     languageDirective(args),
     ...(hint ? [hint] : []),
     ...(chunk.images.length > 0 ? [imagePromptBlock(chunk.images)] : []),
+    ...(tail
+      ? [`衔接要求：这是同一章的后续段落。前一段读薄稿的结尾是「${tail}」。本段开头要顺着它写下去，但严禁复述、改写或总结这几句已经说过的内容。`]
+      : []),
     '',
     '请完成：',
     '1. 用自然的段落复述这一节的论证：主张是什么，为什么成立，机制或证据如何支撑，适用边界在哪里。',

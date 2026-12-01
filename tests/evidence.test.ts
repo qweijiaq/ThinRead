@@ -62,3 +62,62 @@ test('parses a bare array of cards', () => {
   assert.equal(cards.length, 1)
   assert.equal(cards[0]!.evidenceVerified, true)
 })
+
+// ─── 审计项五：引文校验收紧为「句子边界连续匹配」 ─────────────────────────
+
+const STITCH_CHAPTER = '会议在三点整开始。所有人都准时提交了上周的阅读笔记。散会后大家讨论得很热烈。'
+
+test('verifyQuote rejects sub-floor fragments (was true under 6-char rule)', () => {
+  // 旧实现：归一化删掉全部标点空格，≥6 字碎片命中即“已校验”。
+  assert.equal(verifyQuote('相当于再进化一次', CHAPTER), false)
+  // 达到中文字数下限的连续引文仍然通过。
+  assert.equal(verifyQuote('从大脑开始认识自己相当于再进化一次', CHAPTER), true)
+})
+
+test('verifyQuote rejects cross-sentence stitching (mid sentence on both ends)', () => {
+  // 「准时提交了上周的阅读笔记。散会后」= A 句中段 + B 句中段，
+  // 标点归一化后曾是连续命中（误判），现在两头都不对齐句子边界 → 拒绝。
+  assert.equal(verifyQuote('准时提交了上周的阅读笔记。散会后', STITCH_CHAPTER), false)
+})
+
+test('verifyQuote accepts boundary-aligned multi-sentence quotes', () => {
+  // 起点与句首对齐（允许尾部掐掉半句），属于原文连续截取。
+  assert.equal(verifyQuote('所有人都准时提交了上周的阅读笔记。散会后', STITCH_CHAPTER), true)
+  // 完整连续两句同样通过。
+  assert.equal(verifyQuote('所有人都准时提交了上周的阅读笔记。散会后大家讨论得很热烈。', STITCH_CHAPTER), true)
+})
+
+const EN_CHAPTER =
+  'The team ran the whole regression suite before the release window closed. Well done everyone, and take the rest of the week off to recover.'
+
+test('verifyQuote applies the word-count floor and stitching rule to English', () => {
+  assert.equal(verifyQuote('The team ran the whole regression suite before the release window closed.', EN_CHAPTER), true)
+  assert.equal(verifyQuote('Well done everyone, and take the rest of the week off to recover.', EN_CHAPTER), true)
+  // 5 词以下碎片：旧实现按字符数放行，现在按词数下限拒绝。
+  assert.equal(verifyQuote('Well done everyone', EN_CHAPTER), false)
+  // 跨句拼接（两句各取中段）：拒绝。
+  assert.equal(verifyQuote('closed. Well done everyone, and', EN_CHAPTER), false)
+})
+
+// ─── 审计项二：已找回的原文真引用不再被误丢 ───────────────────────────────
+
+test('fuzzy-recovered original sentence is re-verified and kept as a verified quote', () => {
+  const chapter = '真正可以训练的是觉察的速度。环境只能减少摩擦，不能替你决定方向。'
+  // 模型给出的 evidence 有笔误（「觉察」写成「察觉」），bestEvidence 模糊命中原文整句后
+  // 应当复验命中句、采用命中句并保持 verified（审计项二）。
+  const cards = normalizeCards(
+    [{ point: '可训练的是觉察速度。', evidence: '真正可以训练的是察觉的速度。' }],
+    chapter,
+  )
+  assert.equal(cards.length, 1)
+  assert.equal(cards[0]!.evidence, '真正可以训练的是觉察的速度。')
+  assert.equal(cards[0]!.evidenceVerified, true)
+})
+
+test('a point-derived supporting sentence still never gets the verified mark', () => {
+  const chapter = '真正可以训练的是觉察的速度。环境只能减少摩擦，不能替你决定方向。'
+  const cards = normalizeCards([{ point: '真正可以训练的是察觉的速度。' }], chapter)
+  assert.equal(cards.length, 1)
+  assert.match(cards[0]!.evidence, /觉察的速度/)
+  assert.equal(cards[0]!.evidenceVerified, false)
+})

@@ -181,6 +181,22 @@ export const removedPartSchema = z.object({
   verified: z.boolean(),
 }) satisfies z.ZodType<RemovedPart>
 
+/**
+ * notes 端附加到 `NoteReport` 的元数据（Wave B）。`shared/types.ts` 的 `NoteReport`
+ * 由其它代理维护、暂未声明这些字段；schema 显式声明后，DB 往返与撤销恢复不再剥离，
+ * 主进程侧的读写断言（`electron/ai/notes.ts` 的 `NoteReportExtras`）与此保持同形。
+ */
+export interface NoteReportExtras {
+  /** 读薄失败、句级截断回退的分块数。 */
+  fallbackChunks?: number
+  /** 审计补遗（B1.8）：拼好的补遗段落 + 结构化条目。 */
+  auditSupplement?: { text: string; points: Array<{ section: string; point: string }> }
+  /** 尾部超出回查前缀后已按窗补审。 */
+  auditSupplemented?: boolean
+  /** 尾部补审消耗的窗口数（费用预估按窗计入）。 */
+  auditTailWindows?: number
+}
+
 export const noteReportSchema = z.object({
   originalChars: z.number(),
   condensedChars: z.number(),
@@ -208,6 +224,18 @@ export const noteReportSchema = z.object({
   // 消费方分不清「查过没漏」和「没查到尾部」。
   auditCoveredChars: z.number().optional(),
   auditTruncated: z.boolean().optional(),
+  // Wave B（B1.8 遗留协调项）：notes 端随 report 持久化的补遗/回退/补审元数据。
+  // `shared/types.ts` 的 `NoteReport` 由其它代理维护、暂未声明这些字段，
+  // 这里以交叉类型显式放行（见 `NoteReportExtras`），漏写则 DB/缓存往返会把它们剥掉。
+  fallbackChunks: z.number().int().nonnegative().optional(),
+  auditSupplement: z
+    .object({
+      text: z.string(),
+      points: z.array(z.object({ section: z.string(), point: z.string() })),
+    })
+    .optional(),
+  auditSupplemented: z.boolean().optional(),
+  auditTailWindows: z.number().int().nonnegative().optional(),
   degraded: z
     .array(
       z.object({
@@ -227,7 +255,7 @@ export const noteReportSchema = z.object({
     .optional(),
   model: z.string(),
   createdAt: z.string(),
-}) satisfies z.ZodType<NoteReport>
+}) satisfies z.ZodType<NoteReport & NoteReportExtras>
 
 export const formatArtifactSchema = z.object({
   html: z.string().trim().min(1),
@@ -254,6 +282,59 @@ export const feynmanArtifactSchema = z.object({
 
 export const composeArtifactSchema = z.object({ markdown: z.string() })
 export const pdfPageArtifactSchema = z.object({ result: z.object({ markdown: z.string() }) })
+
+/**
+ * Wave B（Lab 截断标志落库）：`runLab` 产出的 `truncated/auditedChars` 经 artifact meta
+ * 存盘，重开历史时由 `src/components/LabReport.tsx` 用本函数读回并展示。
+ * `lab-artifacts.ts` 的 meta 收窄不在本轮改动域内，组件直接解析 `artifact.meta`
+ * 后走这里归一化；非法片段整段视为无审计信息。
+ */
+export const labAuditMetaSchema = z.object({
+  truncated: z.boolean().optional(),
+  auditedChars: z.number().int().nonnegative().optional(),
+})
+export type LabAuditMeta = z.infer<typeof labAuditMetaSchema>
+
+/** 从 artifact meta JSON（或已解析对象）里取审计截断标记；没有/非法返回 null。 */
+export function parseLabAuditMeta(raw: string | Record<string, unknown> | null | undefined): LabAuditMeta | null {
+  let value: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw)
+    } catch {
+      return null
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (record.truncated !== true && record.truncated !== false) return null
+  const parsed = labAuditMetaSchema.safeParse({
+    truncated: record.truncated,
+    ...(typeof record.auditedChars === 'number' && Number.isFinite(record.auditedChars)
+      ? { auditedChars: Math.max(0, Math.floor(record.auditedChars)) }
+      : {}),
+  })
+  return parsed.success ? parsed.data : null
+}
+
+/**
+ * Wave B（xhs 覆盖审计游标化）：`auditXhsCoverage` 返回结构在
+ * `shared/types.ts` 的 `XhsCoverageAudit` 之外附加的分页字段。续查入参 `cursor`
+ * 需要 `shared/ipc-schemas.ts` 的 `xhsCoverageArgs` 增加
+ * `cursor: z.number().int().min(0).optional()` 才能从渲染层透传（该文件由其它代理维护），
+ * 主进程侧已按「缺省 = 0」实现，透传落地即端到端可用。
+ */
+export interface XhsCoverageAuditExtras {
+  /** 本次实际送进模型的章节正文字符数。 */
+  auditedChars: number
+  /** 下一批应从不在这个下标的章节继续；null 表示全部审计完成。 */
+  cursor: number | null
+  /** 本次调用方交给审计的章节总数（整本书的总章数由 note 文案补充）。 */
+  totalChapters: number
+}
+
+/** 续查游标的校验形状：供 ipc-schemas 侧引用，避免各处手写不一致。 */
+export const xhsCoverageCursorSchema = z.number().int().min(0)
 
 export const labMergeGroupsSchema = z.array(
   z.object({

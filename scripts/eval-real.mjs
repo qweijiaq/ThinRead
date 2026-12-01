@@ -25,11 +25,16 @@ if (!fs.existsSync(dataDir)) {
 }
 console.log(`[eval-real] 数据目录：${dataDir}（评测报告会写在该目录下）`)
 
-// electron/eval-real.ts 里每个 fixture 的 AbortSignal 上限是 180s，串行跑完还要加上
+// electron/eval-real.ts 里每个 fixture 的 AbortSignal 上限：常规样章 180s，
+// B5 扩容后的长篇样章（>40k 字）420s、中英混排 240s，串行跑完还要加上
 // Electron 启动与写报告的余量。原来固定 600s：慢网络下内部评测明明还能跑完，
 // 外层就先把进程 SIGKILL 了，已完成的结果整段丢失。可按需用环境变量覆盖。
 const PER_FIXTURE_TIMEOUT_MS = 180_000
-const DEFAULT_TIMEOUT_MS = PER_FIXTURE_TIMEOUT_MS * 3 + 180_000
+const LONG_FIXTURE_TIMEOUT_MS = 420_000
+const MIXED_FIXTURE_TIMEOUT_MS = 240_000
+// 3 个既有短样章 + 长篇 + 中英混排，与 electron/eval-real.ts 的 FIXTURES 保持一致。
+const DEFAULT_TIMEOUT_MS =
+  PER_FIXTURE_TIMEOUT_MS * 3 + LONG_FIXTURE_TIMEOUT_MS + MIXED_FIXTURE_TIMEOUT_MS + PER_FIXTURE_TIMEOUT_MS
 const timeoutMs = resolveTimeout('eval-real', 'THINREAD_EVAL_TIMEOUT_MS', DEFAULT_TIMEOUT_MS)
 
 const code = await runElectron({

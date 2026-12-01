@@ -27,13 +27,33 @@ export interface TranslateChapterArgs {
 export interface TranslationResult {
   html: string
   text: string
+  /**
+   * 回退成原文的翻译单元数。单段失败时本章仍然落库（不能让整本书卡在一句话上），
+   * 但没有这个计数，`book-translate.ts` 就只知道「本章非空」，那几段外语于是永久沉默。
+   */
+  failedUnits: number
+  /** 本次参与翻译的单元总数，配合 `failedUnits` 判断「1/40 段没译」还是「40/40 段没译」。 */
+  totalUnits: number
 }
 
 interface BlockText {
   element: unknown
   text: string
-  codes: string[]
+  /** 原样回填的片段（行内代码、图片、代码块），用 `⟦Cn⟧` 占位。 */
+  preserved: string[]
+  /** 行内强调/链接的开合标签，用 `⟦On⟧文字⟦Xn⟧` 包住可译文字。 */
+  marks: InlineMark[]
 }
+
+interface InlineMark {
+  open: string
+  close: string
+}
+
+/** 不可翻译的整块元素：插图、内嵌图形、代码块。 */
+const PRESERVED_BLOCK_SELECTOR = 'img, svg, pre'
+/** 可以「留壳译心」的行内元素：标签和属性原样保留，里面的文字交给模型翻译。 */
+const INLINE_MARK_SELECTOR = 'em, strong, a'
 
 function splitLongParagraph(paragraph: string): string[] {
   if (paragraph.length <= MAX_CHUNK_CHARS) return [paragraph]
@@ -92,12 +112,95 @@ function escapeHtml(value: string): string {
     .replace(/"/g, '&quot;')
 }
 
-function renderBlockText(text: string, codes: string[]): string {
+/** 占位符总清理：模型吞掉一半、或自己编一个 `⟦C9⟧` 时，不该让内部标记出现在译文里。 */
+const PLACEHOLDER_TOKEN = /⟦\s*[COX]\s*\d+\s*⟧/g
+
+/** 模型偶尔会把占位符写成带空格的 `⟦ C0 ⟧`：回填时一并容忍，否则图片会连壳一起丢。 */
+function placeholderPattern(kind: 'C' | 'O' | 'X', index: number): RegExp {
+  return new RegExp(`⟦\\s*${kind}\\s*${index}\\s*⟧`, 'g')
+}
+
+function renderBlockText(text: string, preserved: string[], marks: InlineMark[]): string {
   let html = escapeHtml(text)
-  codes.forEach((code, index) => {
-    html = html.replaceAll(`⟦C${index}⟧`, `<code>${escapeHtml(code)}</code>`)
+  preserved.forEach((fragment, index) => {
+    html = html.replace(placeholderPattern('C', index), () => fragment)
   })
-  return html
+  marks.forEach((mark, index) => {
+    const open = placeholderPattern('O', index)
+    const close = placeholderPattern('X', index)
+    const opens = (html.match(open) ?? []).length
+    const closes = (html.match(close) ?? []).length
+    if (opens > 0 && opens === closes) {
+      html = html.replace(open, () => mark.open).replace(close, () => mark.close)
+      return
+    }
+    // 模型把开合标记吞掉一个：宁可丢掉 `<em>` 外壳，也不要留一个没闭合的标签，
+    // 未闭合的标签会把后续整段结构带坏（`<a>` 尤其危险）。
+    html = html.replace(open, '').replace(close, '')
+  })
+  return html.replace(PLACEHOLDER_TOKEN, '')
+}
+
+/** 用元素自己的标签和属性重建开标签（属性值重新转义，避免原样拼回时破坏结构）。 */
+function openTagOf(element: unknown): string | null {
+  const node = element as { tagName?: string; attribs?: Record<string, string> }
+  const tag = typeof node.tagName === 'string' ? node.tagName.toLowerCase() : ''
+  if (!tag) return null
+  const attrs = Object.entries(node.attribs ?? {})
+    .map(([name, value]) => ` ${name}="${escapeHtml(String(value ?? ''))}"`)
+    .join('')
+  return `<${tag}${attrs}>`
+}
+
+function collectBlocks(html: string) {
+  const $ = cheerio.load(`<div id="__translate_root">${html}</div>`)
+  const root = $('#__translate_root')
+  const blocks: BlockText[] = []
+  root.find(BLOCK_SELECTOR).each((_, element) => {
+    const node = $(element)
+    // 只处理叶子块，避免 li > p、td > p 重复翻译。
+    if (node.find(BLOCK_SELECTOR).length > 0) return
+    const preserved: string[] = []
+    const marks: InlineMark[] = []
+    const clone = node.clone()
+    // 旧实现在这里直接 `return`：段落里只要有一张图或一个代码块，整块就跳过翻译。
+    // 结果是插图密集的章节「翻译完成」却整章是原文。改成抽成占位符，正文照常翻译再回填。
+    clone.find(PRESERVED_BLOCK_SELECTOR).each((_index, inner) => {
+      const target = $(inner)
+      preserved.push(target.prop('outerHTML') ?? '')
+      target.replaceWith(`⟦C${preserved.length - 1}⟧`)
+    })
+    clone.find('code').each((_index, inner) => {
+      const target = $(inner)
+      preserved.push(`<code>${escapeHtml(target.text())}</code>`)
+      target.replaceWith(`⟦C${preserved.length - 1}⟧`)
+    })
+    // 反向遍历让最里层先变成占位符：`<a href="x"><em>y</em></a>` 于是记成
+    // `⟦O1⟧⟦O0⟧y⟦X0⟧⟦X1⟧`，两层标签都还在。正向遍历会先把外层连同内容一起换成占位符。
+    const inlines = clone.find(INLINE_MARK_SELECTOR).get().reverse()
+    for (const inner of inlines) {
+      const target = $(inner)
+      if (!target.parent().length) continue // 已被祖先的替换挤出文档树。
+      const open = openTagOf(inner)
+      if (!open) continue
+      const tag = open.slice(1, open.search(/[\s>]/))
+      const innerText = target.text().trim()
+      if (!innerText) {
+        // 图片链接一类没有可译文字的壳：整块原样保留。
+        preserved.push(`${open}${target.html() ?? ''}</${tag}>`)
+        target.replaceWith(`⟦C${preserved.length - 1}⟧`)
+        continue
+      }
+      marks.push({ open, close: `</${tag}>` })
+      target.replaceWith(`⟦O${marks.length - 1}⟧${innerText}⟦X${marks.length - 1}⟧`)
+    }
+    const text = clone.text().replace(/\s+/g, ' ').trim()
+    if (text.length < 2) return
+    // 剥掉占位符后没有真正可译的文字（整块就一张图）：不送模型，原文结构留在页上。
+    if (!text.replace(PLACEHOLDER_TOKEN, '').trim()) return
+    blocks.push({ element, text, preserved, marks })
+  })
+  return { $, root, blocks }
 }
 
 function parseJsonArray(text: string): string[] | null {
@@ -117,28 +220,6 @@ function parseJsonArray(text: string): string[] | null {
     }
   }
   return null
-}
-
-function collectBlocks(html: string) {
-  const $ = cheerio.load(`<div id="__translate_root">${html}</div>`)
-  const root = $('#__translate_root')
-  const blocks: BlockText[] = []
-  root.find(BLOCK_SELECTOR).each((_, element) => {
-    const node = $(element)
-    // 只处理叶子块，避免 li > p、td > p 重复翻译。
-    if (node.find(BLOCK_SELECTOR).length > 0) return
-    if (node.find('img, svg, pre').length > 0) return
-    const codes: string[] = []
-    const clone = node.clone()
-    clone.find('code').each((index, code) => {
-      codes.push($(code).text())
-      $(code).replaceWith(`⟦C${index}⟧`)
-    })
-    const text = clone.text().replace(/\s+/g, ' ').trim()
-    if (text.length < 2) return
-    blocks.push({ element, text, codes })
-  })
-  return { $, root, blocks }
 }
 
 interface TranslateUnit {
@@ -197,22 +278,138 @@ function joinParts(parts: string[]): string {
   return result
 }
 
+/**
+ * 章节内跨批次共享的术语表（v0.3 Wave B「批间术语表」）：
+ * 首批翻译完成后抽 ~20 条「原文→译文」映射，随后续批次 prompt 附带，
+ * 让同一专名在第 1 批和第 8 批里得到同一个译名。只存在于本次章节任务的
+ * 内存里（批级循环内传递），不落库；抽取失败返回空表，翻译路径行为与旧版一致。
+ */
+export type GlossaryPairs = Array<[string, string]>
+
+const MAX_GLOSSARY_TERMS = 20
+
+/** 从首批「原文/译文」对照里抽术语映射；任何失败都归一成空表，不影响翻译。 */
+async function extractGlossary(
+  model: ReturnType<typeof createLanguageModel>,
+  args: TranslateChapterArgs,
+  sources: string[],
+  targets: string[],
+): Promise<GlossaryPairs> {
+  const pairs = sources
+    .map((source, index) => ({ source, target: targets[index] ?? '' }))
+    .filter((item) => item.source.trim() && item.target.trim())
+    .slice(0, 8)
+  if (pairs.length === 0) return []
+  const prompt = [
+    `下面是《${args.bookTitle}》章节「${args.chapterTitle}」首批原文与译文的对照。`,
+    '请从中抽取最多 20 条需要全书统一译名的专有名词与术语（人名、地名、机构、书名、概念术语）。',
+    '要求：',
+    '1. 每条是 [原文, 译文] 两个字符串；译文必须照抄下面译文里已用的形式，不要另起炉灶。',
+    '2. 忽略 ⟦C0⟧、⟦O0⟧、⟦X0⟧ 这类占位符，不要把占位符或它们的残片写进任何一条。',
+    '3. 普通词、能按字面自由翻译的词不要收；没有值得统一的术语就返回空数组。',
+    '4. 只输出 JSON 数组，形如 [["Marlinspike","马林斯派克"]]，不要代码块或解释。',
+    '',
+    JSON.stringify(pairs),
+  ].join('\n')
+  try {
+    const response = await tracedGenerateText(
+      {
+        step: 'chapter-translate-glossary',
+        provider: args.config.provider,
+        model: args.config.model,
+        promptVersion: 'translate-html-v2',
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      },
+      {
+        model,
+        prompt,
+        temperature: 0.1,
+        maxOutputTokens: 1_200,
+        ...(nonThinkingProviderOptions(args.config) ? { providerOptions: nonThinkingProviderOptions(args.config) } : {}),
+        maxRetries: 0,
+        abortSignal: args.signal,
+      },
+    )
+    const parsed = parseGlossaryPairs(response.text)
+    return parsed.slice(0, MAX_GLOSSARY_TERMS)
+  } catch (error) {
+    // 术语表是锦上添花：抽取失败绝不把整章翻译带崩，后续批次退回无术语表行为。
+    if (args.signal.aborted) throw new Error('翻译已取消')
+    return []
+  }
+}
+
+/** 解析 `[["src","dst"],…]`；也容忍 `[{"source":…,"target":…}]` 的键值形态。 */
+export function parseGlossaryPairs(text: string): GlossaryPairs {
+  const parsed = parseJsonLoose(text)
+  if (!Array.isArray(parsed)) return []
+  const pairs: GlossaryPairs = []
+  const seen = new Set<string>()
+  for (const item of parsed) {
+    let source = ''
+    let target = ''
+    if (Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string') {
+      source = item[0]
+      target = item[1]
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const record = item as Record<string, unknown>
+      const pick = (...keys: string[]): string => {
+        for (const key of keys) if (typeof record[key] === 'string') return (record[key] as string).trim()
+        return ''
+      }
+      source = pick('source', 'term', 'src', '原文')
+      target = pick('target', 'translation', 'dst', '译文')
+    }
+    source = source.trim()
+    target = target.trim()
+    // 模型把占位符吞出来或写出空映射时直接丢弃，绝不让内部标记回流进后续批次 prompt。
+    if (!source || !target || source === target) continue
+    if (PLACEHOLDER_TOKEN.test(source) || PLACEHOLDER_TOKEN.test(target)) continue
+    if (seen.has(source.toLowerCase())) continue
+    seen.add(source.toLowerCase())
+    pairs.push([source.slice(0, 60), target.slice(0, 60)])
+  }
+  return pairs
+}
+
+/** 宽松 JSON：剥代码块围栏后取最外层数组。 */
+function parseJsonLoose(text: string): unknown {
+  const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim()
+  const start = trimmed.indexOf('[')
+  const end = trimmed.lastIndexOf(']')
+  if (start < 0 || end <= start) return null
+  try {
+    return JSON.parse(trimmed.slice(start, end + 1)) as unknown
+  } catch {
+    return null
+  }
+}
+
+function glossaryBlock(glossary: GlossaryPairs): string {
+  if (glossary.length === 0) return ''
+  const lines = glossary.map(([source, target]) => `${source}→${target}`).join('；')
+  return `已确定的术语对照（后续批次必须沿用右列译名，不要另译）：${lines}。`
+}
+
 async function translateTexts(
   model: ReturnType<typeof createLanguageModel>,
   args: TranslateChapterArgs,
   texts: string[],
+  glossary: GlossaryPairs = [],
 ): Promise<string[]> {
   if (texts.length === 0) return []
   const totalChars = texts.reduce((sum, text) => sum + text.length, 0)
+  const glossaryRules = glossaryBlock(glossary)
   const prompt = [
     `你在翻译《${args.bookTitle}》的章节「${args.chapterTitle}」。`,
     '下面是一个 JSON 字符串数组。每个元素是一段正文、标题或表格单元格。',
     '请把每个元素完整翻译成简体中文，并保持数组顺序和数量完全一致。',
     '要求：',
     '1. 逐元素翻译，不要合并、拆分、总结或增删内容。',
-    '2. 保留段落内的 ⟦C0⟧、⟦C1⟧ 这类代码占位符，原样输出，不要翻译或删除。',
+    '2. 保留段落内的 ⟦C0⟧、⟦O0⟧、⟦X0⟧ 这类占位符：成对原样输出，不要翻译、删除、改写或移动它们的位置。',
     '3. 专有名词首次出现时可以写成「中文（原文）」。',
     '4. 只输出 JSON 数组，不要代码块或解释。',
+    ...(glossaryRules ? [glossaryRules] : []),
     '',
     JSON.stringify(texts),
   ].join('\n')
@@ -225,7 +422,7 @@ async function translateTexts(
         step: 'chapter-translate',
         provider: args.config.provider,
         model: args.config.model,
-        promptVersion: 'translate-html-v1',
+        promptVersion: 'translate-html-v2',
         timeoutMs: REQUEST_TIMEOUT_MS,
       },
       {
@@ -297,13 +494,20 @@ async function translatePlainText(
   let failed = 0
   let consecutiveFailures = 0
   let lastError: unknown = null
+  // 与 HTML 路径同口径：多块纯文本翻译也做批间术语表（首批翻完抽一次，随后续块附带）。
+  let glossary: GlossaryPairs = []
   for (let index = 0; index < chunks.length; index++) {
     if (args.signal.aborted) throw new Error('翻译已取消')
     const chunk = chunks[index]!
     try {
-      const [text] = await translateTexts(model, args, [chunk])
-      translated.push(text ?? chunk)
+      const [text] = await translateTexts(model, args, [chunk], glossary)
+      // 模型返回空元素时也会退回原文：这一块同样算失败，否则章节「完成」了却少一块。
+      if (!text || !text.trim()) failed += 1
+      translated.push(text?.trim() ? text : chunk)
       consecutiveFailures = 0
+      if (glossary.length === 0 && chunks.length > 1 && index === 0 && text?.trim()) {
+        glossary = await extractGlossary(model, args, [chunk], [text])
+      }
     } catch (error) {
       // 取消不能被当成「这块翻译失败」吞掉，否则半章会带着原文被当成成功落库。
       if (args.signal.aborted) throw new Error('翻译已取消')
@@ -328,7 +532,7 @@ async function translatePlainText(
     .flatMap((chunk) => chunk.split(/\n{2,}/))
     .map((paragraph) => `<p>${escapeHtml(paragraph.trim())}</p>`)
     .join('')
-  return { html, text: htmlToText(html) }
+  return { html, text: htmlToText(html), failedUnits: failed, totalUnits: chunks.length }
 }
 
 /** 翻译整章：保留标题、表格、列表和段落结构，只替换块内文字。 */
@@ -350,13 +554,20 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
   const batches = batchUnits(units)
   // 一个块可能被切成多个单元，译文按块归位后再拼回。
   const translatedParts: string[][] = blocks.map(() => [])
+  // 回退成原文的单元数：章节照样落库、照样「翻译完成」，但这几段其实是外语。
+  // 只有把它带出去，`book-translate.ts` 才可能在「只补未完成章节」时把这一章重新排队。
+  let failedUnits = 0
   let done = 0
+  // 首批译完后抽一次术语表，随后续批次附带（章节任务内存，不落库）。
+  // 只抽一次：抽取失败就不再追加重试，否则每个批次都要多付一次注定徒劳的请求。
+  let glossary: GlossaryPairs = []
+  let glossaryAttempted = false
   for (const batch of batches) {
     if (args.signal.aborted) throw new Error('翻译已取消')
     const texts = batch.map((index) => units[index]!.text)
     let translated: string[]
     try {
-      translated = await translateTexts(model, args, texts)
+      translated = await translateTexts(model, args, texts, glossary)
     } catch (error) {
       // 用户取消不能被兜底吞掉：否则最后一批会带着原文「成功」落库，
       // hasTranslation() 之后会跳过整章，用户再也拿不到完整译文。
@@ -369,8 +580,9 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
       for (const text of texts) {
         if (args.signal.aborted) throw new Error('翻译已取消')
         try {
-          const [single] = await translateTexts(model, args, [text])
-          translated.push(single ?? text)
+          const [single] = await translateTexts(model, args, [text], glossary)
+          if (!single || !single.trim()) failedUnits += 1
+          translated.push(single?.trim() ? single : text)
           consecutiveFailures = 0
         } catch (error) {
           if (args.signal.aborted) throw new Error('翻译已取消')
@@ -380,13 +592,20 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
           if (consecutiveFailures >= MAX_CONSECUTIVE_FALLBACK_FAILURES) {
             throw new Error(`整章翻译中止：连续 ${consecutiveFailures} 段都失败（${userFacingReason(error)}）`)
           }
+          failedUnits += 1
           translated.push(text)
         }
       }
     }
+    if (!glossaryAttempted && batches.length > 1 && translated.length > 0) {
+      glossaryAttempted = true
+      glossary = await extractGlossary(model, args, texts, translated)
+    }
     batch.forEach((unitIndex, offset) => {
       const unit = units[unitIndex]!
-      translatedParts[unit.blockIndex]!.push(translated[offset] ?? unit.text)
+      const value = translated[offset]
+      if (value === undefined) failedUnits += 1
+      translatedParts[unit.blockIndex]!.push(value?.trim() ? value : unit.text)
     })
     done += batch.length
     args.onProgress?.(done, units.length)
@@ -394,9 +613,10 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
   blocks.forEach((block, index) => {
     const parts = translatedParts[index]!
     const text = parts.length > 0 ? joinParts(parts) : block.text
-    $(block.element as never).html(renderBlockText(text, block.codes))
+    if (parts.length === 0) failedUnits += 1
+    $(block.element as never).html(renderBlockText(text, block.preserved, block.marks))
   })
 
   const html = root.html() ?? ''
-  return { html, text: htmlToText(html) }
+  return { html, text: htmlToText(html), failedUnits, totalUnits: units.length }
 }

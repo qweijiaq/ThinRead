@@ -4,11 +4,14 @@ import { detectSourceLanguage } from './ai/notes-prompts.js'
 import { isMissingApiKey } from './ai/provider.js'
 import { translateChapter } from './ai/translate.js'
 import {
+  chapterTranslationIsComplete,
   getBookSummary,
   getBookTranslationInfo,
   getChapter,
   getChapters,
+  listChaptersWithFailedTranslation,
   listTranslatedChapterIds,
+  recordChapterTranslationOutcome,
   saveChapterTranslation,
 } from './db.js'
 import { getActiveSettings } from './settings.js'
@@ -37,12 +40,20 @@ export interface BookTranslationRunResult {
   translated: number
   skipped: number
   failed: Array<{ chapterId: string; title: string; message: string }>
+  /**
+   * 译文落库了但仍有段落回退成原文的章节。`translated` 包含这些章（费用已经付了），
+   * 它们同时会进 `onlyMissing` 的下一轮候选，所以这里只是让调用方知道「完成」不等于「全译」。
+   */
+  partial: Array<{ chapterId: string; title: string; failedUnits: number; totalUnits: number }>
   cancelled: boolean
 }
 
 function hasTranslation(chapter: ReturnType<typeof getChapter>): boolean {
   // 旧版纯文本译文没有结构；全书翻译时顺手升级成保留标题/表格的 HTML。
-  return Boolean(chapter.translatedHtml?.trim())
+  if (!chapter.translatedHtml?.trim()) return false
+  // 只看「非空」会把「40 段里 3 段失败」当成翻好了：那 3 段于是永久沉默，
+  // 用户点「只补未完成章节」也永远轮不到它们。失败台账在翻译落库处记录（`db-content.ts`）。
+  return chapterTranslationIsComplete(chapter.id)
 }
 
 /** 全书翻译和任务中心使用同一套章节筛选规则。 */
@@ -51,13 +62,15 @@ export function selectTranslatableChapters(bookId: string, options?: BookTransla
   // `onlyMissing`（shared/types.ts 的「只处理还没有译文的章节」）此前从未被读取：
   // 任务中心重试带着它调用时会被静默忽略，已有译文的章节被整章重翻，白烧一次 API 调用。
   const translatedIds = options?.onlyMissing ? listTranslatedChapterIds(bookId) : null
+  // 有失败段的章节虽然「有译文」，但仍算未完成：从已翻译集合里剔出去，下一轮补翻。
+  const incompleteIds = translatedIds ? listChaptersWithFailedTranslation(bookId) : null
   return getChapters(bookId).filter(
     (chapter) =>
       !chapter.hidden &&
       chapter.chars > 0 &&
       TRANSLATABLE_KINDS.has(chapter.kind) &&
       (!requested || requested.has(chapter.id)) &&
-      (!translatedIds || !translatedIds.has(chapter.id)),
+      (!translatedIds || !translatedIds.has(chapter.id) || Boolean(incompleteIds?.has(chapter.id))),
   )
 }
 
@@ -80,7 +93,7 @@ export async function runBookTranslation(args: {
   const options = args.options ?? {}
   const selected = selectTranslatableChapters(args.bookId, options)
   if (selected.length === 0) {
-    return { translated: 0, skipped: 0, failed: [], cancelled: false }
+    return { translated: 0, skipped: 0, failed: [], partial: [], cancelled: false }
   }
 
   const config = getActiveSettings('notes')
@@ -93,6 +106,7 @@ export async function runBookTranslation(args: {
   let completed = 0
   let cursor = 0
   const failed: BookTranslationRunResult['failed'] = []
+  const partial: BookTranslationRunResult['partial'] = []
 
   const emit = (chapterId: string, title: string, message?: string): void => {
     args.onProgress?.({
@@ -156,6 +170,8 @@ export async function runBookTranslation(args: {
         // 开始一章前先更新任务中心，长章节不会看起来卡住。
         emit(meta.id, meta.title, `正在翻译「${meta.title}」`)
         let saved: BookTranslationChapterEvent | null = null
+        let failedUnits = 0
+        let totalUnits = 0
         try {
           const result = await translateChapter({
             bookTitle: book.title,
@@ -170,6 +186,19 @@ export async function runBookTranslation(args: {
           // 落库不会让状态错乱：`translated++` 之后立刻 return，不再 emit 进度。
           const { translatedAt } = saveChapterTranslation(chapter.id, result.html, result.text)
           translated++
+          // 记台账：哪些段其实还是原文。没有这一步，「翻译完成」和「完成但有 N 段外语」
+          // 在库里长得一模一样，下一轮 `onlyMissing` 也永远排不到它。
+          failedUnits = Math.max(0, Math.floor(Number(result.failedUnits) || 0))
+          totalUnits = Math.max(0, Math.floor(Number(result.totalUnits) || 0))
+          recordChapterTranslationOutcome({
+            chapterId: chapter.id,
+            bookId: args.bookId,
+            failedUnits,
+            totalUnits,
+          })
+          if (failedUnits > 0) {
+            partial.push({ chapterId: chapter.id, title: chapter.title, failedUnits, totalUnits })
+          }
           saved = {
             chapterId: chapter.id,
             title: chapter.title,
@@ -188,7 +217,13 @@ export async function runBookTranslation(args: {
         }
         if (saved) notifyTranslated(saved)
         completed++
-        emit(meta.id, meta.title)
+        emit(
+          meta.id,
+          meta.title,
+          failedUnits > 0
+            ? `有 ${failedUnits} 段没译成，已保留原文（可在任务中心重试「只补未完成章节」）`
+            : undefined,
+        )
       } catch (error) {
         // 走到这里说明异常出在章节处理之外（多半是进度回调），只记录，避免重复计数。
         console.warn('[translate] 章节处理异常', error instanceof Error ? error.message : error)
@@ -204,6 +239,7 @@ export async function runBookTranslation(args: {
     translated,
     skipped,
     failed,
+    partial,
     cancelled: args.signal.aborted,
   }
 }

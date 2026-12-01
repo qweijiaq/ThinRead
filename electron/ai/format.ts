@@ -1,4 +1,5 @@
 import * as cheerio from 'cheerio'
+import path from 'node:path'
 
 import type { ReaderStyle, RemovedPart } from '../../shared/types.js'
 import { cleanFormatHtml, htmlToText, normalizeForMatch, restoreDataImages, sanitizeChapterHtml, extractDataImages } from '../html.js'
@@ -7,6 +8,7 @@ import { stripReferenceSectionsFromHtml } from '../references.js'
 import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions } from './provider.js'
 import type { ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
+import { FORMAT_SEGMENT_DIR, hashSegmentCacheKey, readSegmentCache, writeSegmentCache } from './notes-cache.js'
 
 const MAX_CHAPTER_TEXT_CHARS = 160_000
 const MAX_CONTEXT_CHARS = 4_000
@@ -14,6 +16,12 @@ const SEGMENT_CHARS = 14_000
 const SEGMENT_CONCURRENCY = 2
 const FORMAT_TIMEOUT_MS = 180_000
 
+/**
+ * 排版 prompt 的版本号：进入段级缓存 key，也写进 trace meta。
+ * 规则一变（例如 v4 增补表格/公式/脚注保留规则），旧段缓存自然整体失效，
+ * 不需要额外做逐条比对；TTL 与读薄链路共用 `NOTES_CACHE_TTL_MS`（14 天）。
+ */
+export const FORMAT_PROMPT_VERSION = 'format-v4'
 
 export interface FormatArgs {
   chapterTitle: string
@@ -26,6 +34,10 @@ export interface FormatArgs {
   skipReferences?: boolean
   config: ModelConfig
   signal?: AbortSignal
+  /** 段级缓存根目录（一般传 `<userData>/notes-cache`）。不传时在主进程里自动回退到该目录。 */
+  cacheDir?: string
+  /** 显式绕过段级缓存（强制全部段重新付费排版）。 */
+  noCache?: boolean
 }
 
 export interface FormatOutput {
@@ -33,6 +45,12 @@ export interface FormatOutput {
   removed: RemovedPart[]
   style: ReaderStyle
   note: string
+  /** 完整性校验未通过、已回退原文的段下标（段级拒绝，不拖累其它段）。 */
+  rejectedSegments?: number[]
+  /** 直接复用段级缓存、没有再次调用模型的段数。 */
+  cachedSegments?: number
+  /** 调用失败（超时/JSON 不合法等）而回退原文的段数。 */
+  failedSegments?: number
 }
 
 interface FormatPayload {
@@ -40,6 +58,78 @@ interface FormatPayload {
   removed: Array<{ reason: string; text: string }>
   style?: Partial<ReaderStyle>
   note: string
+}
+
+interface SegmentOutcome extends FormatOutput {
+  /** 完整性校验问题；空数组 = 通过。拒绝粒度是段：坏段回退原文，好段保留。 */
+  issues: string[]
+}
+
+/** 段级缓存条目：存模型返回的原始 payload（未还原图片占位、未二次清洗），读取时用当前规则重新 finalize。 */
+interface FormatSegmentCachePayload {
+  html: string
+  removed: Array<{ reason: string; text: string }>
+  style?: Partial<ReaderStyle>
+  note: string
+}
+
+let resolvedMainCacheDir: string | null | undefined
+/**
+ * 排版入口在 Electron 主进程里运行时，ipc 侧尚未（本波不动 ipc.ts）传 cacheDir，
+ * 这里惰性回退到与读薄一致的 `<userData>/notes-cache`，让段级缓存即刻生效；
+ * 在纯 node（测试/e2e 脚本）里 import 'electron' 拿不到 app，静默降级为无缓存。
+ */
+async function resolveFormatCacheDir(args: FormatArgs): Promise<string | null> {
+  if (args.noCache) return null
+  if (args.cacheDir) return args.cacheDir
+  if (resolvedMainCacheDir !== undefined) return resolvedMainCacheDir
+  try {
+    const electron = (await import('electron')) as unknown as {
+      app?: { getPath?: (name: string) => string }
+    }
+    const userData = electron?.app?.getPath?.('userData')
+    resolvedMainCacheDir = userData ? path.join(userData, 'notes-cache') : null
+  } catch {
+    resolvedMainCacheDir = null
+  }
+  return resolvedMainCacheDir
+}
+
+/** 段缓存 key：章 + 段文本哈希 + provider/baseUrl/model + promptVersion + 本次指令。 */
+export function formatSegmentCacheKey(
+  parts: Pick<FormatArgs, 'chapterTitle' | 'instruction'> & { config: ModelConfig },
+  segmentText: string,
+): string {
+  return hashSegmentCacheKey([
+    FORMAT_PROMPT_VERSION,
+    parts.config.provider,
+    parts.config.baseUrl ?? '',
+    parts.config.model,
+    parts.chapterTitle,
+    parts.instruction?.trim() ?? '',
+    segmentText.replace(/\r\n/g, '\n').trim(),
+  ])
+}
+
+/** 把模型 payload 走完净化-还原-校验，得到可采信的段结果。缓存命中与新结果共用同一条 finalize 路径。 */
+function finalizeSegmentPayload(
+  payload: FormatSegmentCachePayload,
+  args: FormatArgs,
+  segmentOriginalText: string,
+  images: Map<string, string>,
+): SegmentOutcome | null {
+  const sanitized = sanitizeChapterHtml(payload.html)
+  if (!sanitized.trim()) return null
+  const withImages = cleanFormatHtml(restoreDataImages(sanitized, images))
+  const removed = verifyRemovals(payload.removed, args.originalText)
+  const issues = integrityIssues(segmentOriginalText, withImages, removed, payload.removed.map((item) => item.text))
+  return {
+    html: withImages,
+    removed,
+    style: normalizeReaderStyle({ ...args.style, ...(payload.style ?? {}) }),
+    note: payload.note.trim() || '已整理这一章。',
+    issues,
+  }
 }
 
 export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
@@ -70,10 +160,39 @@ export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
     : { ...args, originalText: cleanedText }
   const segments = splitFormatHtml(prepared.html, SEGMENT_CHARS)
   const model = createLanguageModel(args.config)
+  const cacheDir = await resolveFormatCacheDir(args)
+
   const outputs = await runPool(segments.length, SEGMENT_CONCURRENCY, async (index) => {
     const segment = segments[index]!
+    const segmentText = htmlToText(segment)
+    const cacheKey = cacheDir ? formatSegmentCacheKey(args, segmentText) : null
+    if (cacheDir && cacheKey) {
+      // 段级缓存命中：跳过付费调用。用「当前」完整性规则重新采信——规则收紧后
+      // 旧的坏结果不会因命中缓存而复活，而是当未命中重排（并覆盖旧条目）。
+      const hit = await readSegmentCache(cacheDir, FORMAT_SEGMENT_DIR, cacheKey)
+      if (hit) {
+        const outcome = finalizeSegmentPayload(
+          hit.payload as FormatSegmentCachePayload,
+          effectiveArgs,
+          segmentText,
+          prepared.images,
+        )
+        if (outcome && outcome.issues.length === 0) return { ...outcome, cached: true }
+      }
+    }
     try {
-      return await formatSegment(model, effectiveArgs, segment, htmlToText(segment), prepared.images, segments.length === 1)
+      const payload = await requestSegmentPayload(model, effectiveArgs, segment, segments.length === 1)
+      const outcome = payload ? finalizeSegmentPayload(payload, effectiveArgs, segmentText, prepared.images) : null
+      if (!outcome) {
+        if (segments.length === 1) throw new Error('AI 返回了空内容，已保留原文。')
+        console.warn('[format] 段落排版失败，保留原文', `段 ${index + 1} 净化后为空`)
+        return null
+      }
+      if (outcome.issues.length === 0 && cacheDir && cacheKey) {
+        // 只缓存通过完整性校验的段；被拒绝的段下次仍会重排（自修复）。
+        await writeSegmentCache(cacheDir, FORMAT_SEGMENT_DIR, cacheKey, payload).catch(() => undefined)
+      }
+      return { ...outcome, cached: false }
     } catch (error) {
       // 用户取消不是「段落排版失败」：直接上抛，别继续排剩下的段，也别把取消记成失败日志。
       if (args.signal?.aborted) throw error
@@ -84,32 +203,57 @@ export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
     }
   })
 
-  const successful = outputs.filter((item): item is FormatOutput => Boolean(item))
-  if (successful.length === 0) throw new Error('AI 排版没有返回可用结果，请稍后重试。')
-  // 失败分段回退到原文时也要把 data-img-id 占位还原成图片，否则坏图会写进库里。
+  const used: Array<{ html: string; removed: RemovedPart[]; style: ReaderStyle; note: string }> = []
+  const rejected: number[] = []
+  const cachedIndexes: number[] = []
   const html = outputs
-    .map((item, index) => item?.html ?? restoreDataImages(segments[index] ?? '', prepared.images))
+    .map((item, index) => {
+      const segment = segments[index] ?? ''
+      if (item && item.issues.length > 0) {
+        // 单段章节没有「保住好段」可言，直接沿用整章错误信息，保持旧的报错语义。
+        if (segments.length === 1) throw new Error(item.issues[0])
+        rejected.push(index)
+        console.warn(`[format] 段 ${index + 1} 未通过完整性校验，保留原文`, item.issues[0])
+        return restoreDataImages(segment, prepared.images)
+      }
+      if (!item) {
+        if (segments.length === 1) throw new Error('AI 排版没有返回可用结果，请稍后重试。')
+        return restoreDataImages(segment, prepared.images)
+      }
+      if (item.cached) cachedIndexes.push(index)
+      used.push(item)
+      return item.html
+    })
     .join('\n')
+  if (used.length === 0) {
+    // 全段被完整性校验拒绝时，带着第一段的拒绝原因出来，而不是笼统的「没有可用结果」。
+    const firstIssue = outputs.flatMap((item) => item?.issues ?? [])[0]
+    throw new Error(firstIssue ?? 'AI 排版没有返回可用结果，请稍后重试。')
+  }
   const referenceRemoved: RemovedPart[] = referenceStrip.removed
     .slice(0, 20)
     .map((item) => ({ reason: item.reason, text: item.text, verified: true }))
-  const removed = [...referenceRemoved, ...successful.flatMap((item) => item.removed)]
-  // cleanedText 里已经没有参考文献，再把这些长度减一次会让 expected 趋零，校验形同虚设。
-  verifyIntegrity(cleanedText, html, successful.flatMap((item) => item.removed))
-  const style = successful.find((item) => item.style)?.style ?? args.style
+  const removed = [...referenceRemoved, ...used.flatMap((item) => item.removed)]
+  const style = used.find((item) => item.style)?.style ?? args.style
   const failed = outputs.filter((item) => item === null).length
-  const baseNote = successful.map((item) => item.note).filter(Boolean).join(' ').slice(0, 600) || '已整理这一章。'
+  const baseNote = used.map((item) => item.note).filter(Boolean).join(' ').slice(0, 600) || '已整理这一章。'
   const referenceNote =
     referenceRemoved.length > 0 ? `已忽略 ${referenceRemoved.length} 处参考文献/注释/索引。` : ''
-  const note = [failed > 0 ? `${baseNote} 有 ${failed} 段没有完成，已保留原文。` : baseNote, referenceNote]
-    .filter(Boolean)
-    .join(' ')
+  const statusNotes: string[] = []
+  if (failed > 0) statusNotes.push(`有 ${failed} 段没有完成，已保留原文`)
+  if (rejected.length > 0) statusNotes.push(`有 ${rejected.length} 段未通过完整性校验，已保留原文`)
+  if (cachedIndexes.length > 0) statusNotes.push(`有 ${cachedIndexes.length} 段复用缓存结果`)
+  const statusNote = statusNotes.length > 0 ? `${baseNote} ${statusNotes.join('，')}。` : baseNote
+  const note = [statusNote, referenceNote].filter(Boolean).join(' ')
 
   return {
     html,
     removed,
     style: normalizeReaderStyle({ ...args.style, ...style }),
     note,
+    rejectedSegments: rejected.length > 0 ? rejected : undefined,
+    cachedSegments: cachedIndexes.length > 0 ? cachedIndexes.length : undefined,
+    failedSegments: failed > 0 ? failed : undefined,
   }
 }
 
@@ -119,14 +263,12 @@ function formatSignal(parent?: AbortSignal, timeoutMs: number = FORMAT_TIMEOUT_M
   return parent && anySignal ? anySignal([parent, timeout]) : timeout
 }
 
-async function formatSegment(
+async function requestSegmentPayload(
   model: ReturnType<typeof createLanguageModel>,
   args: FormatArgs,
   preparedHtml: string,
-  originalText: string,
-  images: Map<string, string>,
   includeContext: boolean,
-): Promise<FormatOutput> {
+): Promise<FormatSegmentCachePayload | null> {
   const prompt = buildPrompt(args, preparedHtml, includeContext)
   // 输出基本等于输入 HTML，按段落长度给一个宽松上限，避免异常长输出。
   const maxOutputTokens = Math.min(48_000, Math.max(6_000, Math.ceil(preparedHtml.length * 1.3)))
@@ -138,7 +280,7 @@ async function formatSegment(
     step: 'format-chapter',
     provider: args.config.provider,
     model: args.config.model,
-    promptVersion: 'format-v3',
+    promptVersion: FORMAT_PROMPT_VERSION,
     timeoutMs: FORMAT_TIMEOUT_MS,
   }
   // 不依赖 provider 的 structured output：DeepSeek 等 OpenAI-compatible 模型
@@ -170,16 +312,11 @@ async function formatSegment(
     payload = parseFormatPayload(retry.text)
   }
   if (!payload) throw new Error('AI 排版返回的 JSON 不完整，已保留原文。')
-  const sanitized = sanitizeChapterHtml(payload.html)
-  if (!sanitized.trim()) throw new Error('AI 返回了空内容，已保留原文。')
-  const withImages = cleanFormatHtml(restoreDataImages(sanitized, images))
-  const removed = verifyRemovals(payload.removed, args.originalText)
-  verifyIntegrity(originalText, withImages, removed)
   return {
-    html: withImages,
-    removed,
-    style: normalizeReaderStyle({ ...args.style, ...(payload.style ?? {}) }),
-    note: payload.note.trim() || '已整理这一章。',
+    html: payload.html,
+    removed: payload.removed,
+    style: payload.style,
+    note: payload.note,
   }
 }
 
@@ -326,7 +463,8 @@ function buildPrompt(args: FormatArgs, preparedHtml: string, includeContext: boo
     '7. PDF 导入常把项目符号 ¡、•、■、◆ 当成正文。属于列表的，转成 ul/li 并去掉符号；孤立符号、只有几个标点的段落直接删除。',
     '8. <aside class="image-understanding"> 和 <aside class="code-understanding"> 是已经生成的图片/代码说明，必须原样保留，不要删除或改写。',
     '9. 如果用户给了指令，按指令调整结构或 style，但不要为了满足指令删正文。',
-    '10. 只返回一个 JSON 对象，字段为 html、removed、style、note。style 可选，字段：fontFamily(serif|sans)、fontSize(14-24)、lineHeight(1.4-2.6)、paragraphSpacing(0.2-2)、indent(boolean)。不要输出 Markdown 代码块或额外解释。',
+    '10. 表格（table/thead/tbody/tr/td/th）保持原有行列结构与合并（colspan/rowspan），不要拆成纯文本段落；公式（math/MathML、sup/sub 上下标）原样保留，不要改写成近似文字；脚注/尾注标记（如 sup 编号）留在原位置，对应注释文字保留在脚注区或文末列表，不要合并进正文段落、也不要删除。',
+    '11. 只返回一个 JSON 对象，字段为 html、removed、style、note。style 可选，字段：fontFamily(serif|sans)、fontSize(14-24)、lineHeight(1.4-2.6)、paragraphSpacing(0.2-2)、indent(boolean)。不要输出 Markdown 代码块或额外解释。',
   )
 
   return parts.join('\n')
@@ -363,7 +501,43 @@ function verifyRemovals(
   return result
 }
 
-function verifyIntegrity(originalText: string, newHtml: string, removed: RemovedPart[]): void {
+/** 允许的最大「缩水」：归一化后新文本 < expected×0.82 判定为删改过多。 */
+const INTEGRITY_MIN_RETENTION_RATIO = 0.82
+/** 允许的最大「膨胀」：新文本 > 原文×1.15+40 字判定为夹带原文之外的内容。 */
+const INTEGRITY_MAX_GROWTH_RATIO = 1.15
+const INTEGRITY_GROWTH_SLACK_CHARS = 40
+/** ≥20 字（归一化后）算「长段落」，走逐段缺失检查；介于短段下限与 20 的走清单校验。 */
+const INTEGRITY_PARAGRAPH_MIN_CHARS = 20
+/** 短段进入清单校验的下限：过滤掉归一化后只剩标点/空白的行，避免噪声触发拒绝。 */
+const INTEGRITY_SHORT_PARAGRAPH_MIN_CHARS = 3
+/** 长段落缺失拒绝阈值：>3 段且 >10%（判定方向与旧实现一致，仅提为常量）。 */
+const INTEGRITY_MISSING_MIN_COUNT = 3
+const INTEGRITY_MISSING_MAX_RATIO = 0.1
+/**
+ * 短段缺失拒绝阈值：旧实现把 <20 字的段落完全跳过，模型可以无声删掉一串短段落。
+ * 现在短段进入「清单校验」：未在 removed/declared 里说明即计为缺失，
+ * 超过 3 段且占比 >25% 拒绝该段（比长段阈值宽松，压低误杀率；方向仍是拒绝）。
+ */
+const INTEGRITY_SHORT_MISSING_MIN_COUNT = 3
+const INTEGRITY_SHORT_MISSING_MAX_RATIO = 0.25
+/** 拒绝原因里最多列出的缺失短段 id 个数，避免超长消息。 */
+const INTEGRITY_SHORT_MISSING_REPORT = 20
+
+/**
+ * 完整性校验（段级）：返回问题列表而不是抛异常，空数组 = 通过。
+ * 调用方决定拒绝粒度——排版装配阶段按段拒绝并回退原文；单段章节仍表现为整章错误。
+ *
+ * `declaredSnippets` 是模型 removed 清单里「未经 verifyRemovals 过滤」的原始片段：
+ * 短于 `MIN_REMOVED_SNIPPET_CHARS` 的删除说明会被清单过滤掉，
+ * 但短段校验仍要认它们，否则合法删除短噪声会被误判成「悄悄删正文」。
+ */
+export function integrityIssues(
+  originalText: string,
+  newHtml: string,
+  removed: RemovedPart[],
+  declaredSnippets: string[] = [],
+): string[] {
+  const issues: string[] = []
   const original = normalizeForMatch(originalText)
   const updated = normalizeForMatch(htmlToText(newHtml))
   const verifiedRemoved = removed
@@ -373,28 +547,67 @@ function verifyIntegrity(originalText: string, newHtml: string, removed: Removed
   const removedLength = verifiedRemoved.reduce((sum, text) => sum + text.length, 0)
   const expected = Math.max(0, original.length - Math.min(removedLength, original.length))
 
-  if (updated.length < expected * 0.82) {
-    throw new Error('AI 删除或改写了过多正文，这次结果没有应用，原文保持不变。')
+  if (updated.length < expected * INTEGRITY_MIN_RETENTION_RATIO) {
+    issues.push('AI 删除或改写了过多正文，这次结果没有应用，原文保持不变。')
   }
-  if (updated.length > original.length * 1.15 + 40) {
-    throw new Error('AI 增加了原文之外的内容，这次结果没有应用，原文保持不变。')
+  if (updated.length > original.length * INTEGRITY_MAX_GROWTH_RATIO + INTEGRITY_GROWTH_SLACK_CHARS) {
+    issues.push('AI 增加了原文之外的内容，这次结果没有应用，原文保持不变。')
   }
 
   // 按任意换行切分：`htmlToText` 只在块级元素后 append 单个 `\n`，
   // 用 `\n{2,}` 会把整章切成一个巨型「段落」，段落级缺失检查就永远不会触发。
-  const paragraphs = originalText
-    .split(/\n+/)
-    .map((paragraph) => normalizeForMatch(paragraph))
-    .filter((paragraph) => paragraph.length >= 20)
-  if (paragraphs.length === 0) return
+  const normalizedParagraphs = originalText.split(/\n+/).map((paragraph) => normalizeForMatch(paragraph))
+  const coveredBy = (paragraph: string, snippets: string[]): boolean =>
+    snippets.some((snippet) => paragraph.includes(snippet) || snippet.includes(paragraph))
 
-  const missing = paragraphs.filter(
-    (paragraph) =>
-      !updated.includes(paragraph) &&
-      !verifiedRemoved.some((snippet) => paragraph.includes(snippet) || snippet.includes(paragraph)),
+  const longParagraphs = normalizedParagraphs.filter(
+    (paragraph) => paragraph.length >= INTEGRITY_PARAGRAPH_MIN_CHARS,
   )
-
-  if (missing.length > 3 && missing.length / paragraphs.length > 0.1) {
-    throw new Error('AI 漏掉了部分正文（或没有在移除清单里说明），这次结果没有应用。')
+  const missingLong = longParagraphs.filter(
+    (paragraph) => !updated.includes(paragraph) && !coveredBy(paragraph, verifiedRemoved),
+  )
+  if (
+    longParagraphs.length > 0 &&
+    missingLong.length > INTEGRITY_MISSING_MIN_COUNT &&
+    missingLong.length / longParagraphs.length > INTEGRITY_MISSING_MAX_RATIO
+  ) {
+    issues.push('AI 漏掉了部分正文（或没有在移除清单里说明），这次结果没有应用。')
   }
+
+  // 短段清单校验（补 <20 字段落的盲区）：短段没有足够字符做可靠的「仍在文中」匹配，
+  // 但只要它既不在新文本、也没被清单（含未过滤的 declared 原始片段）说明，就计数并拒绝该段。
+  const declared = declaredSnippets.map((snippet) => normalizeForMatch(snippet)).filter((snippet) => snippet.length > 0)
+  const shortTotal = normalizedParagraphs.filter(
+    (paragraph) =>
+      paragraph.length >= INTEGRITY_SHORT_PARAGRAPH_MIN_CHARS && paragraph.length < INTEGRITY_PARAGRAPH_MIN_CHARS,
+  ).length
+  const shortIds: number[] = []
+  if (shortTotal > 0) {
+    let shortIndex = 0
+    for (const paragraph of normalizedParagraphs) {
+      if (
+        paragraph.length < INTEGRITY_SHORT_PARAGRAPH_MIN_CHARS ||
+        paragraph.length >= INTEGRITY_PARAGRAPH_MIN_CHARS
+      ) {
+        continue
+      }
+      shortIndex += 1
+      const covered =
+        updated.includes(paragraph) ||
+        coveredBy(paragraph, verifiedRemoved) ||
+        coveredBy(paragraph, declared)
+      if (!covered) shortIds.push(shortIndex)
+    }
+    if (
+      shortIds.length > INTEGRITY_SHORT_MISSING_MIN_COUNT &&
+      shortIds.length / shortTotal > INTEGRITY_SHORT_MISSING_MAX_RATIO
+    ) {
+      issues.push(
+        `AI 删除了未在移除清单里说明的短段落（共 ${shortIds.length} 处，段内短段序号：${shortIds
+          .slice(0, INTEGRITY_SHORT_MISSING_REPORT)
+          .join(', ')}），这次结果没有应用。`,
+      )
+    }
+  }
+  return issues
 }

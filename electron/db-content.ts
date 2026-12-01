@@ -220,13 +220,162 @@ interface ContentRow extends LabArtifactRow {
   chapter_title: string | null
 }
 
-export function listLabArtifacts(tool: string, limit = 30): LabArtifact[] {
+export function listLabArtifacts(tool: string, limit = 30, scope?: string): LabArtifact[] {
+  const cleanScope = typeof scope === 'string' ? scope.trim() : ''
+  // 之前只能按 tool 全局取前 N 条，再由渲染层过滤 `scope === book:<id>`：
+  // 书架上有几十本书、每本几个版本时，本书的版本会被别的书挤光，历史下拉直接空掉。
+  // 带 scope 时在 SQL 侧先过滤再 limit，取到的才是「这本书的最近 N 版」。
+  const rowLimit = Math.min(Math.max(limit, 1), 100)
+  const rows = cleanScope
+    ? (database()
+        .prepare(
+          "SELECT * FROM lab_artifact_versions WHERE tool = ? AND scope = ? AND status != 'deleted' ORDER BY COALESCE(current_at, created_at) DESC LIMIT ?",
+        )
+        .all(tool, cleanScope, rowLimit) as unknown as LabArtifactRow[])
+    : (database()
+        .prepare(
+          "SELECT * FROM lab_artifact_versions WHERE tool = ? AND status != 'deleted' ORDER BY COALESCE(current_at, created_at) DESC LIMIT ?",
+        )
+        .all(tool, rowLimit) as unknown as LabArtifactRow[])
+  return rows.map(mapLabArtifact)
+}
+
+/**
+ * 成书「模型对比」稿的作用域。
+ *
+ * 对比稿和成稿共用 `tool='book-compose'`，如果也写进 `book:<id>`，
+ * `getLabArtifact('book-compose', 'book:<id>')` 取的是「最新一条」，对比稿于是变成界面上的当前稿：
+ * 用户只是点了一下「模型对比」，成稿就被换成了另一个模型的产物。
+ * 放在独立 scope 里，两条时间线互不覆盖，对比稿也仍然留在内容库可查。
+ * 前缀用 `compare:` 而不是给 `book:` 加后缀，避免 `artifactSource` 的 `^book:(.+)$`
+ * 把 `<id>:compare` 当成书名解析。
+ */
+export function composeCompareScope(bookId: string): string {
+  return `compare:book:${bookId}`
+}
+
+/** 按 tool + 精确 scope 取内容库记录：成稿的「当前稿」要排除对比稿，只能按 scope 取。 */
+export function listContentByScope(tool: string, scope: string, limit = 10): ContentItem[] {
+  if (!tool || !scope) return []
   const rows = database()
     .prepare(
-      "SELECT * FROM lab_artifact_versions WHERE tool = ? AND status != 'deleted' ORDER BY COALESCE(current_at, created_at) DESC LIMIT ?",
+      `${contentSelect()}
+       WHERE a.tool = ? AND a.scope = ? AND a.status != 'deleted'
+       ORDER BY COALESCE(NULLIF(a.updated_at, ''), a.created_at) DESC, a.created_at DESC
+       LIMIT ?`,
     )
-    .all(tool, Math.min(Math.max(limit, 1), 100)) as unknown as LabArtifactRow[]
-  return rows.map(mapLabArtifact)
+    .all(tool, scope, Math.min(Math.max(Number(limit) || 1, 1), 100)) as unknown as ContentRow[]
+  return rows.map(mapContentItem)
+}
+
+/**
+ * 章节翻译的「完整性台账」。
+ *
+ * 单段翻译失败会回退成原文并照常落库，`chapters.translated_html` 于是只说明「有译文」，
+ * 看不出「有 3 段其实是外语」。`chapters` 表没有可用的 meta 列，而 `electron/db-books.ts`
+ * 在本轮改动边界之外，所以台账写进 `lab_artifact_versions`：
+ * `tool='chapter-translation'`、`scope='chapter:<id>'`、`status='archived'`，
+ * 默认的内容库视图（`status='active'`）看不到它，标题也不带章节名，免得混进全局搜索结果。
+ * 旧的译文没有台账记录，读取时一律按「没有失败段」处理：不去猜历史数据，只保证新写入正确。
+ */
+const TRANSLATION_LEDGER_TOOL = 'chapter-translation'
+const TRANSLATION_LEDGER_TITLE = '译文完整性记录'
+
+export interface TranslationOutcome {
+  failedUnits: number
+  totalUnits: number
+}
+
+function parseTranslationMeta(raw: string | null): TranslationOutcome | null {
+  const parsed = parseMetaObject(raw)
+  const failed = Number(parsed.failedUnits)
+  const total = Number(parsed.totalUnits)
+  if (!Number.isFinite(failed) || failed < 0) return null
+  return { failedUnits: Math.floor(failed), totalUnits: Number.isFinite(total) && total >= 0 ? Math.floor(total) : 0 }
+}
+
+/** 记一次章节翻译的失败段数；同一章只保留最新一条（重译成功后会把失败数清零）。 */
+export function recordChapterTranslationOutcome(input: {
+  chapterId: string
+  bookId?: string | null
+  failedUnits: number
+  totalUnits: number
+}): void {
+  const chapterId = typeof input.chapterId === 'string' ? input.chapterId.trim() : ''
+  if (!chapterId) return
+  const outcome: TranslationOutcome = {
+    failedUnits: Math.max(0, Math.floor(Number(input.failedUnits) || 0)),
+    totalUnits: Math.max(0, Math.floor(Number(input.totalUnits) || 0)),
+  }
+  const scope = `chapter:${chapterId}`
+  const bookId = typeof input.bookId === 'string' && input.bookId.trim() ? input.bookId.trim() : null
+  const meta = JSON.stringify({ chapterId, bookId, ...outcome })
+  const now = new Date().toISOString()
+  try {
+    const updated = database()
+      .prepare('UPDATE lab_artifact_versions SET meta = ?, updated_at = ? WHERE tool = ? AND scope = ?')
+      .run(meta, now, TRANSLATION_LEDGER_TOOL, scope)
+    if (Number(updated.changes) > 0) return
+    const source = artifactSource(TRANSLATION_LEDGER_TOOL, scope, meta)
+    database()
+      .prepare(
+        `INSERT INTO lab_artifact_versions
+           (id, tool, scope, title, content, meta, created_at, kind, book_id, chapter_id, favorite, status, updated_at, applied_note_id)
+         VALUES (?, ?, ?, ?, '', ?, ?, 'other', ?, ?, 0, 'archived', ?, NULL)`,
+      )
+      .run(
+        crypto.randomUUID(),
+        TRANSLATION_LEDGER_TOOL,
+        scope,
+        TRANSLATION_LEDGER_TITLE,
+        meta,
+        now,
+        bookId ?? source.bookId,
+        source.chapterId ?? chapterId,
+        now,
+      )
+  } catch {
+    // 台账只是质量记录，写失败不能影响已经落库的译文。
+  }
+}
+
+export function getChapterTranslationOutcome(chapterId: string): TranslationOutcome | null {
+  const cleanId = typeof chapterId === 'string' ? chapterId.trim() : ''
+  if (!cleanId) return null
+  const row = database()
+    .prepare(
+      `SELECT meta FROM lab_artifact_versions
+       WHERE tool = ? AND scope = ? AND status != 'deleted'
+       ORDER BY COALESCE(NULLIF(updated_at, ''), created_at) DESC LIMIT 1`,
+    )
+    .get(TRANSLATION_LEDGER_TOOL, `chapter:${cleanId}`) as unknown as { meta: string | null } | undefined
+  return parseTranslationMeta(row?.meta ?? null)
+}
+
+/** 有译文但仍有失败段的章节：`onlyMissing` 要把它们当成「没做完」重新排队。 */
+export function listChaptersWithFailedTranslation(bookId: string): Set<string> {
+  const cleanId = typeof bookId === 'string' ? bookId.trim() : ''
+  if (!cleanId) return new Set()
+  const rows = database()
+    .prepare(
+      `SELECT scope, meta FROM lab_artifact_versions
+       WHERE tool = ? AND book_id = ? AND status != 'deleted'`,
+    )
+    .all(TRANSLATION_LEDGER_TOOL, cleanId) as unknown as Array<{ scope: string; meta: string | null }>
+  const failed = new Set<string>()
+  for (const row of rows) {
+    const outcome = parseTranslationMeta(row.meta)
+    if (!outcome || outcome.failedUnits <= 0) continue
+    const chapterId = row.scope.match(/^chapter:(.+)$/)?.[1]
+    if (chapterId) failed.add(chapterId)
+  }
+  return failed
+}
+
+/** 这一章的译文是否已经完整（没有台账记录按完整处理，不去猜历史数据）。 */
+export function chapterTranslationIsComplete(chapterId: string): boolean {
+  const outcome = getChapterTranslationOutcome(chapterId)
+  return !outcome || outcome.failedUnits <= 0
 }
 
 export function saveLabArtifact(input: {
