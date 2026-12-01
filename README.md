@@ -96,7 +96,7 @@ Parsing, storage, retrieval, and rendering all happen on-device. There are exact
 
 Model output is untrusted, so every generated artifact passes a verification gate.
 
-- **Citation verification** — quoted text must normalize-match the chapter; otherwise it is marked unverified
+- **Citation verification** — quoted text must match whole sentences at sentence boundaries in the chapter; otherwise it is marked unverified
 - **Content integrity** — formatting results are diffed against "original minus removed segments"; over-editing rejects the whole run
 - **Structured output normalization** — lenient streaming parse, field/type normalization, then a plain-text JSON fallback
 - **No half-written state** — zod validates before writes; invalid payloads are rejected rather than clobbering good notes
@@ -114,7 +114,8 @@ Model output is untrusted, so every generated artifact passes a verification gat
 
 - Condensing runs concurrently across sections (up to 6-way in standard/fast, 4-way in deep); claim audit and card extraction run in parallel
 - Results are cached for 14 days by content hash across chapter + model + quality tier — cache hits cost 0 tokens
-- Deep mode reuses a 24k-token source prefix (explicit Anthropic `cache_control`; automatic prefix caching on OpenAI-compatible endpoints)
+- Condensing checkpoints per chunk: a resumed run only re-pays for the chunks that actually failed
+- Deep mode reuses a 24k-character source prefix (explicit Anthropic `cache_control`; automatic prefix caching on OpenAI-compatible endpoints)
 - Short chapters, low compression ratios, and small card sets skip the stages that would not pay off
 - The full-text index is cached to `search-index.json.gz` and loaded directly when signatures are unchanged
 - Generated snapshots are pruned to the latest 30 per tool + scope; favorites and the current version are never pruned
@@ -122,7 +123,8 @@ Model output is untrusted, so every generated artifact passes a verification gat
 
 ### Verification
 
-- 349 regression tests covering highlight parsing, OCR chaptering, publishing bundles, classification, relation graphs, full-text index, backup/restore, schema validation, merge data safety, import reproducibility, and migrations
+- 555 regression tests covering highlight parsing, OCR chaptering, publishing bundles, publication ledgers, classification, relation graphs, full-text index, backup/restore, schema validation, merge data safety, import reproducibility, and migrations
+- Offline AI quality gates run inside the fixed suite — citation pass rate, cards per 1000 characters, listy-output rate, and fallback rate have committed thresholds, plus dedicated offline evals for translation, formatting, and composition; README numbers are checked against the code constants they cite
 - Headless Electron smoke tests for library, search, selection actions, TTS, note editing, maps, import, and pagination
 - Storybook pixel baselines with CI diffing — layout drift fails the build
 - axe-core injected into UI smoke tests, scanning WCAG 2A/2AA critical/serious issues
@@ -154,7 +156,7 @@ ThinRead is a shipped independent product with a full feature surface and real e
 - A complete loop: import → read → condense → cards → compose → share / export
 - A clear local/cloud boundary: which capabilities must stay on-device and which can be hosted is already separated in the architecture
 - A replaceable model layer: OpenAI-compatible endpoints plus native Anthropic and Qwen TTS, with 13 built-in presets (12 providers plus demo)
-- An engineering baseline: typecheck, 295 regression tests, renderer and PDF smoke tests, pixel baselines, accessibility scans, and key-free AI record/replay
+- An engineering baseline: typecheck, 555 regression tests, renderer and PDF smoke tests, pixel baselines, accessibility scans, and key-free AI record/replay
 - Genuine long-tail inputs: a 392-page PDF, scanned-page OCR, code-block reconstruction, multilingual typesetting — not a toy dataset
 
 **Honest porting assessment**
@@ -269,7 +271,7 @@ You can assign separate models to condensing, composition, and the workbench, an
 ### Condensing, cards, and Q&A
 
 - **Three-stage pipeline**: condense → cards → bounded extension, in order. The panel reports original length, draft length, ratio, sections, cards, extensions, audit addenda, rejected material, and elapsed time.
-- **Claim audit**: card extraction also checks for missed claims. Results go into an addendum and never leak back into the publishable draft.
+- **Claim audit**: card extraction also checks for missed claims. The audit now runs in batches over the whole chapter — a leading evidence window plus capped tail windows for long chapters — instead of stopping at a prefix, and the report flags any stretch still left uncovered. Results go into an addendum and never leak back into the publishable draft.
 - **Ask this chapter**: answers are grounded only in the current chapter, its condensed draft, and its cards. Citations jump back to the source text. Socratic mode asks first, then follows up on your answer.
 - **Margin echoes**: semantically related notes from other books appear while reading, opening into a side-by-side comparison view.
 - **Explain it back**: a Feynman self-test where you explain the chapter in your own words and the model reports what you covered, missed, or misread.
@@ -284,13 +286,15 @@ You can assign separate models to condensing, composition, and the workbench, an
 
 ### Composition, sharing, and export
 
-- **Book composition**: fill in missing chapters, then merge, dedupe, add framing and transitions, and run a final de-AI pass. Choose concise or full, and a stance from restrained to opinionated.
+- **Book composition**: fill in missing chapters, then merge, dedupe, add framing and transitions, and run a final de-AI pass. Choose concise or full, and a stance from restrained to opinionated. A whole-book outline and term sheet are drafted first and injected into every batch, followed by a light consistency pass; quoted lines in the finished draft get a deterministic re-check against card evidence.
 - **Paragraph rewrite**: select a paragraph, have the model rewrite only that paragraph, review an inline diff before applying.
-- **Draft versions**: every merge is a version you can review, branch from, or restore.
+- **Draft versions**: every merge is a version you can review, branch from, or restore. Model-comparison runs are stored in their own scope, so a comparison never replaces the current draft or crowds it out of the history list.
 - **Export**: copy full text, `.md`, a self-contained `.html` share page, or a print-ready A4 PDF.
+- **Share-page illustrations**: before exporting the HTML share page, pick images from the book (thumbnail grid, grouped by chapter, reorderable). Each is downscaled to a ≤1600 px long edge — transparent PNGs stay PNG, everything else becomes WebP q80, animated GIF/SVG/AVIF pass through untouched — and inlined under a size budget (1/3/5/10 MB, 3 MB by default; over budget is blocked with a prompt to trim or raise it).
 - **Publishing bundle**: `index.html`, `cover.png` (also a 1200×630 OG image), `metadata.json`, BibTeX/RIS/APA citation files, optional `notes.md`, zipped and ready for any static host.
+- **Publication ledger**: record every publication of a draft — platform chips (WeChat, Zhihu, Xiaohongshu, Jike, Douban, Bilibili, blog, newsletter, the podcast platforms, plus a custom "other"), an http/https link, a date, and a note; a draft can carry many entries. Series numbering with a target date surfaces an overdue badge, the stats page gains an output section (adopted drafts, publication counts, platform distribution), and hard-deleting a piece of content takes its ledger rows with it.
 - **Share cards**: quote, knowledge, condensed-chapter, whole-book, long-image, and milestone layouts; paper, ink, and moss themes; rendered locally on Canvas.
-- **Social carousel**: a set of 3:4 post images with an auto-generated cover and closing page, with a "top 3 only" mode.
+- **Social carousel**: a set of 3:4 post images with an auto-generated cover and closing page, with a "top 3 only" mode; the coverage cross-check paginates through books of any chapter count instead of stopping at a hard cut.
 
 ### Library, search, and data
 
@@ -299,7 +303,9 @@ You can assign separate models to condensing, composition, and the workbench, an
 - **Note linking**: `[[Note title]]` references, automatic backlinks, and same-book / cross-book related notes.
 - **Continue reading**: the shelf shows a continue card that jumps back to your last chapter. **Shelf status**: mark each book as to read / reading / finished / archived, filter the shelf by status with counts, and change it from the card. New imports start as to read and become reading when you open a chapter.
 - **Zero-config listening**: without a Qwen TTS key, ThinRead falls back to built-in macOS voices synthesized entirely on-device at no cost; with a key it still uses Qwen, with the same voices and cost estimates.
-- **Reading data**: time tracking, daily goals, streaks, 7/30/100-day milestone badges, a 90 / 180 / 365-day reading heatmap, monthly and yearly stats, weekly reviews, CSV export, plus note quality and citation pass rate.
+- **Two-person podcast**: one click in the reader turns the current chapter into an A/B dialogue episode; "podcast the whole book" queues chapters through the task center — a failed chapter is logged and the queue moves on, cancelling keeps every finished episode, and episodes play as a playlist with MP3 export (export bytes move through staged files, not base64 across processes). Scripts are editable and a single dialogue turn can be regenerated while the rest reuses its audio cache; every save is a version snapshot. Exported episodes can record a publication in the ledger directly.
+- **Reading data**: time tracking, daily goals, streaks, 7/30/100-day milestone badges, a 90 / 180 / 365-day reading heatmap, monthly and yearly stats, weekly reviews, CSV export, plus note quality, citation pass rate, and an output section fed by the publication ledger.
+- **Year in review**: the stats page builds a yearly report for any year with data — 6–9 fixed 1080×1440 cards (cover, book list, time, knowledge, output, quotes, closing) assembled entirely on-device from local stats, deterministic for the same input (fixed seed, no model calls by default); an optional one-line AI summary can be toggled on with its cost spelled out beforehand.
 - **Backup and restore**: manual and automatic backups, whole-library export/import, app lock, and a diagnostics bundle.
 - **Folder sync**: pick an iCloud Drive / Dropbox / NAS folder, push a full-library snapshot, and restore it on another device. Snapshots include the book files themselves, so restoring on another device does not lose books; this makes them larger than local backups. An optional passphrase encrypts the snapshot with AES-256-GCM into a `.thinsync` file; the passphrase is never stored. Besides a full restore, you can merge only the newer notes, PDF annotations, bookmarks, reading positions, reading statistics, reading plans, and weekly reviews from a snapshot into the current library without overwriting local content. Books that do not exist locally are imported with their chapters and book files. No self-hosted server; the current state is backed up before restoring.
 - **WebDAV sync**: point at Nextcloud, Nutstore, or Synology, push full-library or compact notes-only snapshots, auto-push notes once a day, check the remote on startup, and compare note / annotation / bookmark / position counts before merging or restoring. Notes-only snapshots can be merged but not used for a full restore.
@@ -312,12 +318,12 @@ macOS: `~/Library/Application Support/reading-notes/`
 
 | Path | Contents |
 | --- | --- |
-| `reading-notes.db` | SQLite: books, chapters, notes, embeddings, generation snapshots |
+| `reading-notes.db` | SQLite: books, chapters, notes, embeddings, generation snapshots, publication ledger |
 | `books/<id>/source.epub\|pdf` | Original imported files |
 | `settings.json` | Model config and encrypted keys |
 | `backups/` | Manual/automatic backup zips, book files deduplicated by content hash |
 | `ai-traces/` | Daily AI step JSONL — metadata only, never bodies |
-| `notes-cache/`, `tts-cache/` | Content and TTS caches, safe to delete |
+| `notes-cache/`, `tts-cache/` | Content, formatting segment, and TTS caches, safe to delete |
 | `search-index.json.gz` | Full-text inverted index cache |
 | `models/` | BGE-small-zh quantized model cache (~23 MB) |
 
@@ -338,10 +344,13 @@ electron/
   db-reading.ts       Reading positions, stats, plans, bookmarks, OCR and reader marks
   db-health.ts        Read-time corruption counters and diagnostics
   db-pdf.ts           PDF annotation CRUD
+  db-publish.ts       Publication ledger and series settings
   db-merge.ts         Merge notes, annotations, and bookmarks from a snapshot
   sync.ts             Folder snapshot push, restore, and merge
   sync-crypto.ts      AES-256-GCM encryption for sync snapshots
   pdf.ts              Electron printToPDF: share-page HTML -> A4 PDF
+  image-compress.ts   Share-page illustration candidates and compression
+  eval-metrics.ts     Offline AI quality metrics and thresholds
   import.ts           Parse, auto-clean, and persist a book
   settings.ts         Local model config and key storage
   html.ts             HTML sanitizing, text extraction, image placeholders
@@ -363,7 +372,7 @@ shared/
 src/
   App.tsx             App state and flow orchestration
   components/         Library, reader, notes, compose, share, content library, echo, TTS, maps, workbench
-  lib/                Share cards, carousel, Mermaid, blog export, search, links
+  lib/                Share cards, carousel, publication tracking, year report, Mermaid, blog export, search, links
   stories/            Storybook isolation and theme decorators
 ```
 
@@ -435,11 +444,11 @@ pnpm capture:storybook -- --check
 - Builds are unsigned and unnotarized; on first launch, right-click the app in Finder and choose **Open**, or allow it manually in System Settings.
 - PDF reading defaults to reflowed text. Scanned books must go through the dedicated OCR import path.
 - Composition only reads existing condensed drafts; it does not re-check the source word by word. A human pass is still expected.
-- Claim audit covers only the first 24k characters of a chapter, so the tail of very long chapters may fall outside it.
-- AI formatting rejects chapters over ~60k characters; long chapters are processed in ~14k-character segments, and a failed segment keeps its original text.
+- Claim audit batches over the whole chapter — each pass reads a 12k-character evidence window, with up to 6 capped tail windows after it — but an extremely long chapter can still leave an unaudited tail, which the report marks.
+- AI formatting rejects chapters over ~160k characters; long chapters are processed in ~14k-character segments, and a failed or rejected segment falls back to its original text without voiding the rest of the chapter.
 - The first cross-book semantic run downloads a ~23 MB BGE-small-zh quantized model from `hf-mirror.com` by default; `HF_ENDPOINT` overrides it.
 - The UI is Chinese-first, with an English (Beta) option. Export copy follows the UI language; book bodies and notes stay in their original language.
-- The HTML share page is text-only and does not include book illustrations.
+- Share-page illustration candidates are scanned from images inlined in the chapter bodies as data URLs (EPUB / MOBI / web imports inline them at import time), listed up to 120 per book.
 - Fidelity auditing is an AI cross-check, not a formal proof. It catches obvious omissions, not every implicit meaning.
 
 For the full set of edge cases, see the [manual](docs/user-manual.md).
@@ -448,7 +457,7 @@ For the full set of edge cases, see the [manual](docs/user-manual.md).
 
 ## Release
 
-Latest unsigned macOS builds are on [Releases](https://github.com/qweijiaq/ThinRead/releases). v0.2.3 is the latest MIT-licensed public beta with arm64 DMG / zip and a full installer; it is a hardening release: a full code-review pass fixed merge data loss, an SSRF hole in URL import, cross-chapter transcript overwrites, and import irreproducibility, and added structural guards for the defects review kept finding by hand.
+Latest unsigned macOS builds are on [Releases](https://github.com/qweijiaq/ThinRead/releases). v0.3.0 is the latest MIT-licensed public beta with arm64 DMG / zip and a full installer. It closes the output loop — a publication ledger, whole-book podcasts, illustrations in the HTML share page, and an on-device year in review — on top of an AI quality pass that made long chapters stop losing their tails, made formatting fail per segment instead of per chapter, and fixed a condensing cache that never hit. v0.2.3 was the hardening release: a full code-review pass fixed merge data loss, an SSRF hole in URL import, cross-chapter transcript overwrites, and import irreproducibility, and added structural guards for the defects review kept finding by hand.
 
 Pushing a `v*` tag runs a hard gate: typecheck, tests, renderer and PDF smoke tests, and a check that the tag matches `package.json` — only then is the same build artifact packaged. The release job uploads dmg, zip, and blockmaps (needed for incremental updates).
 
@@ -463,6 +472,7 @@ Signing is optional: set `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE
 - [x] Zod boundary validation, versioned SQLite migrations, AI traces, fixed-sample evals, Storybook visual baselines
 - [x] Unsigned macOS build (v0.1.0)
 - [x] Docling deep PDF parsing, body editing, image understanding, code review/fix (v0.2.0)
+- [x] Publication ledger, whole-book podcast, share-page illustrations, year in review (v0.3.0)
 - [ ] 30–60 second demo GIF
 - [ ] Windows / Linux verification
 - [ ] Database encryption and end-to-end sync
@@ -471,6 +481,7 @@ Signing is optional: set `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE
 
 ## Changelog
 
+- **2026-12-02** — v0.3.0. The output loop closes: a publication ledger records every place a draft went (platform chips, http/https link, date, note, many entries per draft; series numbering with an overdue badge; a stats-page output section with platform distribution); the reader generates a one-click two-person podcast and whole-book podcasting runs as a resumable per-chapter queue with script editing and per-segment regeneration; the HTML share page can inline hand-picked, compressed illustrations under an adjustable budget; and an on-device year in review assembles 6–9 fixed-format cards with no required model calls. AI quality: long chapters no longer silently lose their tails — card extraction splits when over window, claim audit covers the chapter in batched windows, formatting falls back per segment, and failed translation chapters can be re-run for just the missing ones; translation keeps a per-chapter glossary so terms stop drifting, and composition drafts a whole-book outline and term sheet before batching. A condensing batch cache that never hit — causing repeated paid regenerations — was fixed, and citation checks tightened to sentence-boundary matching for new generations. Formatting's chapter cap is now ~160k characters; the share page is no longer text-only; 555 tests.
 - **2026-11-29** — v0.2.3. Hardening release after a full code review (2,142 findings triaged). Data safety: merging books no longer drops reader marks, bookmarks, or reading positions; text-format imports keep the original file so reparsing is reproducible. Security: URL import no longer follows redirects into private address space (SSRF); chapter chat, Feynman, and the AI workbench no longer overwrite another chapter's saved transcript. Reading: passage retrieval is length-normalized so long paragraphs stop crowding out short hits; PDF outlines restore part/volume hierarchy. Engineering: two structural guards (module-scope `t()` calls, IPC schema coverage) run in CI alongside boundary/capability/docs checks; legacy books missing their original file are reported in diagnostics; 349 tests.
 - **2026-11-19** — v0.2.2. Atomic `settings.json` writes with corrupt-file backups, and a fix for WebDAV config being dropped on restart; vision PDF imports now batch past 120 pages into one book; startup maintenance moved off the first-paint path; higher condense concurrency; reader progress no longer re-renders the whole chapter; database split into `db-books` / `db-notes` / `db-content` / `db-reading` / `db-health`; manual update check, English mistranslation fix, and 1080px alignment fixes; OPDS import with pagination, Basic Auth, and OpenSearch; note colors with color filters and auto-color by type; a 90 / 180 / 365-day reading heatmap; vision PDF tables and formulas turned into tagged notes; WebDAV notes-only snapshots, daily auto-push, startup checks, and local/remote comparison; cross-platform vision PDF page rendering via pdfjs and canvas; 296 tests.
 - **2026-11-14** — v0.2.1. Encrypted snapshot sync with cross-device merge, PDF original-page annotations, shelf status, AI budget guard and retry backoff, system TTS fallback, English Beta, OpenDesign Cloud, and redesigned editorial share cards. New warm-paper website with an 18-shot filterable gallery and lightbox; refreshed 12-image manual and README galleries.
@@ -491,9 +502,9 @@ Signing is optional: set `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE
 - Security reports: [SECURITY.md](SECURITY.md)
 - Code of conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
-Currently a `0.2.x` public beta: reading, notes, composition, sharing, folder snapshot sync, and the local data path are usable. Database encryption, real-time end-to-end sync, cross-platform OCR, and English coverage for a small set of main-process errors and export templates remain ahead.
+Currently a `0.3.x` public beta: reading, notes, composition, sharing, publication tracking, podcasting, folder snapshot sync, and the local data path are usable. Database encryption, real-time end-to-end sync, cross-platform OCR, and English coverage for a small set of main-process errors and export templates remain ahead.
 
-Last updated: 2026-11-19
+Last updated: 2026-12-02
 
 ## License
 
