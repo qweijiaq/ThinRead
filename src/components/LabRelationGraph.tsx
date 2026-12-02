@@ -940,7 +940,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
       </div>
 
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
-      {busy ? <p className="relation-notice">{phase === 'edges' ? t('人物名单已完成，正在整理关系边…') : t('正在抽取人物/地点名单，长书可能需要几分钟；可以随时取消。')}</p> : null}
+      {busy ? <p className="relation-notice is-busy">{phase === 'edges' ? t('人物名单已完成，正在整理关系边…') : t('正在抽取人物/地点名单，长书可能需要几分钟；可以随时取消。')}</p> : null}
       {notice ? <p className="relation-notice" role="status">{notice}</p> : null}
 
       {graph ? (

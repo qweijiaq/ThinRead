@@ -894,7 +894,7 @@ export function BookCompose({
 
   return (
     <main className="compose-view">
-      <div className="compose-head">
+      <div className="compose-head fade-up">
         <div>
           <button type="button" className="text-button muted" onClick={onBack}>
             {t('← 回到阅读')}
@@ -930,7 +930,7 @@ export function BookCompose({
       {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
 
       <div className={`compose-grid${chaptersCollapsed ? ' is-chapters-collapsed' : ''}`}>
-        <section className="compose-chapters">
+        <section className="compose-chapters fade-up" style={{ animationDelay: '50ms' }}>
           <div className="compose-section-head">
             <div>
               <h2>{t('整本生成')}</h2>
@@ -1089,7 +1089,7 @@ export function BookCompose({
           </div>
         </section>
 
-        <section className="compose-article">
+        <section className="compose-article fade-up" style={{ animationDelay: '100ms' }}>
           <div className="compose-section-head">
             <div>
               <h2>{t('整本成稿')}</h2>

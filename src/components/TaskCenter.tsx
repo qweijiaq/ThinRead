@@ -185,7 +185,7 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
         {running > 0 ? ` · ${running} ${t('进行中')}` : finished > 0 ? ` · ${finished} ${t('已结束')}` : ''}
       </button>
       {open ? (
-        <div className="task-center-panel">
+        <div className="task-center-panel fade-up">
           <div className="task-center-head">
             <strong>{t('后台任务')}</strong>
             {finished > 0 ? (

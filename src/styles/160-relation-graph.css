@@ -14,7 +14,7 @@
 }
 .relation-head h2 {
   margin: 0 0 3px;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 18px;
 }
 .relation-head p {
@@ -39,7 +39,9 @@
 }
 .relation-genre {
   padding: 2px 7px;
-  border-radius: 999px;
+  /* 徽标统一 1px color-mix 描边（与内容库 kind、章节状态徽标同一约定）。 */
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--accent-soft);
   color: var(--accent-dark);
   font-size: 10.5px;
@@ -61,10 +63,11 @@
   height: clamp(360px, 56vh, 620px);
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background:
     radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--white) 72%, transparent), transparent 66%),
     var(--paper-2);
+  box-shadow: var(--shadow-sm);
 }
 .relation-node {
   cursor: pointer;
@@ -74,7 +77,8 @@
   fill: var(--paper-3);
   stroke: var(--line-strong);
   stroke-width: 1.5;
-  transition: filter 0.15s ease, stroke-width 0.15s ease, opacity 0.15s ease;
+  transition: filter var(--dur-fast) var(--ease-out-quart), stroke-width var(--dur-fast) var(--ease-out-quart),
+    opacity var(--dur-fast) var(--ease-out-quart);
 }
 .relation-node-label {
   fill: var(--ink);
@@ -120,8 +124,9 @@
   overflow-y: auto;
   padding: 14px 15px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--white);
+  box-shadow: var(--shadow-sm);
 }
 .relation-kind {
   color: var(--accent);
@@ -129,7 +134,7 @@
 }
 .relation-detail h3 {
   margin: 5px 0 6px;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 19px;
 }
 .relation-detail p {
@@ -239,7 +244,7 @@
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--paper-2);
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.28);
+  box-shadow: var(--shadow-lg);
 }
 .import-head {
   display: flex;
@@ -248,8 +253,8 @@
   gap: 14px;
 }
 .import-head h2 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 22px;
 }
 .import-head p {
@@ -280,7 +285,7 @@
   background: var(--white);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: 0 2px 8px rgba(43, 39, 32, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 .import-pane {
   display: flex;
@@ -368,7 +373,8 @@
 }
 .role-chip {
   padding: 3px 8px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-3);
   color: var(--ink-soft);
   font-size: 10px;
@@ -393,7 +399,8 @@
   display: inline-block;
   margin-left: 7px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-3);
   color: var(--muted);
   font-size: 10.5px;
@@ -478,17 +485,17 @@
 }
 .relation-canvas-tools {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: var(--space-3);
+  right: var(--space-3);
   z-index: 2;
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--paper-2) 90%, transparent);
-  box-shadow: 0 4px 14px rgba(30, 26, 20, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 .relation-canvas-tools button {
   min-width: 24px;
@@ -590,14 +597,14 @@
 .relation-canvas .react-flow__edge.relation-edge {
   pointer-events: visibleStroke;
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--dur-fast) var(--ease-out-quart);
 }
 .relation-canvas .react-flow__edge.relation-edge .react-flow__edge-path {
   fill: none;
   stroke: var(--line-strong);
   stroke-width: 1.4;
   opacity: 0.58;
-  transition: stroke 0.15s ease, stroke-width 0.15s ease, opacity 0.15s ease;
+  transition: stroke var(--dur-fast) var(--ease-out-quart), stroke-width var(--dur-fast) var(--ease-out-quart), opacity var(--dur-fast) var(--ease-out-quart);
 }
 .relation-canvas .react-flow__edge.relation-edge.is-active .react-flow__edge-path {
   opacity: 0.95;
@@ -638,8 +645,8 @@
 }
 .relation-canvas .react-flow__minimap {
   border: 1px solid var(--line);
-  border-radius: 9px;
-  box-shadow: 0 6px 18px rgba(43, 39, 32, 0.08);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 .relation-canvas .react-flow__minimap-mask {
@@ -656,16 +663,21 @@
   color: var(--muted);
 }
 .relation-notice {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-3);
   padding: 6px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--accent-dark);
   font-size: 10.5px;
 }
+/* 抽取进行中的提示行做同一档呼吸（is-busy 只挂在 busy 那条；keyframes 在
+   130-ai-lab.css，全局共享；prefers-reduced-motion 由 010 兜底）。 */
+.relation-notice.is-busy {
+  animation: lab-breathe-soft 1.8s ease-in-out infinite;
+}
 .relation-edge-detail {
   position: absolute;
-  bottom: 12px;
+  bottom: var(--space-4);
   left: 50%;
   z-index: 3;
   display: flex;
@@ -674,15 +686,16 @@
   width: min(520px, calc(100% - 32px));
   padding: 9px 10px 9px 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--white);
-  box-shadow: 0 10px 26px rgba(43, 39, 32, 0.12);
+  box-shadow: var(--shadow-md);
   transform: translateX(-50%);
 }
 .relation-edge-detail-kind {
   flex: none;
   padding: 2px 7px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-3);
   color: var(--accent-dark);
   font-size: 10.5px;
@@ -736,7 +749,8 @@ html.theme-plain .primary-button.is-danger:hover:not(:disabled) {
   display: inline-block;
   margin-left: 7px;
   padding: 1px 6px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--ai-soft);
   color: var(--ai);
   font-size: 10.5px;
@@ -803,7 +817,7 @@ html.theme-plain .primary-button.is-danger:hover:not(:disabled) {
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--paper-2);
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.28);
+  box-shadow: var(--shadow-lg);
 }
 .merge-list {
   display: grid;

@@ -20,11 +20,12 @@
   border: 1px solid var(--line);
   border-radius: 18px;
   background: var(--paper-2);
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.16);
+  /* 与弹窗基座同一阴影语言（250 也把它收成 --shadow-lg，这里不再留字面量副本）。 */
+  box-shadow: var(--shadow-lg);
 }
 .app-lock-card h1 {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 26px;
 }
 .app-lock-card p {
@@ -57,14 +58,19 @@
   overflow: hidden;
   padding: 0;
   border-radius: 0;
-  box-shadow: -24px 0 70px rgba(30, 26, 20, 0.22);
-  animation: settings-drawer-in 0.18s ease-out;
+  /* 抽屉与居中弹窗同一阴影语言：--shadow-lg（夜间自带 inset 微亮边，替代旧的字面量投影；
+     左侧再加一条结构 hairline，把「浮层边缘」在浅色主题下也勾清楚）。 */
+  box-shadow: var(--shadow-lg);
+  border-left: 1px solid var(--line);
+  animation: settings-drawer-in 0.18s var(--ease-out);
 }
 .settings-drawer .modal-head {
   flex: none;
   margin: 0;
-  padding: 20px 24px 16px;
-  border-bottom: 1px solid var(--line);
+  padding: var(--space-8) var(--space-8) var(--space-6);
+  /* 头/内容分区改「纸色微差」：底色压深半档 + 弱化 hairline，替代原来一条实线。 */
+  background: color-mix(in srgb, var(--paper-3) 45%, var(--paper-2));
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 }
 .settings-body {
   flex: 1;
@@ -74,16 +80,17 @@
      回弹，视觉上像抽屉在跑位）。仓库在 `.ui-select-popover`、`.echo-current`、
      `.chapter-list` 等处已统一用 contain。 */
   overscroll-behavior: contain;
-  padding: 18px 24px 10px;
+  padding: var(--space-7) var(--space-8) var(--space-5);
 }
 .settings-body:focus {
   outline: none;
 }
+/* 表单行距统一：控件-标签间距、行间距离都落到 --space-* 阶梯。 */
 .settings-body .form-row {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: 0 0 26px;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-8);
 }
 .settings-body .form-row > label {
   margin-bottom: 0;
@@ -92,22 +99,43 @@
   margin: 0;
 }
 .settings-body .form-row-inline {
-  gap: 10px;
+  gap: var(--space-4);
 }
 .settings-body .task-model-grid {
-  gap: 10px;
+  gap: var(--space-4);
 }
 .settings-body .form-row:last-child {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-3);
+}
+/* 危险操作收口：设置抽屉里的「删除/清空/解绑」text-button.danger 平时低调（muted 语义的
+   小字），hover 才浮出 danger-soft 底色——红色只用来标记「可逆的注意」，不用来做噪音。 */
+.settings-body .text-button.danger {
+  color: color-mix(in srgb, var(--danger) 82%, var(--muted));
+}
+.settings-body .text-button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+/* 快速跳转（跳到模型服务）：从裸文本钮收成 1px color-mix 描边胶囊，
+   贴合徽标/分段控件的家族语言。`.settings-quick-jump` 基线在 240（本次禁动），
+   这里以容器前缀抬特异性收口。 */
+.settings-body .settings-quick-jump {
+  margin-bottom: var(--space-4);
+}
+.settings-body .settings-quick-jump .text-button {
+  border: 1px solid color-mix(in srgb, var(--line-strong) 70%, transparent);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-4);
 }
 .settings-drawer .modal-footer {
   flex: none;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-4);
   margin: 0;
-  padding: 14px 24px;
+  padding: var(--space-6) var(--space-8);
   background: var(--paper-2);
-  box-shadow: 0 -10px 30px rgba(30, 26, 20, 0.05);
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  box-shadow: 0 -8px 24px rgba(43, 33, 22, 0.05);
 }
 .settings-drawer .modal-footer-actions {
   flex-wrap: wrap;
@@ -115,7 +143,7 @@
 .settings-drawer .modal-meta {
   flex: none;
   margin: 0;
-  padding: 0 24px 14px;
+  padding: 0 var(--space-8) var(--space-5);
   background: var(--paper-2);
 }
 @keyframes settings-drawer-in {
@@ -150,16 +178,20 @@
 }
 .compare-model-chips button {
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--white);
   color: var(--ink-soft);
   font-size: 10px;
-  padding: 3px 8px;
+  padding: 3px var(--space-3);
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
+    color var(--dur-fast) var(--ease-out-quart);
 }
 .compare-model-chips button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  /* 与 ghost/text 按钮同一 hover 语言：accent-soft 微填充而不是只描边变色。 */
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent-dark);
 }
 
 /* ─── AI usage ───────────────────────────────────────────── */
@@ -204,17 +236,17 @@
 }
 .reading-plan-summary {
   display: grid;
-  gap: 14px;
+  gap: var(--space-6);
 }
 .reading-plan-summary .stats-cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-3);
 }
 .reading-plan-summary .stats-card {
-  padding: 10px 12px;
+  padding: var(--space-4) var(--space-5);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 .reading-plan-summary .stats-card span {
   color: var(--muted);
@@ -247,21 +279,27 @@
 }
 .reading-plan-days {
   display: grid;
-  gap: 9px;
+  gap: var(--space-4);
   max-height: 43vh;
-  margin-top: 16px;
-  padding-right: 4px;
+  margin-top: var(--space-6);
+  padding-right: var(--space-1);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .reading-plan-day {
-  padding: 11px 13px 9px;
+  padding: var(--space-4) var(--space-6) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--paper) 55%, transparent);
 }
+/* 完成日不再整体降透明度：0.68 会把 muted 说明字压到 3:1 以下（同 070 引导区留档的
+   AA 教训），改为「底色沉一档 + 序号/标题降饱和」表达状态，正文对比度不动。 */
 .reading-plan-day.is-done {
-  opacity: 0.68;
+  background: color-mix(in srgb, var(--paper-3) 45%, transparent);
+  border-color: color-mix(in srgb, var(--line) 70%, transparent);
+}
+.reading-plan-day.is-done .reading-plan-day-head strong {
+  color: var(--muted);
 }
 .reading-plan-day-head {
   display: flex;
@@ -311,7 +349,7 @@
 }
 .reading-plan-modal .modal-footer {
   flex: none;
-  margin-top: 14px;
+  margin-top: var(--space-5);
 }
 
 .xhs-chapter-select {
@@ -489,19 +527,20 @@
 
 .search-modal {
   border: 1px solid var(--line);
-  border-radius: 18px;
+  /* 与居中弹窗同一基座语言：圆角 --radius-lg、阴影 --shadow-lg（夜间自带 inset 亮边）。 */
+  border-radius: var(--radius-lg);
   background: var(--paper-2);
-  box-shadow: 0 18px 50px rgba(30, 26, 20, 0.16);
-  animation: search-modal-in 160ms cubic-bezier(0.2, 0, 0, 1);
+  box-shadow: var(--shadow-lg);
+  animation: search-modal-in var(--dur) var(--ease-out-quart);
 }
 @keyframes search-modal-in {
   from {
     opacity: 0;
-    transform: translateY(-5px) scale(0.99);
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 .search-input-row {
@@ -754,4 +793,133 @@
 .echo-empty p + p {
   margin-top: 6px;
   font-size: 11px;
+}
+
+/* ─── 宽弹窗基座统一收口（echo / import / publish / xhs / merge / split） ─── */
+
+/* 这批弹窗的基座定义在 100/160/170/180（本轮禁动），且都不带 `.modal` 类、躲开了 070 的
+   弹窗基座。本节只在「弹窗公共表面」层收口：同一 --radius-lg / --shadow-lg / --space-* 节奏
+   与统一入场动效；同选择器同特异性、本文件在其后加载自然生效，不改各模块文件的布局。 */
+.echo-modal,
+.import-modal,
+.publish-dialog,
+.xhs-modal,
+.merge-dialog,
+.split-dialog {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-8) var(--space-8) var(--space-7);
+  animation: dialog-in var(--dur) var(--ease-out-quart) both;
+}
+/* XHS 是工作台型弹窗：四周等距的宽 padding，不走底部留空的表单节奏。 */
+.xhs-modal {
+  padding: var(--space-8);
+}
+/* 头部分区统一：标题 display 体（import/publish 的 160 基座已是 display），
+   hairline 减淡成纸色微差。 */
+.echo-head h2,
+.xhs-head h2 {
+  font-family: var(--font-display);
+  letter-spacing: 0.01em;
+}
+.echo-head,
+.xhs-head,
+.merge-actions {
+  border-bottom-color: color-mix(in srgb, var(--line) 70%, transparent);
+  border-top-color: color-mix(in srgb, var(--line) 70%, transparent);
+}
+/* 导入页签（弹窗族里唯一的 tab 列）：选中态从「白块浮起」改为 accent-soft 微差底 +
+   accent 细内描边，去掉重阴影块，与设置/分段的当前项语言一致。 */
+.import-tabs {
+  gap: var(--space-1);
+  border-radius: var(--radius-md);
+}
+.import-tabs button {
+  border-radius: var(--radius-sm);
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
+}
+.import-tabs button.active {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent-dark);
+}
+/* 导入/合并/拆分/发布共用的 `.import-field` 输入族：描边走 --line-strong（结构边界档）、
+   圆角与 focus 环和 070 的 `.form-row` 控件同一参数。 */
+.import-field input,
+.import-field textarea {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.import-field input:focus,
+.import-field textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  outline: none;
+}
+/* 引用导出（`.citation-modal` 基座在 220，本文件在其前，用 (0,2,0) 特异性稳定收口）：
+   输入框并入控件族，预览区等宽字体走 token。 */
+.citation-modal .citation-fields input {
+  border-color: var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.citation-modal .citation-fields input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.citation-modal .citation-preview {
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+}
+
+/* ─── Diff / 版本对比弹窗（TextDiffDialog / VersionDiffDialog） ─── */
+
+/* 基座在 140-compose-share.css（本轮禁动）：这里只收口等宽节奏与标注饱和度，
+   同选择器同特异性、本文件在其后加载生效，不改 140 的类结构。 */
+.version-diff-body {
+  border-radius: var(--radius-md);
+  /* 等宽栈走 --font-mono token（旧写法把三个字体名再抄了一遍，绕过统一兜底链），
+     行高放宽一档，数字列用 tabular-nums 对齐。 */
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+}
+.diff-line {
+  gap: var(--space-3);
+  min-height: 22px;
+  padding: 0 var(--space-5);
+}
+.diff-sign {
+  width: 14px;
+}
+/* 红绿标注压到 9% 底色：与暖纸同温、不刺眼，语义仍清楚（删除走 --danger 家族而非正红）。 */
+.diff-line.is-add {
+  background: color-mix(in srgb, var(--ai) 9%, transparent);
+}
+.diff-line.is-remove {
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+.diff-line.is-collapsed {
+  /* 「N 行未变」折叠条：安静的一行，hover 才轻微浮起。 */
+  align-items: center;
+  min-height: 30px;
+  background: color-mix(in srgb, var(--paper-3) 55%, transparent);
+}
+.diff-line.is-collapsed:hover {
+  background: var(--paper-3);
+}
+
+/* ─── 确认 / 危险弹窗收口 ─────────────────────────────────── */
+
+/* `.confirm-dialog` 基座在 150/250（禁动）：`html` 前缀抬一级特异性套用与居中弹窗同一的
+   基座节奏（--space-* padding、--radius-lg、--shadow-lg、统一入场动效）。
+   危险钮/取消钮的 token 化（--danger 底 + --danger-ink 字、ghost 取消）已由 250 落地，无需重复。 */
+html .confirm-dialog {
+  padding: var(--space-8) var(--space-8) var(--space-7);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  animation: dialog-in var(--dur) var(--ease-out-quart) both;
+}
+.confirm-actions {
+  gap: var(--space-3);
+  margin-top: var(--space-7);
 }

@@ -27,30 +27,65 @@
   width: var(--dialog-w-lg);
 }
 
+/* 弹窗进出场统一：遮罩 120ms 纯淡入，卡片 fade + 2px 位移 200ms（--dur）。
+   离场不做——组件卸载即消失，加 exit 动画要动挂载逻辑，超出纯样式范围。
+   prefers-reduced-motion 由 010 的全局关停兜住。 */
+@keyframes dialog-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
+ * 遮罩精修（纸本精装：减淡 + 模糊，夜间更深更糊）：浮层从背景里「托」出来而不是「压」上去。
+ */
 .modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
   display: grid;
   place-items: center;
-  background: rgba(20, 20, 18, 0.32);
-  backdrop-filter: blur(3px);
+  background: color-mix(in srgb, var(--scrim) 72%, transparent);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  animation: dialog-backdrop-in var(--dur-fast) var(--ease-out) both;
+}
+.theme-night .modal-backdrop {
+  background: rgba(8, 9, 12, 0.5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .modal {
   width: 530px;
   max-height: 86vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--paper-2);
-  border-radius: 16px;
-  padding: 22px 24px 18px;
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.28);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: var(--space-8) var(--space-8) var(--space-7);
+  box-shadow: var(--shadow-lg);
+  animation: dialog-in var(--dur) var(--ease-out-quart) both;
 }
 
 .goal-input {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
 }
 
 .goal-input input {
@@ -442,7 +477,7 @@
 }
 
 .stats-modal {
-  width: min(620px, calc(100vw - 48px));
+  width: var(--dialog-w-md);
 }
 
 .stats-grid {
@@ -453,18 +488,18 @@
 }
 
 .confirm-option {
-  margin: 12px 0 2px;
-  padding: 10px 12px;
+  margin: var(--space-5) 0 var(--space-1);
+  padding: var(--space-5) var(--space-6);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--paper-2);
 }
 
 .import-option {
-  margin: 2px 0 14px;
-  padding: 10px 12px;
+  margin: var(--space-1) 0 var(--space-6);
+  padding: var(--space-5) var(--space-6);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--paper-2);
 }
 
@@ -473,7 +508,7 @@
 }
 
 .format-reference-option .field-hint {
-  margin-top: 6px;
+  margin-top: var(--space-2);
 }
 
 .listen-prefetch {
@@ -631,20 +666,37 @@
 
 .modal-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  margin-bottom: 18px;
+  gap: var(--space-5);
+  margin-bottom: var(--space-6);
 }
 .modal-head h2 {
   margin: 0;
-  font-size: 18px;
-  letter-spacing: 0.04em;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+/* 弹窗头的关闭钮 hover 统一 accent-soft 化（250 的通用 .icon-button:hover 仍是灰底纸色，
+   该文件本次禁动）：`.dialog-close` 是 DialogShell 的结构钩子，分组选择器覆盖各弹窗自己的
+   头容器类名。特异性 (0,2,1) 高于 250 的 (0,1,1)。 */
+.dialog-close:hover:not(:disabled),
+.modal-head .icon-button:hover:not(:disabled),
+.import-head .icon-button:hover:not(:disabled),
+.share-head .icon-button:hover:not(:disabled),
+.xhs-head .icon-button:hover:not(:disabled),
+.echo-head .icon-button:hover:not(:disabled),
+.onboarding-head .icon-button:hover:not(:disabled),
+.format-head .icon-button:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
 }
 
 .form-row-inline {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-3);
 }
 
 .form-row-inline input {
@@ -655,13 +707,19 @@
 .listen-voice-input {
   width: 110px;
   min-height: 30px;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--paper-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--white);
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-base);
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), box-shadow var(--dur-fast) var(--ease-out-quart);
+}
+.listen-voice-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .form-row {
@@ -669,49 +727,65 @@
 }
 .form-row label {
   display: block;
-  font-size: 12.5px;
+  font-size: var(--text-base);
   color: var(--muted);
-  margin-bottom: 8px;
+  margin-bottom: var(--space-3);
 }
+/* 表单控件族（弹窗内基线）：描边只用 --line-strong（结构边界档），focus 环与 250 的
+   `.form-row input:focus` 同参（accent 12% 晕环），禁用态统一降饱和——以前 input/select 有
+   样式而 textarea 缺席、禁用与 focus 环散落在 250/270，这里是 070 层的单一来源。 */
 .form-row input,
-.form-row select {
+.form-row select,
+.form-row textarea {
   width: 100%;
-  padding: 9px 11px;
+  padding: 9px var(--space-5);
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--white);
+  color: var(--ink);
   font-size: 13px;
   outline: none;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), box-shadow var(--dur-fast) var(--ease-out-quart);
 }
 .form-row input:focus,
-.form-row select:focus {
+.form-row select:focus,
+.form-row textarea:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.form-row input:disabled,
+.form-row select:disabled,
+.form-row textarea:disabled {
+  border-color: var(--line);
+  background: var(--paper-3);
+  color: var(--muted);
+  cursor: not-allowed;
 }
 .field-hint {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--muted);
-  margin: 8px 0 0;
+  margin: var(--space-3) 0 0;
   word-break: break-all;
 }
 
 .settings-divider {
   height: 1px;
-  margin: 8px 0 22px;
-  background: var(--line);
+  margin: var(--space-5) 0 var(--space-7);
+  background: color-mix(in srgb, var(--line) 85%, transparent);
 }
 
 .theme-segmented button {
   flex: 1;
-  padding: 7px 8px;
+  padding: var(--space-3) var(--space-3);
 }
 
 .demo-note {
-  padding: 12px 14px;
-  border-radius: 10px;
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--accent-dark);
-  font-size: 12.5px;
+  font-size: var(--text-base);
   line-height: 1.7;
 }
 .demo-note p {
@@ -720,9 +794,9 @@
 }
 
 .test-result {
-  margin-top: 12px;
-  padding: 9px 11px;
-  border-radius: 8px;
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-sm);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -739,18 +813,24 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 20px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
+  /* 22/16（070 原值与 250 的收口值）折到 --space-7/--space-6，`html` 前缀的理由同
+     `.modal`：250 的 `.modal-footer` 重写了 margin/padding 字面量，本次禁动。 */
+  margin-top: var(--space-7);
+  padding-top: var(--space-6);
+  border-top: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+}
+html .modal-footer {
+  margin-top: var(--space-7);
+  padding-top: var(--space-6);
 }
 .modal-footer-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-3);
 }
 
 .modal-meta {
-  margin: 14px 0 0;
-  font-size: 10px;
+  margin: var(--space-5) 0 0;
+  font-size: var(--text-xs);
   color: var(--muted);
   word-break: break-all;
 }
@@ -764,8 +844,9 @@
   flex-direction: column;
   overflow: hidden;
   background: var(--paper-2);
-  border-radius: 16px;
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.28);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
 }
 .sr-only {
   position: absolute;
@@ -888,7 +969,7 @@
 
 .modal-subtitle {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--muted);
 }
@@ -935,8 +1016,9 @@
 .organize-list {
   max-height: 50vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--white);
 }
 
@@ -1228,15 +1310,16 @@
 .segmented {
   display: flex;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .segmented button {
   border: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 11.5px;
-  padding: 5px 10px;
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-4);
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
 }
 .segmented button + button {
   border-left: 1px solid var(--line);
@@ -1249,9 +1332,13 @@
 .checkbox-label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
   color: var(--ink-soft);
+}
+/* 原生 checkbox 的选中色统一走 accent（自定义 .ui-checkbox 在 150，见协调报告） */
+.checkbox-label input[type='checkbox'] {
+  accent-color: var(--accent);
 }
 
 .chat-section {
@@ -1295,14 +1382,16 @@
   flex: 1;
   min-width: 0;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--white);
-  padding: 7px 9px;
-  font-size: 12px;
+  padding: var(--space-3) var(--space-3);
+  font-size: var(--text-base);
   outline: none;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), box-shadow var(--dur-fast) var(--ease-out-quart);
 }
 .format-input-row input:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 /* ─── toast ───────────────────────────────────────────────── */

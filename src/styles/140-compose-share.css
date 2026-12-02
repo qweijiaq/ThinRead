@@ -14,18 +14,19 @@
   background:
     radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 42%),
     var(--paper-2);
-  box-shadow: 0 34px 90px rgba(30, 26, 20, 0.32);
+  /* 阴影回到 --shadow-lg 族：夜间自带 inset 微亮边，弹窗在深色底上是「浮起」而不是糊上去。 */
+  box-shadow: var(--shadow-lg);
 }
 .share-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 20px;
-  margin-bottom: 24px;
+  margin-bottom: var(--space-8);
 }
 .share-head h2 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 22px;
   font-weight: 600;
 }
@@ -67,9 +68,10 @@
   aspect-ratio: 3 / 4;
   overflow: hidden;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: transparent;
-  box-shadow: 0 18px 42px rgba(30, 26, 20, 0.2);
+  /* 成品卡是这一屏的「主角」，取阴影阶梯的最高档 lg（夜间含 inset 微亮边）。 */
+  box-shadow: var(--shadow-lg);
 }
 .share-preview-frame.ratio-square {
   aspect-ratio: 1 / 1;
@@ -249,7 +251,7 @@
   font-size: 10.5px;
   cursor: pointer;
   opacity: 0.45;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--dur) var(--ease-out-quart);
 }
 .library-note-wrap:hover .library-note-share,
 .library-note-wrap:focus-within .library-note-share {
@@ -322,8 +324,8 @@
   margin-bottom: 22px;
 }
 .content-head h1 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 34px;
   font-weight: 600;
 }
@@ -388,7 +390,7 @@
 .content-layout {
   display: grid;
   grid-template-columns: minmax(300px, 390px) minmax(0, 1fr);
-  gap: 18px;
+  gap: var(--space-7);
   align-items: start;
 }
 .content-list {
@@ -402,21 +404,24 @@
   display: flex;
   width: 100%;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
   padding: 11px 13px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--white);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow var(--dur) var(--ease-out-quart), border-color var(--dur) var(--ease-out-quart);
 }
 .content-row:hover {
   border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
 }
 .content-row.is-active {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: var(--shadow-sm), 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 /* 同上：is-active 的 box-shadow 会压掉全局焦点环，键盘聚焦已选行时看不到焦点框
    （实测 focus-visible=true 但阴影只剩 accent 16% 那条 1px 环）。 */
@@ -455,7 +460,9 @@
 .content-kind {
   flex: none;
   padding: 1px 6px;
-  border-radius: 999px;
+  /* 徽标统一 1px color-mix 描边（纸本精装约定）：currentColor 让每一类跟着自己的底色走。 */
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-3);
   color: var(--ink-soft);
   font-size: 10px;
@@ -481,8 +488,9 @@
   min-height: 320px;
   padding: 20px 23px 28px;
   border: 1px solid var(--line);
-  border-radius: 15px;
+  border-radius: var(--radius-lg);
   background: var(--white);
+  box-shadow: var(--shadow-sm);
 }
 .content-detail-head {
   display: flex;
@@ -493,8 +501,8 @@
   border-bottom: 1px solid var(--line);
 }
 .content-detail-head h2 {
-  margin: 6px 0 3px;
-  font-family: var(--font-serif);
+  margin: var(--space-2) 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 22px;
   font-weight: 600;
   line-height: 1.4;

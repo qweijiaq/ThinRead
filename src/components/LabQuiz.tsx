@@ -306,7 +306,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
 
   return (
     <div className="lab-quiz">
-      <div className="lab-run-row">
+      <div className={`lab-run-row${busy ? ' is-busy' : ''}`}>
         <span className="lab-run-hint">
           {chapterTitle ? `《${bookTitle}》 · ${chapterTitle} · ` : ''}
           {t('生成 5 道需要理解才能回答的问题，不考死记硬背。')}

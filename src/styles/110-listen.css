@@ -7,7 +7,8 @@
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(20, 20, 18, 0.4);
+  /* 遮罩走全局 --scrim：亮/夜同一族，不再各写一份深色字面量。 */
+  background: var(--scrim);
   backdrop-filter: blur(4px);
 }
 .listen-panel {
@@ -18,7 +19,7 @@
   padding: 18px 22px 14px;
   border-radius: 18px;
   background: var(--paper-2);
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.3);
+  box-shadow: var(--shadow-lg);
   /* head / engine-bar / full-audio / engine-setup / notice / error / foot 全是
      flex: none 且 min-height: auto（按 min-content 解析），不会被压缩，只有
      .listen-body 能收缩到 0。窗口矮 + 提示/错误文案换行时，这些固定块之和
@@ -42,9 +43,9 @@
   width: min(620px, calc(100vw - 36px));
   padding: 10px 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 13px;
+  border-radius: var(--radius-lg);
   background: var(--paper-2);
-  box-shadow: 0 16px 42px rgba(30, 26, 20, 0.22);
+  box-shadow: var(--shadow-md);
 }
 .listen-mini-info {
   display: grid;
@@ -91,8 +92,12 @@
 }
 .listen-head h2 {
   margin: 0;
-  font-family: var(--font-serif);
+  /* 面板大标题属于结构标题层（010 口径：display 只进标题，不进正文）；
+     下方 .listen-sentence 的正文衬线保持不变，reader-style 不受影响。 */
+  font-family: var(--font-display);
   font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
 }
 /* 标题区要吃掉剩余宽度再由 ellipsis 截断，而不是写死 280px：
    `.listen-head` 是 space-between、`.listen-controls` 是 flex: none，
@@ -209,14 +214,15 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 4px 10px;
+  /* 上下留白放宽一档（14→20），句子列表与头/尾的分隔线之间不再贴边。 */
+  padding: var(--space-7) 4px var(--space-4);
 }
 .listen-sentence {
   display: flex;
   width: 100%;
   align-items: flex-start;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
   border: 0;
   border-left: 2px solid transparent;
   border-radius: 0 7px 7px 0;
@@ -226,6 +232,8 @@
   font-size: 15px;
   line-height: 1.9;
   text-align: left;
+  transition: background var(--dur) var(--ease-out-quart), border-left-color var(--dur) var(--ease-out-quart),
+    color var(--dur) var(--ease-out-quart);
 }
 .listen-sentence:hover {
   background: var(--hover);

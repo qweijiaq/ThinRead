@@ -320,7 +320,7 @@ export function LabReport({
 
   return (
     <div className="lab-report">
-      <div className="lab-run-row">
+      <div className={`lab-run-row${busy ? ' is-busy' : ''}`}>
         <span className="lab-run-hint">
           {busy
             ? t('正在生成，通常需要 1–2 分钟，长章节可能更久')

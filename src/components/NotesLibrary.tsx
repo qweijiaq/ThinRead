@@ -493,11 +493,17 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
       ) : (
         <>
         <div className="notes-library-list">
-          {notes.map((note) => {
+          {notes.map((note, index) => {
             const statement = titleRepeatsContent(note)
             const displayTitle = statement ? noteDisplayTitle(note) : note.title
             return (
-              <div key={note.id} className={`library-note-wrap${selectMode ? ' is-selecting' : ''}`}>
+              // 入场错峰只给首屏前 8 行（45ms 步进，同书架网格口径；reduced-motion 由
+              // 010 全局兜底关停），动画挂在 wrap 上让「卡片+分享按钮」整体上浮。
+              <div
+                key={note.id}
+                className={`library-note-wrap${selectMode ? ' is-selecting' : ''}${index < 8 ? ' fade-up' : ''}`}
+                style={index < 8 ? { animationDelay: `${index * 45}ms` } : undefined}
+              >
                 {selectMode ? (
                   <span className={`library-note-check${selected.has(note.id) ? ' is-on' : ''}`}>
                     {selected.has(note.id) ? '✓' : ''}

@@ -17,7 +17,9 @@ html.theme-paper {
   --ink-soft: #45433d;
   --muted: #6f6a5e;
   --soft: var(--ink-soft);
-  --line: #e6e2d8;
+  /* 发丝线降一档对比：分隔靠"层次"而不是靠"线"。--line 只做同表面内的轻分隔，
+     --line-strong 保留给真正的结构边界（输入框描边、卡片 hover、拖拽条等）。 */
+  --line: #eae7df;
   --line-strong: #d5cfc2;
   --accent: #9c4a2f;
   --accent-dark: #7e3a24;
@@ -67,6 +69,11 @@ html.theme-paper {
   /* 共同的尺度与节奏 */
   --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Helvetica Neue', sans-serif;
   --font-serif: 'Songti SC', 'STSong', 'Noto Serif CJK SC', 'SimSun', Georgia, serif;
+  /* 展示衬线（纸本精装的标题层）：Georgia 起头让拉丁字母更编辑感，CJK 落到宋体。
+     全系统字体栈，零下载，遵守 local-first。用在书架书名、页面大标题、统计大数字、金句。
+     与 --font-serif 的分工：serif 仍是「正文衬线/阅读字体」的主题变量（阅读区可切换），
+     display 只用于结构标题层，不进入正文排版。 */
+  --font-display: Georgia, 'Times New Roman', 'Songti SC', 'Noto Serif CJK SC', serif;
   --font-mono: 'SFMono-Regular', Menlo, Consolas, monospace;
   /* 骨架尺寸：顶栏高度与侧栏宽度以前在 020/090/250/260 各写一遍（220/224/232/208…），
      调一处不会生效，还会让人以为改错了文件。收敛成变量后由 260 的布局规则引用。 */
@@ -99,6 +106,9 @@ html.theme-paper {
   --space-4: 10px;
   --space-5: 12px;
   --space-6: 16px;
+  /* 纸本精装：留白节奏放宽，阶梯补两档，shell 层的 20/24 从这里取值 */
+  --space-7: 20px;
+  --space-8: 24px;
   /* ── z-index 层级表（值即历史魔法数，只做命名，不改任何相对高低）──
      次序自下而上：正文局部 → 顶栏 → 常驻坞 → 弹窗 → toast → 听读 → 创作 →
      全屏关系图 → 覆盖弹窗的确认/导入/深解析 → 选择器浮层 → 锁屏。
@@ -117,12 +127,26 @@ html.theme-paper {
   --z-deep-parse: 230;  /* .deep-parse-backdrop */
   --z-popover: 300;     /* .ui-select-popover，选择器必须浮出弹窗层 */
   --z-max: 1000;        /* .app-lock-screen 锁屏盖一切 */
-  --shadow-sm: 0 1px 2px rgba(20, 22, 25, 0.05);
-  --shadow-md: 0 4px 14px rgba(20, 22, 25, 0.06);
-  --shadow-lg: 0 18px 48px rgba(16, 18, 22, 0.13);
+  /* 阴影体系（纸本精装重造）：多层低透明度——0.5-1px 接触阴影锚定边缘，8/24/48px 大模糊
+     环境影撑出悬浮感，alpha 压在 0.03-0.10 之间；基色用品牌暖灰 rgba(43, 33, 22)（R>G>B）
+     而不是纯灰，浅底上不会发脏。夜间在 html.theme-night 里整族换更深 + inset 微亮边缘。 */
+  --shadow-sm: 0 0.5px 1px rgba(43, 33, 22, 0.06), 0 2px 4px rgba(43, 33, 22, 0.04);
+  --shadow-md: 0 0.5px 1px rgba(43, 33, 22, 0.07), 0 2px 4px rgba(43, 33, 22, 0.04),
+    0 8px 24px rgba(43, 33, 22, 0.07);
+  --shadow-lg: 0 0.5px 1px rgba(43, 33, 22, 0.08), 0 4px 8px rgba(43, 33, 22, 0.04),
+    0 12px 24px rgba(43, 33, 22, 0.06), 0 24px 48px rgba(43, 33, 22, 0.10);
+  /* 主按钮渐变（砖红/主题 accent 底 + 1-2% 明度差）：color-mix 让四个浅色主题的
+     hover 自动落到 --accent-dark（更深），夜间落到更浅——方向随主题正确，无需逐主题覆盖。 */
+  --btn-primary-bg: linear-gradient(180deg,
+    color-mix(in srgb, var(--accent) 97%, #fff) 0%, var(--accent) 52%,
+    color-mix(in srgb, var(--accent) 98.5%, #000) 100%);
   --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-in: cubic-bezier(0.55, 0.06, 0.68, 0.19);
-  --dur-fast: 140ms;
+  /* 缓动与时长（微交互规范）：out-quart 用于状态反馈，out-expo 用于入场动效；
+     时长统一为 120/200/320 三档。 */
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 120ms;
   --dur: 200ms;
   --dur-slow: 320ms;
   --focus-ring: 0 0 0 2px var(--paper-2), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent);
@@ -138,7 +162,7 @@ html.theme-plain {
   --ink: #141517;
   --ink-soft: #3d4147;
   --muted: #666a70;
-  --line: #e6e7e5;
+  --line: #ebece9;
   --line-strong: #d4d6d3;
   --accent: #2b4a63;
   --accent-dark: #1d3548;
@@ -161,7 +185,7 @@ html.theme-warm {
   --ink: #1f1c17;
   --ink-soft: #474038;
   --muted: #6d6658;
-  --line: #e5dac7;
+  --line: #eae1d2;
   --line-strong: #d3c3aa;
   --accent: #8f4a2c;
   --accent-dark: #733a22;
@@ -184,7 +208,7 @@ html.theme-folio {
   --ink: #17181a;
   --ink-soft: #3c4046;
   --muted: #64686e;
-  --line: #e5e6e2;
+  --line: #ebece8;
   --line-strong: #d3d5d0;
   --accent: #2b4a63;
   --accent-dark: #1d3548;
@@ -210,7 +234,7 @@ html.theme-night {
   --ink: #e9e7e1;
   --ink-soft: #c4c2bb;
   --muted: #939089;
-  --line: #2b3037;
+  --line: #282d34;
   --line-strong: #3b414a;
   --accent: #8fb4d8;
   --accent-dark: #b6d0ea;
@@ -222,9 +246,19 @@ html.theme-night {
   --note-highlight: #b3a2d6;
   --note-thought: #8fb0c8;
   --hover: rgba(255, 255, 255, 0.06);
-  /* 夜间的主按钮是浅色「墨」（--ink #e9e7e1）底 + --paper-2 深字。--primary-hover 若沿用
-     :root 的 #000，hover 时底变纯黑、字还是近黑，对比度 ≈1.1:1，标签直接消失。
-     浅色主题 hover 是「更深的墨」，夜间取反向的「更亮的墨」。 */
+  /* 夜间阴影族：纯黑大模糊撑深度，同时在族首叠一条 1px inset 微亮边缘
+     （rgba(255,255,255,0.04)）勾出浮层轮廓——深色底上纯黑阴影会"沉"成脏块，
+     高光边让浮层是"浮起"而不是"糊上去"。inset 层混在 box-shadow 列表里合法，
+     与 --focus-ring（outset）叠加时互不干扰。 */
+  --shadow-sm: inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.42),
+    0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-lg: inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 2px 4px rgba(0, 0, 0, 0.45),
+    0 12px 24px rgba(0, 0, 0, 0.5), 0 24px 48px rgba(0, 0, 0, 0.55);
+  /* 夜间的主按钮（250 起改为 accent 底 + --paper-2 深字）：accent 在夜间是浅钢蓝，
+     hover 落 --accent-dark（更浅）深字对比只升不降。--primary-hover 保留给仍按「墨底」
+     取色的旧引用方：若沿用 :root 的 #000，hover 时底变纯黑、字还是近黑，对比度 ≈1.1:1，
+     标签直接消失。浅色主题 hover 是「更深的墨」，夜间取反向的「更亮的墨」，此修复不得回退。 */
   --primary-hover: #fff;
   /* 夜间 --danger 是浅珊瑚红（#e09188），:root 的白字在上面读不出来；
      深字即 --paper。以前只在 260-late-polish.css 打组件级补丁
@@ -279,24 +313,29 @@ button {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  /* 选区直接落 accent-soft（各主题已配好底色），比 accent 22% 半透明混色更稳定：
+     半透明色叠在 --white 卡片和 --paper 页面上底色不同，accent-soft 是确定的。 */
+  background: var(--accent-soft);
+  color: var(--ink);
 }
 
+/* 滚动条：6px 细身、圆角、轨道透明，thumb 用 --line-strong 同族（比旧的 muted 灰
+   更贴纸色，夜间自动变成 #3b414a 系而不是发灰脏）。 */
 ::-webkit-scrollbar {
-  width: 12px;
-  height: 12px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted) 26%, transparent);
-  border: 4px solid transparent;
+  background: var(--line-strong);
   border-radius: var(--radius-full);
-  background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--muted) 42%, transparent);
-  background-clip: padding-box;
+  background: color-mix(in srgb, var(--muted) 55%, var(--line-strong));
 }
 ::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 
@@ -304,4 +343,35 @@ button {
   height: 100%;
   display: flex;
   flex-direction: column;
+}
+
+/* ─── 入场动效工具层（纸本精装）───────────────────────────────
+   本层只定义 token 和一个工具类，具体应用给后续四路精修代理：
+   给需要入场的节点加 `fade-up` 即可（如 `<div className="book-card fade-up">`），
+   多条目错峰用行内 `style={{ animationDelay: ... }}`，步进建议 40-60ms、总时长控制在 ~400ms 内。 */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.fade-up {
+  animation: fade-up var(--dur-slow) var(--ease-out-expo) both;
+}
+
+/* 无障碍红线：系统要求减少动画时全局关停——入场动效、过渡、扫光全部压到瞬时，
+   保留 display/opacity 的终态（both 的 fade-up 会直接落在可见态，不会白屏）。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

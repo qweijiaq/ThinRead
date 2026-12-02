@@ -1479,7 +1479,9 @@ export function Reader({
             <div className="skeleton-line skeleton-para skeleton-para-short" />
           </div>
         ) : (
-          <article style={{ maxWidth: `${style.maxWidth}px` }}>
+          <article className="fade-up" style={{ maxWidth: `${style.maxWidth}px` }}>
+            {/* fade-up：章节内容经 skeleton 重挂载时入场一次（6px/320ms out-expo），
+                只是视觉收口，不参与滚动恢复与进度计算的逻辑。 */}
             <header className="chapter-head">
               <div className="chapter-kicker">
                 {chapter.partTitle && !chapter.isPart ? (

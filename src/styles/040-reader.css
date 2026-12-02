@@ -78,11 +78,13 @@
   border: 1px solid var(--line);
   border-radius: 50%;
   background: color-mix(in srgb, var(--paper) 88%, transparent);
+  box-shadow: var(--shadow-sm);
   color: var(--muted);
   font-size: 16px;
   line-height: 1;
   cursor: pointer;
   backdrop-filter: blur(8px);
+  transition: color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart);
 }
 
 .focus-exit:hover {
@@ -105,9 +107,10 @@
   width: 310px;
   padding: 14px 16px 16px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--paper);
-  box-shadow: 0 18px 48px rgba(30, 24, 18, 0.18);
+  /* 浮层阴影统一走 --shadow-md（夜间自带 inset 微亮边），不再留独立的深色字面量。 */
+  box-shadow: var(--shadow-md);
 }
 
 .reader-help-head {
@@ -146,7 +149,8 @@
 .chapter-end {
   margin-top: 56px;
   padding-top: 28px;
-  border-top: 1px solid var(--line);
+  /* 章尾分隔不靠"线"靠层次：发丝线退到 --line 的六成，视觉上只剩一道纸色折痕。 */
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -171,9 +175,9 @@
   z-index: 9;
   padding: 9px 16px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--paper);
-  box-shadow: 0 12px 32px rgba(30, 24, 18, 0.16);
+  box-shadow: var(--shadow-md);
   color: var(--reader-accent-strong);
   font-size: 13px;
   white-space: nowrap;
@@ -190,9 +194,9 @@
   gap: 14px;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--paper);
-  box-shadow: 0 12px 32px rgba(30, 24, 18, 0.16);
+  box-shadow: var(--shadow-md);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -236,13 +240,21 @@
 }
 
 .chapter-head h1 {
-  font-family: var(--font-serif);
+  /* 章名属于结构标题层，走 --font-display（250 同口径）；正文衬线仍归 reader-style 管，不受影响。 */
+  font-family: var(--font-display);
   font-size: clamp(1.7rem, 2.7vw, 2.2rem);
   line-height: 1.28;
   margin: 0 0 14px;
   font-weight: 600;
   letter-spacing: 0.012em;
   text-wrap: balance;
+}
+
+/* 精装收口：章名从 600 再弱化一档，Georgia 的常规字重自带编辑部的安静感；
+   250 的 `.chapter-head h1`（同特异性、后加载）写死 600，这里以 `.reader` 前缀抬一档特异性落定，
+   不动 250 一行。 */
+.reader .chapter-head h1 {
+  font-weight: 500;
 }
 
 .chapter-html,
@@ -544,9 +556,17 @@
   margin: 1.4em auto 2em;
   padding: 8px;
   max-width: 720px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  /* 容器分层：硬边框退成纸色微差 + 浅影，"压在纸上的插页"而不是"被框住的图"。 */
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: var(--radius-md);
   background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 250 的 `.pdf-page-figure`（同特异性、后加载）会把 border-color 拉回整 --line，
+   这里以 `.reader` 前缀抬一档特异性保住软边框落点，不改 250。 */
+.reader .pdf-page-figure {
+  border-color: color-mix(in srgb, var(--line) 70%, transparent);
 }
 .pdf-page-figure img {
   display: block;
@@ -591,9 +611,10 @@
   display: flex;
   gap: 2px;
   padding: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: var(--ink);
-  box-shadow: 0 8px 24px rgba(43, 39, 32, 0.28);
+  /* 气泡统一走 --shadow-md：浅色是暖灰层影，夜间自带 inset 微亮边勾出浮层轮廓。 */
+  box-shadow: var(--shadow-md);
   z-index: var(--z-dropdown);
 }
 .selection-toolbar button {
@@ -602,8 +623,61 @@
   color: var(--paper-2);
   font-size: 12px;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
+  transition: background var(--dur-fast) var(--ease-out-quart);
 }
 .selection-toolbar button:hover {
-  background: rgba(255, 255, 255, 0.14);
+  /* 用 --paper-2 的同族混色而不是写死白色：夜间 --ink 变浅底、--paper-2 变深墨，
+     白色叠印会整条 hover 失灵，混色则随主题自动压在反方向。 */
+  background: color-mix(in srgb, var(--paper-2) 16%, transparent);
+}
+
+/* ─── 侧栏目录（阅读主战场的入口层）──────────────────────────
+   这些选择器住在 030-sidebar.css / 250 / 275 里，两个文件都在本批禁动清单上；
+   目录是阅读体验的一半，精装落点就近写在本文件末尾，并统一加 `.sidebar` 前缀抬一档
+   特异性越过 250 的同名平铺规则。275 已给 `.chapter-row` 加了 position: relative，
+   这里的左色条用 ::before 定位过去。 */
+
+/* 悬停节奏：行底色与文字色只走 120ms out-quart，目录翻动不拖泥带水。 */
+.sidebar .chapter-row {
+  transition: background var(--dur-fast) var(--ease-out-quart);
+}
+.sidebar .chapter-item {
+  transition: color var(--dur-fast) var(--ease-out-quart);
+}
+.sidebar .chapter-row:hover .chapter-item {
+  color: var(--ink);
+}
+
+/* 当前项指示：去掉 250 的整行 paper-3 底色块与接触影，只留一枚短左色条 + 文字加深。
+   选中态安静到近乎"没涂色"，视线靠色条的落点回到正文。 */
+.sidebar .chapter-row.active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.sidebar .chapter-row.active::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2px;
+  height: 15px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  transform: translateY(-50%);
+}
+
+/* 序号弱化：等宽数字保持对齐，但平时比 muted 再退半步；
+   悬停回到 muted、选中只染到 accent 与 muted 的中点，不与标题抢层级。 */
+.sidebar .chapter-index {
+  color: color-mix(in srgb, var(--muted) 80%, var(--paper-2));
+  font-variant-numeric: tabular-nums;
+  transition: color var(--dur-fast) var(--ease-out-quart);
+}
+.sidebar .chapter-row:hover .chapter-index {
+  color: var(--muted);
+}
+.sidebar .chapter-row.active .chapter-index {
+  color: color-mix(in srgb, var(--accent) 45%, var(--muted));
 }

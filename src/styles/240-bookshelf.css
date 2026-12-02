@@ -2,15 +2,15 @@
 .book-status-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-  margin: 0 0 8px;
-  font-size: 11px;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
 .book-status-label {
   flex: 0 0 auto;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em; /* 徽标字距口径（010 约定） */
 }
 
 .book-status-row .ui-select {
@@ -20,15 +20,48 @@
 .book-status-row .ui-select-trigger {
   min-height: 24px;
   padding: 2px 9px;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 
 .book-action-buttons {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 2px 8px;
+  gap: var(--space-1) var(--space-3);
   min-width: 0;
+}
+
+/* 封面框的投影换成新阴影族（175 写死了 rgba(20,22,25,.14) 的单层浅影，夜间会"糊"进暗底）：
+   --shadow-md 在夜间自带 inset 微亮边，封面始终是"浮起"的书本。240 在 175 之后、
+   与 250 的书架节无同名声明冲突（250 只给 `.book-card` 本体配了影族）。 */
+.book-cover-frame {
+  box-shadow: var(--shadow-md);
+}
+
+/* 书名整块可点：内联样式撤进类后在此兜底（010 已让 button 继承 font/color、清掉 border/bg，
+   这里补回 padding/text-align 并给颜色过渡一个明确的落点）。hover 色挂在 h3 上——
+   按钮 `color: inherit` 会跟随父级变色，卡片 hover 时书名从墨色移到 accent，
+   给"整卡可点"一个不依赖光标的暗示；夜间 accent 是浅钢蓝，白卡上对比同样达标。 */
+.book-title-button {
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.book-body h3 {
+  transition: color var(--dur-fast) var(--ease-out-quart);
+}
+.book-card:hover .book-body h3 {
+  color: var(--accent);
+}
+/* fade-up 的 fill-mode 在卡片这里改用 backwards：010 的 `.fade-up` 用 both，正向填充会把
+   终态 `transform: none` 永久锁在动画层（动画优先于普通声明），吃掉 `.book-card:hover`
+   的 -1px 抬升。backwards 只负责错峰延迟期间的隐藏，动画结束后落回元素自身样式，
+   hover 位移恢复；reduced-motion 下 010 全局把时长压到瞬时，同样直接可见。 */
+.book-card.fade-up {
+  animation: fade-up var(--dur-slow) var(--ease-out-expo) backwards;
 }
 
 
@@ -174,7 +207,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-6);
 }
 
 .library-continue-main {
@@ -193,6 +226,28 @@
   color: var(--muted);
 }
 
+/* 「今日阅读计划」块：210 写的 18px/14px 16px/6px 与 250 定稿的 16px 卡片节奏不齐，
+   这里（240，加载在后）按 --space-* 阶梯收口；边框/圆角/底色仍由 250 单一定义。 */
+.library-plan {
+  margin-bottom: var(--space-6);
+  padding: var(--space-5) var(--space-6);
+}
+.library-plan-head {
+  gap: var(--space-5);
+  margin-bottom: var(--space-4);
+}
+.library-plan-list {
+  gap: var(--space-2);
+}
+
+/* 筛选后无结果：占满整行（grid-column 在 175），留白放大、与笔记库空态同构图。 */
+.library-filter-empty {
+  margin: var(--space-8) 0 96px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
 
 .settings-quick-jump {
   display: flex;
@@ -207,11 +262,13 @@
   top: 0;
   z-index: 2;
   display: flex;
-  gap: 6px;
-  margin: 8px 0 4px;
-  padding: 6px 0;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-2);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
-  background: var(--white, #fff);
+  /* 底色真值在 250 的 `.notes-jump { background: var(--paper-2) }`（同特异度、加载在后）；
+     这里写成同值，避免读作「白底」的第三处来源。 */
+  background: var(--paper-2);
 }
 
 .notes-jump button {
@@ -221,12 +278,17 @@
   background: transparent;
   color: var(--muted);
   font-size: 11.5px;
+  letter-spacing: 0.02em;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
+    color var(--dur-fast) var(--ease-out-quart);
 }
 
+/* hover 填充走 accent-soft 系（与 020 的 ghost/text 按钮同谱），不再是「描边+文字变红」 */
 .notes-jump button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--line-strong);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
 }
 
 .draft-compare {
@@ -266,11 +328,8 @@
 
 
 
-.notes-jump button.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  color: var(--accent);
-}
+/* `.notes-jump button.is-active` 的实底墨色由 250 单一定义（同特异度、加载在后）；
+   这里原来那份 accent 描边版从未生效，已删。 */
 
 .notes-panel[data-active-tab='draft'] .notes-tab-section:not([data-tab~='draft']),
 .notes-panel[data-active-tab='cards'] .notes-tab-section:not([data-tab~='cards']),

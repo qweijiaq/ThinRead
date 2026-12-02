@@ -63,13 +63,13 @@
 .map-stage .react-flow__edge.map-edge {
   pointer-events: visibleStroke;
   cursor: pointer;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--dur-fast) var(--ease-out-quart);
 }
 .map-stage .react-flow__edge.map-edge .react-flow__edge-path {
   fill: none;
   stroke: var(--line-strong);
   stroke-width: 1;
-  transition: stroke 0.15s ease, stroke-width 0.15s ease;
+  transition: stroke var(--dur-fast) var(--ease-out-quart), stroke-width var(--dur-fast) var(--ease-out-quart);
 }
 .map-stage .react-flow__edge.map-edge.book .react-flow__edge-path {
   stroke-dasharray: 2 4;
@@ -108,12 +108,13 @@
 /* minimap sits top-left; legend stays bottom-right above the attribution */
 .map-stage .react-flow__minimap {
   border: 1px solid var(--line);
-  border-radius: 9px;
-  box-shadow: 0 6px 18px rgba(43, 39, 32, 0.08);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 .map-stage .react-flow__minimap-mask {
-  fill: rgba(251, 248, 241, 0.66);
+  /* 与 160 同源修复：写死的纸白 rgba 在夜间会往深色缩略图上盖白纱，改由 --paper-2 派生。 */
+  fill: color-mix(in srgb, var(--paper-2) 66%, transparent);
 }
 .map-stage .react-flow__attribution {
   background: transparent;
@@ -140,6 +141,26 @@
 .map-stage .map-edge-detail {
   z-index: 3;
 }
+/* 详情卡/边缘卡阴影统一走 token：120 的 `.map-detail` 写死了暖黑阴影，夜间会沉成脏块。
+   `.map-stage` 前缀让特异性 (0,2,0) 高于原 (0,1,0)，不依赖加载顺序。 */
+.map-stage .map-detail {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+/* 图例徽标：四个圆点收同一尺寸（8px）与全圆角，描边继续由 120 各自的类型色提供
+   （book/concept 是 accent 描边、note 实心、cross 深描边），这里只补齐 note 缺的那圈
+   1px 边，保证四个点的边界粗细一致。「概念共现」是虚线语义，不动。 */
+.map-stage .map-legend .legend-book,
+.map-stage .map-legend .legend-note,
+.map-stage .map-legend .legend-concept,
+.map-stage .map-legend .legend-cross {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+}
+.map-stage .map-legend .legend-note {
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+}
 
 .map-edge-detail {
   position: absolute;
@@ -153,17 +174,18 @@
      舞台下面板只剩 23px，文字不可读）。窄舞台先保证可读，只留 24px 边距；宽舞台仍由 520px
      封顶，居中后离右边缘远大于 legend 宽度，不会重叠（legend 宽约 90–160px）。 */
   max-width: min(520px, calc(100% - 24px));
-  padding: 7px 9px 7px 12px;
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   border: 1px solid var(--line-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--white);
-  box-shadow: 0 10px 26px rgba(43, 39, 32, 0.12);
+  box-shadow: var(--shadow-md);
   transform: translateX(-50%);
 }
 .map-edge-detail-kind {
   flex: none;
   padding: 1px 6px;
-  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent-dark);
   font-size: 10.5px;
@@ -408,8 +430,9 @@
 .relation-node-caption {
   width: 100%;
   padding: 3px 4px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--paper-2) 88%, transparent);
+  box-shadow: var(--shadow-sm);
   color: var(--ink);
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
   font-size: 10.5px;
@@ -432,11 +455,11 @@
 
 .crash-card {
   width: min(640px, 100%);
-  padding: 32px 34px;
+  padding: var(--space-8) 34px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--paper-2);
-  box-shadow: 0 18px 50px rgba(60, 48, 30, 0.08);
+  box-shadow: var(--shadow-lg);
 }
 
 .crash-eyebrow {
@@ -448,8 +471,8 @@
 }
 
 .crash-card h1 {
-  margin: 0 0 12px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-4);
+  font-family: var(--font-display);
   font-size: 26px;
   font-weight: 600;
 }

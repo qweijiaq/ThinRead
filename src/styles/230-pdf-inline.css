@@ -93,7 +93,7 @@
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 0.35s ease;
+  transition: width var(--dur-slow) var(--ease-out);
 }
 .deep-parse-bar.is-indeterminate span {
   width: 36%;
@@ -265,7 +265,8 @@
   font-size: 12.5px;
   line-height: 1.2;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart),
+    background var(--dur-fast) var(--ease-out-quart);
 }
 
 .filter-chip:hover {
@@ -275,7 +276,9 @@
 
 .filter-chip.is-active {
   border-color: var(--accent);
-  background: var(--accent-soft, rgba(178, 58, 46, 0.08));
+  /* 回退值 rgba(178,58,46,…) 是老砖红 #b23a2e 的字面量，与现行 accent 家族脱节；
+     --accent-soft 在 :root 恒有定义，直接去掉过时兜底。 */
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
@@ -325,7 +328,7 @@
   background: rgb(var(--pdf-mark-yellow) / 28%);
   pointer-events: auto;
   cursor: pointer;
-  transition: box-shadow 0.12s ease;
+  transition: box-shadow var(--dur-fast) var(--ease-out-quart);
 }
 
 .pdf-annotation.is-green {
@@ -350,7 +353,8 @@
 .pdf-annotation-editor {
   display: grid;
   gap: 10px;
-  padding: 12px 16px 14px;
+  /* 留白与上方 pdf-toolbar 同拍（12/16），标注弹层与工具栏读起来是同一套柜子。 */
+  padding: var(--space-5) var(--space-6);
   border-top: 1px solid var(--line);
   /* --sheet 从未在渲染进程主题里定义（只存在于导出的独立 HTML），回退值 #fffdf8 是近白色：
      夜间主题下这块面板比 --paper(#15171a) 亮 17.7 倍，正文 --ink 落在上面只有 1.22:1。
@@ -362,7 +366,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-5);
 }
 
 .pdf-annotation-editor textarea {
@@ -374,17 +378,24 @@
 
 .pdf-annotation-colors {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .pdf-annotation-color {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.2);
+  /* 描边随主题翻向：亮色是淡墨圈，夜间 --ink 翻浅自动变微亮圈，替代写死的黑 0.2。 */
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
   background: rgb(var(--pdf-mark-yellow));
   cursor: pointer;
   padding: 0;
+  transition: box-shadow var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart);
+}
+
+.pdf-annotation-color:hover {
+  transform: scale(1.08);
 }
 
 .pdf-annotation-color.is-green {
@@ -395,17 +406,29 @@
   background: rgb(var(--pdf-mark-blue));
 }
 
+/* 选中环：先用底色留一圈气，再落 accent 细环——三色压在三色上不再是糊边。 */
 .pdf-annotation-color.is-active {
-  box-shadow: 0 0 0 2px var(--accent);
+  box-shadow: 0 0 0 2px var(--paper-2), 0 0 0 3px var(--accent);
 }
 
 .pdf-annotation-editor-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
 }
 
 .pdf-annotation-editor-actions span {
   flex: 1;
+}
+
+/* 标注列表面板住在 240-bookshelf.css（禁动），这里只做一处呼吸感微调：
+   行距 6→8、行内距 7/9→8/10，与 230 自身的编辑面板同拍。`.pdf-viewer` 前缀抬特异性
+   越过 240 的平铺规则（230 先加载，必须比它高一级才落得住）。 */
+.pdf-viewer .pdf-annotation-list ul {
+  gap: var(--space-3);
+}
+
+.pdf-viewer .pdf-annotation-list-item {
+  padding: var(--space-3) var(--space-4);
 }
 

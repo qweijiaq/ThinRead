@@ -108,7 +108,7 @@ export function DialogShell({
           </div>
           <button
             type="button"
-            className="icon-button"
+            className="icon-button dialog-close"
             onClick={onClose}
             disabled={closeDisabled}
             aria-label={closeLabel ?? t('关闭')}

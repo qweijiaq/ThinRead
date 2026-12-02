@@ -5,7 +5,9 @@
      （剩余 6% 不会保留成「未混合」部分），实际色比作者预期更靠近 --paper-2；相邻的
      --code-head-bg 用的是单百分比（自动补余量），两种写法混在一起很容易误导维护者。 */
   --code-surface: color-mix(in srgb, var(--paper-2) 97%, var(--ink) 3%);
-  --code-head-bg: color-mix(in srgb, var(--paper-3) 82%, var(--paper-2));
+  /* 头部条对比微调：由「paper-3 提亮回 paper-2」改为「paper-3 压深 6% 墨」，
+     头部与表面的分层从几乎持平变成可感的一档。夜间由 260 整族覆盖，不受影响。 */
+  --code-head-bg: color-mix(in srgb, var(--paper-3), var(--ink) 6%);
   --code-ink: var(--ink-soft);
   --code-muted: var(--muted);
   --code-line: var(--line);
@@ -18,9 +20,12 @@
   --hljs-meta: #7a6a58;
   margin: 1.55em 0;
   overflow: hidden;
-  border: 1px solid var(--code-line);
+  /* 外框退半步、内缘补一道 1px 描边勾形：--ink 在夜间翻浅，混色自动变成微亮内缘，
+     与夜间 --shadow 族的 inset 边同一逻辑，无需单独的 theme-night 补丁。 */
+  border: 1px solid color-mix(in srgb, var(--code-line) 70%, transparent);
   border-radius: 10px;
   background: var(--code-surface);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
 .code-block-head {
   display: flex;
@@ -60,7 +65,7 @@
   font-size: 10.5px;
   line-height: 1.4;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
 }
 .code-block-action:hover {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
@@ -84,7 +89,7 @@
   content: '';
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--dur-fast) var(--ease-out);
 }
 .code-block.is-collapsed .code-block-body {
   max-height: 320px;
@@ -367,7 +372,7 @@
   border-radius: 3px;
   cursor: pointer;
   opacity: 0.26;
-  transition: opacity 0.16s ease, background 0.16s ease;
+  transition: opacity var(--dur-fast) var(--ease-out-quart), background var(--dur-fast) var(--ease-out-quart);
 }
 .reader.is-sentence-focus .reader-sentence:hover {
   opacity: 0.62;
@@ -478,7 +483,7 @@
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.15s ease, visibility 0.15s ease;
+  transition: opacity var(--dur-fast) var(--ease-out-quart), visibility var(--dur-fast) var(--ease-out-quart);
 }
 .reader-image-action {
   padding: 4px 8px;
@@ -491,7 +496,7 @@
   line-height: 1.4;
   cursor: pointer;
   backdrop-filter: blur(6px);
-  transition: background 0.15s ease;
+  transition: background var(--dur-fast) var(--ease-out-quart);
 }
 .reader-image-wrap:hover .reader-image-actions,
 .reader-image-wrap:focus-within .reader-image-actions {
@@ -530,7 +535,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 9px;
   background: var(--white);
-  box-shadow: 0 14px 34px rgba(30, 26, 20, 0.16);
+  box-shadow: var(--shadow-md);
 }
 .topbar-more-menu button {
   padding: 8px 10px;

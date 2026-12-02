@@ -157,7 +157,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
 
   return (
     <main className="lab-view">
-      <header className="lab-header">
+      <header className="lab-header fade-up">
         <div>
           <h1>{t('AI 阅读工作台')}</h1>
           <p>{t('研究、深读、练习和整理，四类任务共用同一份书与笔记。')}</p>
@@ -178,7 +178,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
       </header>
 
       <div className={`lab-layout${railCollapsed ? ' is-rail-collapsed' : ''}`}>
-        <nav className="lab-rail">
+        <nav className="lab-rail fade-up" style={{ animationDelay: '45ms' }}>
           {recommended.length > 0 ? (
             <div className="lab-rail-group lab-rail-recommended">
               <span>{t('常用')}</span>
@@ -193,7 +193,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
           ))}
         </nav>
 
-        <section className="lab-main">
+        <section className="lab-main fade-up" style={{ animationDelay: '90ms' }}>
           <div className="lab-tool-head">
             <div>
               <h2>{t(tool.title)}</h2>

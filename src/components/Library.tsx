@@ -451,14 +451,17 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
         </section>
       ) : null}
       <div className="book-grid">
-        {visibleBooks.map((book) => (
+        {visibleBooks.map((book, index) => (
           // 卡片根节点是普通容器，不再是 `role="button"`：button 是叶子角色，
           // 里面嵌着状态下拉和 4 个操作按钮时，读屏只会朗读外层按钮、内部操作全部不可发现，
           // 且内部控件获得焦点后按空格/回车还可能触发外层卡片的默认行为。
           // 键盘/读屏路径改由标题上的真实按钮承担；整卡点击只作为鼠标侧的便利入口。
+          // 入场动效只给首屏前 8 张（45ms 步进，总时长压在 ~700ms 内；reduced-motion 由
+          // 010 的全局兜底关停），更靠后的卡片不参与错峰、直接可见。
           <article
             key={book.id}
-            className="book-card"
+            className={index < 8 ? 'book-card fade-up' : 'book-card'}
+            style={index < 8 ? { animationDelay: `${index * 45}ms` } : undefined}
             onClick={(event) => {
               // 只处理「点在卡片空白处」：点击来自任何可交互后代时不动。
               // 这样新增子控件不必依赖自己 stopPropagation 也不会误触发打开书籍。
@@ -472,17 +475,8 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
                 <button
                   type="button"
                   className="book-title-button"
-                  // 唯一一处「打开书籍」的可聚焦控件；内联样式只为让它看起来仍是标题
-                  // （`src/styles/` 不在本线改动边界内，无法新增 class 规则）。
-                  style={{
-                    font: 'inherit',
-                    color: 'inherit',
-                    background: 'none',
-                    border: 0,
-                    padding: 0,
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                  }}
+                  // 外观兜底移入 240-bookshelf.css 的 `.book-title-button`（继承字号字色、
+                  // 去按钮底、左对齐），hover 变色挂在父级 h3 上以避开按钮UA样式。
                   onClick={() => onOpen(book.id)}
                 >
                   {book.title}

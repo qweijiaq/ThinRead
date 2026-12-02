@@ -18,7 +18,7 @@
   overflow: hidden;
   border-radius: 14px;
   background: var(--paper);
-  box-shadow: 0 28px 90px rgba(20, 18, 15, 0.35);
+  box-shadow: var(--shadow-lg);
 }
 .pdf-toolbar {
   display: flex;
@@ -26,7 +26,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  padding: 12px 16px;
+  /* 与阅读区各面板统一的左右留白（12/16）。 */
+  padding: var(--space-5) var(--space-6);
   border-bottom: 1px solid var(--line);
   background: var(--paper-2);
 }
@@ -66,6 +67,7 @@
   font: inherit;
   font-size: 10.5px;
   white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
 }
 .pdf-toolbar-controls button:hover:not(:disabled) {
   border-color: var(--line-strong);
@@ -128,7 +130,8 @@
   flex: none;
   border-radius: 3px;
   background: #fff;
-  box-shadow: 0 8px 26px rgba(40, 36, 30, 0.18);
+  /* 纸页浮在桌面上的影统一进 --shadow-md：夜间整族换深、自带 inset 微亮边勾出页缘。 */
+  box-shadow: var(--shadow-md);
 }
 .pdf-status {
   position: absolute;
@@ -144,8 +147,10 @@
   right: 16px;
   bottom: 14px;
   padding: 3px 7px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
   color: var(--muted);
   font-size: 10px;
 }

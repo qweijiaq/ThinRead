@@ -15,7 +15,7 @@
   box-shadow: var(--focus-ring);
 }
 .primary-button:focus-visible {
-  box-shadow: var(--focus-ring), var(--shadow-sm);
+  box-shadow: var(--focus-ring), inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--shadow-sm);
 }
 /* 高对比（forced-colors）下 box-shadow 不绘制，靠 outline 保留焦点提示。 */
 @media (forced-colors: active) {
@@ -40,29 +40,32 @@
 
 /* 顶栏：三段式结构，功能归入中段导航，工具留在右侧 */
 .topbar {
-  /* 高度来自 020-shell.css 的 --topbar-height（此处不再重复 56px）。 */
-  gap: 14px;
+  /* 高度来自 020-shell.css 的 --topbar-height（此处不再重复 56px）。
+     纸本精装：底缘不再用 border 硬切——顶栏本身就是 --paper-2 浮在 --paper 之上，
+     分层靠极微色差 + 一道下抛接触影完成，线感消失、边界还在。左右留白放宽到 24px。 */
+  gap: var(--space-6);
   justify-content: flex-start;
-  padding: 0 18px 0 92px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 var(--space-8) 0 92px;
   background: var(--paper-2);
+  box-shadow: 0 1px 2px rgba(43, 33, 22, 0.05), 0 4px 12px rgba(43, 33, 22, 0.04);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 .topbar-left {
-  gap: var(--space-5);
+  gap: var(--space-6);
 }
 .topbar-right {
-  gap: var(--space-3);
+  gap: var(--space-4);
   margin-left: auto;
 }
 .wordmark {
-  font-family: var(--font-serif);
+  /* 展示衬线见 020：这里只收字号与字距，与 --topbar-height 的视觉重量匹配。 */
+  font-family: var(--font-display);
   font-size: 20px;
   font-weight: 600;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.1em;
   color: var(--ink);
-  transition: color var(--dur-fast) var(--ease-out);
+  transition: color var(--dur-fast) var(--ease-out-quart);
 }
 .wordmark:hover {
   color: var(--accent);
@@ -101,7 +104,9 @@
 }
 .topbar-nav .ghost-button.small:hover {
   border-color: transparent;
-  background: var(--paper-3);
+  /* 导航页签的 active 是实心 accent-soft，hover 用它的半透明浅档做"预热"，
+     两态仍可分辨，但都是品牌色家族而不是灰。 */
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
   color: var(--ink);
 }
 .topbar-nav .ghost-button.small.is-active {
@@ -117,7 +122,8 @@
   background: var(--paper-2);
   color: var(--muted);
   font-size: 11px;
-  transition: border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  letter-spacing: 0.02em;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
 }
 .model-pill:hover {
   border-color: var(--line-strong);
@@ -133,27 +139,32 @@
   height: 5px;
 }
 
-/* 按钮：主操作用墨色实心，次操作用发丝描边 */
+/* 按钮：主操作砖红渐变实心（见 010 --btn-primary-bg，夜间自动换成浅钢蓝），次操作发丝描边 */
 .primary-button {
   padding: 8px 15px;
   border-radius: var(--radius-sm);
-  background: var(--ink);
+  /* 1-2% 明度差的纵向渐变（上亮下暗）+ 1px inset 顶部高光，让纯色按钮有"漆面"而不是"贴纸"；
+     渐变派生自 --accent，各主题与夜间自动跟色，文字底仍用 --paper-2（夜间的深字），
+     对比度按新底重测见夜间注释。--primary-hover 保留给其它引用方，不再做主按钮底色。 */
+  background: var(--btn-primary-bg);
   color: var(--paper-2);
   font-size: var(--text-base);
   font-weight: 500;
   letter-spacing: 0.01em;
-  box-shadow: var(--shadow-sm);
-  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out),
-    opacity var(--dur-fast) linear;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--shadow-sm);
+  transition: background var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart),
+    box-shadow var(--dur-fast) var(--ease-out-quart), opacity var(--dur-fast) linear;
 }
 /* Chromium 对 `button:disabled` 仍会匹配 `:hover` / `:active`：不加 `:not(:disabled)`
-   的话，禁用按钮被指针经过时背景会变成硬编码的 `#000`（--primary-hover）并微微下沉，
-   给出「可点击」的错误反馈。 */
+   的话，禁用按钮被指针经过时会微微下沉，给出「可点击」的错误反馈。 */
 .primary-button:hover:not(:disabled) {
-  background: var(--primary-hover);
+  /* hover 落到 --accent-dark：浅色主题更深一档砖红（白字对比升到 ~8:1），
+     夜间则反向落到更浅的钢蓝（深字对比升到 ~11:1）——"强调"的方向随主题自动正确。 */
+  background: var(--accent-dark);
 }
 .primary-button:active:not(:disabled) {
   transform: translateY(0.5px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0.5px 1px rgba(43, 33, 22, 0.08);
 }
 .primary-button.small {
   padding: 6px 12px;
@@ -172,6 +183,7 @@
 .primary-button.is-danger {
   background: var(--danger);
   color: var(--danger-ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--shadow-sm);
 }
 .primary-button.is-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 86%, #000);
@@ -183,13 +195,17 @@
   background: var(--paper-2);
   color: var(--ink-soft);
   font-size: 12px;
-  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
+    color var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart);
 }
 .ghost-button:hover {
+  /* hover 填充换成 accent-soft（灰底在纸面上显脏）；is-active 仍靠更深的文字色和描边区分。 */
   border-color: var(--line-strong);
-  background: var(--paper-3);
+  background: var(--accent-soft);
   color: var(--ink);
+}
+.ghost-button:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 .ghost-button.small {
   padding: 5px 10px;
@@ -213,11 +229,15 @@
   border-radius: var(--radius-sm);
   color: var(--muted);
   font-size: var(--text-lg);
-  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart),
+    transform var(--dur-fast) var(--ease-out-quart);
 }
 .icon-button:hover {
   background: var(--paper-3);
   color: var(--ink);
+}
+.icon-button:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 .icon-button .od-icon {
   --od-icon-size: 17px;
@@ -225,11 +245,17 @@
 .text-button {
   color: var(--accent);
   font-size: var(--text-sm);
-  transition: color var(--dur-fast) var(--ease-out);
+  border-radius: var(--radius-xs);
+  transition: color var(--dur-fast) var(--ease-out-quart), background var(--dur-fast) var(--ease-out-quart);
 }
 .text-button:hover {
+  /* 同 ghost：hover 填充走 accent-soft，灰色系填充不进交互态。 */
   color: var(--accent-dark);
+  background: var(--accent-soft);
   text-decoration: none;
+}
+.text-button:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 .text-button.muted:hover {
   color: var(--ink);
@@ -252,24 +278,25 @@
 .sidebar {
   background: var(--paper-2);
 }
+/* 纸本精装：章节栏按 --space-* 阶梯放宽一档（18→20、12→16），行高加 1px 呼吸感。 */
 .sidebar-head {
-  padding: 20px 18px 6px;
+  padding: var(--space-8) 20px var(--space-2);
   color: var(--muted);
   font-size: var(--text-xs);
   letter-spacing: 0.14em;
 }
 .sidebar-meta {
-  padding: 0 18px 10px;
+  padding: 0 20px var(--space-4);
   font-size: var(--text-xs);
 }
 .sidebar-progress {
-  margin: 0 18px 10px;
+  margin: 0 20px var(--space-4);
 }
 .chapter-list {
-  padding: 6px 10px 16px;
+  padding: var(--space-3) var(--space-4) var(--space-8);
 }
 .chapter-row {
-  margin-bottom: 1px;
+  margin-bottom: var(--space-1);
   border-radius: var(--radius-sm);
 }
 .chapter-row:hover {
@@ -281,9 +308,10 @@
   box-shadow: inset 2px 0 0 var(--accent), var(--shadow-sm);
 }
 .chapter-item {
-  padding: 8px 9px;
+  padding: 9px 12px;
   color: var(--ink-soft);
   font-size: var(--text-base);
+  line-height: 1.5;
 }
 .chapter-row.active .chapter-item {
   color: var(--ink);
@@ -294,7 +322,7 @@
   font-size: 10px;
 }
 .part-header {
-  padding: 8px 9px;
+  padding: 9px 12px;
   color: var(--muted);
   font-size: var(--text-sm);
   letter-spacing: 0.04em;
@@ -329,7 +357,7 @@
   background: var(--reader-bg, var(--paper));
 }
 .reader {
-  padding: 64px 56px 150px;
+  padding: 72px 64px 150px;
 }
 .chapter-head {
   margin-bottom: 44px;
@@ -337,7 +365,7 @@
   border-bottom: 0;
 }
 .chapter-kicker {
-  margin-bottom: 14px;
+  margin-bottom: var(--space-4);
   color: var(--muted);
   font-size: 10px;
   letter-spacing: 0.18em;
@@ -345,11 +373,12 @@
 .chapter-head h1 {
   margin: 0;
   color: var(--ink);
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: clamp(1.85rem, 2.8vw, 2.35rem);
   font-weight: 600;
   line-height: 1.32;
-  letter-spacing: 0.015em;
+  /* 大字号 display 的字距略收，编辑排版而不是贴纸排版。 */
+  letter-spacing: -0.01em;
 }
 .chapter-html,
 .chapter-plain {
@@ -358,9 +387,12 @@
 }
 .chapter-html blockquote,
 .chapter-plain blockquote {
+  /* 引言金句走展示衬线（口径 1），底色用 paper-3 的极微差分层。 */
   border-left: 2px solid var(--accent);
   border-radius: 0;
   background: color-mix(in srgb, var(--paper-3) 62%, transparent);
+  font-family: var(--font-display);
+  letter-spacing: 0;
 }
 .chapter-html pre {
   border: 1px solid var(--code-edge);
@@ -428,24 +460,24 @@
   font-weight: 500;
 }
 .notes-panel {
-  padding: 22px 18px 56px;
+  padding: var(--space-8) 20px 56px;
 }
 .notes-head {
-  top: -22px;
-  padding-top: 22px;
-  padding-bottom: 14px;
+  top: calc(-1 * var(--space-8));
+  padding-top: var(--space-8);
+  padding-bottom: var(--space-4);
 }
 .notes-head h2 {
-  font-family: var(--font-serif);
-  font-size: 17px;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.005em;
 }
 .notes-head p {
   font-size: var(--text-sm);
 }
 .note-group {
-  margin-top: 24px;
+  margin-top: var(--space-8);
 }
 .note-group-head {
   color: var(--muted);
@@ -490,11 +522,18 @@
   font-size: 13px;
   line-height: 1.75;
 }
+/* 徽标与小标签收口（口径 7）：统一 1px 同色系描边（按 currentColor 混出，深底浅底
+   都自动同族）、letter-spacing 收到 0.02em。字号仍守 260 的可读性下限（10.5px）。 */
 .kind-badge,
-.author-badge {
+.author-badge,
+.importance-badge,
+.verify-chip,
+.quote-label,
+.tag {
   padding: 2px 8px;
   font-size: var(--text-xs);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
 }
 .note-time {
   font-size: var(--text-xs);
@@ -506,9 +545,10 @@
   background: transparent;
 }
 .notes-empty-title {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: 600;
+  letter-spacing: -0.005em;
 }
 .add-note-button {
   padding: 10px;
@@ -555,18 +595,20 @@
   width: 100%;
   max-width: 1320px;
   margin: 0 auto;
-  padding: 44px 48px 88px;
+  padding: 48px 56px 96px;
 }
 .library-head {
   align-items: flex-end;
-  margin-bottom: 22px;
+  margin-bottom: var(--space-8);
 }
 .library-head h1 {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
+  /* 页面级大标题保持原尺度（--text-* 阶梯止于 22px，不足以承载 34px 的刊头层，
+     这里不硬套 token，只统一字体族与字距）。 */
   font-size: 34px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.01em;
 }
 .library-head p {
   margin: 6px 0 0;
@@ -577,8 +619,8 @@
   gap: var(--space-4);
 }
 .library-toolbar {
-  gap: var(--space-3);
-  margin: 18px 0 12px;
+  gap: var(--space-4);
+  margin: var(--space-7) 0 var(--space-6);
 }
 .library-toolbar input {
   width: min(320px, 40vw);
@@ -606,19 +648,23 @@
 }
 .library-shelf-filter {
   gap: var(--space-2);
-  margin-bottom: 20px;
+  margin-bottom: var(--space-8);
 }
 .filter-chip {
   padding: 5px 12px;
   border-color: var(--line);
   color: var(--muted);
   font-size: 12px;
-  transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+  letter-spacing: 0.02em;
+  transition: background var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
+    color var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart);
 }
 .filter-chip:hover {
   border-color: var(--line-strong);
   color: var(--ink);
+}
+.filter-chip:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 .filter-chip.is-active {
   border-color: var(--ink);
@@ -629,8 +675,8 @@
   opacity: 0.65;
 }
 .library-continue {
-  margin-bottom: 16px;
-  padding: 18px 20px;
+  margin-bottom: var(--space-6);
+  padding: var(--space-6) var(--space-8);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--white);
@@ -641,9 +687,10 @@
   letter-spacing: 0.16em;
 }
 .library-continue-main strong {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 17px;
   font-weight: 600;
+  letter-spacing: -0.005em;
 }
 .library-continue-main > span:last-child {
   font-size: var(--text-sm);
@@ -655,37 +702,40 @@
 }
 .book-grid {
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 20px;
+  gap: var(--space-8);
 }
 .book-card {
   min-height: 210px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--white);
-  box-shadow: none;
-  transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
+  /* 常态即带接触影（不是纯靠 border 撑卡片），hover 影族升一档、位移只抬 1px，克制动。 */
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
+    box-shadow var(--dur) var(--ease-out-quart);
 }
 .book-card:hover {
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   border-color: var(--line-strong);
   box-shadow: var(--shadow-md);
 }
 /* 封面色板已收敛到 010-foundation.css 的 --cover-* 令牌，类型→颜色的映射只在
    175-highlights-covers.css 写一处（这里原来是四段硬编码的重复映射）。 */
 .book-cover-placeholder span {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 14.5px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
 }
 .book-body {
-  padding: 18px 18px 15px;
+  padding: var(--space-6) var(--space-6) 15px;
 }
 .book-body h3 {
-  font-family: var(--font-serif);
+  /* 书架书名：display 衬线层（口径 1）。 */
+  font-family: var(--font-display);
   font-size: 16.5px;
   font-weight: 600;
   line-height: 1.45;
+  letter-spacing: -0.005em;
 }
 .book-author {
   font-size: var(--text-sm);
@@ -698,20 +748,20 @@
   font-size: var(--text-xs);
 }
 .welcome {
-  padding: 88px 32px 96px;
+  padding: 96px 32px 104px;
 }
 .welcome-mark {
   color: var(--ink);
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 40px;
   letter-spacing: 0.2em;
 }
 .welcome h1 {
-  margin: 0 0 18px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-6);
+  font-family: var(--font-display);
   font-size: 40px;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.01em;
 }
 .welcome-lead {
   max-width: 600px;
@@ -798,13 +848,8 @@
   outline: none;
 }
 
-/* 弹窗、提示与遮罩 */
-.modal-backdrop {
-  background: var(--scrim);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-}
-.modal,
+/* 弹窗、提示与遮罩：基座（宽度档位/遮罩减淡+模糊/padding 节奏）已收口到 070-dialogs.css，
+   这里只保留 confirm-dialog 的副本与仍属本层口径的字面量。 */
 .confirm-dialog {
   padding: 24px 26px 20px;
   border: 1px solid var(--line);
@@ -814,10 +859,10 @@
 }
 .modal-head h2,
 .confirm-dialog h2 {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 21px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.005em;
 }
 .modal-subtitle,
 .modal-meta {
@@ -857,10 +902,10 @@
     grid-template-columns: 208px minmax(0, 1fr) 460px;
   }
   .reader {
-    padding: 52px 44px 130px;
+    padding: 56px 48px 130px;
   }
   .library {
-    padding: 40px 36px 80px;
+    padding: 44px 40px 88px;
   }
   .book-grid {
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -899,9 +944,15 @@
 
 /* 收尾：标题、占位与阅读辅助 */
 .stats-view-head h1 {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.01em;
+}
+/* 统计大数字（口径 1）：display 衬线 + 收字距，数字更有刊物感。 */
+.stats-card strong,
+.stats-compare-item strong {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
 }
 .book-cover-placeholder {
   color: var(--cover-ink);
@@ -911,7 +962,9 @@
 }
 input::placeholder,
 textarea::placeholder {
-  color: color-mix(in srgb, var(--muted) 82%, transparent);
+  /* 88%（原 82%）：占位符按正文标准测得纸色主题 4.4:1、白卡片上 4.2:1，
+     提到 88% 后约 4.6:1，守住非必需但目标 AA 的下限。 */
+  color: color-mix(in srgb, var(--muted) 88%, transparent);
 }
 .reader-help {
   border-color: var(--line);
@@ -933,9 +986,10 @@ textarea::placeholder {
   color: var(--ink);
 }
 .library-plan-head strong {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: var(--text-lg);
   font-weight: 600;
+  letter-spacing: -0.005em;
 }
 .onboarding-card {
   padding: 30px 34px 26px;
@@ -946,9 +1000,9 @@ textarea::placeholder {
 }
 .onboarding-head h2,
 .app-lock-card h1 {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: -0.01em;
 }
 .app-lock-card {
   border-color: var(--line);

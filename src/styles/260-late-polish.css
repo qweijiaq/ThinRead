@@ -4,8 +4,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 10px;
-  margin-top: 20px;
+  gap: var(--space-5);
+  margin-top: var(--space-8);
 }
 
 .note-group-head {
@@ -20,7 +20,8 @@
 
 .note-group .note-card {
   margin-bottom: 0;
-  padding: 14px 15px 13px;
+  /* 放宽一档（14/15 → 16/14），行间距增加呼吸感。 */
+  padding: var(--space-6) 14px;
   border-radius: var(--radius-sm);
 }
 
@@ -35,7 +36,8 @@
 .note-group .author-badge,
 .note-group .importance-badge {
   padding: 1px 6px;
-  letter-spacing: 0.04em;
+  /* 徽标字距与 250 的收口一致（0.02em）。 */
+  letter-spacing: 0.02em;
 }
 
 .note-group .note-time {
@@ -216,7 +218,7 @@
   background: var(--paper-3);
   color: var(--muted);
   font-size: 10.5px;
-  letter-spacing: 0;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
@@ -278,7 +280,7 @@
   max-width: none;
   align-items: stretch;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--space-6);
 }
 .notes-library-list .library-note-wrap,
 .notes-library-list .library-note {
@@ -358,16 +360,16 @@
   z-index: 5;
   /* 间距必须落在 padding 里：原来 `margin: 0 0 6px` 的 6px 不在背景盒内，吸顶后下方卡片
      从这条缝里滚过，标题/文字会透出来闪现（实测 1200×800、滚动 300px 时缝里 4800 个
-     非底色像素）。并入 padding-bottom 后背景连续覆盖。 */
+     非底色像素）。并入 padding-bottom 后背景连续覆盖；纸本精装按 --space-* 放宽一档。 */
   margin: 0;
-  padding: 8px 0 10px;
+  padding: var(--space-5) 0 var(--space-6);
   background: var(--paper);
 }
 .notes-filters .notes-toolbar {
-  margin-bottom: 9px;
+  margin-bottom: var(--space-5);
 }
 .notes-filters .tag-filter {
-  margin-bottom: 9px;
+  margin-bottom: var(--space-5);
 }
 .tag-filter-wrap {
   display: flex;
@@ -403,7 +405,7 @@
 .notes-skeleton {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--space-6);
 }
 .skeleton-card {
   display: grid;
@@ -530,6 +532,12 @@
 
 /* 夜间主题的 token 块已收拢到 010-foundation.css（与其他主题放在一起，新增 token 时不会漏掉
    深色那一套）。这里只保留夜间特有的、依赖具体组件的派生规则。 */
+
+/* 250 顶栏的接触影用的是品牌暖灰 rgba(43,33,22,…)——深色底上几乎不可见，夜间换成
+   纯黑一档，保住顶栏与阅读区的分界。 */
+html.theme-night .topbar {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.35);
+}
 html.theme-night .code-block {
   /* 与 010-foundation.css 夜间块的 --code-surface/--code-ink 同一暗调：
      代码 surface/ink 家族已收敛为 --code-surface/--code-ink 一组，这里只覆盖组件作用域。 */

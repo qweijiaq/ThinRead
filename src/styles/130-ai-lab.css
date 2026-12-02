@@ -15,10 +15,10 @@
   gap: 16px;
 }
 .lab-header h1 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 30px;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
 }
 .lab-header p {
   margin: 0;
@@ -30,23 +30,26 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 230px minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 22px;
+  gap: var(--space-8);
+  margin-top: var(--space-7);
 }
+/* 分区层级（纸本精装）：左工具列与页面之间靠「纸色微差」区分——rail 沉到 --paper-3，
+   去掉与纸面难分彼此的 --line 描边；右结果面抬到 --paper-2 并压一层 --shadow-sm，
+   边框透明占位保持原有盒尺寸不变。夜间 --paper-3 更浅、阴影自带 inset 微亮边，方向一致。 */
 .lab-rail {
   min-height: 0;
   overflow-y: auto;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--paper-2);
+  padding: var(--space-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: var(--paper-3);
 }
 .lab-rail-group {
   margin-bottom: 18px;
 }
 .lab-rail-group > span {
   display: block;
-  padding: 6px 9px 8px;
+  padding: var(--space-2) 9px var(--space-2) 9px;
   color: var(--muted);
   font-size: 10.5px;
   letter-spacing: 0.06em;
@@ -54,13 +57,14 @@
 .lab-rail-group button {
   display: block;
   width: 100%;
-  padding: 8px 9px;
+  padding: var(--space-3) 9px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-soft);
   font-size: 12px;
   text-align: left;
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
 }
 .lab-rail-group button:hover {
   background: var(--hover);
@@ -68,27 +72,30 @@
 .lab-rail-group button.is-active {
   background: var(--accent-soft);
   color: var(--accent-dark);
+  /* 选中项加一层同族 inset 描边，让「当前工具」在纸色微差的轨道里也有确定的边界。 */
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .lab-main {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
   padding: 22px 26px 30px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
   background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
 }
 .lab-tool-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-5);
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
 }
 .lab-tool-head h2 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 21px;
 }
 .lab-tool-head p {
@@ -101,15 +108,16 @@
 .lab-tool-group {
   flex: none;
   padding: 2px 7px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ink-soft) 18%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-3);
   color: var(--ink-soft);
   font-size: 10px;
 }
 .lab-sources {
   display: grid;
-  gap: 9px;
-  padding: 12px 0;
+  gap: var(--space-4);
+  padding: var(--space-5) 0;
   border-bottom: 1px solid var(--line);
 }
 .lab-source-block {
@@ -125,15 +133,16 @@
 .lab-source-block textarea,
 .lab-source-block input {
   width: 100%;
-  padding: 8px 10px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--white);
   color: var(--ink);
   font-family: inherit;
   font-size: 12.5px;
   outline: none;
   resize: vertical;
+  transition: border-color var(--dur-fast) var(--ease-out-quart);
 }
 .lab-source-block textarea:focus,
 .lab-source-block input:focus {
@@ -170,13 +179,17 @@
   max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--white);
   color: var(--ink-soft);
   font-size: 11px;
-  padding: 4px 9px;
+  padding: var(--space-1) 9px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), background var(--dur-fast) var(--ease-out-quart);
+}
+.lab-book-chips button:hover {
+  border-color: var(--line-strong);
 }
 .lab-book-chips button.is-active {
   border-color: var(--accent);
@@ -191,12 +204,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin: 12px 0;
+  gap: var(--space-4);
+  margin: var(--space-5) 0;
 }
 .lab-run-hint {
   color: var(--muted);
   font-size: 10.5px;
+}
+/* 生成中的呼吸感：busy 行（组件在 LabReport / LabQuiz / LabMergeConcepts /
+   LabDuplicateCards 里挂 is-busy）让提示文字做低幅明度起伏，代替闪烁的加载图标。
+   循环体只做 opacity，缓动对称、周期 1.8s；单次状态反馈（按钮、边框、阴影）仍走
+   120/200ms 档。prefers-reduced-motion 的全局兜底在 010 会把它压成终态。 */
+@keyframes lab-breathe {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+.lab-run-row.is-busy .lab-run-hint {
+  animation: lab-breathe 1.8s ease-in-out infinite;
 }
 .lab-empty {
   padding: 22px 6px;
@@ -205,24 +229,32 @@
   line-height: 1.7;
   text-align: center;
 }
+/* 结果卡片层次：静置 --shadow-sm 锚定，悬停升到 --shadow-md（配 200ms out-quart），
+   边界继续用 --line→--line-strong 的一档加深，不再靠描边粗细。 */
 .lab-result {
-  margin-top: 6px;
-  padding: 14px 16px;
+  margin-top: var(--space-3);
+  padding: var(--space-5) var(--space-6);
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: var(--white);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow var(--dur) var(--ease-out-quart), border-color var(--dur) var(--ease-out-quart);
+}
+.lab-result:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
 }
 .lab-result-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 8px;
+  gap: var(--space-5);
+  padding-bottom: var(--space-3);
   border-bottom: 1px solid var(--line);
 }
 .lab-result-head h3 {
   margin: 0;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 18px;
 }
 .lab-result-actions {
@@ -244,7 +276,7 @@
 .lab-markdown h1,
 .lab-markdown h2,
 .lab-markdown h3 {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
 }
 
 /* chat */
@@ -315,13 +347,20 @@
 .lab-chat-thinking {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-4);
   color: var(--ai);
+  /* 等待回答的占位气泡用更浅一档的呼吸（下限 0.7，气泡里的「取消」按钮仍可读）。
+     lab-breathe 定义在上方；prefers-reduced-motion 由 010 全局兜底。 */
+  animation: lab-breathe-soft 1.8s ease-in-out infinite;
+}
+@keyframes lab-breathe-soft {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
 }
 .lab-chat-input {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: var(--space-2);
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
@@ -347,11 +386,27 @@
   display: grid;
   gap: 10px;
 }
-.lab-quiz-card {
-  padding: 12px 14px;
+/* quiz / merge / dedupe / experiment 卡片共用同一悬停层次：静置 sm、悬停 md，
+   与 .lab-result 保持同一节奏（定义见上）。 */
+.lab-quiz-card,
+.lab-merge-card,
+.lab-dedupe-card,
+.lab-experiment-card {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--white);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow var(--dur) var(--ease-out-quart), border-color var(--dur) var(--ease-out-quart);
+}
+.lab-quiz-card:hover,
+.lab-merge-card:hover,
+.lab-dedupe-card:hover,
+.lab-experiment-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+.lab-quiz-card {
+  padding: var(--space-5) var(--space-6);
 }
 .lab-quiz-head {
   display: flex;
@@ -362,9 +417,12 @@
   color: var(--muted);
   font-size: 10.5px;
 }
+/* 题干是这一屏的“小标题”：走 display 衬线（--font-display），与报告标题同一层级。 */
 .lab-quiz-card h3 {
-  margin: 8px 0;
+  margin: var(--space-3) 0;
+  font-family: var(--font-display);
   font-size: 14px;
+  font-weight: 600;
   line-height: 1.55;
 }
 .lab-quiz-card textarea {
@@ -390,8 +448,9 @@
 }
 .lab-quiz-check {
   margin-top: 9px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: var(--radius-md);
   font-size: 11.5px;
   line-height: 1.65;
 }
@@ -442,9 +501,6 @@
 .lab-dedupe-card,
 .lab-experiment-card {
   padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--white);
 }
 .lab-merge-tags {
   display: flex;
@@ -554,7 +610,9 @@
 }
 .lab-experiment-status {
   padding: 2px 7px;
-  border-radius: 999px;
+  /* 徽标统一走 1px color-mix 描边（纸本精装约定），底色只承担分类识别。 */
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-3);
   color: var(--muted);
   font-size: 10.5px;
@@ -572,8 +630,10 @@
   font-size: 10.5px;
 }
 .lab-experiment-card h3 {
-  margin: 8px 0 3px;
+  margin: var(--space-3) 0 3px;
+  font-family: var(--font-display);
   font-size: 15px;
+  font-weight: 600;
 }
 .lab-experiment-goal {
   margin: 0 0 6px;
@@ -598,12 +658,13 @@
   width: min(600px, 92vw);
 }
 .margin-note-quote {
-  margin: 0 0 12px;
-  padding: 12px 14px;
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) 14px;
   border-left: 3px solid var(--accent);
   background: var(--paper-3);
   color: var(--ink);
-  font-family: var(--font-serif);
+  /* 金句走 display 层（010 约定：标题/大数字/金句专用）。 */
+  font-family: var(--font-display);
   font-size: 16px;
   line-height: 1.75;
 }
@@ -695,21 +756,27 @@
 .lab-history {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
   color: var(--muted);
   font-size: 10px;
 }
 .lab-history select {
   max-width: 360px;
-  padding: 4px 7px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--white);
-  color: var(--ink-soft);
+  padding: var(--space-1) 7px;
+  /* 历史/版本条整体弱化：半透描边 + muted 字，悬停回到实边，不与结果卡争层级。 */
+  border: 1px solid color-mix(in srgb, var(--line-strong) 55%, transparent);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
   font-family: inherit;
   font-size: 10.5px;
   outline: none;
+  transition: border-color var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
+}
+.lab-history select:hover {
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
 }
 
 /* ─── whole-book compose ─────────────────────────────────── */
@@ -727,8 +794,8 @@
   margin-bottom: 24px;
 }
 .compose-head h1 {
-  margin: 8px 0 4px;
-  font-family: var(--font-serif);
+  margin: var(--space-3) 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 34px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -748,13 +815,20 @@
   gap: 22px;
   align-items: start;
 }
+/* 编辑区/预览区分层：两块「白纸」直接立在 --paper 页面上，靠纸色微差 + 阴影分层，
+   不再用一圈 --line 描边（边框透明占位，盒尺寸不变）。左侧章节列静置 sm，
+   右侧成稿列（当前工作对象）抬一档到 md，读屏时视线自然落在成稿上。 */
 .compose-chapters,
 .compose-article {
   min-width: 0;
   padding: 22px 24px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
   background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+.compose-article {
+  box-shadow: var(--shadow-md);
 }
 .compose-section-head {
   display: flex;
@@ -764,8 +838,8 @@
   margin-bottom: 16px;
 }
 .compose-section-head h2 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-display);
   font-size: 20px;
   font-weight: 600;
 }
@@ -778,7 +852,9 @@
 .compose-stat {
   flex: none;
   color: var(--accent);
-  font-family: var(--font-serif);
+  /* 生成进度计数是这一屏的大数字，走 display 层（与统计卡数字同族）。 */
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
   font-size: 16px;
 }
 .compose-generate-actions {
@@ -788,11 +864,12 @@
   margin-bottom: 16px;
 }
 .compose-progress-card {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-6);
   padding: 13px 14px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
 }
 .compose-progress-head {
   display: flex;
@@ -801,6 +878,9 @@
   gap: 10px;
   margin-bottom: 9px;
   font-size: 12px;
+  /* 进度卡只在生成期间存在：标题行做一档轻呼吸（同 lab-breathe-soft 的 0.7 下限，
+     保证「取消」按钮文字始终可读），与工作台、聊天占位气泡共用一套节奏。 */
+  animation: lab-breathe-soft 1.8s ease-in-out infinite;
 }
 .compose-progress-line {
   margin: 8px 0 0;
@@ -838,15 +918,18 @@
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
-  padding: 13px 10px;
+  /* 段落卡片留白：行高由 13/10 放宽到 14px 上下 + 12px 横向，分隔线不变，
+     列表在 58vh 视口里从“密排”变成“可逐行读”。 */
+  padding: var(--space-5) var(--space-4);
   border: 0;
   border-bottom: 1px solid var(--line);
   background: transparent;
   color: var(--ink);
   text-align: left;
   cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out-quart);
 }
 .compose-chapter-row:hover {
   background: var(--paper-2);
@@ -856,7 +939,9 @@
 }
 .compose-chapter-index {
   color: var(--muted);
-  font-family: var(--font-serif);
+  /* 章节序号是列表里的大数字层，走 display 并与统计卡一致用等宽数字。 */
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 .compose-chapter-main {
@@ -884,7 +969,8 @@
 .compose-chapter-state {
   flex: none;
   padding: 2px 7px;
-  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: var(--radius-full);
   background: var(--paper-3);
   color: var(--muted);
   font-size: 10.5px;
@@ -929,8 +1015,21 @@
   color: var(--warn);
   font-size: 11px;
 }
+/* 版本条弱化：历史下拉与「重新生成」等操作同属次要层，触发器默认收进 muted 文字 +
+   半透边，悬停/聚焦回满（150 的 `.ui-select.compose-history .ui-select-trigger` 特异性
+   0,3,0，这里带上所在区块共 0,4,0，跨文件加载顺序不影响胜负）。 */
+.compose-section-head .ui-select.compose-history .ui-select-trigger {
+  border-color: color-mix(in srgb, var(--line-strong) 55%, transparent);
+  background: transparent;
+  color: var(--muted);
+  transition: color var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart);
+}
+.compose-section-head .ui-select.compose-history:hover .ui-select-trigger {
+  border-color: var(--line-strong);
+  color: var(--ink-soft);
+}
 .compose-result {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 .compose-result-head {
   display: flex;
@@ -942,7 +1041,7 @@
 }
 .compose-result-head strong {
   display: block;
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 18px;
   line-height: 1.4;
 }
@@ -1035,15 +1134,20 @@
   width: 100%;
   min-height: 52vh;
   margin-top: 14px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: var(--space-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
   background: var(--paper-2);
   color: var(--ink-soft);
-  font-family: 'SFMono-Regular', ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.8;
+  outline: none;
   resize: vertical;
+  transition: border-color var(--dur-fast) var(--ease-out-quart);
+}
+.compose-editor:focus {
+  border-color: var(--accent);
 }
 .compose-export-actions {
   display: flex;
@@ -1060,7 +1164,7 @@
 .compose-empty-title {
   margin: 0 0 6px;
   color: var(--ink);
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 20px;
 }
 .compose-empty p {

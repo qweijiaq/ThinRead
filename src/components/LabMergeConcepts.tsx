@@ -243,7 +243,7 @@ export function LabMergeConcepts(): JSX.Element {
 
   return (
     <div className="lab-merge">
-      <div className="lab-run-row">
+      <div className={`lab-run-row${loading ? ' is-busy' : ''}`}>
         <span className="lab-run-hint">
           {done != null ? `${t('已更新')} ${done} ${t('条笔记的标签。')}` : t('AI 只给建议，合并前可以改标准名。')}
         </span>

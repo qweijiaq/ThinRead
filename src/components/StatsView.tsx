@@ -594,7 +594,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
 
   return (
     <main className="stats-view">
-      <div className="stats-view-head">
+      <div className="stats-view-head fade-up">
         <button type="button" className="text-button muted" onClick={onBack}>
           ← {t('返回')}
         </button>
@@ -663,7 +663,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         ) : null}
       </div>
 
-      <div className="stats-grid">
+      <div className="stats-grid fade-up" style={{ animationDelay: '45ms' }}>
         {cards.map((card) => (
           <div key={card.label} className="stats-card">
             <span>{card.label}</span>
@@ -672,7 +672,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         ))}
       </div>
 
-      <section className="stats-section reading-heatmap">
+      <section className="stats-section reading-heatmap fade-up" style={{ animationDelay: '90ms' }}>
         <div className="stats-section-head">
           <h2>{t('阅读热力图')}</h2>
           <div className="heatmap-range">
@@ -815,7 +815,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         </p>
       </section>
 
-      <section className="stats-section">
+      <section className="stats-section fade-up" style={{ animationDelay: '135ms' }}>
         <div className="stats-month-head">
           <h3>{t('月度')}</h3>
           <div className="stats-month-nav">
@@ -846,7 +846,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         <p className="field-hint">{month.label} · {duration(month.seconds)}</p>
       </section>
 
-      <section className="stats-section">
+      <section className="stats-section fade-up" style={{ animationDelay: '180ms' }}>
         <div className="stats-month-head">
           <h3>{t('年度')}</h3>
           <div className="stats-month-nav">
@@ -877,7 +877,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         <p className="field-hint">{year.year} · {duration(year.seconds)}</p>
       </section>
 
-      <section className="stats-section">
+      <section className="stats-section fade-up" style={{ animationDelay: '225ms' }}>
         <h3>{t('年度对比')}</h3>
         <div className="stats-compare">
           <div className="stats-compare-item">
@@ -922,7 +922,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         </div>
       </section>
 
-      <section className="stats-section">
+      <section className="stats-section fade-up" style={{ animationDelay: '270ms' }}>
         <h3>{t('按书统计')}</h3>
         {summary.books.length === 0 ? (
           <>
@@ -1007,7 +1007,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         )}
       </section>
 
-      <section className="stats-section stats-year-report">
+      <section className="stats-section stats-year-report fade-up" style={{ animationDelay: '315ms' }}>
         <div className="stats-section-head">
           <h3>{t('年度报告')}</h3>
         </div>

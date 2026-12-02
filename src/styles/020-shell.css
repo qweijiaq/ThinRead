@@ -39,15 +39,17 @@
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-5);
   min-width: 0;
 }
 
 .wordmark {
-  font-family: var(--font-serif);
+  /* 展示衬线（010 的 --font-display）：刊头字用 Georgia 起头的西文衬线，中文落到宋体。
+     大字号的 display 层 letter-spacing 比旧的 0.12em 收紧一档，靠字重而不是靠留距撑气场。 */
+  font-family: var(--font-display);
   font-size: 21px;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
   color: var(--accent);
   cursor: pointer;
   -webkit-app-region: no-drag;
@@ -102,11 +104,16 @@
   color: var(--ink-soft);
   font-size: 12.5px;
   padding: 7px 12px;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
+    color var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart);
 }
 .ghost-button:hover {
-  background: var(--white);
+  /* hover 填充走 accent-soft（品牌色家族），不再用白/灰底：灰底在纸色上像"没刷干净"。 */
+  background: var(--accent-soft);
   border-color: var(--line-strong);
+}
+.ghost-button:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 .ghost-button.small {
   font-size: 11.5px;
@@ -125,10 +132,14 @@
   color: var(--muted);
   font-size: 16px;
   line-height: 1;
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
 }
 .icon-button:hover {
   background: var(--paper-3);
   color: var(--ink);
+}
+.icon-button:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 
 .text-button {
@@ -137,9 +148,15 @@
   color: var(--accent);
   font-size: 11.5px;
   padding: 2px 4px;
+  border-radius: var(--radius-xs);
 }
 .text-button:hover {
-  text-decoration: underline;
+  /* 文本按钮 hover 用 accent-soft 微填充替代下划线（下划线留给"链接"语义，见 040 阅读区）。 */
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.text-button:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 .text-button.muted {
   color: var(--muted);

@@ -18,15 +18,20 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 8px 12px;
+  padding: var(--space-3) var(--space-5);
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--white);
-  box-shadow: 0 8px 24px rgba(43, 39, 32, 0.12);
+  box-shadow: var(--shadow-md);
   color: var(--ink-soft);
   font-family: inherit;
   font-size: 11.5px;
   cursor: pointer;
+  transition: box-shadow var(--dur) var(--ease-out-quart), border-color var(--dur) var(--ease-out-quart);
+}
+.task-center-toggle:hover {
+  border-color: color-mix(in srgb, var(--muted) 45%, var(--line-strong));
+  box-shadow: var(--shadow-lg);
 }
 .task-dot {
   width: 7px;
@@ -46,22 +51,25 @@
   width: min(340px, calc(100vw - 36px));
   max-height: min(62vh, 520px);
   overflow-y: auto;
-  padding: 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
   background: var(--white);
-  box-shadow: 0 16px 48px rgba(43, 39, 32, 0.16);
+  box-shadow: var(--shadow-lg);
 }
 .task-center-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
   font-size: 11.5px;
 }
+/* 行呼吸感：任务行上下留白放宽一档（9px→10px 外加行内节奏交给子元素 margin），
+   状态色统一走 token —— 进行中 --accent、完成 --ai（绿，与工作台 done 徽标同族）、
+   暂停 --warn、失败 --danger、取消 --muted。原先 done 用 accent 与 running 同色分不开。 */
 .task-row {
-  padding: 9px 0;
+  padding: 10px 0 11px;
 }
 /* 原来写的是 `.task-row { border-top }` + `.task-row:first-of-type { border-top: 0 }`：
    `:first-of-type` 按「同标签的第一个兄弟」匹配，而 `.task-center-panel` 的第一个 div
@@ -95,11 +103,20 @@
   font-size: 10px;
   font-style: normal;
 }
+/* 状态色统一（见 .task-row 注释）：error/done 原来各占 accent 与 danger，
+   进行中与完成同色无法扫读；现在 running=accent、done=ai 绿、paused=warn、
+   error=danger，cancelled 沿用默认的 muted 终态灰。 */
+.task-row.status-running .task-row-head em {
+  color: var(--accent);
+}
+.task-row.status-paused .task-row-head em {
+  color: var(--warn);
+}
 .task-row.status-error .task-row-head em {
   color: var(--danger);
 }
 .task-row.status-done .task-row-head em {
-  color: var(--accent);
+  color: var(--ai);
 }
 .task-row p {
   margin: 3px 0 6px;
@@ -110,8 +127,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 进度条收口：轨道 4px + 胶囊圆角（250 的全局 3px 是侧栏阅读进度口径，任务面板
+   这一族在跑的是「章节批量」这类离散量，4px 更好读）。`.task-row .progress-*` 的
+   特异性 (0,2,0) 稳定压过 030/250 的单类规则，不依赖加载顺序。填充走 accent→accent-dark
+   渐变，宽度变化用 200ms out-quart 做呼吸式推进。 */
 .task-row .progress-track {
-  margin: 6px 0;
+  height: 4px;
+  margin: 7px 0;
+  border-radius: var(--radius-full);
+  background: var(--paper-3);
+}
+.task-row .progress-fill {
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, var(--accent), var(--accent-dark));
+  transition: width var(--dur) var(--ease-out-quart);
 }
 .task-failures {
   display: grid;
@@ -254,9 +283,9 @@
   overflow-y: auto;
   padding: 22px 24px 20px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   background: var(--paper-2);
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.28);
+  box-shadow: var(--shadow-lg);
 }
 .publish-grid {
   display: grid;
@@ -276,9 +305,9 @@
   aspect-ratio: 1200 / 630;
   object-fit: cover;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--paper-3);
-  box-shadow: 0 14px 38px rgba(43, 39, 32, 0.12);
+  box-shadow: var(--shadow-md);
 }
 .publish-preview > span {
   color: var(--muted);
@@ -311,8 +340,121 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 6px;
-  padding-top: 14px;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding-top: var(--space-5);
   border-top: 1px solid var(--line);
+}
+
+/* ─── 阅读统计（数据屏仪表盘化）───────────────────────────────
+   统计屏的主体规则在 070（先于本文件加载），这里用同特异性的后置顺序做精修；
+   275 的热力图色阶写在后加载的文件里，若要覆盖必须抬高特异性——见下面的三/四类选择器。
+   原则：间距全部落进 --space-* 阶梯，标题节奏统一，卡片风格与 Lab 结果卡一致。 */
+
+/* 区块标题节奏：统计屏混用两种头——070 定义的 `.stats-section h3`（13px muted）
+   与热力图区块的 `.stats-section-head h2`（无样式，落到浏览器默认大字）。
+   把 h2 收进同一节奏，并让 head 行本身与月份导航行（stats-month-head）对齐。 */
+.stats-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: 10px;
+}
+.stats-section-head h2 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.stats-section h3 {
+  margin: 0 0 var(--space-3);
+}
+.stats-section {
+  margin-bottom: var(--space-8);
+}
+
+/* 图表网格对齐：所有卡片/柱状网格的间距改走 --space-* 阶梯。
+   数值与原像素几乎同值（10px=--space-4、6px=--space-2），但节奏从此只有一个来源。 */
+.stats-grid {
+  gap: var(--space-4);
+  margin: var(--space-5) 0 var(--space-7);
+}
+.stats-cards {
+  gap: var(--space-4);
+  margin: var(--space-4) 0 var(--space-3);
+}
+.stats-month-days,
+.stats-year-months {
+  gap: var(--space-2);
+}
+.stats-books {
+  gap: var(--space-3);
+}
+.stats-book {
+  gap: var(--space-4);
+}
+.stats-book-track {
+  border-radius: var(--radius-full);
+}
+.stats-book-track span {
+  border-radius: inherit;
+}
+.stats-month-track,
+.stats-day-track {
+  border-radius: var(--radius-xs);
+}
+.stats-month-track span,
+.stats-day-track span {
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+}
+
+/* 统计卡与 Lab 结果卡同一族：静置 sm、悬停 md，边界仍由 --line 提供。 */
+.stats-card {
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow var(--dur) var(--ease-out-quart), border-color var(--dur) var(--ease-out-quart);
+}
+.stats-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* 年度报告区块：内容只有控件行，此前是裸文字。抬成与 stats-card 同风格的卡片面，
+   让它从一列区块里能认出「这是一张可操作的卡」。特异性 (0,2,0)+ 压过 070 单类。 */
+.stats-section.stats-year-report {
+  padding: 14px var(--space-6) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+  box-shadow: var(--shadow-sm);
+}
+.stats-year-report > p {
+  margin-top: 0;
+}
+.stats-section.stats-year-report .year-report-controls {
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+/* 热力图色阶（品牌暖色微调）：275 的档位是 accent 单色 24/42/62/100% 压在 paper-2 上。
+   这里在不改变「五档等距递进」的前提下把每一档掺 4%--warn（赭黄，同属暖色系），
+   色阶从「纯砖红」转向「纸面砖红」，与纸本精装的暖调更贴近；空档底色压暗 1%，
+   保证 level-1 与空格的差仍可辨（对比保留）。选择器带 .reading-heatmap 前缀，
+   特异性 (0,3,0) 高于 275 的 (0,2,0)，加载顺序在后也不影响胜负。 */
+.reading-heatmap .heatmap-cell {
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--ink) 8%, var(--paper-2));
+}
+.reading-heatmap .heatmap-cell.level-1 {
+  background: color-mix(in srgb, var(--warn) 4%, color-mix(in srgb, var(--accent) 22%, var(--paper-2)));
+}
+.reading-heatmap .heatmap-cell.level-2 {
+  background: color-mix(in srgb, var(--warn) 4%, color-mix(in srgb, var(--accent) 40%, var(--paper-2)));
+}
+.reading-heatmap .heatmap-cell.level-3 {
+  background: color-mix(in srgb, var(--warn) 4%, color-mix(in srgb, var(--accent) 60%, var(--paper-2)));
+}
+.reading-heatmap .heatmap-cell.level-4 {
+  background: color-mix(in srgb, var(--accent) 96%, var(--warn));
 }

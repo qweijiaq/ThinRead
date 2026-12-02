@@ -187,7 +187,7 @@ export function LabDuplicateCards(): JSX.Element {
 
   return (
     <div className="lab-dedupe">
-      <div className="lab-run-row">
+      <div className={`lab-run-row${loading ? ' is-busy' : ''}`}>
         <span className="lab-run-hint">
           {done > 0
             ? `${t('已合并')} ${done} ${t('组卡片。')}`
