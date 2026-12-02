@@ -50,7 +50,7 @@
 .lab-rail-group > span {
   display: block;
   padding: var(--space-2) 9px var(--space-2) 9px;
-  color: var(--muted);
+  color: var(--ink-soft);
   font-size: 10.5px;
   letter-spacing: 0.06em;
 }
@@ -101,7 +101,7 @@
 .lab-tool-head p {
   margin: 0;
   max-width: 620px;
-  color: var(--muted);
+  color: var(--ink-soft);
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -157,7 +157,7 @@
   align-items: center;
 }
 .lab-source-label {
-  color: var(--muted);
+  color: var(--ink-soft);
   font-size: 10.5px;
 }
 .lab-source-label em {
@@ -208,7 +208,7 @@
   margin: var(--space-5) 0;
 }
 .lab-run-hint {
-  color: var(--muted);
+  color: var(--ink-soft);
   font-size: 10.5px;
 }
 /* 生成中的呼吸感：busy 行（组件在 LabReport / LabQuiz / LabMergeConcepts /
@@ -216,7 +216,7 @@
    循环体只做 opacity，缓动对称、周期 1.8s；单次状态反馈（按钮、边框、阴影）仍走
    120/200ms 档。prefers-reduced-motion 的全局兜底在 010 会把它压成终态。 */
 @keyframes lab-breathe {
-  0%, 100% { opacity: 0.55; }
+  0%, 100% { opacity: 0.7; }
   50% { opacity: 1; }
 }
 .lab-run-row.is-busy .lab-run-hint {

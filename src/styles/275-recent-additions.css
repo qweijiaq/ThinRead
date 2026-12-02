@@ -104,6 +104,10 @@
   border-bottom: 1px solid var(--line);
 }
 
+.lab-rail-recommended > span {
+  color: var(--ink-soft);
+}
+
 /* ─── 设置：Key 明文回退提示 ─────────────────────────────── */
 
 .field-hint.is-warning {
