@@ -123,13 +123,13 @@ Model output is untrusted, so every generated artifact passes a verification gat
 
 ### Verification
 
-- 555 regression tests covering highlight parsing, OCR chaptering, publishing bundles, publication ledgers, classification, relation graphs, full-text index, backup/restore, schema validation, merge data safety, import reproducibility, and migrations
+- 580 regression tests covering highlight parsing, OCR chaptering, publishing bundles, publication ledgers, classification, relation graphs, full-text index, backup/restore, schema validation, merge data safety, import reproducibility, and migrations
 - Offline AI quality gates run inside the fixed suite — citation pass rate, cards per 1000 characters, listy-output rate, and fallback rate have committed thresholds, plus dedicated offline evals for translation, formatting, and composition; README numbers are checked against the code constants they cite
 - Headless Electron smoke tests for library, search, selection actions, TTS, note editing, maps, import, and pagination
 - Storybook pixel baselines with CI diffing — layout drift fails the build
 - axe-core injected into UI smoke tests, scanning WCAG 2A/2AA critical/serious issues
 - CI runs without an API key: record real model responses once, replay them afterwards
-- `pnpm verify:static` runs five structural guards in CI: module boundaries (no renderer imports of Electron or Node built-ins), capability manifests, doc inventory, module-scope `t()` calls, and IPC schema coverage — the classes of defect that review kept finding by hand
+- `pnpm verify:static` runs six structural guards in CI: module boundaries (no renderer imports of Electron or Node built-ins), capability manifests, doc inventory, module-scope `t()` calls, IPC schema coverage, and a ban on raw `BEGIN`/`COMMIT` outside `withTransaction()` — the classes of defect that review kept finding by hand
 
 ---
 
@@ -156,7 +156,7 @@ ThinRead is a shipped independent product with a full feature surface and real e
 - A complete loop: import → read → condense → cards → compose → share / export
 - A clear local/cloud boundary: which capabilities must stay on-device and which can be hosted is already separated in the architecture
 - A replaceable model layer: OpenAI-compatible endpoints plus native Anthropic and Qwen TTS, with 13 built-in presets (12 providers plus demo)
-- An engineering baseline: typecheck, 555 regression tests, renderer and PDF smoke tests, pixel baselines, accessibility scans, and key-free AI record/replay
+- An engineering baseline: typecheck, 580 regression tests, renderer and PDF smoke tests, pixel baselines, accessibility scans, and key-free AI record/replay
 - Genuine long-tail inputs: a 392-page PDF, scanned-page OCR, code-block reconstruction, multilingual typesetting — not a toy dataset
 
 **Honest porting assessment**
@@ -184,15 +184,19 @@ pnpm install
 pnpm dev
 ```
 
-The first launch shows an empty library. Click **Import**, pick an EPUB or PDF, keep **Demo mode** on in the top-right, open the book, and click **✦ Condense** to see the whole flow — no API key needed.
+The first launch shows an empty library. Click **Import**, pick an EPUB or PDF, keep **Demo mode** on in the top-right, open the book, and click **✦ Condense this chapter** to see the whole flow — no API key needed.
+
+A first-run guide offers a two-chapter sample book, one demo generation, and an optional model setup, so the whole path can be tried before any key exists. Only the visible × and "skip" buttons record that you finished it; clicking the backdrop or pressing Esc just closes it for this launch (with an empty shelf, it comes back next time).
 
 No book handy? Import [samples/sample.epub](samples/sample.epub) (a two-chapter sample). To use a real model, see [Connecting a model](#connecting-a-model).
 
 > macOS builds are published on [Releases](https://github.com/qweijiaq/ThinRead/releases). They are unsigned and not notarized. On first launch, right-click the app in Finder and choose **Open**; double-clicking is blocked by Gatekeeper.
 
-**First run path**: import a book → open a chapter → **✦ Condense** → review the core cards → **Compose**.
+**First run path**: import a book → open a chapter → **✦ Condense this chapter** → review the core cards → **Compose**. Each finished step leaves a **Next step** bar with one primary action and up to two alternatives; closing it hides it for that book at that stage only.
 
-**Vocabulary**: **condense** = rewrite a chapter into a publishable article; **card** = a concept that changes how the chapter is understood; **compose** = merge every condensed chapter into one long-form piece; **echo** = a semantically related note from another book.
+**Vocabulary**: **condense** = rewrite a chapter into a publishable article; **card** = a point distilled from the condensed draft; **compose** = merge every condensed chapter into one long-form piece; **AI workbench** = the page of one-shot AI tools; **echo** = a semantically related note from another book. Titles with a dashed question mark explain the term on hover or keyboard focus (Esc closes it).
+
+**Compact mode** is on by default and keeps only reading, condensing, cards, and composition in the top bar; **More** exposes the AI library, concept map, and AI workbench without leaving the page. Turn it off in settings for the full bar.
 
 **Who it is for**: people reading nonfiction, history, and research material who want a book to become an article, a set of cards, or shareable content; people with an existing library who want cross-book connections back; people who prefer their data on-device and their own model keys.
 
@@ -233,7 +237,7 @@ Artifacts land in `release/`. Pushing a `v*` tag triggers `.github/workflows/rel
 
 ## Connecting a model
 
-Settings → pick a provider → fill in Base URL, model, and API key → **Test connection**. The model field suggests candidates per provider; once a key is set you can **Refresh models** and pick from a searchable list, or paste any model ID.
+Settings → pick a provider → fill in Base URL, model, and API key → **Test connection** → **Save**. The provider picker marks recommended ones (DeepSeek and Zhipu GLM as top picks for direct access from mainland China, Moonshot and Anthropic as recommended) and states the three steps inline; the key page is a clickable link with a copy button. The model field suggests candidates per provider; once a key is set you can **Refresh models** and pick from a searchable list, or paste any model ID. Testing alone does not save — press save after it succeeds.
 
 Presets include DeepSeek, Zhipu GLM, Anthropic, OpenAI, Moonshot, Alibaba Cloud Bailian, OpenRouter, OpenCode Zen / Console, OpenCode Go, OpenDesign Cloud, local Ollama, and local LM Studio. Any OpenAI-compatible endpoint also works. Keys are encrypted in the system keychain, falling back to a `0600` file.
 
@@ -247,7 +251,7 @@ You can assign separate models to condensing, composition, and the workbench, an
 
 ### Import and parsing
 
-- **Ebooks**: EPUB / PDF / MOBI / AZW3. EPUB keeps chapter structure, layout, and images; MOBI reads its TOC and chapters; DRM-protected files fail with a clear error.
+- **Ebooks**: EPUB / PDF / MOBI / AZW3. EPUB keeps chapter structure, layout, and images; MOBI reads its TOC and chapters; DRM-protected files fail with a clear error. The ordinary import area comes first; scanned and complex-PDF options stay collapsed under "Scanned / complex PDF enhancement (optional)" so nobody thinks Python must be installed before importing a plain EPUB.
 - **PDF**: chapters come from the bookmark outline first, then from page-top `Chapter` / `Part` / `第 N 章` headings, and only then from page grouping. Pages with figures get layout previews.
 - **Deep parsing**: optional Docling pass for complex PDFs, preserving layout, tables, and figures, and reconstructing code-block line breaks and indentation from coordinates.
 - **Vision parsing**: render scans or chart-heavy PDFs page by page for a vision model on macOS, Windows, and Linux; pages run in batches of 120 and merge into one book, with progress and cancellation under the same import. Tables and formulas are indexed and become tagged, editable notes after import.
@@ -256,6 +260,7 @@ You can assign separate models to condensing, composition, and the workbench, an
 - **Highlights**: Readwise CSV, Kindle `My Clippings.txt`, and WeChat Reading exports. Each highlight becomes a highlight note, preserving tags and comments.
 - **OPDS catalogs**: browse an OPDS 1.x catalog with pagination, Basic Auth, and OpenSearch search, then import EPUB / PDF entries in one click.
 - **Automatic cleanup**: local rules hide covers, copyright pages, TOCs, ads, indexes, and garbled pages, all reversible. Import itself never calls a model.
+- **Readable errors**: network and auth failures from the main process (connection refused, invalid key 401, rate limit 429, provider 5xx) are mapped to one plain-language, actionable sentence; raw IPC error strings never reach the UI.
 
 ### Reading and formatting
 
@@ -266,13 +271,15 @@ You can assign separate models to condensing, composition, and the workbench, an
 - **Image understanding**: a vision model inserts 2–6 sentences into the body. It tries the current model first and, only on an explicit image-capability error, auto-selects another configured vision model — cheapest first.
 - **Layout preferences**: font, size, leading, paragraph spacing, first-line indent, and measure are stored per book as structured config applied through CSS variables. The model never emits arbitrary CSS.
 - **PDF annotations**: in the original-layout PDF viewer, drag a region to highlight it, with yellow / green / blue colors and a note. Annotations are stored per book and page and survive reopening. The toolbar's annotation list shows every annotation in the book, jumps to its page, and can save an annotation as a note.
-- **Annotate while reading**: selecting text surfaces highlight, underline, strikethrough, clear, ask AI, AI margin note, share, read aloud, and copy.
+- **Annotate while reading**: selecting text surfaces the five most-used actions (highlight, underline, ask AI, AI margin note, share); strikethrough, clear, read aloud, and copy move under **More** in the same bar. Chapter-head buttons collapse the same way, and **Listen** is a single dropdown — "listen" reads the chapter sentence by sentence, "podcast" turns it into a two-host dialogue.
 
 ### Condensing, cards, and Q&A
 
 - **Three-stage pipeline**: condense → cards → bounded extension, in order. The panel reports original length, draft length, ratio, sections, cards, extensions, audit addenda, rejected material, and elapsed time.
 - **Claim audit**: card extraction also checks for missed claims. The audit now runs in batches over the whole chapter — a leading evidence window plus capped tail windows for long chapters — instead of stopping at a prefix, and the report flags any stretch still left uncovered. Results go into an addendum and never leak back into the publishable draft.
 - **Ask this chapter**: answers are grounded only in the current chapter, its condensed draft, and its cards. Citations jump back to the source text. Socratic mode asks first, then follows up on your answer.
+- **Condense again anytime**: the draft header keeps a **Condense again** action once a chapter has a draft. It asks for confirmation first — the model is called again and costs money, and the current draft is replaced.
+- **Next step bar**: after a chapter condenses, after a book composes, and when a finished book is opened, one line suggests the next action (one primary plus up to two alternatives). Closing it hides it for that book at that stage, so the same hint never reappears after the work has moved on.
 - **Margin echoes**: semantically related notes from other books appear while reading, opening into a side-by-side comparison view.
 - **Explain it back**: a Feynman self-test where you explain the chapter in your own words and the model reports what you covered, missed, or misread.
 - **Model comparison**: re-run a chapter with a different model, saved as an independent snapshot with an inline diff. The current notes are never overwritten.
@@ -281,7 +288,8 @@ You can assign separate models to condensing, composition, and the workbench, an
 
 - **Concept map**: books and tag-concepts as nodes, edges from co-occurrence, cross-book concepts flagged separately. Filter, search, persist node positions, export Mermaid or PNG.
 - **Character graph**: local full-text scan proposes name candidates, then a two-step model pass extracts nodes and relations. Aliases merge automatically, chapters are annotated, and inverse relations are labeled directionally.
-- **AI workbench**: 19 tools across research, deep reading, learning, and organizing — library-wide research, author roundtable, cross-book synthesis, argument map, adaptive quizzes, concept merge, card dedupe. A top "Frequently used" group surfaces five common entries without hiding the rest.
+- **AI workbench**: 19 tools across research, deep reading, learning, and organizing — library-wide research, author roundtable, cross-book synthesis, argument map, adaptive quizzes, concept merge, card dedupe. Three intent cards at the top route by goal first — "turn a chapter into an article", "make a share image", "listen as a podcast" — each selecting an existing tool, so nobody has to pick from 19 nouns. A top "Frequently used" group then surfaces five common entries without hiding the rest.
+- **Cost before and after**: chat, quizzes, and share-copy optimization run a session-budget preflight before the first paid call and print "session cost" (¥ plus call count, or "unpriced") when the step finishes. Composition shows a ¥ range next to the request count, and a failed task retries inline or opens model settings from the row.
 - **Background jobs**: whole-book generation and formatting run in a task center persisted to SQLite. After a restart they resume as "paused", so finished chapters are never redone.
 
 ### Composition, sharing, and export
@@ -481,7 +489,7 @@ Signing is optional: set `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE
 
 ## Changelog
 
-- **2026-12-02** — v0.3.0. The output loop closes: a publication ledger records every place a draft went (platform chips, http/https link, date, note, many entries per draft; series numbering with an overdue badge; a stats-page output section with platform distribution); the reader generates a one-click two-person podcast and whole-book podcasting runs as a resumable per-chapter queue with script editing and per-segment regeneration; the HTML share page can inline hand-picked, compressed illustrations under an adjustable budget; and an on-device year in review assembles 6–9 fixed-format cards with no required model calls. AI quality: long chapters no longer silently lose their tails — card extraction splits when over window, claim audit covers the chapter in batched windows, formatting falls back per segment, and failed translation chapters can be re-run for just the missing ones; translation keeps a per-chapter glossary so terms stop drifting, and composition drafts a whole-book outline and term sheet before batching. A condensing batch cache that never hit — causing repeated paid regenerations — was fixed, and citation checks tightened to sentence-boundary matching for new generations. Formatting's chapter cap is now ~160k characters; the share page is no longer text-only; 555 tests.
+- **2026-12-02** — v0.3.0. The output loop closes: a publication ledger records every place a draft went (platform chips, http/https link, date, note, many entries per draft; series numbering with an overdue badge; a stats-page output section with platform distribution); the reader generates a one-click two-person podcast and whole-book podcasting runs as a resumable per-chapter queue with script editing and per-segment regeneration; the HTML share page can inline hand-picked, compressed illustrations under an adjustable budget; and an on-device year in review assembles 6–9 fixed-format cards with no required model calls. Newcomer pass: a first-run guide that a stray backdrop click or Esc no longer kills, an import dialog with ordinary files first and scanned/complex-PDF options collapsed, plain-language network and auth errors, unified vocabulary (condense / cards / compose / AI workbench), compact mode by default with **More** in the top bar, a persistent **Condense again**, **Listen** merging read-aloud and podcast, recommended providers with a three-step setup, a **Next step** bar, three intent cards in the AI workbench, inline glossary tips, empty pages that teach three steps, and cost preflights plus a "session cost" receipt. AI quality: long chapters no longer silently lose their tails — card extraction splits when over window, claim audit covers the chapter in batched windows, formatting falls back per segment, and failed translation chapters can be re-run for just the missing ones; translation keeps a per-chapter glossary so terms stop drifting, and composition drafts a whole-book outline and term sheet before batching. A condensing batch cache that never hit — causing repeated paid regenerations — was fixed, and citation checks tightened to sentence-boundary matching for new generations. Formatting's chapter cap is now ~160k characters; the share page is no longer text-only; 580 tests.
 - **2026-11-29** — v0.2.3. Hardening release after a full code review (2,142 findings triaged). Data safety: merging books no longer drops reader marks, bookmarks, or reading positions; text-format imports keep the original file so reparsing is reproducible. Security: URL import no longer follows redirects into private address space (SSRF); chapter chat, Feynman, and the AI workbench no longer overwrite another chapter's saved transcript. Reading: passage retrieval is length-normalized so long paragraphs stop crowding out short hits; PDF outlines restore part/volume hierarchy. Engineering: two structural guards (module-scope `t()` calls, IPC schema coverage) run in CI alongside boundary/capability/docs checks; legacy books missing their original file are reported in diagnostics; 349 tests.
 - **2026-11-19** — v0.2.2. Atomic `settings.json` writes with corrupt-file backups, and a fix for WebDAV config being dropped on restart; vision PDF imports now batch past 120 pages into one book; startup maintenance moved off the first-paint path; higher condense concurrency; reader progress no longer re-renders the whole chapter; database split into `db-books` / `db-notes` / `db-content` / `db-reading` / `db-health`; manual update check, English mistranslation fix, and 1080px alignment fixes; OPDS import with pagination, Basic Auth, and OpenSearch; note colors with color filters and auto-color by type; a 90 / 180 / 365-day reading heatmap; vision PDF tables and formulas turned into tagged notes; WebDAV notes-only snapshots, daily auto-push, startup checks, and local/remote comparison; cross-platform vision PDF page rendering via pdfjs and canvas; 296 tests.
 - **2026-11-14** — v0.2.1. Encrypted snapshot sync with cross-device merge, PDF original-page annotations, shelf status, AI budget guard and retry backoff, system TTS fallback, English Beta, OpenDesign Cloud, and redesigned editorial share cards. New warm-paper website with an 18-shot filterable gallery and lightbox; refreshed 12-image manual and README galleries.
