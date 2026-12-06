@@ -9,7 +9,10 @@ import { relatedNotes, snippet } from '../lib/links.js'
 import { contentToMarkdown } from '../lib/content-view.js'
 import { Checkbox } from './Checkbox.js'
 import { CompareModelDialog } from './CompareModelDialog.js'
+import { confirmDialog } from './ConfirmDialog.js'
+import { GlossaryTip } from './GlossaryTip.js'
 import { SparkleIcon } from './Icon.js'
+import { NextStepBar } from './NextStepBar.js'
 import { NoteCard } from './NoteCard.js'
 import { SkeletonBlock } from './Skeleton.js'
 import { TextDiffDialog } from './TextDiffDialog.js'
@@ -467,6 +470,23 @@ function NotesPanelImpl({
     }
   }
 
+  /**
+   * 有稿时的「重新读薄」。
+   *
+   * 生成入口原来只在无稿时渲染，有稿后想换一版只能等缓存命中碰运气。这里先显式确认
+   * 「会重新调用模型并产生费用」，再走 `onGenerate(true)`（既有的 force 路径）。
+   * 生成前预检（GenerationPreflight）由 App 负责，不在这里重复计费提示。
+   */
+  async function rerunCondense(): Promise<void> {
+    if (generating) return
+    const ok = await confirmDialog({
+      title: t('重新读薄这一章？'),
+      message: t('会再次调用模型重新读这一章并生成卡片，可能产生费用；当前读薄稿会被新结果覆盖。'),
+      confirmLabel: t('重新读薄'),
+    })
+    if (ok) onGenerate(true)
+  }
+
   return (
     <div className="notes-panel" data-active-tab={panelTab}>
       <div className="notes-head">
@@ -484,6 +504,8 @@ function NotesPanelImpl({
 
       <p className="condense-hint">
         {t('AI 会把这一章重写成可直接发博客的读薄稿：保留断言，删掉铺垫，写成连贯行文；压缩幅度由内容密度决定。')}
+        {/* 术语解释挂在「读薄」旁边：新手最先卡住的就是这个词，位置固定且常驻。 */}
+        <GlossaryTip term="读薄" />
       </p>
       {modelLabel ? (
         <p className="condense-hint">
@@ -496,6 +518,30 @@ function NotesPanelImpl({
           <strong>{t('演示模式')}</strong>
           <span>{t('这里用示例结果展示效果；配置真实模型后会按你的书重新生成。')}</span>
         </div>
+      ) : null}
+
+      {/*
+        「下一步」横条：**读薄完成后**才出现——无稿时下面已经有空态引导（读薄这一章），
+        再叠一条一模一样的建议只会让侧栏更挤。阶段判定的输入只填这一章能自己回答的项：
+        成书与发表台账属于成书页/书架，这里按「已完成」传，否则会摆出本面板兑现不了的按钮。
+      */}
+      {condensedNote ? (
+        <NextStepBar
+          bookId={chapter?.bookId ?? ''}
+          input={{
+            chapterCount: 1,
+            hasCondensed: true,
+            hasCards: pointNotes.length > 0,
+            hasCompose: true,
+            hasPublication: true,
+          }}
+          allow={['condense', 'open-cards']}
+          onAction={(action) => {
+            // 只接本面板已有的动作：重新读薄走既有 force 路径，看卡片切既有 tab。
+            if (action === 'condense') void rerunCondense()
+            else if (action === 'open-cards') setPanelTab('cards')
+          }}
+        />
       ) : null}
 
       {notes.length > 0 ? (
@@ -636,7 +682,7 @@ function NotesPanelImpl({
           </p>
           <div className="notes-empty-actions">
             <button type="button" className="primary-button" onClick={() => onGenerate()}>
-              <><SparkleIcon /> {t('改写成文章')}</>
+              <><SparkleIcon /> {t('读薄这一章')}</>
             </button>
             <button type="button" className="ghost-button" onClick={() => void addNote()}>
               {t('自己写一条')}
@@ -657,6 +703,17 @@ function NotesPanelImpl({
             ) : null}
             <button type="button" className="text-button condensed-export" onClick={() => void exportDraft()}>
               {exportState === 'saved' ? t('已导出') : t('导出 .md')}
+            </button>
+            {/* 读薄原来只能跑一次：生成按钮只在「无稿」时出现，有稿后只有命中缓存才给「强制重新生成」。
+                这里常驻一个入口，走既有 force 逻辑（fresh=true），并先确认「会重新调用模型、产生费用」。 */}
+            <button
+              type="button"
+              className="text-button condensed-rerun"
+              onClick={() => void rerunCondense()}
+              disabled={generating}
+              title={t('重新读薄这一章：会再次调用模型并产生费用')}
+            >
+              {generating ? t('生成中…') : t('重新读薄')}
             </button>
             <div className="condensed-tools">
               <Checkbox
@@ -713,7 +770,7 @@ function NotesPanelImpl({
                 <p>{chapter?.text ?? ''}</p>
               </div>
               <div>
-                <span>{t('改写后')}</span>
+                <span>{t('读薄后')}</span>
                 <p>{condensedNote.content.replace(/^#{1,4}\s+/gm, '')}</p>
               </div>
             </div>

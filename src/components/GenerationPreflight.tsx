@@ -1,78 +1,42 @@
 import { CloseIcon } from './Icon.js'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useState, type JSX, type ReactNode } from 'react'
 
 import { t } from '../lib/i18n.js'
+import { costLabel, estimateCost, estimateTokens, type PricingLike } from '../lib/ai-cost.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
-interface GenerationPreflightProps {
+/**
+ * 生成前的付费确认。**所有**会真正调用模型的入口都走这一个组件（读薄/播客/聊天/出题/
+ * 分享文案优化），token 与金额口径也统一在 `src/lib/ai-cost.ts`：原来读薄预检、整本播客
+ * 预估、工作台确认各写一份系数，同一本书在不同入口会报出互相矛盾的金额。
+ *
+ * 文案与可见行按调用点裁剪：`mode` 缺省时不渲染「档位」行；`notice` 传 `null` 时整块
+ * 「会发送什么」不出现（聊天没有单一章节正文可引用）；`showDontAsk=false` 时不给
+ * 「本次会话不再提示」——会话级预算确认由调用方自己记住，不能在弹窗里静默跳过。
+ */
+export interface GenerationPreflightProps {
   open: boolean
   title: string
   chars: number
   model: string
   provider: string
-  mode: 'fast' | 'standard' | 'deep'
-  images: number
-  pricing?: { inputPerMTokens: number; outputPerMTokens: number }
+  mode?: 'fast' | 'standard' | 'deep'
+  images?: number
+  pricing?: PricingLike
+  /** 弹窗标题；缺省沿用读薄的单章口径。 */
+  heading?: string
+  /** 「会发送什么」的内容；`null` 表示不显示这一块。 */
+  notice?: ReactNode | null
+  /** 「本次会话不再提示」勾选框；默认显示。 */
+  showDontAsk?: boolean
+  confirmLabel?: string
   onConfirm(dontAsk: boolean): void
   onCancel(): void
   onOpenSettings(): void
 }
 
-function modeLabel(mode: GenerationPreflightProps['mode']): string {
+function modeLabel(mode: NonNullable<GenerationPreflightProps['mode']>): string {
   return mode === 'fast' ? t('快速') : mode === 'deep' ? t('精读') : t('标准')
-}
-
-/**
- * token 估算的四个系数（#229）。它们只用于「生成前给个量级」：
- * 中文正文按 1 字 ≈ 1.35 token（含标点与短词切分），每次请求另有约 1.8k token 的
- * 固定 prompt（系统提示 + 模板 + 指令），单张图片按 900 token 计（视觉模型常见的
- * 低分辨率图块开销），输出长度经验上取输入的 0.6 倍。
- *
- * 抽成具名常量是为了让它们有唯一的出处：换成别的服务商/计费口径时只改这里，
- * 不用在 JSX 里翻 `1.35` 这种字面量。数字本身仍是估算，宁可高估一些。
- */
-const TOKEN_PER_CHAR = 1.35
-const PROMPT_TOKEN_OVERHEAD = 1_800
-const IMAGE_TOKEN_COST = 900
-const OUTPUT_TOKEN_RATIO = 0.6
-
-type CostEstimate =
-  | { kind: 'unknown' }
-  | { kind: 'free' }
-  | { kind: 'partial' }
-  | { kind: 'amount'; value: number }
-
-/**
- * 费用估算必须区分四种情况，之前用 `input > 0 || output > 0` 把它们混成了一个：
- * ① 没配价格；② 两侧都是 0（本地推理，本来就不产生 token 费用，不是"没填价格"）；
- * ③ 只填了一侧（另一侧被当成 0，金额会明显低于实际，用户会低估花费）；
- * ④ 两侧都有。
- */
-function estimateCost(
-  pricing: GenerationPreflightProps['pricing'],
-  inputTokens: number,
-  outputTokens: number,
-): CostEstimate {
-  if (!pricing) return { kind: 'unknown' }
-  const input = pricing.inputPerMTokens
-  const output = pricing.outputPerMTokens
-  if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0) return { kind: 'unknown' }
-  if (input === 0 && output === 0) return { kind: 'free' }
-  if (input <= 0 || output <= 0) return { kind: 'partial' }
-  return { kind: 'amount', value: (inputTokens * input + outputTokens * output) / 1_000_000 }
-}
-
-function costLabel(cost: CostEstimate): string {
-  switch (cost.kind) {
-    case 'free':
-      return t('本地模型，不产生 token 费用')
-    case 'partial':
-      return t('价格未填全，无法估算')
-    case 'unknown':
-      return t('未填写价格，无法估算')
-    default:
-      return cost.value < 0.01 ? '< ¥0.01' : `${t('约 ¥')}${cost.value.toFixed(2)}`
-  }
 }
 
 export function GenerationPreflight({
@@ -82,8 +46,12 @@ export function GenerationPreflight({
   model,
   provider,
   mode,
-  images,
+  images = 0,
   pricing,
+  heading,
+  notice,
+  showDontAsk = true,
+  confirmLabel,
   onConfirm,
   onCancel,
   onOpenSettings,
@@ -102,8 +70,7 @@ export function GenerationPreflight({
 
   if (!open) return null
 
-  const inputTokens = Math.ceil(chars * TOKEN_PER_CHAR + PROMPT_TOKEN_OVERHEAD + images * IMAGE_TOKEN_COST)
-  const outputTokens = Math.ceil(Math.max(1, chars) * OUTPUT_TOKEN_RATIO)
+  const { inputTokens, outputTokens } = estimateTokens(chars, images)
   const cost = estimateCost(pricing, inputTokens, outputTokens)
 
   return (
@@ -118,7 +85,7 @@ export function GenerationPreflight({
       >
         <div className="modal-head">
           <div>
-            <h2>{t('开始读薄这一章？')}</h2>
+            <h2>{heading ?? t('开始读薄这一章？')}</h2>
             <p className="modal-subtitle">{title}</p>
           </div>
           <button type="button" className="icon-button" onClick={onCancel} aria-label={t('关闭')}>
@@ -131,8 +98,12 @@ export function GenerationPreflight({
           <strong>{model}</strong>
           <span>{t('服务商')}</span>
           <strong>{provider}</strong>
-          <span>{t('档位')}</span>
-          <strong>{modeLabel(mode)}</strong>
+          {mode ? (
+            <>
+              <span>{t('档位')}</span>
+              <strong>{modeLabel(mode)}</strong>
+            </>
+          ) : null}
           <span>{t('预计输入')}</span>
           <strong>~{inputTokens.toLocaleString()} tokens</strong>
           <span>{t('预计输出')}</span>
@@ -141,19 +112,25 @@ export function GenerationPreflight({
           <strong>{costLabel(cost)}</strong>
         </div>
 
-        <div className="preflight-notice">
-          <strong>{t('会发送什么')}</strong>
-          <p>
-            {t('本章正文约')} {chars.toLocaleString()} {t('字')}
-            {images > 0 ? `，${images} ${t('张图片')}` : ''}
-            {t('会发送给你配置的模型服务商。书和笔记本身仍保存在本机。')}
-          </p>
-        </div>
+        {notice === undefined ? (
+          <div className="preflight-notice">
+            <strong>{t('会发送什么')}</strong>
+            <p>
+              {t('本章正文约')} {chars.toLocaleString()} {t('字')}
+              {images > 0 ? `，${images} ${t('张图片')}` : ''}
+              {t('会发送给你配置的模型服务商。书和笔记本身仍保存在本机。')}
+            </p>
+          </div>
+        ) : notice ? (
+          <div className="preflight-notice">{notice}</div>
+        ) : null}
 
-        <label className="preflight-check">
-          <input type="checkbox" checked={dontAsk} onChange={(event) => setDontAsk(event.target.checked)} />
-          <span>{t('本次会话不再提示')}</span>
-        </label>
+        {showDontAsk ? (
+          <label className="preflight-check">
+            <input type="checkbox" checked={dontAsk} onChange={(event) => setDontAsk(event.target.checked)} />
+            <span>{t('本次会话不再提示')}</span>
+          </label>
+        ) : null}
 
         <div className="modal-footer">
           <button type="button" className="text-button" onClick={onOpenSettings}>
@@ -164,7 +141,7 @@ export function GenerationPreflight({
               {t('取消')}
             </button>
             <button type="button" className="primary-button small" onClick={() => onConfirm(dontAsk)}>
-              {t('开始生成')}
+              {confirmLabel ?? t('开始生成')}
             </button>
           </div>
         </div>

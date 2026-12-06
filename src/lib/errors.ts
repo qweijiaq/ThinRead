@@ -16,6 +16,14 @@ const FRIENDLY: FriendlyError[] = [
     en: 'The API key is invalid or expired. Open Settings → Model provider, enter it again, and test the connection.',
   },
   {
+    // 403 与 401 是两件事：Key 本身有效、只是没这个模型的权限/账号被限。旧表里 403 会落到
+    // 下面 `unauthorized` 之外的兜底，把 SDK 英文原文直接给用户。不用裸 `permission denied`
+    // 做判据 —— 那是 EACCES 文件权限错误的标准文案，会把「没有写入权限」误报成模型权限。
+    test: /\b403\b|forbidden|没有访问权限|权限不足/i,
+    zh: '没有访问权限（403）。请确认这个 Key 有该模型的调用权限，或换一个有权限的模型。',
+    en: 'Access denied (403). Check that this key may call the model, or switch to a model you can access.',
+  },
+  {
     test: /insufficient|quota|balance|\b402\b|余额不足|额度|欠费/i,
     zh: '模型账户余额或额度不足。请到服务商控制台充值/检查额度。',
     en: 'The model account has insufficient balance or quota. Check the provider console.',
@@ -31,9 +39,34 @@ const FRIENDLY: FriendlyError[] = [
     en: 'The provider is rate limiting requests. Wait a moment and retry, or switch models.',
   },
   {
+    // 5xx 必须带上下文才算：裸 `\b5\d\d\b` 会把 "timeout after 500 ms"、"重试 500 次" 判成服务端错误。
+    // 只认「状态码位置」（status/code/HTTP/response 后面紧跟的数字）或 5xx 的固定英文短语。
+    test: /(?:status|statuscode|code|http|response)[^\d]{0,12}5\d\d\b|\b5\d\d\b\s*(?:internal server error|bad gateway|service unavailable|gateway time-?out)|internal server error|bad gateway|service unavailable/i,
+    zh: '服务商返回服务端错误（5xx）。先重试一次；持续失败请稍后再试或换一个模型/服务商。',
+    en: 'The provider returned a server error (5xx). Retry once; if it persists, wait and try another model or provider.',
+  },
+  {
     test: /context.*(?:length|window)|maximum.*token|too many tokens|上下文.*(?:长度|超)/i,
     zh: '本章内容超过模型上下文。请改用「快速」档、缩短章节，或换上下文更大的模型。',
     en: 'This chapter exceeds the model context. Try Fast mode, shorten the chapter, or use a larger-context model.',
+  },
+  {
+    // 系统级网络错误码排在通用 timeout 之前：`ETIMEDOUT` / `ECONNREFUSED` 说的是「连不上」，
+    // 而「模型响应超时」暗示模型太慢——判反了会让用户去换模型，而不是去查 Base URL。
+    test: /ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ECONNABORTED/i,
+    zh: '连接失败：连不上服务器。请检查网络、代理和 Base URL 是否正确（本地服务请确认已启动）。',
+    en: 'Connection failed: the server is unreachable. Check your network, proxy, and base URL (and that a local server is running).',
+  },
+  {
+    // DNS 失败单独一类：地址拼错、公司网络拦 DNS、代理没开，处置方式与「端口不通」不同。
+    test: /ENOTFOUND|EAI_AGAIN/i,
+    zh: '连接失败：域名解析不了。请检查 Base URL 的拼写、DNS 或代理设置。',
+    en: 'Connection failed: the domain could not be resolved. Check the base URL spelling, DNS, or proxy settings.',
+  },
+  {
+    test: /ETIMEDOUT|ESOCKETTIMEDOUT/i,
+    zh: '连接超时：网络或 Base URL 可能不通。请检查代理与地址后重试。',
+    en: 'Connection timed out: the network or base URL may be unreachable. Check the proxy and URL, then retry.',
   },
   {
     test: /timeout|timed?\s*out|超时/i,

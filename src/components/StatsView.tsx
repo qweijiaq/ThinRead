@@ -650,6 +650,47 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
           </div>
         </div>
         <p>{t('看看时间花在了哪些书和哪些日子上。')}</p>
+        {/* 首屏就说明「为什么现在全是 0」：原来这句埋在页面最底部，新用户看不到，只看到一排空数据。 */}
+        {summary.totalSeconds === 0 ? (
+          <p className="field-hint stats-firstrun-hint">{t('阅读满 15 秒后才会开始记录；读几页再回来就能看到数据。')}</p>
+        ) : null}
+        {/* 空态=教程：一次都没读过时，整页数字全 0，光解释「为什么是 0」不够，
+            还要告诉人怎么让这些数字长出来。有数据后整块消失。 */}
+        {summary.totalSeconds === 0 ? (
+          <div className="stats-firstrun howto">
+            <p className="howto-lead">{t('读起来，这些数字自己会长：')}</p>
+            <ol className="howto-steps">
+              <li className="howto-step">
+                <span className="howto-step-index" aria-hidden="true">1</span>
+                <span className="howto-step-body">
+                  <strong>{t('打开一本书')}</strong>
+                  <span>{t('书架里接着上次的地方读，或从头开始。')}</span>
+                </span>
+              </li>
+              <li className="howto-arrow" aria-hidden="true">→</li>
+              <li className="howto-step">
+                <span className="howto-step-index" aria-hidden="true">2</span>
+                <span className="howto-step-body">
+                  <strong>{t('停在同一页看几眼')}</strong>
+                  <span>{t('每 15 秒记一次，连续 2 分钟不动会暂停计时。')}</span>
+                </span>
+              </li>
+              <li className="howto-arrow" aria-hidden="true">→</li>
+              <li className="howto-step">
+                <span className="howto-step-index" aria-hidden="true">3</span>
+                <span className="howto-step-body">
+                  <strong>{t('回来看看花了多久')}</strong>
+                  <span>{t('热力图、连续天数和按书统计都会跟着更新。')}</span>
+                </span>
+              </li>
+            </ol>
+            <div className="howto-actions">
+              <button type="button" className="primary-button" onClick={onBack}>
+                {t('去读书')}
+              </button>
+            </div>
+          </div>
+        ) : null}
         {summary.currentStreak > 0 ? (
           <p className="stats-streak">
             🔥 {t('连续阅读')} {summary.currentStreak} {t('天')}
@@ -1083,7 +1124,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         ) : qualityError ? null : (
           <>
             <p className="muted">{t('还没有笔记。')}</p>
-            <p className="field-hint">{t('阅读时选中正文，或点右侧「✦ 生成卡片」，就会在这里汇总。')}</p>
+            <p className="field-hint">{t('阅读时选中正文记下想法，或在「本章笔记」点「读薄这一章」自动生成卡片，都会汇总在这里。')}</p>
           </>
         )}
       </section>
@@ -1156,7 +1197,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         ) : qualityError ? null : (
           <>
             <p className="muted">{t('还没有 AI 调用记录。')}</p>
-            <p className="field-hint">{t('到「工作台」让 AI 读薄、生成卡片或成书，调用量与费用会记录在这里。')}</p>
+            <p className="field-hint">{t('在「本章笔记」点「读薄这一章」、在「成书」里整理整本，调用量与费用会记录在这里。')}</p>
           </>
         )}
       </section>
@@ -1170,7 +1211,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
           </button>
         </div>
       ) : null}
-      {summary.totalSeconds === 0 ? <p className="field-hint">{t('阅读满 15 秒后才会开始记录。')}</p> : null}
+      {summary.totalSeconds === 0 ? <p className="field-hint">{t('读几页之后，这里会按天和按书汇总。')}</p> : null}
 
       {reportOpen && reportPlan ? (
         <XhsCarouselDialog

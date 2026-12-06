@@ -434,6 +434,33 @@ export function Reader({
     model: string
   } | null>(null)
   const moreRef = useRef<HTMLDivElement | null>(null)
+  /**
+   * 章节头「听」下拉用原生 details：浏览器不会在选中项、Esc 或点外部时自动收起，
+   * 打开后菜单会一直浮在正文上（合并前是两个按钮，不存在这个问题）。
+   * 这里补一个受控的关闭：记录 open 状态，点外部 / Esc / 选中某项都收起。
+   */
+  const listenMenuRef = useRef<HTMLDetailsElement | null>(null)
+  const [listenMenuOpen, setListenMenuOpen] = useState(false)
+  function closeListenMenu(): void {
+    if (listenMenuRef.current) listenMenuRef.current.open = false
+    setListenMenuOpen(false)
+  }
+
+  useEffect(() => {
+    if (!listenMenuOpen) return
+    function onPointerDown(event: PointerEvent): void {
+      if (!listenMenuRef.current?.contains(event.target as Node)) closeListenMenu()
+    }
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === 'Escape') closeListenMenu()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [listenMenuOpen])
 
   useEffect(() => {
     if (!moreOpen) return
@@ -733,6 +760,7 @@ export function Reader({
     setToolbar(null)
     setEchoOpen(false)
     setPdfOpen(false)
+    closeListenMenu()
   }, [chapter?.id])
 
   useEffect(() => {
@@ -1522,26 +1550,47 @@ export function Reader({
                     </button>
                   </span>
                 ) : null}
-                <button type="button" className="ghost-button small" onClick={onListen}>
-                  {t('听读')}
-                </button>
-                <button
-                  type="button"
-                  className="ghost-button small"
-                  onClick={() => void requestChapterPodcast()}
-                  disabled={podcastBusy || bookPodcast.running}
-                  title={t('按本章生成双人播客脚本，生成后直接进听读面板播放')}
+                {/* 「听读」与「播客」原先并排两个按钮，名字近、区别看不见。合成一个「听」下拉：
+                    听读=逐句朗读原文，播客=双人对话脚本。用原生 details，两项始终在 DOM 里
+                    （只是收起时不可见），入口可达性、快捷键遍历都不变。 */}
+                <details
+                  className="reader-listen-menu"
+                  ref={listenMenuRef}
+                  onToggle={(event) => setListenMenuOpen(event.currentTarget.open)}
                 >
-                  {podcastBusy ? t('生成中…') : t('播客')}
-                </button>
+                  <summary className="ghost-button small">{t('听')}</summary>
+                  <div className="reader-listen-items" role="menu" aria-label={t('听')}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        closeListenMenu()
+                        onListen()
+                      }}
+                    >
+                      <strong>{t('听读')}</strong>
+                      <span>{t('逐句朗读原文')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        closeListenMenu()
+                        void requestChapterPodcast()
+                      }}
+                      disabled={podcastBusy || bookPodcast.running}
+                      title={t('按本章生成双人播客脚本，生成后直接进听读面板播放')}
+                    >
+                      <strong>{podcastBusy ? t('生成中…') : t('播客')}</strong>
+                      <span>{t('双人对话脚本')}</span>
+                    </button>
+                  </div>
+                </details>
                 <button type="button" className="ghost-button small" onClick={bookmarkHere}>
                   {t('书签')}
                 </button>
                 <button type="button" className="ghost-button small" onClick={onOpenXhs}>
                   {t('小红书')}
-                </button>
-                <button type="button" className="ghost-button small" onClick={onOpenFormat}>
-                  {t('排版')}
                 </button>
 
                 {bookForeign ? (
@@ -1597,22 +1646,7 @@ export function Reader({
                         {t('取消')}
                       </button>
                     </>
-                  ) : (
-                    <button type="button" className="ghost-button small" onClick={() => setEditing(true)}>
-                      {t('编辑正文')}
-                    </button>
-                  )
-                ) : null}
-                {!editing && imageCount > 0 ? (
-                  <button
-                    type="button"
-                    className="ghost-button small"
-                    onClick={() => void understandImages()}
-                    disabled={understandingImages}
-                    title={t('理解本章图片，并把说明插入正文')}
-                  >
-                    {understandingImages ? t('理解图片中…') : t('理解图片')}
-                  </button>
+                  ) : null
                 ) : null}
                 {imageStatus ? (
                   <span className={`reader-image-status${imageStatusError ? ' is-error' : ''}`} title={imageStatus}>{imageStatus}</span>
@@ -1641,6 +1675,48 @@ export function Reader({
                         >
                           <span className="reader-more-icon"><MoreMenuGlyph kind="pdf" /></span>
                           <span>{t('原版 PDF')}</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          onOpenFormat()
+                        }}
+                      >
+                        <span className="reader-more-icon"><MoreMenuGlyph kind="summary" /></span>
+                        <span>{t('排版')}</span>
+                      </button>
+                      {/* 「编辑正文」进「更多」：正文编辑是低频动作，占着头部一行反而挤压高频项。 */}
+                      {html && !editing ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreOpen(false)
+                            setEditing(true)
+                          }}
+                        >
+                          <span className="reader-more-icon"><MoreMenuGlyph kind="rename" /></span>
+                          <span>{t('编辑正文')}</span>
+                        </button>
+                      ) : null}
+                      {/* 「理解图片」原来在章节头常驻，只有含图章节才出现，却占掉了高频首行的位置；
+                          挪进「更多」后仍按同样的条件渲染。 */}
+                      {!editing && imageCount > 0 ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreOpen(false)
+                            void understandImages()
+                          }}
+                          disabled={understandingImages}
+                          title={t('理解本章图片，并把说明插入正文')}
+                        >
+                          <span className="reader-more-icon"><MoreMenuGlyph kind="focus" /></span>
+                          <span>{understandingImages ? t('理解图片中…') : t('理解图片')}</span>
                         </button>
                       ) : null}
                       <button

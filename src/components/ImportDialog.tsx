@@ -3,6 +3,7 @@ import type { OpdsEntry as InputOpdsEntry } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
+import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
 import type { BookSummary, DoclingProgressEvent, DoclingStatus, HighlightImportResult, OcrJob } from '../../shared/types.js'
@@ -174,7 +175,7 @@ export function ImportDialog({
       })
       if (book) onImported(book)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
       setDoclingProgress(null)
@@ -210,7 +211,7 @@ export function ImportDialog({
         onClose()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -224,7 +225,7 @@ export function ImportDialog({
       const result = await bridge.syncReadwise()
       onHighlightsImported(result)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -241,7 +242,7 @@ export function ImportDialog({
         onClose()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -255,7 +256,7 @@ export function ImportDialog({
       const result = await bridge.importHighlights({ mergeExisting: mergeHighlights })
       if (result) onHighlightsImported(result)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -269,7 +270,7 @@ export function ImportDialog({
       const result = await bridge.importWechatHighlights({ mergeExisting: mergeHighlights })
       if (result) onHighlightsImported(result)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -285,7 +286,7 @@ export function ImportDialog({
       setOpdsNext(page.next)
       setOpdsSearchTemplate(page.searchTemplate)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setOpdsBusy(null)
     }
@@ -310,7 +311,7 @@ export function ImportDialog({
       setOpdsEntries(uniqueOpdsEntries(page.entries))
       setOpdsNext(page.next)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setOpdsBusy(null)
     }
@@ -336,7 +337,7 @@ export function ImportDialog({
     try {
       await bridge.cancelBookImport()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     }
   }
 
@@ -353,7 +354,7 @@ export function ImportDialog({
       })
       setOpdsNext(page.next)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setOpdsBusy(null)
     }
@@ -367,7 +368,7 @@ export function ImportDialog({
       const book = await bridge.importOpdsBook(entry, { username: opdsUser, password: opdsPass })
       onImported(book)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setOpdsBusy(null)
     }
@@ -386,7 +387,7 @@ export function ImportDialog({
       })
       onImported(book)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -400,7 +401,7 @@ export function ImportDialog({
       const book = await bridge.importUrl(url.trim(), { skipReferences })
       onImported(book)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(messageOf(err))
     } finally {
       setBusy(false)
     }
@@ -467,88 +468,11 @@ export function ImportDialog({
           </div>
         ) : null}
 
-        {mode === 'file' ? (
-          <div className="import-option">
-            <Checkbox
-              checked={deepPdf && doclingStatus?.available === true}
-              onChange={(value) => {
-                setDeepPdf(value)
-                if (value) setVisionPdf(false)
-              }}
-              disabled={doclingStatus !== null && !doclingStatus.available}
-              label={t('PDF 深度解析（Docling，较慢）')}
-            />
-            <p className="field-hint">
-              {doclingStatus === null
-                ? t('正在检测 Docling…')
-                : doclingStatus.available
-                  ? `${t('仅对 PDF 生效。版面和图片更完整，但一本几百页的书可能需要几分钟。')}${doclingStatus.version ? ` · v${doclingStatus.version}` : ''}`
-                  : t('未检测到 Docling。需要 Python 3.10+，并在终端运行 pip install docling。')}
-            </p>
-            <Checkbox
-              checked={visionPdf}
-              onChange={(value) => {
-                setVisionPdf(value)
-                if (value) setDeepPdf(false)
-              }}
-              label={t('PDF 视觉解析（Zerox 式，较慢）')}
-            />
-            <p className="field-hint">
-              {t('用当前笔记模型把每一页渲染成图片再转成 Markdown，适合扫描版、教材和图表/表格多的 PDF。每批 120 页，超过会自动分批；会消耗较多 token。')}
-            </p>
-            {visionPdf ? (
-              <div className="import-option">
-                <label className="import-field">
-                  {t('视觉解析页码范围')}
-                  <input
-                    value={visionPages}
-                    onChange={(event) => setVisionPages(event.target.value)}
-                    placeholder={t('例如 1-20,25；留空解析全书')}
-                  />
-                </label>
-                <p className="field-hint">
-                  {t('每批 120 页；超过 120 页会自动分批，进度仍显示在同一次导入里。先用小范围试一页，确认效果再扩大。')}
-                </p>
-                <Checkbox
-                  checked={visionStructure}
-                  onChange={setVisionStructure}
-                  label={t('生成表格与公式索引')}
-                />
-                <Checkbox
-                  checked={visionMaintain}
-                  onChange={setVisionMaintain}
-                  label={t('保持跨页表格 / 代码块连续（串行，较慢）')}
-                />
-                <p className="field-hint">
-                  {t('开启后逐页解析，并把上一页末尾传给下一页，适合跨页表格和长代码；速度会明显变慢。')}
-                </p>
-              </div>
-            ) : null}
-            {busy && (deepPdf || visionPdf) && (deepPdf ? doclingStatus?.available === true : true) ? (
-              <p className="field-hint">
-                {doclingProgress?.phase === 'pages' && doclingProgress.total
-                  ? pagesProgressLabel(doclingProgress, visionPdf)
-                  : doclingProgress?.phase === 'build'
-                    ? t('正在识别段落、表格和图表…')
-                    : doclingProgress?.phase === 'assemble'
-                      ? t('正在组装章节…')
-                      : doclingProgress?.phase === 'enrich'
-                        ? t('正在处理图表和表格…')
-                        : t('正在解析…')}
-              </p>
-            ) : null}
-            {busy && (deepPdf || visionPdf) ? (
-              <button
-                type="button"
-                className="text-button danger"
-                onClick={() => void cancelDeepParse()}
-              >
-                {visionPdf ? t('取消视觉解析') : t('取消深度解析')}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
+        {/*
+          普通导入区排在最前：深度解析 / 视觉解析需要本机装 Python + Docling、或消耗较多 token，
+          把「pip install docling」这类终端命令放在第一屏，会让只想导入一本 EPUB 的人当场放弃。
+          两个增强选项收进默认折叠的 details，展开后安装说明与原来完全一致（#新手体验）。
+        */}
         {mode === 'file' ? (
           <section className="import-pane">
             <p className="import-hint">{t('支持 EPUB、PDF、MOBI、AZW3、DOCX、HTML、Markdown 和 TXT。DRM 加密的电子书无法导入。DOCX 目前只保留文字，图片不会导入。')}</p>
@@ -605,6 +529,96 @@ export function ImportDialog({
               </div>
             ) : null}
             <p className="import-foot">{t('普通 PDF 会优先读取文字层；扫描版请用 OCR 入口（仅 macOS，最多 300 页）。选完文件后会转到右下角任务中心，导入过程中可以离开这个页面或取消。页码范围只对扫描版 OCR 生效，留空表示整本；单次最多 300 页。Markdown / HTML / DOCX 会保留标题层级并切成章节。')}</p>
+
+            {/*
+              增强解析默认折叠：默认展开时，「未检测到 Docling。需要 Python 3.10+，并在终端运行
+              pip install docling」会占掉首屏，用户会以为必须先装环境才能导入。折叠标题只留
+              「扫描版 / 复杂 PDF 增强（可选）」，展开后安装说明与进度、取消入口与原来一致。
+              进度与取消放在 details 外面：正在解析时若用户把 details 收起来，仍能看到进度并取消。
+            */}
+            <details className="import-option">
+              <summary style={{ cursor: 'pointer' }}>{t('扫描版 / 复杂 PDF 增强（可选）')}</summary>
+              <div>
+                <Checkbox
+                  checked={deepPdf && doclingStatus?.available === true}
+                  onChange={(value) => {
+                    setDeepPdf(value)
+                    if (value) setVisionPdf(false)
+                  }}
+                  disabled={doclingStatus !== null && !doclingStatus.available}
+                  label={t('PDF 深度解析（Docling，较慢）')}
+                />
+                <p className="field-hint">
+                  {doclingStatus === null
+                    ? t('正在检测 Docling…')
+                    : doclingStatus.available
+                      ? `${t('仅对 PDF 生效。版面和图片更完整，但一本几百页的书可能需要几分钟。')}${doclingStatus.version ? ` · v${doclingStatus.version}` : ''}`
+                      : t('未检测到 Docling。需要 Python 3.10+，并在终端运行 pip install docling。')}
+                </p>
+                <Checkbox
+                  checked={visionPdf}
+                  onChange={(value) => {
+                    setVisionPdf(value)
+                    if (value) setDeepPdf(false)
+                  }}
+                  label={t('PDF 视觉解析（Zerox 式，较慢）')}
+                />
+                <p className="field-hint">
+                  {t('用当前笔记模型把每一页渲染成图片再转成 Markdown，适合扫描版、教材和图表/表格多的 PDF。每批 120 页，超过会自动分批；会消耗较多 token。')}
+                </p>
+                {visionPdf ? (
+                  <div className="import-option">
+                    <label className="import-field">
+                      {t('视觉解析页码范围')}
+                      <input
+                        value={visionPages}
+                        onChange={(event) => setVisionPages(event.target.value)}
+                        placeholder={t('例如 1-20,25；留空解析全书')}
+                      />
+                    </label>
+                    <p className="field-hint">
+                      {t('每批 120 页；超过 120 页会自动分批，进度仍显示在同一次导入里。先用小范围试一页，确认效果再扩大。')}
+                    </p>
+                    <Checkbox
+                      checked={visionStructure}
+                      onChange={setVisionStructure}
+                      label={t('生成表格与公式索引')}
+                    />
+                    <Checkbox
+                      checked={visionMaintain}
+                      onChange={setVisionMaintain}
+                      label={t('保持跨页表格 / 代码块连续（串行，较慢）')}
+                    />
+                    <p className="field-hint">
+                      {t('开启后逐页解析，并把上一页末尾传给下一页，适合跨页表格和长代码；速度会明显变慢。')}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            </details>
+
+            {busy && (deepPdf || visionPdf) && (deepPdf ? doclingStatus?.available === true : true) ? (
+              <p className="field-hint">
+                {doclingProgress?.phase === 'pages' && doclingProgress.total
+                  ? pagesProgressLabel(doclingProgress, visionPdf)
+                  : doclingProgress?.phase === 'build'
+                    ? t('正在识别段落、表格和图表…')
+                    : doclingProgress?.phase === 'assemble'
+                      ? t('正在组装章节…')
+                      : doclingProgress?.phase === 'enrich'
+                        ? t('正在处理图表和表格…')
+                        : t('正在解析…')}
+              </p>
+            ) : null}
+            {busy && (deepPdf || visionPdf) ? (
+              <button
+                type="button"
+                className="text-button danger"
+                onClick={() => void cancelDeepParse()}
+              >
+                {visionPdf ? t('取消视觉解析') : t('取消深度解析')}
+              </button>
+            ) : null}
           </section>
         ) : mode === 'text' ? (
           <section className="import-pane">

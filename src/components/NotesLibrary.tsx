@@ -489,7 +489,47 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
           ))}
         </div>
       ) : notes.length === 0 ? (
-        <p className="notes-library-empty">{t('没有符合筛选条件的笔记。换个标签或去读一章生成笔记。')}</p>
+        hasFilters ? (
+          <p className="notes-library-empty">
+            {t('没有符合筛选条件的笔记。清除筛选，或换个关键词再看看。')}
+          </p>
+        ) : (
+          // 空态=教程：无筛选（也就是这个人的笔记库真的还是空的）时给一条可走的路径，
+          // 有筛选时只给「换个关键词」——那时候用户已经知道要什么，不该再讲一遍教程。
+          <div className="notes-library-empty howto">
+            <p className="howto-lead">{t('笔记是这样长出来的：')}</p>
+            <ol className="howto-steps">
+              <li className="howto-step">
+                <span className="howto-step-index" aria-hidden="true">1</span>
+                <span className="howto-step-body">
+                  <strong>{t('先打开一本书')}</strong>
+                  <span>{t('书架里挑一本，读到哪里都可以停下来。')}</span>
+                </span>
+              </li>
+              <li className="howto-arrow" aria-hidden="true">→</li>
+              <li className="howto-step">
+                <span className="howto-step-index" aria-hidden="true">2</span>
+                <span className="howto-step-body">
+                  <strong>{t('选中文字记想法')}</strong>
+                  <span>{t('划线或写一句自己的话，都是笔记。')}</span>
+                </span>
+              </li>
+              <li className="howto-arrow" aria-hidden="true">→</li>
+              <li className="howto-step">
+                <span className="howto-step-index" aria-hidden="true">3</span>
+                <span className="howto-step-body">
+                  <strong>{t('让 AI 出读薄稿和卡片')}</strong>
+                  <span>{t('在「本章笔记」点「读薄这一章」，卡片就进这里。')}</span>
+                </span>
+              </li>
+            </ol>
+            <div className="howto-actions">
+              <button type="button" className="primary-button" onClick={onBack}>
+                {t('回书架挑一本')}
+              </button>
+            </div>
+          </div>
+        )
       ) : (
         <>
         <div className="notes-library-list">

@@ -4,6 +4,15 @@ import manual from '../assets/user-manual.md?raw'
 import { t, useLocale } from '../lib/i18n.js'
 import { Markdown, headingSlug } from './Markdown.js'
 
+/**
+ * 手册页脚显示的版本与日期。
+ *
+ * 同步点：`package.json` 的 `version` 与 `src/assets/user-manual.md` 开头的
+ * 「最后更新」。渲染层不做构建期注入（vite 只注入 import.meta.env，不读 package.json），
+ * 所以这里写死；`tests/manual-version.test.ts` 会对照 package.json 与手册首行，漂移即红。
+ */
+const MANUAL_VERSION = 'v0.3.0 · 2026-12'
+
 interface ManualViewProps {
   onBack(): void
 }
@@ -22,17 +31,44 @@ function normalizeKeyword(value: string): string {
   return value.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
 }
 
+/**
+ * 每章的正文（去掉 `##` 标题行），用于全文搜索。
+ *
+ * 原来搜索只比章节标题：用户记得「Key 在钥匙串还是 settings.json」这种正文里的句子，
+ * 却搜不到任何结果。这里按 `## ` 切段，标题之后的文本归到该标题下，`includes` 扫一遍即可
+ * （手册是单文件几万字符，一次 O(n·m) 与标题过滤同量级，不需要倒排索引）。
+ */
+function sectionsFrom(markdown: string): Array<{ heading: string; body: string }> {
+  const parts = markdown.split(/^##\s+/m).slice(1)
+  return parts.map((part) => {
+    const newline = part.indexOf('\n')
+    const heading = (newline >= 0 ? part.slice(0, newline) : part).trim()
+    const body = newline >= 0 ? part.slice(newline + 1) : ''
+    return { heading, body }
+  })
+}
+
 export function ManualView({ onBack }: ManualViewProps): JSX.Element {
   useLocale()
   const contentRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [jumpMiss, setJumpMiss] = useState<string | null>(null)
   const headings = useMemo(() => tocFrom(manual), [])
+  const sections = useMemo(() => sectionsFrom(manual), [])
   const keyword = normalizeKeyword(query)
-  const visible = useMemo(
-    () => (keyword ? headings.filter((heading) => normalizeKeyword(heading).includes(keyword)) : headings),
-    [headings, keyword],
-  )
+  const visible = useMemo(() => {
+    if (!keyword) return headings
+    // 标题命中优先保留，其次才是正文命中（正文命中把所在章节一并列出）。
+    const matched = new Set(
+      sections
+        .filter(
+          (section) =>
+            normalizeKeyword(section.heading).includes(keyword) || normalizeKeyword(section.body).includes(keyword),
+        )
+        .map((section) => section.heading),
+    )
+    return headings.filter((heading) => matched.has(heading) || normalizeKeyword(heading).includes(keyword))
+  }, [headings, sections, keyword])
 
   function jump(heading: string): void {
     const target = headingSlug(heading)
@@ -63,7 +99,7 @@ export function ManualView({ onBack }: ManualViewProps): JSX.Element {
           <h1>{t('用户手册')}</h1>
           <p>{t('从导入一本书到生成分享卡，按步骤查功能；API Key 申请和边界说明也在里面。')}</p>
         </div>
-        <span className="manual-version">v1.0 · 2026-11</span>
+        <span className="manual-version">{MANUAL_VERSION}</span>
       </header>
 
       <div className="manual-layout">

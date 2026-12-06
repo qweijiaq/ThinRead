@@ -577,3 +577,171 @@ html.theme-night .xhs-thumb img {
 }
 /* 夜间危险按钮的文字色不再在这里打补丁：--danger-ink 已在 010-foundation.css 的
    html.theme-night 块归位覆盖，250 的 .primary-button.is-danger 引用变量即可。 */
+
+/* ─── 精简模式：更多菜单的「进阶」分组与一次性提示 ─────────────
+   精简模式默认开启，AI 内容库 / 知识地图 / AI 工作台三个入口收进顶栏「更多」；
+   分组标题与分隔线让「进阶入口」和「显示全部功能」不再混成一列按钮。 */
+.topbar-more-label {
+  padding: 4px 10px 2px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+.topbar-more-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+/* 首次进入的一次性提示：贴住「更多」按钮下方，虚线左边线暗示它属于这个入口。 */
+.topbar-hint {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-sticky);
+  max-width: 220px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--accent);
+  border-radius: 4px;
+  background: var(--paper-3);
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
+/* ─── 章节头「听」下拉 ─────────────────────────────────────
+   原来是「听读」「播客」两个并排按钮，名字接近、区别藏在 title 里。合并成一个 details
+   下拉后头部少一个按钮，两项各自带一行作用说明。 */
+.reader-listen-menu {
+  position: relative;
+}
+.reader-listen-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.reader-listen-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.reader-listen-menu[open] > summary {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.reader-listen-items {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: var(--z-dropdown);
+  display: grid;
+  gap: 2px;
+  min-width: 200px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper-2);
+  box-shadow: var(--shadow-md);
+}
+.reader-listen-items button {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.reader-listen-items button:hover,
+.reader-listen-items button:focus-visible {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.reader-listen-items button span {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+/* ─── 划词工具条「更多」━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   浮条上动作从 9 个收到 5 个主区 + 一个「更多」，溢出项在深色浮层里展开。 */
+.selection-toolbar .selection-more {
+  position: relative;
+}
+.selection-more-items {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-dropdown);
+  display: grid;
+  min-width: 132px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+.selection-more-items button {
+  text-align: left;
+  white-space: nowrap;
+}
+/* 空态里解释「卡片从哪来」的那一行小字。 */
+.notes-empty-hint,
+.stats-firstrun-hint {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* 章节头「更多」从 11 项增到 14 项（排版 / 编辑正文 / 理解图片并入），菜单整体高约 520px。
+   它是 `position: absolute` 落在可滚动的 `.reader` 里，窗口矮或章节头靠近底部时会被滚动容器
+   裁掉最后几项，用户以为菜单就这么多。滚不到就等于点不到，这里给高度上限并允许内部滚动。 */
+.reader-more-menu {
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 书架欢迎页与快捷键帮助里新增的一行说明：都没有现成规则，缺了会继承 body 的 13.5px
+   与默认段间距，在 900px 宽的欢迎区里显得又大又挤。 */
+.welcome-footnote,
+.shortcuts-note {
+  max-width: 640px;
+  margin: 26px auto 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.75;
+  text-align: center;
+}
+.shortcuts-note {
+  margin: 0 0 2px;
+  text-align: left;
+}
+.key-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+.key-link {
+  color: var(--accent);
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+.field-hint-steps {
+  color: var(--ink-soft);
+}
+
+/* ─── 设置 · 模型服务：推荐徽标 ───────────────────────────────
+   `label` 在 070 里是 `display: block`，徽标用 inline-block + 左边距贴在名称后面。 */
+.provider-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  vertical-align: 1px;
+}

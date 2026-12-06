@@ -64,7 +64,8 @@ test('截图脚本用多语言文案找按钮，而不是只写中文', () => {
     'xhs.js 必须在 .xhs-pager 里按「下一张」/ Next 找翻页按钮',
   )
   const lab = readText('lab.js')
-  assert.ok(lab.includes('AI 工具'), 'lab.js 必须按 TopBar 的真实文案「AI 工具」找入口')
+  // 顶栏入口文案已统一为「AI 工作台」；脚本若只按旧文案「AI 工具」找会点空。
+  assert.ok(lab.includes('AI 工作台'), 'lab.js 必须按 TopBar 的真实文案「AI 工作台」找入口')
 })
 
 /**

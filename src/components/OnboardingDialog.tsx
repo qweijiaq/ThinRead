@@ -1,5 +1,5 @@
 import { CloseIcon } from './Icon.js'
-import { useEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 
 import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
@@ -12,7 +12,14 @@ interface OnboardingDialogProps {
   onOpenSample(bookId?: string): void
   onOpenImport(): void
   onOpenSettings(): void
+  /** × 与「跳过」：用户明确放弃引导，调用方会写入 onboarding-done 标记。 */
   onClose(): void
+  /**
+   * Esc 的「暂时收起」：不写 done 标记，下次启动仍会出现。
+   * 键盘用户需要一个不落盘的退出方式（`useDialogFocus` 的 Esc 语义 + WAI-ARIA 弹窗惯例），
+   * 但一次误按 Esc 不该和「放弃引导」等价（新手体验 #1）。缺省退回 `onClose`。
+   */
+  onDismiss?(): void
 }
 
 const SAMPLE_TEXT = [
@@ -69,12 +76,15 @@ export function OnboardingDialog({
   onOpenImport,
   onOpenSettings,
   onClose,
+  onDismiss,
 }: OnboardingDialogProps): JSX.Element {
   useLocale()
-  const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
+  const dismiss = onDismiss ?? onClose
+  // Esc 走「暂时收起」而不是 onClose：它不写 done 标记，误按后下次启动还能再见到引导。
+  const dialogRef = useDialogFocus<HTMLDivElement>(true, dismiss, 'button')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // 导入是异步的：resolve 时引导可能已经被关掉（× / 遮罩 / 跳过）。之后既不能再写 state，
+  // 导入是异步的：resolve 时引导可能已经被关掉（× / 跳过）。之后既不能再写 state，
   // 也不能把用户刚触发的导航覆盖成「打开示例书」（#113）。StrictMode 下 effect 会挂载两次，
   // 所以 body 里要重新置 true。
   const aliveRef = useRef(true)
@@ -107,22 +117,22 @@ export function OnboardingDialog({
     }
   }
 
-  function onBackdropMouseDown(event: ReactMouseEvent<HTMLDivElement>): void {
-    // 只响应落在遮罩自身的左键：右键唤出上下文菜单、中键点击都不该顺手把引导关掉，
-    // 而 onClose 会写入 onboarding-done 标记 —— 误关之后引导就再也不出现了（#114）。
-    if (event.button !== 0 || event.target !== event.currentTarget) return
-    onClose()
-  }
-
   return (
-    <div className="modal-backdrop onboarding-backdrop" onMouseDown={onBackdropMouseDown}>
+    /*
+     * 遮罩刻意不响应点击关闭（新手体验 #1）：
+     * 其它弹窗用 `useOverlayClose` 收敛「只认左键、按下与松开都在遮罩自身」，但引导是**一次性**的
+     * —— 任何一次关闭都会让 App 写入 `reading-notes-onboarding-done`，误触遮罩后引导再也不出现。
+     * 所以这里显式排除在 useOverlayClose 之外，遮罩点击不关闭；真正会写入 done 标记的只有 × 与
+     * 「跳过，先自己看看」两个**可见**按钮。Esc 仍可关（弹窗惯例，键盘用户需要一个出口），但走的
+     * 是 `onDismiss`——只收起本次、不落标记，下次启动还会出现。已写过 done 标记的老用户不受影响。
+     */
+    <div className="modal-backdrop onboarding-backdrop">
       <div
         ref={dialogRef}
         className="onboarding-card"
         role="dialog"
         aria-modal="true"
         aria-label={t('首次使用引导')}
-        onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="onboarding-head">
           <div>
@@ -186,6 +196,13 @@ export function OnboardingDialog({
                 <button type="button" className="ghost-button small" onClick={() => onOpenSample()} disabled={!hasSample || busy}>
                   {t('打开示例书')}
                 </button>
+                {/*
+                  按钮禁用时必须说明原因（新手体验 #5）：旧版只有一颗灰按钮，用户不知道是
+                  没打开示例书、还是导入没成功。禁用的同时给一句显式的前置条件说明。
+                */}
+                {!hasSample ? (
+                  <span className="field-hint" style={{ margin: 0 }}>{t('先完成上一步：打开示例书')}</span>
+                ) : null}
               </div>
             </div>
           </li>
@@ -196,13 +213,16 @@ export function OnboardingDialog({
               <h3>{t('配置真实模型（可选）')}</h3>
               <p>
                 {demo
-                  ? t('想用自己的书时再配置。选服务商、粘贴 API Key，点「测试连接」即可。')
+                  ? t('想用自己的书时再配置。选服务商、粘贴 API Key，点「测试连接」确认可用后记得保存。')
                   : t('当前已经配置了真实模型。建议先跑一章快速档，确认质量和费用，再跑整本。')}
               </p>
               <div className="onboarding-actions">
                 <button type="button" className="ghost-button small" onClick={onOpenSettings} disabled={busy}>
                   {t('打开模型设置')}
                 </button>
+                {demo ? (
+                  <span className="field-hint" style={{ margin: 0 }}>{t('「测试连接」只验证，不会自动保存。')}</span>
+                ) : null}
               </div>
             </div>
           </li>

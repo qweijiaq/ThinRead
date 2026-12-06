@@ -1,0 +1,347 @@
+/*
+ * 新手引导四件套（v0.4）：下一步横条 / 意图分流卡 / 术语 inline 解释 / 空态教程。
+ *
+ * 三条共同约束：
+ * 1. 不抢主视觉——纸色微差底 + 发丝描边，不用阴影、不用强调色大面积填充；
+ * 2. 只用 token（--paper-2/3、--line、--ink-soft、--accent-soft…），亮/夜主题自动跟随；
+ * 3. 入场统一 `fade-up`（010 已定义，reduced-motion 下全局关停）。
+ */
+
+/* ─── 下一步横条 ─────────────────────────────────────────────
+   挂在笔记面板 / 成书页 / 书架。刻意做成「一行小字 + 一条主行动」：
+   用户扫一眼就知道下一步做什么，不需要读一段说明。
+
+   入场动效不嵌套：横条自带 `fade-up`，但在成书页它挂在 `.compose-article.fade-up`
+   内部；两层同时跑会让位移看起来翻倍、时长也对不上。这条守卫把内层压回无动画，
+   入场只由最外层负责（`.fade-up` 的含义始终是「这一层是入场主体」）。 */
+.fade-up .fade-up {
+  animation: none;
+}
+
+.next-step-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+}
+
+.next-step-label {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
+}
+
+.next-step-lead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+}
+
+.next-step-primary {
+  flex: none;
+  padding: 3px var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition: background var(--dur-fast) var(--ease-out-quart);
+}
+
+.next-step-primary:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--paper-2));
+}
+
+/* 说明文字只做陪衬：主行动已经说清「做什么」，这句只补「为什么值得做」。 */
+.next-step-hint {
+  min-width: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.next-step-secondary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+
+.next-step-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.next-step-link:hover {
+  color: var(--accent-dark);
+  text-decoration-color: currentColor;
+}
+
+/* 关闭按钮用小字而不是 ×：横条很矮，× 的点击区在密集布局里容易被误触。 */
+.next-step-dismiss {
+  flex: none;
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
+.next-step-dismiss:hover {
+  background: var(--hover);
+  color: var(--ink-soft);
+}
+
+/* ─── Lab 意图分流卡 ─────────────────────────────────────────
+   位于工具列顶部、「常用」之上。卡片比工具按钮重（有边框和两行字），
+   但比页面标题轻：仍属于左侧工具区的视觉层，不进右侧主内容区。 */
+.intent-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.intent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: var(--space-3) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--paper-2);
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) var(--ease-out-quart),
+    background var(--dur-fast) var(--ease-out-quart);
+}
+
+.intent-card:hover {
+  border-color: var(--line-strong);
+  background: var(--white);
+}
+
+.intent-card.is-active {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--accent-soft);
+}
+
+.intent-card-title {
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.intent-card.is-active .intent-card-title {
+  color: var(--accent-dark);
+}
+
+.intent-card-desc {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.intent-guide-hint {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+
+/* ─── 术语 inline 解释 ───────────────────────────────────────
+   虚线小问号：hover / focus 出浮层，Esc 关闭（state 在组件里）。
+   hover 部分纯 CSS，键盘部分由 `.is-open` 驱动，两条路径共用同一个浮层。 */
+.glossary-tip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--space-2);
+  vertical-align: baseline;
+}
+
+.glossary-tip-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.glossary-tip-trigger:hover,
+.glossary-tip-trigger:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
+.glossary-tip-bubble {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: -6px;
+  z-index: var(--z-dropdown);
+  display: none;
+  width: max-content;
+  max-width: 240px;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--white);
+  box-shadow: var(--shadow-sm, 0 2px 10px rgba(27, 26, 23, 0.08));
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  line-height: 1.55;
+  text-align: left;
+  white-space: normal;
+}
+
+.glossary-tip-bubble strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+/* hover 与键盘聚焦共用一份浮层：`.is-open` 只在键盘走 Tab 时由 state 加上，
+   鼠标用户完全由 :hover 驱动，避免「点了问号还留着浮层」。
+
+   `is-suppressed` 是 Esc 的落点：按下时焦点仍在按钮上，`:focus-within` 依旧为真，
+   只清 state 关不掉浮层。这里把它排在最后并压成 `display: none`（与上面三条同特异性
+   (0,3,0)，靠书写顺序胜出）；焦点离开或再次聚焦即复位。 */
+.glossary-tip:hover .glossary-tip-bubble,
+.glossary-tip:focus-within .glossary-tip-bubble,
+.glossary-tip-bubble.is-open {
+  display: block;
+}
+
+.glossary-tip.is-suppressed .glossary-tip-bubble {
+  display: none;
+}
+
+/* ─── 空态 = 教程 ────────────────────────────────────────────
+   Library / NotesLibrary / StatsView 的空态共用同一套「一句话 + 三步箭头 + 主按钮」。
+   步骤之间用细箭头连接，读起来是一条路径而不是三块并列说明。 */
+.howto-lead {
+  margin: 0 0 var(--space-5);
+  color: var(--ink-soft);
+  font-size: var(--text-md);
+  line-height: 1.7;
+}
+
+.howto-steps {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-5);
+  padding: 0;
+  list-style: none;
+}
+
+.howto-step {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex: 1 1 200px;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+}
+
+.howto-step-index {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.howto-step-body {
+  min-width: 0;
+}
+
+.howto-step-body strong {
+  display: block;
+  color: var(--ink);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.howto-step-body span {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+/* 步骤之间的箭头：只在放得下的时候出现（窄屏换行后连接符会指向空处）。 */
+.howto-arrow {
+  display: none;
+  align-self: center;
+  color: var(--line-strong);
+  font-size: var(--text-sm);
+}
+
+@media (min-width: 860px) {
+  .howto-arrow {
+    display: inline;
+  }
+}
+
+.howto-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+/* 笔记库的空态复用了既有 `.notes-library-empty`（560px 宽、居中、13px），
+   三步卡片放不进去：这里把容器放开到能放下三列，并撤掉居中排版——
+   步骤内部是左对齐的正文，居中的容器会让第 2、3 步看起来像悬挂在中间。 */
+.notes-library-empty.howto {
+  max-width: 860px;
+  padding: var(--space-7) 0 var(--space-8);
+  font-size: var(--text-md);
+  text-align: left;
+}
+
+/* 统计页的空态教程放在页头下方，与上方说明留一口气。 */
+.stats-firstrun {
+  margin: var(--space-2) 0 var(--space-6);
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+}

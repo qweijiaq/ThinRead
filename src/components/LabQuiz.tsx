@@ -1,8 +1,12 @@
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
-import type { LabAnswerCheck, LabArtifact, LabQuiz as LabQuizData } from '../../shared/types.js'
+import type { LabAnswerCheck, LabArtifact, LabQuiz as LabQuizData, SettingsView } from '../../shared/types.js'
+import { PROVIDER_PRESETS } from '../../shared/types.js'
+import { collectStepUsage, diffStepUsage, receiptText, type StepUsage } from '../lib/ai-cost.js'
+import { requestOpenSettings } from '../lib/app-events.js'
 import { onContentCurrent } from '../lib/content-events.js'
+import { GenerationPreflight } from './GenerationPreflight.js'
 import { Select } from './Select.js'
 
 interface LabQuizProps {
@@ -23,6 +27,15 @@ const VERDICT_LABEL: Record<LabAnswerCheck['verdict'], string> = {
 
 /** 未知 verdict（旧格式 / AI 返回异常结构被持久化）的兜底标签。 */
 const VERDICT_FALLBACK = '已批改'
+
+/**
+ * 出题与批改的 trace step 名（见 electron/ipc.ts 的 `lab:quiz` / `lab:quiz-check`）。
+ *
+ * `collectStepUsage` 的匹配规则是「全等 或 `前缀:` 开头」，所以 `lab-quiz`
+ * **匹配不到** `lab-quiz-check`：只传前者会把每次「检查」的调用漏掉，
+ * 花费回执的金额与调用数系统性偏低。
+ */
+const RECEIPT_STEPS = ['lab-quiz', 'lab-quiz-check']
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : ''
@@ -120,6 +133,15 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
   const [refreshTick, setRefreshTick] = useState(0)
   const [history, setHistory] = useState<LabArtifact[]>([])
   const [selectedHistoryId, setSelectedHistoryId] = useState('')
+  const [settings, setSettings] = useState<SettingsView | null>(null)
+  /** 本章正文字数：预检弹窗的 token 估算要用真实的输入规模，而不是 0。 */
+  const [chapterChars, setChapterChars] = useState(0)
+  /** 出题前的付费确认；非空即弹窗打开。 */
+  const [preflightOpen, setPreflightOpen] = useState(false)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [settingsTick, setSettingsTick] = useState(0)
+  /** 出题/批改前的用量快照：回执 = 现在 - 它（state 只用于展示，值放 ref 避免多余重渲染）。 */
+  const baselineRef = useRef<StepUsage | null>(null)
   const chapterIdRef = useRef(chapterId)
   /** 每次渲染同步最新题目，供 `check()`/`generate()` 的 await 之后核对是否过期。 */
   const quizRef = useRef<LabQuizData | null>(quiz)
@@ -128,6 +150,22 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
     chapterIdRef.current = chapterId
     quizRef.current = quiz
   })
+
+  useEffect(() => {
+    let cancelled = false
+    void bridge
+      .getSettings()
+      .then((value) => {
+        if (!cancelled) setSettings(value)
+      })
+      .catch(() => {
+        // 取不到设置时按「未配置价格」处理，确认弹窗仍会弹出并显示「无法估算」。
+        if (!cancelled) setSettings(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [settingsTick])
 
   useEffect(() => {
     let cancelled = false
@@ -142,6 +180,15 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
     setSelectedHistoryId('')
     // 上一章加载失败的提示也要清掉，否则新章节明明正常、页面上却一直挂着「加载失败」。
     setError(null)
+    void bridge.getChapter(chapterId).then((chapter) => {
+      if (cancelled) return
+      // 预检弹窗的 token 估算要用本章真实规模：出题实际读的是原文 + 读薄稿 + 卡片。
+      const text = chapter.translatedText ?? chapter.text ?? ''
+      setChapterChars(Number.isFinite(text.length) ? text.length : 0)
+    }).catch(() => {
+      // 取不到正文时按 0 处理：预检会显示 1.8k 固定 prompt 的最低估算，不会跳过确认。
+      if (!cancelled) setChapterChars(0)
+    })
     void bridge.listLabArtifacts('adaptive-quiz', 50).then((items) => {
       if (cancelled) return
       setHistory(items.filter((item) => item.scope === chapterId))
@@ -273,11 +320,47 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
       setArtifactId(null)
       setSelectedHistoryId('')
       setQuiz(next)
+      void refreshReceipt()
     } catch (err) {
       if (chapterIdRef.current === scope) setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
+  }
+
+  /**
+   * 会话花费回执：出题与批改都算进本次结果（`RECEIPT_STEPS`）。
+   * 只做差集，不臆造金额；读不到用量时保持上一条。
+   */
+  async function refreshReceipt(): Promise<void> {
+    // 基线未落时不出回执：`?? 0` 会把「今天全部 lab-quiz 用量」算成这一次的花费。
+    const baseline = baselineRef.current
+    if (!baseline) return
+    try {
+      const summary = await bridge.getAiUsage(1)
+      const after = collectStepUsage(summary, RECEIPT_STEPS)
+      const delta = diffStepUsage(baseline, after)
+      const text = receiptText(delta, summary.totalUnpricedCalls === 0 || delta.cost > 0)
+      if (text) setReceipt(text)
+    } catch {
+      // 用量读不到 = 没有数据，不弹错误。
+    }
+  }
+
+  /** 点「开始出题」/「重新生成」的统一入口：先预检（演示模式跳过），确认后才真正调用模型。 */
+  function requestGenerate(): void {
+    if (busy) return
+    if (settings?.demo) {
+      void generate()
+      return
+    }
+    void bridge
+      .getAiUsage(1)
+      .then((summary) => {
+        baselineRef.current = collectStepUsage(summary, RECEIPT_STEPS)
+      })
+      .catch(() => undefined)
+      .finally(() => setPreflightOpen(true))
   }
 
   async function check(index: number): Promise<void> {
@@ -297,6 +380,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
       if (quizRef.current?.questions[index]?.question !== asked) return
       if (!result) return
       setChecks((current) => ({ ...current, [index]: result }))
+      void refreshReceipt()
     } catch (err) {
       if (chapterIdRef.current === scope) setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -311,7 +395,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
           {chapterTitle ? `《${bookTitle}》 · ${chapterTitle} · ` : ''}
           {t('生成 5 道需要理解才能回答的问题，不考死记硬背。')}
         </span>
-        <button type="button" className="primary-button small" onClick={() => void generate()} disabled={busy}>
+        <button type="button" className="primary-button small" onClick={requestGenerate} disabled={busy}>
           {busy ? t('出题中…') : quiz ? t('重新生成') : t('开始出题')}
         </button>
         {busy ? (
@@ -360,6 +444,11 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
         </div>
       ) : null}
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
+      {receipt ? (
+        <p className="field-hint" role="status" aria-live="polite">
+          {receipt}
+        </p>
+      ) : null}
       {!quiz && !busy ? (
         <p className="lab-empty">
           {/*
@@ -436,6 +525,36 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
           })}
         </div>
       ) : null}
+      <GenerationPreflight
+        open={preflightOpen}
+        heading={t('开始出题？')}
+        title={t('会根据这一章的原文、读薄稿和卡片生成 5 道问题。')}
+        chars={chapterChars}
+        model={settings?.labModel || settings?.model || t('未配置模型')}
+        provider={
+          settings
+            ? PROVIDER_PRESETS.find((item) => item.id === settings.provider)?.label ?? settings.provider
+            : ''
+        }
+        pricing={settings?.labModel || settings?.model ? settings.aiPricing[settings.labModel || settings.model] : undefined}
+        showDontAsk={false}
+        notice={
+          <p>
+            {t('出题会读取本章原文与读薄稿；每次「检查」回答也会再调用一次模型。费用按本组题目的累计调用计。')}
+          </p>
+        }
+        confirmLabel={t('开始生成')}
+        onConfirm={() => {
+          setPreflightOpen(false)
+          void generate()
+        }}
+        onCancel={() => setPreflightOpen(false)}
+        onOpenSettings={() => {
+          setPreflightOpen(false)
+          setSettingsTick((value) => value + 1)
+          requestOpenSettings({ focus: 'models' })
+        }}
+      />
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { ReaderMarkStyle } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
@@ -20,6 +20,9 @@ interface ReaderSelectionToolbarProps {
   onNotify(message: string): void
 }
 
+/** 主区最多 5 个动作：再多就会盖住正文，且用户自己也不会在浮条上找第 6 个按钮。 */
+const PRIMARY_LIMIT = 5
+
 /** 选中正文后浮出的操作条；只负责展示和转发，状态仍由 Reader 持有。 */
 export function ReaderSelectionToolbar({
   x,
@@ -35,6 +38,18 @@ export function ReaderSelectionToolbar({
   onDismiss,
   onNotify,
 }: ReaderSelectionToolbarProps): JSX.Element {
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!moreOpen) return
+    function onPointerDown(event: PointerEvent): void {
+      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [moreOpen])
+
   /**
    * 统一的关闭语义：先清掉页面上的原生选区再 `onDismiss()`。
    * 原来「高亮/划线/删除/清除」走 `close()`，「问 AI / 分享 / 朗读 / 复制」只 `onDismiss()`，
@@ -67,45 +82,74 @@ export function ReaderSelectionToolbar({
   /**
    * 工具条的动作表（#238）：9 个按钮原本是逐字复制的「onClick → 执行动作 → close()」模板，
    * 加一个动作要改四五处，且是历史上有过的「有的动作不 close、选区残留」的根因。
-   * 这里只描述动作本身，`close()` 由下面的渲染统一调用；条件动作（清除高亮）
-   * 通过展开运算拼进数组，顺序与改前的 DOM 顺序一致。
+   * 这里只描述动作本身，`close()` 由下面的渲染统一调用。
+   *
+   * `primary` 标记高频动作：前 5 个留在浮条上，其余进「更多」——9 个平铺时浮条能盖住两行正文，
+   * 而「删除 / 清除 / 朗读」这类低频动作用户根本不会在一排 9 个里找。
    */
-  const actions: { key: string; label: string; title?: string; run(): void }[] = [
-    { key: 'highlight', label: t('高亮'), run: () => onCreateMark('highlight', selection) },
-    { key: 'underline', label: t('划线'), run: () => onCreateMark('underline', selection) },
+  const actions: { key: string; label: string; title?: string; primary: boolean; run(): void }[] = [
+    { key: 'highlight', label: t('高亮'), primary: true, run: () => onCreateMark('highlight', selection) },
+    { key: 'underline', label: t('划线'), primary: true, run: () => onCreateMark('underline', selection) },
+    { key: 'ask', label: t('问 AI'), primary: true, run: () => onAsk(selection) },
+    { key: 'margin-note', label: t('AI 批注'), primary: true, run: () => onMarginNote(selection) },
+    { key: 'share', label: t('分享'), primary: true, run: () => onShareQuote(selection) },
     {
       key: 'strikethrough',
       label: t('删除'),
       title: t('给选中文字加删除线'),
+      primary: false,
       run: () => onCreateMark('strikethrough', selection),
     },
     ...(selectedMarkIds.length > 0
-      ? [{ key: 'clear', label: t('清除'), run: () => onClearMarks(selectedMarkIds) }]
+      ? [{ key: 'clear', label: t('清除'), primary: false, run: () => onClearMarks(selectedMarkIds) }]
       : []),
-    { key: 'ask', label: t('问 AI'), run: () => onAsk(selection) },
-    { key: 'margin-note', label: t('AI 批注'), run: () => onMarginNote(selection) },
-    { key: 'share', label: t('分享'), run: () => onShareQuote(selection) },
-    { key: 'listen', label: t('朗读'), run: () => onListenSelection(selection) },
+    { key: 'listen', label: t('朗读'), primary: false, run: () => onListenSelection(selection) },
     // 复制是唯一异步的动作：`copySelection()` 自己负责 await 与成功/失败提示，
     // 这里的 close() 仍然先执行（清选区、收工具条），不会等剪贴板写完。
-    { key: 'copy', label: t('复制'), run: () => void copySelection() },
+    { key: 'copy', label: t('复制'), primary: false, run: () => void copySelection() },
   ]
+  const primary = actions.filter((action) => action.primary).slice(0, PRIMARY_LIMIT)
+  const overflow = actions.filter((action) => !primary.includes(action))
+
+  function run(action: (typeof actions)[number]): void {
+    setMoreOpen(false)
+    action.run()
+    close()
+  }
 
   return (
     <div className="selection-toolbar" role="toolbar" aria-label={t('选中文本操作')} style={{ left: x, top: y }}>
-      {actions.map((action) => (
-        <button
-          key={action.key}
-          type="button"
-          title={action.title}
-          onClick={() => {
-            action.run()
-            close()
-          }}
-        >
+      {primary.map((action) => (
+        <button key={action.key} type="button" title={action.title} onClick={() => run(action)}>
           {action.label}
         </button>
       ))}
+      {overflow.length > 0 ? (
+        <div className="selection-more" ref={moreRef}>
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            title={t('更多操作')}
+            onClick={() => setMoreOpen((value) => !value)}
+          >
+            {t('更多')}
+          </button>
+          {moreOpen ? (
+            <div className="selection-more-items" role="menu" aria-label={t('更多操作')}>
+              {overflow.map((action) => (
+                <button key={action.key} type="button" role="menuitem" title={action.title} onClick={() => run(action)}>
+                  {action.label}
+                </button>
+              ))}
+              {/* 用户会在浮条上找「生成卡片」：这里直接说明它属于读薄流程，避免以为功能缺失。 */}
+              <button type="button" role="menuitem" disabled title={t('卡片随读薄自动生成')}>
+                {t('卡片随读薄自动生成')}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }

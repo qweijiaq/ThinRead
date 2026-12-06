@@ -7,6 +7,7 @@ import { getDailyGoal, subscribePreferences } from '../lib/preferences.js'
 import { readingPlanDateKey, readingPlanMinutes } from '../lib/reading-plan.js'
 import { getReadingSummary, readingMinutes } from '../lib/reading-stats.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { NextStepBar } from './NextStepBar.js'
 import { Select } from './Select.js'
 import { SkeletonBlock } from './Skeleton.js'
 
@@ -131,6 +132,20 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
    */
   const reading = useMemo(() => getReadingSummary(), [books])
   const goalMinutes = useSyncExternalStore(subscribePreferences, getDailyGoal, getDailyGoal)
+  /**
+   * 「刚读完的那本书」：书架是用户离开阅读器后第一眼看到的地方，读完还没成书时
+   * 在这里给一次「写成文章」的提示——否则读者读完就停在书架上，不知道还能往下走。
+   *
+   * 只取**最近一次打开**的读完书（`lastOpenedAt` 最大），不是所有读完的书：
+   * 书架上常年躺着三五本读完的书，逐本提示会变成一列横幅。已归档的不算（用户明确收起了它）。
+   */
+  const finishedBook = useMemo(() => {
+    return (
+      books
+        .filter((book) => book.shelfStatus === 'finished' && book.chapterCount > 0)
+        .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''))[0] ?? null
+    )
+  }, [books])
   const [plans, setPlans] = useState<ReadingPlanRecord[]>([])
   useEffect(() => {
     let cancelled = false
@@ -303,20 +318,43 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
         <button type="button" className="text-button muted welcome-trash-link" onClick={onOpenTrash}>
           {t('最近删除')}
         </button>
-        <div className="welcome-grid">
-          <div>
-            <h3>{t('按章生成')}</h3>
-            <p>{t('读到哪一章生成到哪一章，摘要、论点、问题都附原文，可逐条修改。')}</p>
-          </div>
-          <div>
-            <h3>{t('边读边写')}</h3>
-            <p>{t('选中正文就能记想法，笔记和原文互相跳转，阅读位置不丢。')}</p>
-          </div>
-          <div>
-            <h3>{t('笔记互链')}</h3>
-            <p>{t('用 [[笔记标题]] 互相引用，自动出现反向链接和跨章相关笔记。')}</p>
-          </div>
+        {/* 空态=教程：一句话说清路径，再用 1-2-3 步和箭头把「从导入到发出去」串起来。
+            以前是三块并列说明，读起来像功能清单，不像一条可走的路径。 */}
+        <p className="howto-lead">{t('三步就能把一本书变成自己的文章：')}</p>
+        <ol className="howto-steps">
+          <li className="howto-step">
+            <span className="howto-step-index" aria-hidden="true">1</span>
+            <span className="howto-step-body">
+              <strong>{t('导入一本书')}</strong>
+              <span>{t('拖入 EPUB、PDF 或纯文本，自动拆好章节；书和笔记都留在本机。')}</span>
+            </span>
+          </li>
+          <li className="howto-arrow" aria-hidden="true">→</li>
+          <li className="howto-step">
+            <span className="howto-step-index" aria-hidden="true">2</span>
+            <span className="howto-step-body">
+              <strong>{t('读薄得到草稿和卡片')}</strong>
+              <span>{t('点「读薄这一章」，AI 把正文压成带原文引用的草稿，并提炼成一张张卡片。')}</span>
+            </span>
+          </li>
+          <li className="howto-arrow" aria-hidden="true">→</li>
+          <li className="howto-step">
+            <span className="howto-step-index" aria-hidden="true">3</span>
+            <span className="howto-step-body">
+              <strong>{t('成书写成文章、做分享图')}</strong>
+              <span>{t('把章节和卡片整理成整本书稿，也能一键导出分享卡和小红书图文。')}</span>
+            </span>
+          </li>
+        </ol>
+        <div className="howto-actions">
+          {/* 主按钮不在这里重复：上面 hero 区的「导入一本书」就是这页唯一的主行动。
+              重复两个同文案的主按钮，用户会停下来想「这两个有区别吗」。 */}
+          <span className="field-hint">{t('先导入，剩下的每一步都会在对应页面上提示你。')}</span>
         </div>
+        {/* 高级用法降级成小字：`[[笔记标题]]` 互链不是新手要理解的概念，但不写又会让人找不到入口。 */}
+        <p className="welcome-footnote">
+          {t('进阶：笔记之间可以用 [[笔记标题]] 互相引用，会自动出现反向链接和相关笔记。')}
+        </p>
       </main>
     )
   }
@@ -421,6 +459,19 @@ export function Library({ books, loading = false, importing, onOpen, onImport, o
             {t('继续')}
           </button>
         </section>
+      ) : null}
+      {/* 读完的书在书架上也给一次「下一步」：读完就停在这里是最常见的流失点。
+          白名单只留本页能兑现的两个动作（跳成书页 / 继续读）。 */}
+      {finishedBook ? (
+        <NextStepBar
+          bookId={finishedBook.id}
+          input={{ chapterCount: finishedBook.chapterCount, finished: true }}
+          allow={['compose', 'open-reader', 'open-library']}
+          onAction={(action) => {
+            if (action === 'compose') onCompose(finishedBook.id)
+            else if (action === 'open-reader') onOpen(finishedBook.id)
+          }}
+        />
       ) : null}
       {todayPlans.length > 0 ? (
         <section className="library-plan" aria-label={t('今日阅读计划')}>

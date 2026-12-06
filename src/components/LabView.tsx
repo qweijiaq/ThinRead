@@ -9,6 +9,7 @@ import { LabMergeConcepts } from './LabMergeConcepts.js'
 import { LabPdfPage } from './LabPdfPage.js'
 import { LabQuiz } from './LabQuiz.js'
 import { LabReport } from './LabReport.js'
+import { IntentGuide } from './IntentGuide.js'
 import { Select } from './Select.js'
 
 /**
@@ -141,13 +142,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
         key={item.id}
         type="button"
         className={item.id === toolId ? 'is-active' : ''}
-        onClick={() => {
-          setToolId(item.id)
-          setVisited((current) => (current.has(item.id) ? current : new Set(current).add(item.id)))
-          if (item.id === 'author-roundtable' && bookIds.length === 0 && books.length > 0) {
-            setBookIds([bookId || books[0]!.id])
-          }
-        }}
+        onClick={() => selectTool(item.id)}
         title={t(item.description)}
       >
         {t(item.title)}
@@ -155,11 +150,30 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
     )
   }
 
+  /**
+   * 选中工具（工具墙按钮与意图分流卡共用同一条路径）。
+   *
+   * 三件事必须同时做，漏一件就会出现「点了卡片但右侧还是旧工具」或「章节下拉空着」
+   * 的问题：换工具、把 pane 挂进 visited（pane 只有 id === toolId 时才渲染）、
+   * 给需要章节的工具预先选好当前书的第一个可见章节——用户点「听播客」是想立刻听，
+   * 不该再被要求手动选一次章节。
+   */
+  function selectTool(id: LabToolId): void {
+    setToolId(id)
+    setVisited((current) => (current.has(id) ? current : new Set(current).add(id)))
+    const definition = labTool(id)
+    if (definition?.chapter && !chapterId && chapters.length > 0) setChapterId(chapters[0]!.id)
+    // 作者圆桌是多书工具：没勾过书时用当前书兜底，否则点进去看到的是一排空选择。
+    if (id === 'author-roundtable' && bookIds.length === 0 && books.length > 0) {
+      setBookIds([bookId || books[0]!.id])
+    }
+  }
+
   return (
     <main className="lab-view">
       <header className="lab-header fade-up">
         <div>
-          <h1>{t('AI 阅读工作台')}</h1>
+          <h1>{t('AI 工作台')}</h1>
           <p>{t('研究、深读、练习和整理，四类任务共用同一份书与笔记。')}</p>
         </div>
         <div className="lab-header-actions">
@@ -179,6 +193,8 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
 
       <div className={`lab-layout${railCollapsed ? ' is-rail-collapsed' : ''}`}>
         <nav className="lab-rail fade-up" style={{ animationDelay: '45ms' }}>
+          {/* 意图分流卡放「常用」之上：先问「你想做什么」，再给 19 个工具名词。 */}
+          <IntentGuide onSelect={selectTool} activeTool={toolId} />
           {recommended.length > 0 ? (
             <div className="lab-rail-group lab-rail-recommended">
               <span>{t('常用')}</span>

@@ -25,8 +25,12 @@ import { Select } from './Select.js'
 import { TextDiffDialog } from './TextDiffDialog.js'
 import { contentToMarkdown } from '../lib/content-view.js'
 import { EMPTY_GENERATION, parseComposeArtifact, versionLabel, type GenerationView } from '../lib/book-compose.js'
+import { costAmountText, costRangeLabel, estimateRequestCostRange, usageCost } from '../lib/ai-cost.js'
+import type { SettingsView } from '../../shared/types.js'
 import { todayStamp } from '../lib/export.js'
 import { BOOK_GENRE_OPTIONS, bookGenreLabel } from '../lib/genres.js'
+import { GlossaryTip } from './GlossaryTip.js'
+import { NextStepBar } from './NextStepBar.js'
 import { Markdown } from './Markdown.js'
 
 /**
@@ -195,6 +199,10 @@ export function BookCompose({
   const [notice, setNotice] = useState<string | null>(null)
   const [chaptersCollapsed, setChaptersCollapsed] = useState(false)
   const [publishOpen, setPublishOpen] = useState(false)
+  /** 设置里的单价表：成书页只用来把「约 N 次请求」换算成 ¥ 区间，不参与请求构造。 */
+  const [settings, setSettings] = useState<SettingsView | null>(null)
+  const [shareMenuOpen, setShareMenuOpen] = useState(false)
+  const shareMenuRef = useRef<HTMLDivElement | null>(null)
   const autoComposeRef = useRef(false)
   const composeOptionsRef = useRef(composeOptions)
   const dirtyRef = useRef(false)
@@ -254,6 +262,34 @@ export function BookCompose({
   const mergeRequests = estimateComposeRequests(
     visible.map((chapter) => condensedByChapter.get(chapter.id)?.content.length ?? 0),
   )
+  /**
+   * 成书合并的 ¥ 区间（#cost）：原来只报「约 N 次请求」，用户得自己去设置里翻单价再心算。
+   * 口径与预检同源（`src/lib/ai-cost.ts`）：输入 = 各批次读薄稿字数 + 每请求 1.8k 固定 prompt，
+   * 输出按输入的 0.4–0.8 倍给带宽（改写幅度因书而异）。没填单价 / 本地模型时返回 null，
+   * 界面退回「无法估算」而不是给一个 ¥0。
+   */
+  /**
+   * 已经跑完的那版成稿花了多少：`result.usage` 是主进程记的真实 token，单价取成书模型。
+   * 没有 usage（旧版本存的成稿）或没填价格时返回 null，不显示「¥0」。
+   */
+  const composeUsageCost = result?.usage
+    ? usageCost(result.usage, settings?.aiPricing?.[settings.composeModel || settings.model] ?? null)
+    : null
+  const composeSpentText = composeUsageCost ? costAmountText(composeUsageCost) : null
+  const composeCostRange = estimateRequestCostRange({
+    requests: mergeRequests,
+    chars: sourceChars,
+    pricing: settings?.aiPricing?.[settings.composeModel || settings.model] ?? null,
+  })
+  const composeCostText = costRangeLabel(composeCostRange)
+  /** 同一口径再给「补生成未完成章节」的区间：`missing` 次请求，输入是这些章的原文。 */
+  const generateCostText = costRangeLabel(
+    estimateRequestCostRange({
+      requests: missing,
+      chars: pendingChars,
+      pricing: settings?.aiPricing?.[settings.notesModel || settings.model] ?? null,
+    }),
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -306,6 +342,22 @@ export function BookCompose({
   useEffect(() => {
     void loadCompose()
   }, [loadCompose, composeTick])
+
+  /** 单价表只读一次（成书页不涉及改设置）；失败时按「无法估算」处理，不影响其它功能。 */
+  useEffect(() => {
+    let cancelled = false
+    void bridge
+      .getSettings()
+      .then((value) => {
+        if (!cancelled) setSettings(value)
+      })
+      .catch(() => {
+        if (!cancelled) setSettings(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // 成书合并任务保存在主进程：切走再回来时重新接上进度或结果。
   useEffect(() => {
@@ -890,6 +942,26 @@ export function BookCompose({
     void compose()
   }
 
+  /**
+   * 「分享与导出」菜单：沿用阅读区 `.reader-more` 的按钮 + 浮层写法（同一个浮层样式），
+   * 菜单项点击后必须显式收起——弹了分享卡再回来时不该还留着一层菜单浮在页面上。
+   */
+  function closeShareMenu(): void {
+    setShareMenuOpen(false)
+  }
+
+  useEffect(() => {
+    if (!shareMenuOpen) return
+    function onPointerDown(event: PointerEvent): void {
+      const node = shareMenuRef.current
+      if (!node) return
+      if (event.target instanceof Node && node.contains(event.target)) return
+      setShareMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [shareMenuOpen])
+
   const progressPercent = generation.total > 0 ? Math.round((generation.done / generation.total) * 100) : 0
 
   return (
@@ -917,12 +989,64 @@ export function BookCompose({
           <button type="button" className="ghost-button small" onClick={onSplitBook}>
             {t('拆分本书')}
           </button>
-          <button type="button" className="ghost-button small" onClick={onShareBook}>
-            {t('分享这本书')}
-          </button>
-          <button type="button" className="ghost-button small" onClick={onOpenXhsBook}>
-            {t('小红书图文')}
-          </button>
+          {/*
+            「分享与导出」收拢入口：原来头部（分享这本书 / 小红书图文）与成稿结果区
+            （发布包 / 分享卡 / 小红书图文）各有一套同义按钮，同一个动作能在两处点到、
+            名字还不一样。现在只剩这一个 primary 入口，菜单里按动作列出四项；
+            没有成稿时「发布包」置灰（它导出的就是右栏那份 markdown）。
+          */}
+          <div className="reader-more" ref={shareMenuRef}>
+            <button
+              type="button"
+              className="primary-button small"
+              aria-haspopup="menu"
+              aria-expanded={shareMenuOpen}
+              onClick={() => setShareMenuOpen((value) => !value)}
+            >
+              {t('分享与导出')}
+            </button>
+            {shareMenuOpen ? (
+              <div className="reader-more-menu" role="menu" aria-label={t('分享与导出')}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  title={t('把书名和关键卡片做成一张图')}
+                  onClick={() => {
+                    closeShareMenu()
+                    onShareBook()
+                  }}
+                >
+                  <span className="reader-more-icon">〰</span>
+                  <span>{t('分享卡')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  title={t('整本书的多张竖版图文')}
+                  onClick={() => {
+                    closeShareMenu()
+                    onOpenXhsBook()
+                  }}
+                >
+                  <span className="reader-more-icon">▤</span>
+                  <span>{t('小红书图文')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!result}
+                  title={result ? t('index.html、封面与上传说明') : t('先合并出成稿，才能导出发布包')}
+                  onClick={() => {
+                    closeShareMenu()
+                    setPublishOpen(true)
+                  }}
+                >
+                  <span className="reader-more-icon">⤓</span>
+                  <span>{t('发布包')}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -1092,7 +1216,7 @@ export function BookCompose({
         <section className="compose-article fade-up" style={{ animationDelay: '100ms' }}>
           <div className="compose-section-head">
             <div>
-              <h2>{t('整本成稿')}</h2>
+              <h2>{t('整本成稿')}<GlossaryTip term="成书" /></h2>
               <p>{t('把所有读薄稿合成一篇完整文章，统一语气、补过渡、去掉 AI 味。')}</p>
             </div>
             {history.length > 1 ? (
@@ -1179,7 +1303,9 @@ export function BookCompose({
           ) : null}
           <p className="compose-estimate">
             {t('预计')} {missing} {t('次章节生成')}
-            {pendingChars > 0 ? ` ${t('（约')} ${pendingChars.toLocaleString()} ${t('字原文）')}` : ''} · {t('合并约')} {mergeRequests} {t('次请求。')} {t('实际 token 和费用取决于模型；长书会按章节串行执行，期间可以取消。')}
+            {pendingChars > 0 ? ` ${t('（约')} ${pendingChars.toLocaleString()} ${t('字原文）')}` : ''}
+            {generateCostText ? ` · ${t('章节生成预估')} ${generateCostText}` : ''} · {t('合并约')} {mergeRequests} {t('次请求')}
+            {composeCostText ? ` · ${t('合并预估')} ${composeCostText}` : ''}。 {t('实际 token 和费用取决于模型；长书会按章节串行执行，期间可以取消。')}
           </p>
           {sourceChars > 0 ? (
             <p className="compose-target-hint">
@@ -1215,6 +1341,25 @@ export function BookCompose({
 
           {result ? (
             <div className="compose-result">
+              {/* 成书完成后在这里接下一步：下一步该发出去还是再磨一版。 */}
+              <NextStepBar
+                bookId={book.id}
+                input={{
+                  chapterCount: visible.length,
+                  hasCondensed: generatedChapters > 0,
+                  hasCards: totalCards > 0,
+                  hasCompose: true,
+                  hasPublication: false,
+                }}
+                allow={['publish', 'compose', 'open-reader']}
+                onAction={(action) => {
+                  // 全部走本页现有路径：发布台账是既有弹窗，重合并是既有 compose()，
+                  // 「回原文」就是本页左上角那条既有的「回到阅读」。
+                  if (action === 'publish') setPublishOpen(true)
+                  else if (action === 'compose') void compose(true)
+                  else if (action === 'open-reader') onBack()
+                }}
+              />
               <div className="compose-result-head">
                 <div>
                   <strong>{result.title}</strong>
@@ -1222,6 +1367,8 @@ export function BookCompose({
                     {result.sourceChapters} {t('章 ·')} {result.sourceChars.toLocaleString()} → {result.outputChars.toLocaleString()} {t('字')}
                     {result.durationMs > 0 ? ` · ${Math.round(result.durationMs / 1000)}s` : ''}
                     {result.usage?.totalTokens ? ` · ${result.usage.totalTokens.toLocaleString()} tokens` : ''}
+                    {/* 成稿的 token 已在 `result.usage` 里：顺手按同一单价表折成金额，不再只给 token 数。 */}
+                    {composeSpentText ? ` · ${composeSpentText}` : ''}
                   </span>
                 </div>
                 <div className="compose-result-actions">
@@ -1316,15 +1463,7 @@ export function BookCompose({
                 <button type="button" className="ghost-button small" onClick={() => void exportPdf()} disabled={busyAction === 'pdf'}>
                   {busyAction === 'pdf' ? t('排版中…') : t('导出排版 PDF')}
                 </button>
-                <button type="button" className="ghost-button small" onClick={() => setPublishOpen(true)}>
-                  {t('发布包')}
-                </button>
-                <button type="button" className="ghost-button small" onClick={onShareBook}>
-                  {t('分享卡')}
-                </button>
-                <button type="button" className="ghost-button small" onClick={onOpenXhsBook}>
-                  {t('小红书图文')}
-                </button>
+                {/* 分享类入口统一收进头部那个「分享与导出」菜单，这里只留文件导出动作。 */}
               </div>
             </div>
           ) : (

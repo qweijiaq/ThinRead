@@ -4,6 +4,7 @@ import { useEffect, useState, type JSX } from 'react'
 import type { AiUsageSummary, BookComposeOptions, FormatChapterOptions } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
+import { onOpenTaskCenter, requestOpenSettings } from '../lib/app-events.js'
 
 export interface TaskFailure {
   chapterId: string
@@ -104,6 +105,23 @@ function isFinished(status: BackgroundTask['status']): boolean {
   return STATUS_FINISHED[status] ?? false
 }
 
+/**
+ * 「这次失败能不能靠换模型/补价格解决」的判据。
+ *
+ * 只在命中时给「打开设置」：网络断开、磁盘写满、章节被删这类错误换模型毫无用处，
+ * 多一个按钮只会把用户引到设置里白找一圈。正则覆盖三类典型文案——鉴权（Key/401/403）、
+ * 计价（额度/余额/quota/价格/单价）、模型与上下文（模型名不可用、token 超限、限流）。
+ * `model` 用左侧边界是刻意的：`model` 在英文里也会出现在「modal」这类词里，
+ * 直接裸匹配会把 UI 文案误判成模型问题。
+ */
+const MODEL_ISSUE_PATTERN =
+  /模型|\bmodel|api.?key|鉴权|密钥|unauthorized|forbidden|\b40[13]\b|\b429\b|额度|余额|quota|balance|token|上下文|context|限流|rate.?limit|单价/i
+
+/** 失败文案是否与模型/计价有关（导出给 `tests/task-center.test.ts` 锁住误判）。 */
+export function isModelIssueMessage(message: string): boolean {
+  return MODEL_ISSUE_PATTERN.test(message)
+}
+
 /** 进度条的最小可见宽度（%）：1/300 这种极低进度也要能看出「在跑」。 */
 const MIN_PROGRESS_PERCENT = 4
 
@@ -123,6 +141,9 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
   const [open, setOpen] = useState(false)
   const [usage, setUsage] = useState<AiUsageSummary | null>(null)
   const [usageError, setUsageError] = useState<string | null>(null)
+
+  /** 失败 toast 的「查看任务」：别的组件发事件，这里把面板展开（不必传回调穿整棵树）。 */
+  useEffect(() => onOpenTaskCenter(() => setOpen(true)), [])
 
   useEffect(() => {
     if (!open) {
@@ -222,6 +243,15 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
           ) : null}
           {tasks.map((task) => {
             const percent = task.total > 0 ? Math.round((task.done / task.total) * 100) : 0
+            /**
+             * 失败信息里出现模型相关检索词时才给设置入口。`messageOf` 已经把常见技术错误
+             * 翻译成中文可行动文案（鉴权 / 额度 / 上下文 / 限流），老版本存档里可能还是
+             * SDK 英文原文，所以两类都往同一张正则上试。
+             */
+            const hasModelIssue =
+              task.status === 'error' &&
+              (Boolean(task.failures?.some((failure) => isModelIssueMessage(failure.message))) ||
+                isModelIssueMessage(task.detail))
             return (
               <div key={task.id} className={`task-row status-${task.status}`}>
                 <div className="task-row-head">
@@ -230,17 +260,80 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                 </div>
                 {task.detail ? <p>{task.detail}</p> : null}
                 {task.failures && task.failures.length > 0 ? (
-                  <ul className="task-failures">
-                    {/* key 用「章节 + 下标」（#74）：`failures` 是按章节累积的，重试后同一章节
-                        再次失败会被追加入列表，单用 `chapterId` 会产生重复 key，React 复用错行、
-                        移除时留下渲染残留。 */}
-                    {task.failures.map((failure, index) => (
-                      <li key={`${failure.chapterId}-${index}`}>
-                        <strong>{failure.title}</strong>
-                        <span>{failure.message}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    <ul className="task-failures">
+                      {/* key 用「章节 + 下标」（#74）：`failures` 是按章节累积的，重试后同一章节
+                          再次失败会被追加入列表，单用 `chapterId` 会产生重复 key，React 复用错行、
+                          移除时留下渲染残留。 */}
+                      {task.failures.map((failure, index) => {
+                        /**
+                         * 失败行自己的「重试」：只重跑这一章，仍然复用宿主那一条 `onRetry`。
+                         *
+                         * 关键是不能顺手把 `chapterId` 补上：宿主的 onRetry 看到 `chapterId`
+                         * 就走「单章任务」分支（`bridge.generateNotes(chapterId)`），而单章通道
+                         * 不发整本的 progress/done 事件——整本那一行会永远停在「进行中」。
+                         * 所以只在任务本来就是单章（`retryBase.chapterId` 有值）时保留它，
+                         * 整本任务只把 `chapterIds` 收窄成这一章，仍走整本通道，进度照常收尾。
+                         *
+                         * 成稿任务没有章节粒度（`kind === 'compose'` 只有整本），不给行内按钮，
+                         * 交给行级的「重新成稿」。
+                         */
+                        const retryBase = task.retry
+                        /**
+                         * 只在「多个章节都失败」时才给行内重试：单章任务的失败块只有一条，
+                         * 行级的「重试失败章节」已经等价于重试这一章，再来一个行内按钮
+                         * 就是同一动作铺两遍。成稿任务没有章节粒度（`kind === 'compose'`
+                         * 只有整本），也不给，交给行级的「重新成稿」。
+                         */
+                        const retryOne =
+                          task.status === 'error' &&
+                          retryBase &&
+                          retryBase.kind !== 'compose' &&
+                          failure.chapterId &&
+                          task.failures!.length > 1
+                            ? () =>
+                                onRetry({
+                                  ...task,
+                                  retry: {
+                                    ...retryBase,
+                                    chapterIds: [failure.chapterId],
+                                    ...(retryBase.chapterId ? { chapterId: failure.chapterId } : {}),
+                                  },
+                                })
+                            : null
+                        return (
+                          <li key={`${failure.chapterId}-${index}`}>
+                            {/* 章节名 + 行内「重试」：复用 `.task-row-buttons`（inline-flex + 8px 间距），
+                                不新增 CSS——失败块本身就是 10px 的紧凑网格。 */}
+                            <span className="task-row-buttons">
+                              <strong>{failure.title}</strong>
+                              {retryOne ? (
+                                <button
+                                  type="button"
+                                  className="text-button"
+                                  title={`${t('只重试这一章')}：${failure.title}`}
+                                  onClick={retryOne}
+                                >
+                                  {t('重试')}
+                                </button>
+                              ) : null}
+                            </span>
+                            {/* 摘要只显示一行：完整报错（带堆栈前缀的长消息）放在 title 里，hover 可见。 */}
+                            <span title={failure.message}>{failure.message}</span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    {/* 模型相关失败的「可行动」文案常驻。为什么是「常驻」而不是只靠按钮：
+                        `requestOpenSettings` 只是 dispatch 一个 window 事件，订阅方在 App 层
+                        （`useViews` 持有 `settingsOpen`）——本轮改动边界之外。没有订阅者时它是
+                        安全空操作，按钮会「点了没反应」，所以必须同时给出不依赖任何订阅的文字
+                        路径（去设置 → 模型，换模型/档位或补单价）。网络断开、磁盘写满这类与
+                        模型无关的失败不出提示，免得把人引到设置里白找。 */}
+                    {hasModelIssue ? (
+                      <p className="field-hint">{t('在设置里换一个模型、档位或补上价格后，回到这里重试')}</p>
+                    ) : null}
+                  </>
                 ) : null}
                 {task.status === 'running' && task.total > 0 ? (
                   <div className="progress-track">
@@ -272,6 +365,16 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                             : task.retry.kind === 'compose'
                               ? t('重新成稿')
                               : t('重试失败章节')}
+                        </button>
+                      ) : null}
+                      {task.status === 'error' && hasModelIssue ? (
+                        <button
+                          type="button"
+                          className="text-button"
+                          title={t('在设置里换一个模型、档位或补上价格后，回到这里重试')}
+                          onClick={() => requestOpenSettings({ focus: 'models' })}
+                        >
+                          {t('打开设置')}
                         </button>
                       ) : null}
                       <button type="button" className="text-button muted" onClick={() => onDismiss(task.id)}>

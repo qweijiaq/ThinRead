@@ -15,6 +15,7 @@ import { usePublications } from '../hooks/usePublications.js'
 import { isSeriesOverdue, platformLabelOf, platformShortOf, publicationBadgeView } from '../lib/publish-tracking.js'
 import { countUnit, t, useLocale, useT } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { GlossaryTip } from './GlossaryTip.js'
 import { PublicationRecordPanel } from './PublishDialog.js'
 import { Select } from './Select.js'
 import { SkeletonBlock } from './Skeleton.js'
@@ -803,7 +804,10 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
 
               <div className="content-publish">
                 <div className="content-publish-head">
-                  <h3>{t('发表台账')}</h3>
+                  <h3>
+                    {t('发表台账')}
+                    <GlossaryTip term="发表台账" />
+                  </h3>
                   <span className="content-publish-count">
                     {(ledger.byContent.get(selected.id) ?? []).length === 0
                       ? t('还没有发表记录')

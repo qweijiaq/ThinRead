@@ -1,11 +1,20 @@
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
-import type { ChatTurn, LabToolId } from '../../shared/types.js'
+import type { ChatTurn, LabToolId, SettingsView } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
+import {
+  collectStepUsage,
+  diffStepUsage,
+  receiptText,
+  type StepUsage,
+} from '../lib/ai-cost.js'
+import { PROVIDER_PRESETS } from '../../shared/types.js'
 import { loadLabArtifact, saveLabArtifact } from '../lib/lab-artifacts.js'
+import { requestOpenSettings } from '../lib/app-events.js'
 import { onContentCurrent } from '../lib/content-events.js'
 import { labChatScope } from '../lib/lab-scope.js'
+import { GenerationPreflight } from './GenerationPreflight.js'
 import { Markdown } from './Markdown.js'
 
 interface LabChatProps {
@@ -84,9 +93,18 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
   const [speaking, setSpeaking] = useState<string | null>(null)
   const [artifactId, setArtifactId] = useState<string | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
+  const [settings, setSettings] = useState<SettingsView | null>(null)
+  /** 首条消息前的会话预算确认；非空即弹窗打开。 */
+  const [pendingAsk, setPendingAsk] = useState<{ text: string; chars: number } | null>(null)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [settingsTick, setSettingsTick] = useState(0)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef(0)
   const turnsRef = useRef<Turn[]>([])
+  /** 本次会话已确认过付费（首条消息确认一次，之后同一会话不再打扰）。 */
+  const confirmedRef = useRef(false)
+  /** 会话起点当天的用量快照：回执用它和「现在」作差，得到本次会话跑了多少。 */
+  const baselineRef = useRef<StepUsage | null>(null)
   /** 在途请求标记：`busy` 是渲染期快照，事件订阅与卸载 cleanup 里读到的必须是实时值。 */
   const busyRef = useRef(false)
   // 渲染期写 ref 是渲染副作用（并发渲染被丢弃/重放时会留下没提交的那一版），改到每次提交后同步。
@@ -96,6 +114,40 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
   })
 
   const scope = labChatScope(tool, bookIds, chapterId)
+
+  /**
+   * 会话预算确认需要模型名、服务商和单价，进来先取一次；换了设置再取一次
+   * （`settingsTick` 由确认弹窗里的「打开模型设置」触发，关窗后不会自动刷新）。
+   */
+  useEffect(() => {
+    let cancelled = false
+    void bridge
+      .getSettings()
+      .then((value) => {
+        if (!cancelled) setSettings(value)
+      })
+      .catch(() => {
+        // 取不到设置时按「未配置价格」处理：确认弹窗会显示「无法估算」，不会静默跳过确认。
+        if (!cancelled) setSettings(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [settingsTick])
+
+  /** 会话起点用量快照：只取一次（每次挂载），之后的回执都是相对它作差。 */
+  useEffect(() => {
+    let cancelled = false
+    void bridge
+      .getAiUsage(1)
+      .then((summary) => {
+        if (!cancelled && !baselineRef.current) baselineRef.current = collectStepUsage(summary, ['lab-chat'])
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     sessionRef.current += 1
@@ -156,6 +208,15 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     setSpeaking(null)
     setArtifactId(null)
     setStreamingAnswer('')
+    // 新对话 = 新的会话预算：回执清空，下一句重新走一次确认。
+    setReceipt(null)
+    confirmedRef.current = false
+    void bridge
+      .getAiUsage(1)
+      .then((summary) => {
+        baselineRef.current = collectStepUsage(summary, ['lab-chat'])
+      })
+      .catch(() => undefined)
     if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     void saveLabArtifact(tool, t('对话'), JSON.stringify({ turns: [] }), { sourceKey: scope }, scope)
       .then((artifact) => setArtifactId(artifact.id))
@@ -194,6 +255,50 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     }
   }
 
+  const chatModel = settings?.labModel || settings?.model || ''
+  const chatPricing = chatModel ? settings?.aiPricing?.[chatModel] : undefined
+  const providerLabel = settings
+    ? PROVIDER_PRESETS.find((item) => item.id === settings.provider)?.label ?? settings.provider
+    : ''
+
+  /**
+   * 发消息的统一入口：首条消息前弹一次会话预算确认。
+   *
+   * 聊天按会话累计计费，没法像单章读薄那样事先算出总额，所以确认只做一次
+   * （`confirmedRef`），并明确写成「本次对话预计用到 X 模型，按会话累计计费」，
+   * 免得用户以为是按条计价的固定值。演示模式与已确认的会话直接放行。
+   */
+  function submit(question: string): void {
+    const text = question.trim()
+    if (!text || busy) return
+    if (!settings?.demo && !confirmedRef.current) {
+      setPendingAsk({ text, chars: text.length })
+      return
+    }
+    void ask(text)
+  }
+
+  /**
+   * 会话进行中刷新回执：与挂载时的用量快照作差。失败保持上一条，不把回执清空吓人。
+   *
+   * 基线还没落（挂载时的 `getAiUsage` 未返回，或上次读取失败）时**不出回执**：
+   * 原来 `baselineRef.current ?? 0` 会把「今天全部 lab-chat 用量」当成这一次会话的花费，
+   * 报一个明显虚高的数字。宁可不显示，也不能给错账。
+   */
+  async function refreshReceipt(): Promise<void> {
+    const baseline = baselineRef.current
+    if (!baseline) return
+    try {
+      const summary = await bridge.getAiUsage(1)
+      const after = collectStepUsage(summary, ['lab-chat'])
+      const delta = diffStepUsage(baseline, after)
+      const text = receiptText(delta, summary.totalUnpricedCalls === 0 || delta.cost > 0)
+      if (text) setReceipt(text)
+    } catch {
+      // 用量读不到时不显示回执（`四、成本` 明确要求失败要可见，但这里是「没有数据」而非错误）。
+    }
+  }
+
   async function ask(question: string): Promise<void> {
     const text = question.trim()
     if (!text || busy) return
@@ -216,6 +321,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
       const finalTurns: Turn[] = [...base, { id: newTurnId(), role: 'assistant', content: answer.answer }]
       setTurns(finalTurns)
       saveTurns(finalTurns)
+      void refreshReceipt()
     } catch (err) {
       if (session === sessionRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -257,6 +363,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
       ]
       setTurns(finalTurns)
       saveTurns(finalTurns)
+      void refreshReceipt()
     } catch (err) {
       if (session === sessionRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -312,7 +419,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
               {(SUGGESTIONS[tool] ?? [t('我该从哪里开始？')]).map((suggestion) => (
                 // 常量里存中文原文，这里翻译**唯一一次**：按钮文案与真正发出去的提问用同一份译文
                 // （模型侧收到的仍是当前界面语言，而不是中文原文）。
-                <button key={suggestion} type="button" onClick={() => void ask(t(suggestion))} disabled={busy}>
+                <button key={suggestion} type="button" onClick={() => submit(t(suggestion))} disabled={busy}>
                   {t(suggestion)}
                 </button>
               ))}
@@ -353,6 +460,11 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
         ) : null}
       </div>
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
+      {receipt ? (
+        <p className="field-hint" role="status" aria-live="polite">
+          {receipt}
+        </p>
+      ) : null}
       <div className="lab-chat-input">
         <textarea
           value={input}
@@ -360,16 +472,44 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault()
-              void ask(input)
+              submit(input)
             }
           }}
           rows={2}
           placeholder={t('继续追问…')}
         />
-        <button type="button" className="primary-button small" onClick={() => void ask(input)} disabled={!input.trim() || busy}>
+        <button type="button" className="primary-button small" onClick={() => submit(input)} disabled={!input.trim() || busy}>
           {t('发送')}
         </button>
       </div>
+      <GenerationPreflight
+        open={Boolean(pendingAsk)}
+        heading={t('开始这段对话？')}
+        title={settings?.demo ? t('演示模式不会调用模型') : t('本次对话会调用模型生成回答，按会话累计计费。')}
+        chars={pendingAsk?.chars ?? 0}
+        model={chatModel || t('未配置模型')}
+        provider={providerLabel}
+        pricing={chatPricing}
+        showDontAsk={false}
+        notice={
+          <p>
+            {t('会发送')} {pendingAsk?.chars ?? 0} {t('字的提问，以及当前书/章节的上下文。每次追问都会再计费一次，费用按会话累计。')}
+          </p>
+        }
+        confirmLabel={t('开始对话')}
+        onConfirm={() => {
+          confirmedRef.current = true
+          const text = pendingAsk?.text ?? ''
+          setPendingAsk(null)
+          if (text) void ask(text)
+        }}
+        onCancel={() => setPendingAsk(null)}
+        onOpenSettings={() => {
+          setPendingAsk(null)
+          setSettingsTick((value) => value + 1)
+          requestOpenSettings({ focus: 'models' })
+        }}
+      />
     </div>
   )
 }

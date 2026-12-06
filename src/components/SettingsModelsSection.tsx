@@ -7,6 +7,17 @@ import { t } from '../lib/i18n.js'
 import { Select } from './Select.js'
 import type { PricingDraft } from './settingsFormat.js'
 
+/**
+ * 新手上手推荐：只标国内可直连、开箱即用的两家作为首推，Anthropic 标「推荐」是因为
+ * 长文读薄质量稳定、但需要海外网络。其余厂商保持中性，避免 11 个厂商都挂徽标反而等于没推荐。
+ */
+const RECOMMENDED_PROVIDERS: Partial<Record<ProviderId, string>> = {
+  deepseek: '首推',
+  zhipu: '首推',
+  moonshot: '推荐',
+  anthropic: '推荐',
+}
+
 interface SettingsModelsSectionProps {
   open: boolean
   settings: SettingsView
@@ -64,6 +75,8 @@ export function SettingsModelsSection({
   const [modelListLoading, setModelListLoading] = useState(false)
   const [detectingLocal, setDetectingLocal] = useState(false)
   const [modelListError, setModelListError] = useState<string | null>(null)
+  /** 「复制链接」的成功态闪一下：复制是静默动作，没有反馈就分不清点没点到。 */
+  const [keyUrlCopied, setKeyUrlCopied] = useState(false)
   // 模型列表请求的序号：自动刷新（打开 / 切服务商）与手动刷新会并发，响应顺序没有保证，
   // 只有最新一次允许落盘，否则会显示上一个服务商的列表（#149）。
   const modelListSeqRef = useRef(0)
@@ -156,6 +169,22 @@ export function SettingsModelsSection({
     changeProvider(next)
   }
 
+  /**
+   * 复制获取 Key 的地址。
+   *
+   * 点链接会开系统浏览器（外壳 `setWindowOpenHandler` → `shell.openExternal`），但在
+   * 内嵌/受限环境里 `window.open` 可能被拦；给一个走 IPC 剪贴板的兜底入口，用户仍能拿到地址。
+   */
+  async function copyKeyUrl(url: string): Promise<void> {
+    try {
+      await bridge.copyText(url)
+      setKeyUrlCopied(true)
+      window.setTimeout(() => setKeyUrlCopied(false), 1800)
+    } catch (error) {
+      onResult({ ok: false, message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
   useEffect(() => {
     if (!open) return
     if (provider === 'demo') {
@@ -179,13 +208,27 @@ export function SettingsModelsSection({
   return (
     <>
       <div className="form-row" id="settings-models">
-        <label>{t('模型服务')}</label>
+        <label>
+          {t('模型服务')}
+          {preset && RECOMMENDED_PROVIDERS[preset.id] ? (
+            <span className="provider-badge">{t(RECOMMENDED_PROVIDERS[preset.id]!)}</span>
+          ) : null}
+        </label>
         <Select
           value={provider}
           onChange={(value) => changeProviderWithListReset(value as ProviderId)}
           ariaLabel={t('模型服务')}
-          options={PROVIDER_PRESETS.map((item) => ({ value: item.id, label: t(item.label) }))}
+          options={PROVIDER_PRESETS.map((item) => ({
+            value: item.id,
+            // 常用厂商在选项里也带上推荐标记：下拉一开就知道先试哪个，不用逐个点开看。
+            label: RECOMMENDED_PROVIDERS[item.id]
+              ? `${t(item.label)} · ${t(RECOMMENDED_PROVIDERS[item.id]!)}`
+              : t(item.label),
+          }))}
         />
+        <p className="field-hint field-hint-steps">
+          {t('三步接入：1 去官网获取 Key → 2 粘贴到下方 API Key → 3 点「测试连接」并保存。')}
+        </p>
         {preset?.hint ? <p className="field-hint">{t(preset.hint)}</p> : null}
       </div>
 
@@ -263,11 +306,27 @@ export function SettingsModelsSection({
               placeholder={settings.apiKeyConfigured ? `${t('已保存')} ${settings.apiKeyHint}${t('，留空则不修改')}` : t('粘贴 API Key')}
               spellCheck={false}
             />
+            {preset?.keyUrl ? (
+              <p className="field-hint key-link-row">
+                <span>{t('获取地址')}</span>
+                {/* 走的是既有外壳通道：`target="_blank"` 由主进程 `setWindowOpenHandler` 交给
+                    `shell.openExternal`，不需要新增 IPC。内容不可选中时另给一个复制按钮兜底。 */}
+                <a className="key-link" href={preset.keyUrl} target="_blank" rel="noreferrer">
+                  {preset.keyUrl}
+                </a>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => void copyKeyUrl(preset.keyUrl)}
+                >
+                  {keyUrlCopied ? t('已复制') : t('复制链接')}
+                </button>
+              </p>
+            ) : null}
             <p className={`field-hint${settings.apiKeyStorage === 'plain' ? ' is-warning' : ''}`}>
               {settings.apiKeyStorage === 'plain'
                 ? t('系统钥匙串当前不可用，这个 Key 以明文保存在本机 settings.json（权限 0600）。修复钥匙串后重新填写一次即可恢复加密。')
                 : t('保存在本机，使用系统钥匙串加密。')}
-              {preset?.keyUrl ? `${t('获取地址')}：${preset.keyUrl}` : ''}
             </p>
           </div>
           <div className="form-row settings-advanced">

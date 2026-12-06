@@ -6,7 +6,12 @@ import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
+import { collectStepUsage, diffStepUsage, receiptText, type StepUsage } from '../lib/ai-cost.js'
+import { requestOpenSettings } from '../lib/app-events.js'
+import { PROVIDER_PRESETS } from '../../shared/types.js'
+import type { SettingsView } from '../../shared/types.js'
 import { Checkbox } from './Checkbox.js'
+import { GenerationPreflight } from './GenerationPreflight.js'
 
 import {
   renderShareCard,
@@ -235,6 +240,12 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
   const [error, setError] = useState<string | null>(null)
   /** AI 优化前的快照：模型输出会整体覆盖标题/正文，必须留一份可撤销的原值（#151）。 */
   const [optimizeUndo, setOptimizeUndo] = useState<{ title: string; body: string; points: string[] | null } | null>(null)
+  /** AI 优化文案的付费确认与花费回执（优化只发一次请求，但同样是花钱的动作）。 */
+  const [preflightOpen, setPreflightOpen] = useState(false)
+  const [settings, setSettings] = useState<SettingsView | null>(null)
+  const [settingsTick, setSettingsTick] = useState(0)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const optimizeBaselineRef = useRef<StepUsage | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   // 在途 AI 优化的令牌与存活标记：换分享对象 / 关闭弹窗后，迟到的结果不能再写回。
   const optimizeTokenRef = useRef(0)
@@ -293,6 +304,25 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
       signature: JSON.stringify([nextTitle, nextBody, nextQuote, nextSource, nextTags]),
     }
   }, [draftSubjectKey])
+
+  /**
+   * 预检弹窗需要模型名、服务商与单价：打开分享弹窗时取一次设置，退出里「打开模型设置」
+   * 之后（`settingsTick`）再取一次。取不到时按「未配置价格」处理，确认弹窗仍然弹出。
+   */
+  useEffect(() => {
+    let cancelled = false
+    void bridge
+      .getSettings()
+      .then((value) => {
+        if (!cancelled) setSettings(value)
+      })
+      .catch(() => {
+        if (!cancelled) setSettings(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [settingsTick])
 
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
@@ -466,11 +496,47 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
       setBody(result.points.join('\n'))
       setPoints(result.points)
       setNotice(result.note ?? t('文案已优化，可继续手动修改。'))
+      void refreshReceipt()
     } catch (err) {
       if (token === optimizeTokenRef.current) setError(messageOf(err))
     } finally {
       if (token === optimizeTokenRef.current) setOptimizing(false)
     }
+  }
+
+  /** 花费回执：`share-copy` 的增量调用数与金额（读不到用量就不显示，不臆造）。 */
+  async function refreshReceipt(): Promise<void> {
+    // 基线未落时不出回执：`?? 0` 会把「今天全部 share-copy 用量」算成这一次的优化花费。
+    const baseline = optimizeBaselineRef.current
+    if (!baseline) return
+    try {
+      const summary = await bridge.getAiUsage(1)
+      const after = collectStepUsage(summary, ['share-copy'])
+      const delta = diffStepUsage(baseline, after)
+      const text = receiptText(delta, summary.totalUnpricedCalls === 0 || delta.cost > 0)
+      if (text) setReceipt(text)
+    } catch {
+      // 用量读不到 = 没有数据，不弹错误。
+    }
+  }
+
+  /**
+   * 点「AI 优化文案」的统一入口：先记用量基线再弹付费确认。
+   * 演示模式下 `optimizeShareCopy` 走本地规则、不调用模型，因此直接执行。
+   */
+  function requestOptimize(): void {
+    if (optimizing || !body.trim()) return
+    if (settings?.demo) {
+      void optimizeCopy()
+      return
+    }
+    void bridge
+      .getAiUsage(1)
+      .then((summary) => {
+        optimizeBaselineRef.current = collectStepUsage(summary, ['share-copy'])
+      })
+      .catch(() => undefined)
+      .finally(() => setPreflightOpen(true))
   }
 
   function undoOptimize(): void {
@@ -554,6 +620,11 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
               </button>
             </div>
             {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
+            {receipt ? (
+              <p className="field-hint" role="status" aria-live="polite">
+                {receipt}
+              </p>
+            ) : null}
             {error ? <div className="inline-error" role="alert">{error}</div> : null}
           </div>
 
@@ -564,7 +635,7 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
                 type="button"
                 className="ghost-button small"
                 disabled={optimizing || !body.trim()}
-                onClick={() => void optimizeCopy()}
+                onClick={requestOptimize}
               >
                 {optimizing ? t('优化中…') : t('AI 优化文案')}
               </button>
@@ -654,6 +725,39 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
         </div>
         <canvas ref={canvasRef} className="share-canvas" aria-hidden="true" />
       </div>
+      {/* 预检遮罩是 `.share-backdrop`（z-index: var(--z-compose) = 80）的子节点：
+          遮罩自身的 `--z-modal`（50）只在**这一层**堆叠上下文内比较，
+          而兄弟 `.share-modal` 是 z-index auto，所以它稳定盖在分享弹窗之上。 */}
+      <GenerationPreflight
+        open={preflightOpen}
+        heading={t('用 AI 改写这段文案？')}
+        title={t('会用当前模型把正文改写成 1 个标题和 3 条要点，覆盖当前草稿（可撤销）。')}
+        chars={body.length}
+        model={settings?.notesModel || settings?.model || t('未配置模型')}
+        provider={
+          settings
+            ? PROVIDER_PRESETS.find((item) => item.id === settings.provider)?.label ?? settings.provider
+            : ''
+        }
+        pricing={
+          settings?.notesModel || settings?.model
+            ? settings.aiPricing[settings.notesModel || settings.model]
+            : undefined
+        }
+        showDontAsk={false}
+        notice={<p>{t('会发送当前标题与正文给模型服务商；书和笔记本身仍保存在本机。')}</p>}
+        confirmLabel={t('开始优化')}
+        onConfirm={() => {
+          setPreflightOpen(false)
+          void optimizeCopy()
+        }}
+        onCancel={() => setPreflightOpen(false)}
+        onOpenSettings={() => {
+          setPreflightOpen(false)
+          setSettingsTick((value) => value + 1)
+          requestOpenSettings({ focus: 'models' })
+        }}
+      />
     </div>
   )
 }

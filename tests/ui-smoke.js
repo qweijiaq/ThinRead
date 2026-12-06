@@ -154,8 +154,13 @@
   const PAGE_SIZE = 12
   /** 书架卡片动作按钮（改名 / 计划 / 删除…）的最低数量。 */
   const MIN_SHELF_BUTTONS = 3
-  /** 划词工具栏的最低动作数（高亮 / 笔记 / 解释 / 翻译 / 复制…）。 */
-  const MIN_SELECTION_BUTTONS = 8
+  /**
+   * 划词工具栏：主区最多 5 个动作 + 一个「更多」（ReaderSelectionToolbar 的 PRIMARY_LIMIT）。
+   * 9 个动作平铺会盖住正文，低频项（删除 / 清除 / 朗读 / 复制）收进「更多」。
+   */
+  const MAX_SELECTION_BUTTONS = 6
+  // 「清除」只在选区与已有标记重叠时出现，冒烟里的选区是全新文字，因此不列入必须项。
+  const SELECTION_ACTIONS = ['高亮', '划线', '问 AI', 'AI 批注', '分享', '删除', '朗读', '复制']
   /** 书籍信息编辑弹窗必有的输入框数（书名 + 作者）。 */
   const MIN_RENAME_FIELDS = 2
   /** 演示库里预置的 A 音色显示名，对应 settings.qwenTtsVoiceA = 'longanlingxin_v3.1'。 */
@@ -512,7 +517,30 @@
     selection.addRange(range)
     document.querySelector('.reader').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
     const selectionToolbar = await waitFor(() => document.querySelector('.selection-toolbar'), '划词工具栏')
-    assert(selectionToolbar.querySelectorAll('button').length >= MIN_SELECTION_BUTTONS, '划词工具栏缺少动作')
+    // 主区收敛到 ≤5 个高频动作 + 「更多」：溢出项仍可达（展开菜单后逐个校验），
+    // 但浮条本身不再一排 9 个按钮盖住正文。
+    const toolbarButtons = selectionToolbar.querySelectorAll(':scope > button')
+    assert(
+      toolbarButtons.length <= MAX_SELECTION_BUTTONS - 1,
+      `划词工具栏主区动作过多：${toolbarButtons.length} 个（上限 ${MAX_SELECTION_BUTTONS - 1}）`,
+    )
+    const moreSelection = findButton(selectionToolbar, '更多')
+    assert(moreSelection, '划词工具栏没有「更多」入口')
+    moreSelection.click()
+    const selectionMenu = await waitFor(
+      () => document.querySelector('.selection-more-items'),
+      '展开划词工具栏的「更多」',
+    )
+    for (const label of SELECTION_ACTIONS) {
+      const hit =
+        findButton(selectionToolbar, label) || findButton(selectionMenu, label)
+      assert(hit, `划词动作不可达：${label}`)
+    }
+    assert(
+      selectionMenu.textContent.includes('卡片随读薄自动生成'),
+      '划词工具条没有说明卡片由读薄生成',
+    )
+    moreSelection.click()
     const highlightButton = findButton(selectionToolbar, '高亮')
     assert(highlightButton, '划词工具栏没有高亮按钮')
     highlightButton.click()
@@ -535,7 +563,15 @@
       return marks.length > 0 ? marks : null
     }, '划词高亮写入数据库（listChapterMarks 非空）')
 
-    const readerListenButton = findButton(document, '听读', '.reader button')
+    // 章节头的「听读」与「播客」已合并成一个「听」下拉：先展开，再选「听读」。
+    // 菜单项是「主标题 + 一行说明」两段文字，这里按前缀匹配，不要求全等。
+    const listenMenu = document.querySelector('.chapter-head-actions .reader-listen-menu')
+    assert(listenMenu, '章节头没有「听」下拉')
+    listenMenu.open = true
+    const readerListenButton = await waitFor(
+      () => [...listenMenu.querySelectorAll('button')].find((node) => node.textContent.trim().startsWith('听读')) ?? null,
+      '「听」下拉里的听读项',
+    )
     assert(readerListenButton, '阅读器没有听读入口')
     readerListenButton.click()
     const readerListenPanel = await waitFor(() => document.querySelector('.listen-panel'), '打开章节听读')
@@ -815,11 +851,23 @@
       return candidate && !candidate.disabled ? candidate : null
     }, '成书页没有可用的合并按钮', 10000)
     mergeButton.click()
-    const publishButton = await waitFor(
-      () => findButton(document, '发布包'),
-      '生成发布包入口',
-      15000,
-    )
+    // 成书页把「发布包 / 分享卡 / 小红书图文」收进了「分享与导出」菜单（头部不再平铺）：
+    // 先直接找，找不到就展开该菜单再找。
+    // 菜单项是「图标 span + 文字 span」，`textContent.trim()` 会带上前面的 ⤓，等值匹配永远落空，
+    // 所以这里按「包含」找；用 waitForAsync 是因为中间有一次「展开菜单 → 再查」的二次等待。
+    const containsText = (node, text) => node.textContent.replace(/\s+/g, '').includes(text)
+    const findPublish = async () => {
+      const direct = [...document.querySelectorAll('button')].find((node) => containsText(node, '发布包'))
+      if (direct) return direct
+      const opener = findButton(document, '分享与导出')
+      if (!opener) return null
+      if (opener.getAttribute('aria-expanded') !== 'true') opener.click()
+      await delay(120)
+      const menu = document.querySelector('.compose-head-actions .reader-more-menu')
+      if (!menu) return null
+      return [...menu.querySelectorAll('button')].find((node) => containsText(node, '发布包')) ?? null
+    }
+    const publishButton = await waitForAsync(findPublish, '生成发布包入口', 15000)
     assert(hasButton(document, '导出排版 PDF'), '成书页没有导出 PDF 入口')
     publishButton.click()
     const publishDialog = await waitFor(() => document.querySelector('.publish-dialog'), '发布包弹窗')
@@ -935,7 +983,8 @@
     await waitFor(() => document.querySelectorAll('.content-row').length === 0, '彻底删除后列表更新')
 
     step('工作台与播客')
-    const labButton = await topNav('AI 工具', '工作台')
+    // 顶栏入口文案已统一为「AI 工作台」（旧文案「AI 工具」并入更多菜单）。
+    const labButton = await topNav('AI 工作台', 'AI 工具', '工作台')
     assert(labButton, '找不到工作台按钮')
     labButton.click()
     await waitFor(() => document.querySelector('.lab-view'), '打开工作台')

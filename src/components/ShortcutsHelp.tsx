@@ -29,6 +29,9 @@ export function ShortcutsHelp({ open, onClose, showReaderKeys }: ShortcutsHelpPr
       initialFocusSelector="button"
       subtitleClassName="modal-subtitle"
     >
+      <p className="shortcuts-note">
+        {t('这里只是键位速查；完整手册见顶栏「使用手册」图标（? 形）。')}
+      </p>
       <dl className="shortcuts-list">
         <div><dt>⌘K / Ctrl+K</dt><dd>{t('打开 / 关闭搜索')}</dd></div>
         {showReaderKeys ? (

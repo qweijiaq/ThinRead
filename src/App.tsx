@@ -64,6 +64,7 @@ import { ManualView } from './components/ManualView.js'
 import { TaskCenter } from './components/TaskCenter.js'
 import { TopBar } from './components/TopBar.js'
 import { messageOf } from './lib/errors.js'
+import { onOpenSettings } from './lib/app-events.js'
 import { reportRendererError } from './lib/report-error.js'
 import { isoWeekLabel } from './lib/week.js'
 
@@ -305,6 +306,14 @@ export function App(): JSX.Element {
     setOnboardingOpen(false)
   }, [])
 
+  /**
+   * 「暂时收起」：只关掉本次，不落 done 标记。
+   * Esc 用它 —— 引导只在「书架为空且未完成过」时出现，一旦关闭就被写标记、永久消失（新手体验 #1）。
+   * × 与「跳过，先自己看看」仍走 `finishOnboarding`，那是用户看得见的主动放弃；
+   * 键盘上的误按不该等价于放弃。
+   */
+  const dismissOnboarding = useCallback(() => setOnboardingOpen(false), [])
+
   useEffect(() => {
     if (!booksLoaded || books.length > 0) return
     try {
@@ -492,6 +501,16 @@ export function App(): JSX.Element {
   })
   const [manualReturn, setManualReturn] = useState<MainView>('reader')
   const [settingsFocusModels, setSettingsFocusModels] = useState(false)
+  // 任务中心/工作台的「打开设置」按钮会发这个事件（见 lib/app-events）：深在组件树里的
+  // 面板拿不到 setSettingsOpen，只能在这里订阅。focus === 'models' 时打开后滚动到模型区。
+  useEffect(
+    () =>
+      onOpenSettings((detail) => {
+        setSettingsFocusModels(detail.focus === 'models')
+        setSettingsOpen(true)
+      }),
+    [setSettingsOpen],
+  )
   const openSampleBook = useCallback(async (bookId?: string) => {
     const targetId = bookId ?? sampleBookId ?? sampleBook?.id
     if (!targetId) return
@@ -1364,6 +1383,7 @@ export function App(): JSX.Element {
             setSettingsOpen(true)
           }}
           onClose={finishOnboarding}
+          onDismiss={dismissOnboarding}
         />
       ) : null}
 
@@ -1397,7 +1417,10 @@ export function App(): JSX.Element {
             }
           }}
           onTestResult={(result) => {
-            setToast({ kind: result.ok ? 'info' : 'error', text: result.message })
+            // 主进程已按网络/鉴权/限流分了中文文案；再过一遍 messageOf 是兜底：老版本主进程、
+            // 或 SDK 仍抛英文原文时（`fetch failed`、`getaddrinfo ENOTFOUND …`），这里统一
+            // 翻译成可行动的中文，并剥掉 `Error invoking remote method 'x':` 之类的前缀。
+            setToast({ kind: result.ok ? 'info' : 'error', text: result.ok ? result.message : messageOf(result.message) })
           }}
         />
       ) : null}

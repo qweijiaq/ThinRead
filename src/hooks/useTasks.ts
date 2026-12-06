@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { TASK_STATUSES as TASK_STATUS_VALUES } from '../../shared/types.js'
 import type { AiJobSnapshot, BackgroundTaskRecord, BookComposeOptions, FormatChapterOptions } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
+import { requestOpenTaskCenter } from '../lib/app-events.js'
 import { reportRendererError } from '../lib/report-error.js'
 import { shouldRestoreTask } from '../lib/task-status.js'
 import type { BackgroundTask, TaskFailure, TaskRetry } from '../components/TaskCenter.js'
@@ -561,7 +562,13 @@ export function useTasks(options: {
           notify({ kind: 'info', text: `${task.title} ${t('已完成')}。` })
           desktopNotify(task.title, t('已完成'))
         } else if (job.status === 'error') {
-          notify({ kind: 'error', text: `${task.title} ${t('失败')}：${job.error ?? ''}` })
+          // 失败提示带「查看任务」：错误摘要被截断/只在任务中心能看到重试入口时，
+          // 用户不必自己回想右下角那个小角标在哪。
+          notify({
+            kind: 'error',
+            text: `${task.title} ${t('失败')}：${job.error ?? ''}`,
+            action: { label: t('查看任务'), onClick: requestOpenTaskCenter },
+          })
           desktopNotify(task.title, `${t('失败')}：${job.error ?? ''}`)
         }
       }
