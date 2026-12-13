@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { useId, useState, type JSX } from 'react'
 
 import { glossaryEntry } from '../lib/glossary.js'
@@ -35,7 +36,7 @@ export function GlossaryTip({ term }: GlossaryTipProps): JSX.Element | null {
 
   return (
     <span className={`glossary-tip${userClosed ? ' is-suppressed' : ''}`}>
-      <button
+      <Button
         type="button"
         className="glossary-tip-trigger"
         aria-label={`${t(entry.title)}：${t('这是什么？')}`}
@@ -69,7 +70,7 @@ export function GlossaryTip({ term }: GlossaryTipProps): JSX.Element | null {
         }}
       >
         ?
-      </button>
+      </Button>
       <span
         id={tipId}
         role="tooltip"

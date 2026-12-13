@@ -1,12 +1,14 @@
 /* ─── code blocks ────────────────────────────────────────── */
-/* 浅色主题下用纸面代码块；系统切到深色时自动换成暗色代码块。 */
-.code-block {
+/* 浅色主题下用纸面代码块；夜间整族值在 010-foundation.css 的 html.theme-night 里。
+   注意「浅色派生值」必须挂在 html:not(.theme-night) 上：写在 .code-block 自身会以
+   元素级声明压过 html 继承下来的夜间值（自定义属性也是就近取胜），夜间又会退回纸色。 */
+html:not(.theme-night) .code-block {
   /* 百分比必须和为 100%：原来写 91% + 3%，两边同时给出时规范会归一化成 96.8%/3.2%
      （剩余 6% 不会保留成「未混合」部分），实际色比作者预期更靠近 --paper-2；相邻的
      --code-head-bg 用的是单百分比（自动补余量），两种写法混在一起很容易误导维护者。 */
   --code-surface: color-mix(in srgb, var(--paper-2) 97%, var(--ink) 3%);
   /* 头部条对比微调：由「paper-3 提亮回 paper-2」改为「paper-3 压深 6% 墨」，
-     头部与表面的分层从几乎持平变成可感的一档。夜间由 260 整族覆盖，不受影响。 */
+     头部与表面的分层从几乎持平变成可感的一档。 */
   --code-head-bg: color-mix(in srgb, var(--paper-3), var(--ink) 6%);
   --code-ink: var(--ink-soft);
   --code-muted: var(--muted);
@@ -18,12 +20,14 @@
   --hljs-title: #2f4f9e;
   --hljs-builtin: #6b4f8a;
   --hljs-meta: #7a6a58;
+}
+.code-block {
   margin: 1.55em 0;
   overflow: hidden;
   /* 外框退半步、内缘补一道 1px 描边勾形：--ink 在夜间翻浅，混色自动变成微亮内缘，
      与夜间 --shadow 族的 inset 边同一逻辑，无需单独的 theme-night 补丁。 */
   border: 1px solid color-mix(in srgb, var(--code-line) 70%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--code-surface);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 4.5%, transparent);
 }
@@ -43,7 +47,7 @@
   overflow: hidden;
   color: var(--code-muted);
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.08em;
   text-overflow: ellipsis;
   text-transform: uppercase;
@@ -62,7 +66,7 @@
   background: transparent;
   color: var(--code-muted);
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 1.4;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
@@ -72,7 +76,7 @@
   color: var(--ink);
 }
 .code-block-action:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline: 2px solid var(--focus-ring-color);
   outline-offset: 1px;
 }
 .code-block-body {
@@ -107,7 +111,7 @@
   background: transparent;
   color: var(--code-ink);
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 12.5px;
+  font-size: var(--text-base);
   line-height: 1.72;
   white-space: pre;
   overflow-wrap: normal;
@@ -159,13 +163,13 @@
 }
 .sentence-check-summary .muted {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   font-weight: 400;
 }
 .sentence-check-hint {
   margin: 0 0 2px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   font-weight: 400;
   line-height: 1.6;
 }
@@ -173,7 +177,7 @@
   margin: 10px 0 0;
   color: var(--ink);
   font-family: var(--font-serif);
-  font-size: 15px;
+  font-size: var(--text-lg);
   line-height: 1.5;
 }
 .sentence-check-row {
@@ -199,18 +203,18 @@
   margin-left: 7px;
   padding: 0 6px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   font-weight: 500;
   line-height: 1.7;
   white-space: nowrap;
   vertical-align: 1px;
 }
 .sentence-check-status.ok {
-  background: var(--ai-soft);
-  color: var(--ai);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .sentence-check-status.warn {
-  background: color-mix(in srgb, var(--warn) 12%, var(--white));
+  background: var(--warn-soft);
   color: var(--warn);
 }
 .sentence-check-evidence {
@@ -221,7 +225,7 @@
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   text-align: left;
   cursor: pointer;
@@ -317,7 +321,7 @@
   gap: 4px;
   min-width: 0;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .citation-fields label:nth-child(1),
 .citation-fields label:nth-child(4) {
@@ -327,7 +331,7 @@
   width: 100%;
   min-width: 0;
   padding: 8px 9px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   background: var(--white);
   color: var(--ink);
@@ -347,11 +351,11 @@
   padding: 12px 14px;
   overflow: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--paper-3);
   color: var(--ink-soft);
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -360,7 +364,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -391,7 +395,7 @@
   margin: 0 0 8px;
   padding: 8px 9px;
   border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: color-mix(in srgb, var(--accent-soft) 55%, var(--white));
 }
 .task-usage div {
@@ -401,17 +405,17 @@
 }
 .task-usage span {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .task-usage strong {
   color: var(--ink);
   font-family: 'SFMono-Regular', Menlo, monospace;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
 }
 .task-usage .text-button {
   flex: none;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 /* ─── extension capability list ──────────────────────────── */
@@ -426,7 +430,7 @@
   gap: 12px;
   padding: 8px 9px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--paper-2);
 }
 .extension-row > div {
@@ -436,13 +440,13 @@
 }
 .extension-row strong {
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .extension-row p {
   margin: 0;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 .extension-caps {
@@ -450,7 +454,7 @@
   max-width: 45%;
   color: var(--accent);
   font-family: 'SFMono-Regular', Menlo, monospace;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   text-align: right;
   overflow-wrap: anywhere;
@@ -487,12 +491,12 @@
 }
 .reader-image-action {
   padding: 4px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--media-scrim-edge);
   border-radius: 6px;
-  background: rgba(24, 21, 17, 0.74);
-  color: #f7f2e8;
+  background: var(--media-scrim);
+  color: var(--media-scrim-ink);
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 1.4;
   cursor: pointer;
   backdrop-filter: blur(6px);
@@ -505,7 +509,7 @@
   pointer-events: auto;
 }
 .reader-image-action:hover {
-  background: rgba(24, 21, 17, 0.9);
+  background: var(--media-scrim-strong);
 }
 .reader-image-action:focus-visible {
   outline: 2px solid var(--accent);
@@ -544,7 +548,7 @@
   background: transparent;
   color: var(--ink-soft);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -566,7 +570,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--paper-2);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .preflight-grid span {
   color: var(--muted);
@@ -585,12 +589,12 @@
 }
 .preflight-notice strong {
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .preflight-notice p {
   margin: 3px 0 0;
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: var(--text-11);
   line-height: 1.6;
 }
 .preflight-check {
@@ -599,7 +603,7 @@
   gap: 7px;
   margin-top: 12px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
   cursor: pointer;
   user-select: none;
 }
@@ -610,15 +614,15 @@
   margin: 10px 0;
   padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--line));
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: color-mix(in srgb, var(--warn) 8%, var(--paper-2));
   color: var(--ink-soft);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
 }
 .demo-note-banner strong {
   color: var(--warn);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 
 .settings-mode-toggle {
@@ -628,7 +632,7 @@
   gap: 12px !important;
   padding: 9px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--paper-2);
 }
 .settings-mode-toggle > div {
@@ -637,7 +641,7 @@
 }
 .settings-mode-toggle strong {
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .settings-body:not(.show-advanced) .settings-advanced {
   display: none;
@@ -646,6 +650,6 @@
 .onboarding-privacy {
   margin: 6px 0 0 !important;
   color: var(--muted) !important;
-  font-size: 10.5px !important;
+  font-size: var(--text-xs) !important;
   line-height: 1.6 !important;
 }

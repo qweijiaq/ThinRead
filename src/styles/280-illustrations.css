@@ -26,7 +26,7 @@
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--paper-2);
-  box-shadow: 0 30px 80px rgba(30, 26, 20, 0.28);
+  box-shadow: var(--shadow-lg);
 }
 .image-picker-empty {
   padding: 28px 8px;
@@ -60,7 +60,7 @@
   flex: 0 0 56px;
   width: 56px;
   height: 56px;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   overflow: hidden;
   border: 1px solid var(--line);
   background: var(--paper-3);

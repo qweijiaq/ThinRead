@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
@@ -389,9 +390,9 @@ export function SettingsDialog({
       >
         <div className="modal-head">
           <h2>{t('设置')}</h2>
-          <button type="button" className="icon-button" onClick={() => void requestClose()} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={() => void requestClose()} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className={`settings-body${showAdvanced ? ' show-advanced' : ''}`} tabIndex={-1}>
@@ -483,23 +484,23 @@ export function SettingsDialog({
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="text-button muted" onClick={() => void openPath(() => bridge.openDataDir())}>
+          <Button type="button" className="text-button muted" onClick={() => void openPath(() => bridge.openDataDir())}>
             {t('打开数据目录')}
-          </button>
-          <button type="button" className="text-button" onClick={onOpenManual}>
+          </Button>
+          <Button type="button" className="text-button" onClick={onOpenManual}>
             {t('使用手册')}
-          </button>
-          <button type="button" className="text-button" onClick={onOpenOnboarding}>
+          </Button>
+          <Button type="button" className="text-button" onClick={onOpenOnboarding}>
             {t('新手引导')}
-          </button>
+          </Button>
           <div className="modal-footer-actions">
-            <button type="button" className="ghost-button" onClick={() => void requestClose()}>
+            <Button type="button" className="ghost-button" onClick={() => void requestClose()}>
               {t('取消')}
-            </button>
-            <button type="button" className="ghost-button" onClick={() => void test()} disabled={testing || saving}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={() => void test()} disabled={testing || saving}>
               {testing ? t('测试中…') : t('测试连接')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="primary-button"
               onClick={() => {
@@ -510,7 +511,7 @@ export function SettingsDialog({
               disabled={saving}
             >
               {saving ? t('保存中…') : t('保存')}
-            </button>
+            </Button>
           </div>
         </div>
 

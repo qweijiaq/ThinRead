@@ -1,3 +1,5 @@
+import { Button, Field, TextArea } from './Controls.js'
+import { DateField } from './DateField.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
@@ -149,13 +151,13 @@ export function PublicationRecordPanel({
     <div className="publish-record" role="group" aria-label={t('记录这次发表')}>
       <div className="publish-record-head">
         <strong>{t('记录这次发表')}</strong>
-        <span className="publish-record-sub" title={itemTitle}>
+        <span className="publish-record-sub" data-tip={itemTitle}>
           {itemTitle}
         </span>
       </div>
       <div className="publish-record-chips">
         {PUBLISH_PLATFORMS.map((item) => (
-          <button
+          <Button
             key={item}
             type="button"
             className={`filter-chip publish-platform-chip${platform === item ? ' is-active' : ''}`}
@@ -165,13 +167,13 @@ export function PublicationRecordPanel({
           >
             <span aria-hidden="true">{platformShortOf(item)}</span>
             <span className="sr-only">{t(platformLabelOf(item))}</span>
-          </button>
+          </Button>
         ))}
       </div>
       {needsCustom ? (
         <label className="import-field">
           {t('平台名')}
-          <input
+          <Field
             value={platformCustom}
             onChange={(event) => setPlatformCustom(event.target.value)}
             maxLength={80}
@@ -182,7 +184,7 @@ export function PublicationRecordPanel({
       <div className="publish-record-fields">
         <label className="import-field">
           {t('链接')}
-          <input
+          <Field
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             maxLength={2048}
@@ -192,11 +194,11 @@ export function PublicationRecordPanel({
         </label>
         <label className="import-field">
           {t('发表日期')}
-          <input type="date" value={publishedAt} onChange={(event) => setPublishedAt(event.target.value)} />
+          <DateField value={publishedAt} onChange={setPublishedAt} label={t('发表日期')} />
         </label>
         <label className="import-field">
           {t('备注')}
-          <input
+          <Field
             value={note}
             onChange={(event) => setNote(event.target.value)}
             maxLength={500}
@@ -205,21 +207,21 @@ export function PublicationRecordPanel({
         </label>
       </div>
       <div className="publish-record-actions">
-        <button
+        <Button
           type="button"
           className="primary-button small"
           onClick={() => void save()}
           disabled={busy || !publishedAt || (needsCustom && !platformCustom.trim())}
         >
           {busy ? t('保存中…') : t('记一笔')}
-        </button>
+        </Button>
         {notice ? (
           <span className="publish-record-feedback" role="status">
             {notice}
             {undoable ? (
-              <button type="button" className="text-button" onClick={() => void undo(undoable.id)}>
+              <Button type="button" className="text-button" onClick={() => void undo(undoable.id)}>
                 {t('撤销')}
-              </button>
+              </Button>
             ) : null}
           </span>
         ) : null}
@@ -531,9 +533,9 @@ export function PublishDialog({
             <h2>{t('发布这本书')}</h2>
             <p>{t('生成一个可以直接上传到静态托管的发布包。')}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="publish-grid">
@@ -559,11 +561,11 @@ export function PublishDialog({
           <div className="publish-fields">
             <label className="import-field">
               {t('文章标题')}
-              <input value={displayTitle} onChange={(event) => setDisplayTitle(event.target.value)} />
+              <Field value={displayTitle} onChange={(event) => setDisplayTitle(event.target.value)} />
             </label>
             <label className="import-field">
               {t('摘要')}
-              <textarea
+              <TextArea
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
                 rows={3}
@@ -588,11 +590,11 @@ export function PublishDialog({
               <Checkbox checked={includeMarkdown} onChange={setIncludeMarkdown} label={t('附带 Markdown 原稿')} />
             </div>
             <div className="publish-illustrations-row">
-              <button type="button" className="ghost-button small" onClick={openIllustrationPicker} disabled={busy}>
+              <Button type="button" className="ghost-button small" onClick={openIllustrationPicker} disabled={busy}>
                 {illustrations.length > 0
                   ? `${t('选择插图')}（${illustrations.length}）`
                   : t('选择插图')}
-              </button>
+              </Button>
               <label className="import-field publish-budget-field">
                 {t('插图预算')}
                 <Select
@@ -641,17 +643,17 @@ export function PublishDialog({
               />
             ) : null}
             <div className="publish-actions">
-              <button type="button" className="ghost-button" onClick={onClose} disabled={busy}>
+              <Button type="button" className="ghost-button" onClick={onClose} disabled={busy}>
                 {t('关闭')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="primary-button"
                 onClick={() => void exportPackage()}
                 disabled={busy || !markdown.trim() || !coverReady}
               >
                 {busy ? t('正在打包…') : t('导出发布包')}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

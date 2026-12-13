@@ -1,7 +1,7 @@
 /* ─── visual refinement pass ─────────────────────────────── */
 
 :where(button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
 }
 
@@ -20,7 +20,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .model-dot {
   flex: none;
@@ -37,11 +37,11 @@
    （这里原来还有一份 224px 的三列，被 250/260 接连覆盖，从未生效）。 */
 .sidebar-head {
   padding: 18px 16px 6px;
-  font-size: 12.5px;
+  font-size: var(--text-base);
   letter-spacing: 0.03em;
 }
 .sidebar-meta {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 .chapter-item {
   gap: 10px;
@@ -49,23 +49,23 @@
   font-size: 13px;
 }
 .chapter-index {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .chapter-row.active .chapter-index {
   color: var(--accent);
 }
 .part-header {
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 .part-count {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .side-tabs {
   padding: 10px 14px 0;
 }
 .side-tab {
   padding: 8px 13px;
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 
 /* notes panel */
@@ -87,7 +87,7 @@
   margin-top: 22px;
 }
 .note-group-head {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   letter-spacing: 0.03em;
 }
 /* `.note-card` 的 margin/padding/圆角/描边统一由 250-visual-upgrade.css 定义（同特异度、
@@ -133,30 +133,27 @@
   color: var(--muted);
 }
 .divergence-title {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .condense-hint {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .condense-head {
   font-size: 12px;
 }
 .condense-meta {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 .notes-empty {
   padding: 32px 18px;
   font-size: 13px;
 }
-.notes-empty-title {
-  font-size: 15px;
-}
 .streaming-head {
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 .add-note-button {
   padding: 10px;
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 
 /* format panel */
@@ -173,7 +170,7 @@
   font-size: 12px;
 }
 .format-section-head {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   letter-spacing: 0.03em;
 }
 .format-section-note,
@@ -187,13 +184,13 @@
   font-size: 12px;
 }
 .style-value {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .format-message {
   font-size: 12px;
 }
 .format-input-row input {
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 
 /* library —— 书架的视觉主体（页头 display 标题、网格、卡片、筛选条、留白节奏）已经由
@@ -223,13 +220,13 @@
 }
 .modal-subtitle,
 .form-row label {
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 .field-hint {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 .modal-meta {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .organize-mode {
   font-size: 12px;
@@ -242,10 +239,10 @@
   font-size: 12px;
 }
 .organize-index {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .organize-sub {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 
 /* search */
@@ -277,7 +274,7 @@
   color: var(--muted);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 .search-filter:hover {
   background: var(--paper-3);
@@ -289,7 +286,7 @@
   color: var(--accent-dark);
 }
 .search-filter span {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   opacity: 0.72;
 }
 .search-pager {
@@ -299,7 +296,7 @@
   gap: 10px;
   margin: 10px 12px 2px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .search-pager button {
   padding: 3px 8px;
@@ -309,7 +306,7 @@
   color: var(--ink-soft);
   cursor: pointer;
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .search-pager button:hover:not(:disabled) {
   background: var(--paper-3);
@@ -323,17 +320,17 @@
 }
 .search-group-label {
   padding: 10px 12px 5px;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .search-result {
   padding: 10px 12px;
   border-radius: 9px;
 }
 .search-result-title {
-  font-size: 13.5px;
+  font-size: var(--text-md);
 }
 .search-result-meta {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 .search-result-snippet {
   font-size: 12px;
@@ -351,10 +348,10 @@
   padding: 9px 18px;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .search-empty {
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 
 /* notes library —— 列表主体（双列网格、吸顶筛选、骨架屏）在 260-late-polish.css 定稿；
@@ -370,7 +367,7 @@
   letter-spacing: -0.01em;
 }
 .notes-library-head p {
-  font-size: 12.5px;
+  font-size: var(--text-base);
   line-height: 1.7;
   font-variant-numeric: tabular-nums;
 }
@@ -391,7 +388,7 @@
 }
 .tag-filter button {
   padding: 4px 10px;
-  font-size: 11px;
+  font-size: var(--text-11);
   letter-spacing: 0.02em; /* 徽标字距口径（010 约定，同 250 的徽标收口） */
   transition: background var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
     color var(--dur-fast) var(--ease-out-quart);
@@ -402,7 +399,7 @@
   justify-content: space-between;
   margin: 0 0 var(--space-5);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
 /* 列表间隙由 260 的 `.notes-library-list { gap }` 单一定义，这里不再写死 11px。 */
@@ -432,18 +429,18 @@
   letter-spacing: 0.01em;
 }
 .library-note-date {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
 }
 .library-note-meta {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 .library-note-snippet {
-  font-size: 12.5px;
+  font-size: var(--text-base);
   line-height: 1.7;
 }
 .library-note-tags {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 /* 空态：整块居中、留白放大，与列表双列宽度合拢。 */
 .notes-library-empty {
@@ -501,7 +498,7 @@
   color: var(--ai);
 }
 .search-result-kind.type-note {
-  background: color-mix(in srgb, var(--warn) 14%, var(--white));
+  background: var(--warn-soft);
   color: var(--warn);
 }
 

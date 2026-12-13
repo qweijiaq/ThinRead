@@ -23,6 +23,7 @@ export function withMigratedTypography(style: ReaderStyle): ReaderStyle {
   if (!isLegacyDefault) return style
   return {
     ...style,
+    fontSize: DEFAULT_READER_STYLE.fontSize,
     lineHeight: DEFAULT_READER_STYLE.lineHeight,
     paragraphSpacing: DEFAULT_READER_STYLE.paragraphSpacing,
     maxWidth: DEFAULT_READER_STYLE.maxWidth,

@@ -6,18 +6,8 @@
  */
 
 /* 焦点与图标 */
-/* :where() 的特异性是 0，级联逐属性判定：outline: none 没有竞争者必定生效，而
-   box-shadow 会被任何自带阴影的可聚焦组件整条覆盖（实测 Tab 到 .primary-button 时
-   focus-visible 为真，但 box-shadow 只剩 --shadow-sm，既无 outline 也无焦点环）。
-   自带阴影的组件必须把焦点环叠加回去，见下面的 .primary-button 规则。 */
-:where(button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-.primary-button:focus-visible {
-  box-shadow: var(--focus-ring), inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--shadow-sm);
-}
-/* 高对比（forced-colors）下 box-shadow 不绘制，靠 outline 保留焦点提示。 */
+/* 焦点环本身已收口到 292-focus.css（outline 实色）。这里只留高对比模式的兜底：
+   forced-colors 下 outline 颜色会被系统强制替换，不需要也不应该再指定品牌色。 */
 @media (forced-colors: active) {
   :where(button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
     outline: 2px solid Highlight;
@@ -47,7 +37,7 @@
   justify-content: flex-start;
   padding: 0 var(--space-8) 0 92px;
   background: var(--paper-2);
-  box-shadow: 0 1px 2px rgba(43, 33, 22, 0.05), 0 4px 12px rgba(43, 33, 22, 0.04);
+  box-shadow: var(--shadow-topbar);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -121,7 +111,7 @@
   border: 1px solid var(--line);
   background: var(--paper-2);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
   letter-spacing: 0.02em;
   transition: border-color var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
 }
@@ -165,6 +155,9 @@
 .primary-button:active:not(:disabled) {
   transform: translateY(0.5px);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0.5px 1px rgba(43, 33, 22, 0.08);
+  /* 主按钮按下态：内高光 + 接触影。夜间 --accent 变浅、内高光仍成立；
+     接触影沿用暖灰在深色底上不可见，但按下态的核心反馈是 0.5px 下移 + 变暗，
+     阴影只是锦上添花，不值得为它拆一条夜间规则。 */
 }
 .primary-button.small {
   padding: 6px 12px;
@@ -181,12 +174,14 @@
   cursor: not-allowed;
 }
 .primary-button.is-danger {
-  background: var(--danger);
+  /* 危险实心按钮走 --danger-solid（浅色主题砖红 / 夜间珊瑚），白字或深字压在上面对比
+     ≥4.5:1；以前直接用 --danger，folio/plain 又被 160 的补丁顶成 --accent 墨蓝。 */
+  background: var(--danger-solid);
   color: var(--danger-ink);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--shadow-sm);
 }
 .primary-button.is-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 86%, #000);
+  background: var(--danger-solid-hover);
 }
 .ghost-button {
   padding: 7px 13px;
@@ -238,9 +233,6 @@
 }
 .icon-button:active:not(:disabled) {
   transform: translateY(0.5px);
-}
-.icon-button .od-icon {
-  --od-icon-size: 17px;
 }
 .text-button {
   color: var(--accent);
@@ -319,7 +311,7 @@
 }
 .chapter-index {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .part-header {
   padding: 9px 12px;
@@ -367,7 +359,7 @@
 .chapter-kicker {
   margin-bottom: var(--space-4);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.18em;
 }
 .chapter-head h1 {
@@ -544,12 +536,6 @@
   border-radius: var(--radius-md);
   background: transparent;
 }
-.notes-empty-title {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: 600;
-  letter-spacing: -0.005em;
-}
 .add-note-button {
   padding: 10px;
   border: 1px solid var(--line);
@@ -625,7 +611,7 @@
 .library-toolbar input {
   width: min(320px, 40vw);
   padding: 9px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: var(--paper-2);
   color: var(--ink);
@@ -683,7 +669,7 @@
 }
 .library-continue-kicker {
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.16em;
 }
 .library-continue-main strong {
@@ -742,7 +728,7 @@
 }
 .book-meta {
   gap: 4px 10px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .book-actions {
   font-size: var(--text-xs);
@@ -948,10 +934,13 @@
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-/* 统计大数字（口径 1）：display 衬线 + 收字距，数字更有刊物感。 */
+/* 统计大数字（口径 1）：display 衬线 + 收字距，数字更有刊物感。
+   数字本身用 tabular-nums：统计页是「总量 → 各书」的纵向对照，比例数字宽度不齐会让
+   一列数字左右跳动；衬线字体默认是比例数字。 */
 .stats-card strong,
 .stats-compare-item strong {
   font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
 .book-cover-placeholder {

@@ -212,7 +212,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--white);
-  box-shadow: var(--shadow-sm, 0 2px 10px rgba(27, 26, 23, 0.08));
+  box-shadow: var(--shadow-sm);
   color: var(--ink-soft);
   font-size: var(--text-xs);
   font-weight: 400;

@@ -1,0 +1,57 @@
+/*
+ * 键盘焦点指示（全库唯一入口）。
+ *
+ * 以前焦点环靠 `:where(...):focus-visible { box-shadow: var(--focus-ring) }` 绘制，有两个
+ * 结构性问题：
+ * 1) 焦点环色是 accent 45% 混色，对纸面实测 1.99:1，五套主题全部低于 WCAG 1.4.11 的 3:1；
+ * 2) box-shadow 是整条属性，任何自带阴影的组件（按钮、卡片、已选行）都会整条覆盖它，
+ *    焦点环随之消失——140、250 里为此专门补了两处「状态类规则把焦点环复合回阴影」的补丁，
+ *    属于打地鼠。
+ *
+ * 改用 outline：它不被 box-shadow 覆盖，色值换 accent 实色（5.61–9.28:1）。
+ * 全库有 26 处 `outline: none`（多数写在 `input:focus` 这类 (0,1,1) 特异性的规则里），
+ * 与 :where() 的 0 特异性相比会赢，所以这里必须用 !important 才能保证键盘用户看到的落点
+ * 不被组件规则吞掉。作用范围限定在 :focus-visible：鼠标点击不触发，不影响观感。
+ *
+ * 描边偏移默认 2px；被裁切的容器（弹窗内整行、菜单项）可以就地设 --focus-offset: -2px 内缩，
+ * 不必再写自己的 outline 规则。
+ */
+:where(
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [role='button'],
+    [role='checkbox'],
+    [role='tab'],
+    [role='option'],
+    [role='menuitem'],
+    [tabindex],
+    a[href],
+    [contenteditable='true']
+  ):focus-visible {
+  outline: 2px solid var(--focus-ring-color) !important;
+  outline-offset: var(--focus-offset, 2px);
+}
+
+/* 无边框的「内联输入框」贴着容器边线（搜索框、笔记标题）。默认 2px 外扩会画出容器里
+   悬空的一个方框，内缩一档让描边压在既有边线上，观感与填充式输入框一致。 */
+.search-input-row input:focus-visible,
+.note-title-input:focus-visible,
+.library-toolbar input:focus-visible {
+  --focus-offset: -2px;
+}
+
+/* 少数组件必须把焦点画在「自身内部」而不是外框：
+   - .ui-select-option：下拉项紧贴彼此，外扩 2px 会串到相邻项上，改为内缩描边；
+   - .react-flow__node：画布节点的焦点靠加粗描边（160 已把描边换成 --accent-dark，7.7:1），
+     外框会与节点形状打架；
+   - .side-resizer：拖拽条只有 1px 宽，2px 外框会把整条糊掉，它用色条表示焦点（260）。 */
+.ui-select-option:focus-visible {
+  --focus-offset: -2px;
+}
+.relation-canvas .react-flow__node:focus-visible,
+.side-resizer:focus-visible {
+  outline: none !important;
+}

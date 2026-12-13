@@ -1,3 +1,4 @@
+import { Button, Field, TextArea } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
@@ -428,12 +429,12 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
             <span>{title}</span>
           </div>
           <div className="pdf-toolbar-controls">
-            <button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1}>
+            <Button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1}>
               {t('上一页')}
-            </button>
+            </Button>
             <label>
               <span className="sr-only">{t('页码')}</span>
-              <input
+              <Field
                 type="number"
                 min={1}
                 max={total || 1}
@@ -452,22 +453,22 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
               />
             </label>
             <span className="pdf-page-total">/ {total || '—'}</span>
-            <button type="button" onClick={() => goToPage(page + 1)} disabled={page >= total}>
+            <Button type="button" onClick={() => goToPage(page + 1)} disabled={page >= total}>
               {t('下一页')}
-            </button>
+            </Button>
             <span className="pdf-toolbar-divider" />
-            <button type="button" onClick={() => setZoom((current) => Math.max(MIN_ZOOM, current - 0.1))} aria-label={t('缩小')}>
+            <Button type="button" onClick={() => setZoom((current) => Math.max(MIN_ZOOM, current - 0.1))} aria-label={t('缩小')}>
               −
-            </button>
+            </Button>
             <span className="pdf-zoom">{Math.round(zoom * 100)}%</span>
-            <button type="button" onClick={() => setZoom((current) => Math.min(MAX_ZOOM, current + 0.1))} aria-label={t('放大')}>
+            <Button type="button" onClick={() => setZoom((current) => Math.min(MAX_ZOOM, current + 0.1))} aria-label={t('放大')}>
               ＋
-            </button>
-            <button type="button" className="ghost-button small" onClick={() => setZoom(1)}>
+            </Button>
+            <Button type="button" className="ghost-button small" onClick={() => setZoom(1)}>
               {t('适应宽度')}
-            </button>
+            </Button>
             <span className="pdf-toolbar-divider" />
-            <button
+            <Button
               type="button"
               className={`ghost-button small${annotating ? ' is-active' : ''}`}
               aria-pressed={annotating}
@@ -478,8 +479,8 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
               }}
             >
               {t('标注')}{annotations.length > 0 ? ` · ${annotations.length}` : ''}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className={`ghost-button small${showList ? ' is-active' : ''}`}
               aria-pressed={showList}
@@ -489,19 +490,19 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
               }}
             >
               {t('标注列表')}{allAnnotations.length > 0 ? ` · ${allAnnotations.length}` : ''}
-            </button>
-            <button type="button" className="ghost-button small" onClick={onClose}>
+            </Button>
+            <Button type="button" className="ghost-button small" onClick={onClose}>
               {t('关闭')}
-            </button>
+            </Button>
           </div>
         </div>
         {showList ? (
           <aside className="pdf-annotation-list" aria-label={t('标注列表')}>
             <div className="pdf-annotation-list-head">
               <strong>{t('标注列表')}</strong>
-              <button type="button" className="icon-button" onClick={() => setShowList(false)} aria-label={t('关闭')}>
+              <Button type="button" className="icon-button" onClick={() => setShowList(false)} aria-label={t('关闭')}>
                 <CloseIcon />
-              </button>
+              </Button>
             </div>
             {allAnnotations.length === 0 ? (
               <>
@@ -512,7 +513,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
               <ul>
                 {allAnnotations.map((item) => (
                   <li key={item.id}>
-                    <button
+                    <Button
                       type="button"
                       className={`pdf-annotation-list-item is-${item.color}`}
                       onClick={() => {
@@ -527,7 +528,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
                         {t('第')} {item.page} {t('页')}
                       </span>
                       <span className="pdf-annotation-list-note">{item.note || t('无备注')}</span>
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>
@@ -549,7 +550,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
               }}
             >
               {annotations.map((item) => (
-                <button
+                <Button
                   key={item.id}
                   type="button"
                   className={`pdf-annotation is-${item.color}${selectedId === item.id ? ' is-selected' : ''}`}
@@ -590,7 +591,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
               </strong>
               <div className="pdf-annotation-colors" role="group" aria-label={t('标注颜色')}>
                 {COLOR_ORDER.map((value) => (
-                  <button
+                  <Button
                     key={value}
                     type="button"
                     className={`pdf-annotation-color is-${value}${color === value ? ' is-active' : ''}`}
@@ -601,7 +602,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
                 ))}
               </div>
             </div>
-            <textarea
+            <TextArea
               value={noteDraft}
               onChange={(event) => setNoteDraft(event.target.value)}
               placeholder={t('给这块标注写一句备注…')}
@@ -609,19 +610,19 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
             />
             {notice ? <p className="field-hint" role="status">{notice}</p> : null}
             <div className="pdf-annotation-editor-actions">
-              <button type="button" className="ghost-button small danger" onClick={removeAnnotation}>
+              <Button type="button" className="ghost-button small danger" onClick={removeAnnotation}>
                 {t('删除标注')}
-              </button>
+              </Button>
               <span />
-              <button type="button" className="ghost-button small" onClick={saveAsNote} disabled={savingAsNote}>
+              <Button type="button" className="ghost-button small" onClick={saveAsNote} disabled={savingAsNote}>
                 {savingAsNote ? t('保存中…') : t('存为笔记')}
-              </button>
-              <button type="button" className="ghost-button small" onClick={() => setSelectedId(null)}>
+              </Button>
+              <Button type="button" className="ghost-button small" onClick={() => setSelectedId(null)}>
                 {t('取消')}
-              </button>
-              <button type="button" className="primary-button small" onClick={saveNote} disabled={savingNote}>
+              </Button>
+              <Button type="button" className="primary-button small" onClick={saveNote} disabled={savingNote}>
                 {savingNote ? t('保存中…') : t('保存')}
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}

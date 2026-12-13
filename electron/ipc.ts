@@ -1,8 +1,9 @@
+import { dialog } from './desktop-dialog.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { app, BrowserWindow, ClipboardItem, Notification, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, ClipboardItem, Notification, clipboard, ipcMain, nativeImage, shell } from 'electron'
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 
 import { backupsDir, createBackup, deleteBackup, exportBackup, importBackupArchive, listBackups, restoreBackup } from './backup.js'
@@ -177,6 +178,7 @@ import type {
   BookComposeResult,
   BookFormatDoneEvent,
   BookFormatProgress,
+  BookSummary,
   BookTranslationDoneEvent,
   BookTranslationProgress,
   FormatChapterOptions,
@@ -233,6 +235,7 @@ import {
   copyImageArgs,
   copyTextArgs,
   importBookOptionsArgs,
+  importDroppedBookArgs,
   importUrlArgs,
   highlightImportOptionsArgs,
   idArgs,
@@ -874,26 +877,20 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     activeImport?.abort()
   })
 
-  ipcMain.handle('books:import', async (event, rawOptions: ImportBookOptions | undefined = undefined) => {
-    const [importOptions] = parseIpc('books:import', importBookOptionsArgs, [rawOptions])
+  /**
+   * 选好文件之后的导入流程：视觉解析前的页数/费用确认 + 真正的解析。
+   * 「从对话框选」和「从窗口拖进来」两条入口共用，避免确认逻辑只改到其中一条。
+   */
+  async function importFromPath(
+    filePath: string,
+    importOptions: ImportBookOptions | null | undefined,
+    event: IpcMainInvokeEvent,
+  ): Promise<BookSummary | null> {
     const win = getWindow()
-    const result = win
-      ? await dialog.showOpenDialog(win, {
-          title: '导入电子书',
-          properties: ['openFile'],
-          filters: [{ name: '电子书', extensions: ['epub', 'pdf', 'mobi', 'azw3', 'docx', 'html', 'htm', 'md', 'markdown', 'txt'] }],
-        })
-      : await dialog.showOpenDialog({
-          title: '导入电子书',
-          properties: ['openFile'],
-          filters: [{ name: '电子书', extensions: ['epub', 'pdf', 'mobi', 'azw3', 'docx', 'html', 'htm', 'md', 'markdown', 'txt'] }],
-        })
-    if (result.canceled || result.filePaths.length === 0) return null
-
     // 视觉解析前先告诉用户页数和大致费用，避免一上来跑掉大量 token。
     if (importOptions?.visionPdf === true) {
       try {
-        const buffer = await fs.readFile(result.filePaths[0]!)
+        const buffer = await fs.readFile(filePath)
         const total = await getPdfPageCount(buffer)
         const pages = parsePageSelection(importOptions.visionPdfPages, total)
         const settings = getActiveSettings('notes')
@@ -926,7 +923,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
           cancelId: 1,
           noLink: true,
         }
-        const confirm = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+        const confirm = await (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)).catch(() => ({response: 1}))
         if (confirm.response !== 0) return null
       } catch (error) {
         // 预估失败不阻塞导入；真正的解析器会给出更明确的错误。
@@ -939,7 +936,7 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     try {
       return await trackedWrite(() =>
         importBookFile(
-          result.filePaths[0]!,
+          filePath,
           dataDir,
           {
             skipReferences: importOptions?.skipReferences === true,
@@ -958,6 +955,30 @@ export function registerIpc(getWindow: () => BrowserWindow | null, dataDir: stri
     } finally {
       if (activeImport === controller) activeImport = null
     }
+  }
+
+  ipcMain.handle('books:import', async (event, rawOptions: ImportBookOptions | undefined = undefined) => {
+    const [importOptions] = parseIpc('books:import', importBookOptionsArgs, [rawOptions])
+    const win = getWindow()
+    const result = win
+      ? await dialog.showOpenDialog(win, {
+          title: '导入电子书',
+          properties: ['openFile'],
+          filters: [{ name: '电子书', extensions: ['epub', 'pdf', 'mobi', 'azw3', 'docx', 'html', 'htm', 'md', 'markdown', 'txt'] }],
+        })
+      : await dialog.showOpenDialog({
+          title: '导入电子书',
+          properties: ['openFile'],
+          filters: [{ name: '电子书', extensions: ['epub', 'pdf', 'mobi', 'azw3', 'docx', 'html', 'htm', 'md', 'markdown', 'txt'] }],
+        })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return importFromPath(result.filePaths[0]!, importOptions, event)
+  })
+
+  /** 拖进窗口的电子书：路径由 preload 解析（渲染层无法伪造任意路径）。 */
+  ipcMain.handle('books:import-dropped', async (event, rawInput: unknown) => {
+    const [input] = parseIpc('books:import-dropped', importDroppedBookArgs, [rawInput])
+    return importFromPath(input.path, input, event)
   })
 
   ipcMain.handle('docling:status', () => getDoclingStatus(dataDir))

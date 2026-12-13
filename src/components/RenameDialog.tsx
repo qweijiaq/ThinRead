@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { t } from '../lib/i18n.js'
 import { useEffect, useId, useRef, useState, type JSX } from 'react'
@@ -130,7 +131,7 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
       >
         <div className="modal-head">
           <h2>{title}</h2>
-          <button
+          <Button
             type="button"
             className="icon-button"
             onClick={() => void requestClose()}
@@ -138,11 +139,11 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
             aria-label={t('关闭')}
           >
             <CloseIcon />
-          </button>
+          </Button>
         </div>
         <div className="form-row">
           <label htmlFor={fieldId}>{label}</label>
-          <input
+          <Field
             ref={inputRef}
             id={fieldId}
             value={draft}
@@ -159,7 +160,7 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
         {secondaryLabel ? (
           <div className="form-row">
             <label htmlFor={secondaryFieldId}>{secondaryLabel}</label>
-            <input
+            <Field
               id={secondaryFieldId}
               value={secondaryDraft}
               onChange={(event) => setSecondaryDraft(event.target.value)}
@@ -179,12 +180,12 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
         <div className="modal-footer">
           <span className="modal-meta">{t('最多 200 个字')}</span>
           <div className="modal-footer-actions">
-            <button type="button" className="ghost-button" onClick={() => void requestClose()} disabled={saving}>
+            <Button type="button" className="ghost-button" onClick={() => void requestClose()} disabled={saving}>
               {t('取消')}
-            </button>
-            <button type="submit" className="primary-button" disabled={saving || !draft.trim()}>
+            </Button>
+            <Button type="submit" className="primary-button" disabled={saving || !draft.trim()}>
               {saving ? t('保存中…') : t('保存')}
-            </button>
+            </Button>
           </div>
         </div>
       </form>

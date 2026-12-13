@@ -1,9 +1,11 @@
+import { Button, TextArea } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import type { BookSummary, ChapterMeta, LabToolId } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { LAB_TOOLS, labTool, type LabTool } from '../lib/lab-tools.js'
 import { LabChat } from './LabChat.js'
+import { EmptyState } from './EmptyState.js'
 import { LabDuplicateCards } from './LabDuplicateCards.js'
 import { LabMergeConcepts } from './LabMergeConcepts.js'
 import { LabPdfPage } from './LabPdfPage.js'
@@ -138,7 +140,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
 
   function renderToolButton(item: LabTool): JSX.Element {
     return (
-      <button
+      <Button
         key={item.id}
         type="button"
         className={item.id === toolId ? 'is-active' : ''}
@@ -146,7 +148,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
         title={t(item.description)}
       >
         {t(item.title)}
-      </button>
+      </Button>
     )
   }
 
@@ -177,17 +179,17 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
           <p>{t('研究、深读、练习和整理，四类任务共用同一份书与笔记。')}</p>
         </div>
         <div className="lab-header-actions">
-          <button
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => setRailCollapsed((value) => !value)}
             aria-pressed={railCollapsed}
           >
             {railCollapsed ? t('展开工具') : t('收起工具')}
-          </button>
-          <button type="button" className="ghost-button" onClick={onBack}>
+          </Button>
+          <Button type="button" className="ghost-button" onClick={onBack}>
             {t('返回')}
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -225,14 +227,14 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
                   <span className="lab-source-label">{t('选择书')} <em>{sourceHint}</em></span>
                   <div className="lab-book-chips">
                     {books.map((book) => (
-                      <button
+                      <Button
                         key={book.id}
                         type="button"
                         className={bookIds.includes(book.id) ? 'is-active' : ''}
                         onClick={() => toggleBook(book.id)}
                       >
                         {book.title}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
@@ -265,7 +267,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
               {tool.kind === 'report' && tool.question ? (
                 <label className="lab-source-block">
                   <span className="lab-source-label">{t(tool.questionLabel ?? t('输入'))}</span>
-                  <textarea
+                  <TextArea
                     value={question}
                     onChange={(event) => setQuestion(event.target.value)}
                     placeholder={t(tool.questionPlaceholder ?? '')}
@@ -333,7 +335,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
                         chapterTitle={chapters.find((chapter) => chapter.id === chapterId)?.title ?? ''}
                       />
                     ) : (
-                      <p className="lab-empty">{t('先选择一章，才能出题。')}</p>
+                      <EmptyState className="lab-empty" scene="lab" size={72} hint={t('先选择一章，才能出题。')} />
                     )
                   ) : item.kind === 'merge' ? (
                     <LabMergeConcepts />

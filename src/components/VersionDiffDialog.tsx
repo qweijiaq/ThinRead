@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { useMemo, useState, type JSX } from 'react'
 
@@ -78,9 +79,9 @@ export function VersionDiffDialog({ current, versions, onClose }: VersionDiffDia
             <h2>{t('版本对比')}</h2>
             <p className="modal-subtitle">{current.title}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         {other ? (
@@ -122,9 +123,9 @@ export function VersionDiffDialog({ current, versions, onClose }: VersionDiffDia
 
         <div className="modal-footer">
           <span className="modal-meta">{t('只比较文本内容，不修改任何版本。')}</span>
-          <button type="button" className="ghost-button" onClick={onClose}>
+          <Button type="button" className="ghost-button" onClick={onClose}>
             {t('关闭')}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

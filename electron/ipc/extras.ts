@@ -1,4 +1,5 @@
-import { dialog, ipcMain, shell } from 'electron'
+import { dialog } from '../desktop-dialog.js'
+import { ipcMain, shell } from 'electron'
 import type { BrowserWindow, OpenDialogOptions } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'

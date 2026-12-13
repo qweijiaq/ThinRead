@@ -1,3 +1,6 @@
+import { Button } from './Controls.js'
+import { Checkbox } from './Checkbox.js'
+import { Icon } from './icons.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX } from 'react'
@@ -96,8 +99,10 @@ interface ReaderProps {
   onOpenEcho(echo: RelatedNote): void
   onListen(): void
   onRenameChapter(): void
+  onExcerpt?(text: string): void
   onMarginNote(text: string): void
-  onAsk(text: string): void
+  onAsk(text: string, intent?: string): void
+  onExplore?(term: string): void
   onShareQuote(text: string): void
   onListenSelection(text: string): void
   onOpenXhs(): void
@@ -121,6 +126,8 @@ interface ReaderProps {
   onToggleFocus?(): void
   onSaveSummary?(title: string, markdown: string): Promise<void>
   onNotify?(toast: { kind: 'error' | 'info'; text: string; action?: { label: string; onClick(): void } }): void
+  /** 重新拆分全书章节；只在章节头「更多」里给，不占顶栏（见 plan/first-time-user-audit.md #6）。 */
+  onReparseBook?(): void
 }
 
 /** 旧版本解析出的章节会把标题重复放进正文；渲染时去掉与章节标题相同的前导标题文本。 */
@@ -214,7 +221,7 @@ function findQuoteRange(root: HTMLElement, quote: string): Range | null {
   return findQuoteInIndex(buildQuoteIndex(root), quote)
 }
 
-type MoreMenuIcon = 'pdf' | 'echo' | 'summary' | 'copy' | 'link' | 'cite' | 'focus' | 'rename' | 'translate'
+type MoreMenuIcon = 'pdf' | 'echo' | 'summary' | 'copy' | 'link' | 'cite' | 'focus' | 'rename' | 'translate' | 'split'
 
 function MoreMenuGlyph({ kind }: { kind: MoreMenuIcon }): JSX.Element {
   const paths: Record<MoreMenuIcon, JSX.Element> = {
@@ -276,6 +283,12 @@ function MoreMenuGlyph({ kind }: { kind: MoreMenuIcon }): JSX.Element {
         <path d="M10 3c2 2.5 3 4.8 3 7s-1 4.5-3 7c-2-2.5-3-4.8-3-7s1-4.5 3-7z" />
       </>
     ),
+    split: (
+      <>
+        <path d="M4 5h12M4 10h12M4 15h12" />
+        <path d="M10 2.5v15" />
+      </>
+    ),
   }
   return (
     <svg
@@ -323,8 +336,10 @@ export function Reader({
   onOpenEcho,
   onListen,
   onRenameChapter,
+  onExcerpt,
   onMarginNote,
   onAsk,
+  onExplore,
   onShareQuote,
   onListenSelection,
   onOpenXhs,
@@ -341,6 +356,7 @@ export function Reader({
   onToggleFocus,
   onSaveSummary,
   onNotify,
+  onReparseBook,
 }: ReaderProps): JSX.Element {
   const locale = useLocale()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1425,9 +1441,9 @@ export function Reader({
   return (
     <section className="reader-wrap">
       {focusMode ? (
-        <button type="button" className="focus-exit" onClick={onToggleFocus} aria-label={t('退出专注')} title={t('退出专注')}>
+        <Button type="button" className="focus-exit" onClick={onToggleFocus} aria-label={t('退出专注')} title={t('退出专注')}>
           <CloseIcon />
-        </button>
+        </Button>
       ) : null}
       {helpOpen ? (
         <div className="reader-help-backdrop" onMouseDown={() => setHelpOpen(false)}>
@@ -1440,9 +1456,9 @@ export function Reader({
           >
             <div className="reader-help-head">
               <strong>{t('阅读快捷键')}</strong>
-              <button type="button" className="icon-button" onClick={() => setHelpOpen(false)} aria-label={t('关闭')}>
+              <Button type="button" className="icon-button" onClick={() => setHelpOpen(false)} aria-label={t('关闭')}>
                 <CloseIcon />
-              </button>
+              </Button>
             </div>
             <dl>
               <div><dt>⌘K / Ctrl+K</dt><dd>{t('打开 / 关闭搜索')}</dd></div>
@@ -1460,7 +1476,7 @@ export function Reader({
       {countdown !== null ? (
         <div className="auto-next-toast" role="status" aria-live="polite">
           <span>{countdown} {t('秒后进入下一章')}</span>
-          <button
+          <Button
             type="button"
             className="text-button"
             onClick={() => {
@@ -1469,7 +1485,7 @@ export function Reader({
             }}
           >
             {t('取消')}
-          </button>
+          </Button>
         </div>
       ) : null}
       {celebration ? (
@@ -1526,28 +1542,29 @@ export function Reader({
               <h1>{chapter.title}</h1>
               <div className="chapter-head-actions">
                 {onToggleFocus ? (
-                  <button type="button" className="ghost-button small" onClick={onToggleFocus} title={t('专注阅读')}>
+                  <Button type="button" className="ghost-button small" onClick={onToggleFocus} title={t('专注阅读')}>
+                    <Icon name={focusMode ? 'eyeOff' : 'eye'} size={14} />
                     {focusMode ? t('退出专注') : t('专注')}
-                  </button>
+                  </Button>
                 ) : null}
                 {onAdjustStyle ? (
                   <span className="reader-font-controls">
-                    <button
+                    <Button
                       type="button"
                       className="ghost-button small"
                       title={t('减小字号')}
                       onClick={() => onAdjustStyle({ fontSize: Math.max(13, style.fontSize - 1) })}
                     >
                       A−
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
                       className="ghost-button small"
                       title={t('增大字号')}
                       onClick={() => onAdjustStyle({ fontSize: Math.min(28, style.fontSize + 1) })}
                     >
                       A+
-                    </button>
+                    </Button>
                   </span>
                 ) : null}
                 {/* 「听读」与「播客」原先并排两个按钮，名字近、区别看不见。合成一个「听」下拉：
@@ -1558,9 +1575,12 @@ export function Reader({
                   ref={listenMenuRef}
                   onToggle={(event) => setListenMenuOpen(event.currentTarget.open)}
                 >
-                  <summary className="ghost-button small">{t('听')}</summary>
+                  <summary className="ghost-button small">
+                    <Icon name="listen" size={14} />
+                    {t('听')}
+                  </summary>
                   <div className="reader-listen-items" role="menu" aria-label={t('听')}>
-                    <button
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => {
@@ -1570,8 +1590,8 @@ export function Reader({
                     >
                       <strong>{t('听读')}</strong>
                       <span>{t('逐句朗读原文')}</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
                       role="menuitem"
                       onClick={() => {
@@ -1583,18 +1603,19 @@ export function Reader({
                     >
                       <strong>{podcastBusy ? t('生成中…') : t('播客')}</strong>
                       <span>{t('双人对话脚本')}</span>
-                    </button>
+                    </Button>
                   </div>
                 </details>
-                <button type="button" className="ghost-button small" onClick={bookmarkHere}>
+                <Button type="button" className="ghost-button small" onClick={bookmarkHere}>
+                  <Icon name="bookmark" size={14} />
                   {t('书签')}
-                </button>
-                <button type="button" className="ghost-button small" onClick={onOpenXhs}>
+                </Button>
+                <Button type="button" className="ghost-button small" onClick={onOpenXhs}>
                   {t('小红书')}
-                </button>
+                </Button>
 
                 {bookForeign ? (
-                  <button
+                  <Button
                     type="button"
                     className={`ghost-button small${showTranslation && translatedHtml ? ' is-active' : ''}`}
                     onClick={() => {
@@ -1623,37 +1644,37 @@ export function Reader({
                           : showTranslation
                             ? t('原文')
                             : t('译文')}
-                  </button>
+                  </Button>
                 ) : null}
 
                 {html ? (
                   editing ? (
                     <>
-                      <button
+                      <Button
                         type="button"
                         className="primary-button small"
                         onClick={() => void saveBody()}
                         disabled={savingBody}
                       >
                         {savingBody ? t('保存中…') : t('保存正文')}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
                         className="ghost-button small"
                         onClick={() => void exitEditing()}
                         disabled={savingBody}
                       >
                         {t('取消')}
-                      </button>
+                      </Button>
                     </>
                   ) : null
                 ) : null}
                 {imageStatus ? (
-                  <span className={`reader-image-status${imageStatusError ? ' is-error' : ''}`} title={imageStatus}>{imageStatus}</span>
+                  <span className={`reader-image-status${imageStatusError ? ' is-error' : ''}`} data-tip={imageStatus}>{imageStatus}</span>
                 ) : null}
 
                 <div className="reader-more" ref={moreRef}>
-                  <button
+                  <Button
                     type="button"
                     className={`ghost-button small${moreOpen ? ' is-active' : ''}`}
                     aria-haspopup="menu"
@@ -1661,11 +1682,11 @@ export function Reader({
                     onClick={() => setMoreOpen((value) => !value)}
                   >
                     {t('更多')}
-                  </button>
+                  </Button>
                   {moreOpen ? (
                     <div className="reader-more-menu" role="menu" aria-label={t('更多操作')}>
                       {pdfBookId ? (
-                        <button
+                        <Button
                           type="button"
                           role="menuitem"
                           onClick={() => {
@@ -1675,9 +1696,9 @@ export function Reader({
                         >
                           <span className="reader-more-icon"><MoreMenuGlyph kind="pdf" /></span>
                           <span>{t('原版 PDF')}</span>
-                        </button>
+                        </Button>
                       ) : null}
-                      <button
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => {
@@ -1687,10 +1708,10 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="summary" /></span>
                         <span>{t('排版')}</span>
-                      </button>
+                      </Button>
                       {/* 「编辑正文」进「更多」：正文编辑是低频动作，占着头部一行反而挤压高频项。 */}
                       {html && !editing ? (
-                        <button
+                        <Button
                           type="button"
                           role="menuitem"
                           onClick={() => {
@@ -1700,12 +1721,12 @@ export function Reader({
                         >
                           <span className="reader-more-icon"><MoreMenuGlyph kind="rename" /></span>
                           <span>{t('编辑正文')}</span>
-                        </button>
+                        </Button>
                       ) : null}
                       {/* 「理解图片」原来在章节头常驻，只有含图章节才出现，却占掉了高频首行的位置；
                           挪进「更多」后仍按同样的条件渲染。 */}
                       {!editing && imageCount > 0 ? (
-                        <button
+                        <Button
                           type="button"
                           role="menuitem"
                           onClick={() => {
@@ -1717,9 +1738,9 @@ export function Reader({
                         >
                           <span className="reader-more-icon"><MoreMenuGlyph kind="focus" /></span>
                           <span>{understandingImages ? t('理解图片中…') : t('理解图片')}</span>
-                        </button>
+                        </Button>
                       ) : null}
-                      <button
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => {
@@ -1729,8 +1750,8 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="echo" /></span>
                         <span>{t('相关笔记')}{echoes.length > 0 ? ` · ${echoes.length}` : ''}</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => {
@@ -1740,9 +1761,9 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="echo" /></span>
                         <span>{t('整本书播客化')}</span>
-                      </button>
+                      </Button>
                       {bookForeign ? (
-                        <button
+                        <Button
                           type="button"
                           role="menuitem"
                           disabled={bookTranslationRunning}
@@ -1765,10 +1786,10 @@ export function Reader({
                                   }`
                                 : t('重新翻译全书')}
                           </span>
-                        </button>
+                        </Button>
                       ) : null}
                       {bookForeign && hasTranslation ? (
-                        <button
+                        <Button
                           type="button"
                           role="menuitem"
                           disabled={translationBusy}
@@ -1779,10 +1800,10 @@ export function Reader({
                         >
                           <span className="reader-more-icon"><MoreMenuGlyph kind="translate" /></span>
                           <span>{t('重新翻译')}</span>
-                        </button>
+                        </Button>
                       ) : null}
                       {onSaveSummary && chapter ? (
-                        <button
+                        <Button
                           type="button"
                           role="menuitem"
                           onClick={() => {
@@ -1793,9 +1814,9 @@ export function Reader({
                         >
                           <span className="reader-more-icon"><MoreMenuGlyph kind="summary" /></span>
                           <span>{t('阅读小结')}</span>
-                        </button>
+                        </Button>
                       ) : null}
-                      <button
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => {
@@ -1805,8 +1826,8 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="copy" /></span>
                         <span>{fullCopied ? t('已复制') : t('复制全文')}</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => {
@@ -1816,8 +1837,8 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="link" /></span>
                         <span>{linkCopied ? t('已复制链接') : t('复制深链')}</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => {
@@ -1827,8 +1848,8 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="cite" /></span>
                         <span>{t('导出引用')}</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
                         role="menuitem"
                         aria-pressed={sentenceFocus}
@@ -1839,8 +1860,8 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="focus" /></span>
                         <span>{sentenceFocus ? t('退出逐句') : t('逐句专注')}</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
                         role="menuitem"
                         onClick={() => {
@@ -1850,7 +1871,21 @@ export function Reader({
                       >
                         <span className="reader-more-icon"><MoreMenuGlyph kind="rename" /></span>
                         <span>{t('改名')}</span>
-                      </button>
+                      </Button>
+                      {onReparseBook ? (
+                        <Button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreOpen(false)
+                            onReparseBook()
+                          }}
+                          title={t('章节切分不对时用：按新的规则重新拆分全书章节，笔记会尽量归位')}
+                        >
+                          <span className="reader-more-icon"><MoreMenuGlyph kind="split" /></span>
+                          <span>{t('重新拆分章节')}</span>
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -1860,17 +1895,17 @@ export function Reader({
               <div className="inline-notice reader-podcast-status" role="status">
                 {t('整本书播客进行中')} {bookPodcast.done}/{bookPodcast.total}
                 {bookPodcast.currentTitle ? ` · ${bookPodcast.currentTitle}` : ''}
-                <button type="button" className="text-button" onClick={() => void bookPodcast.cancel()}>
+                <Button type="button" className="text-button" onClick={() => void bookPodcast.cancel()}>
                   {t('取消')}
-                </button>
+                </Button>
               </div>
             ) : null}
             {podcastError ? (
               <div className="inline-error reader-podcast-status" role="alert">
                 {podcastError}
-                <button type="button" className="text-button" onClick={() => setPodcastError(null)}>
+                <Button type="button" className="text-button" onClick={() => setPodcastError(null)}>
                   {t('关闭')}
-                </button>
+                </Button>
               </div>
             ) : null}
             {showTranslation && (translatedHtml || translatedText) ? (
@@ -1916,17 +1951,14 @@ export function Reader({
             )}
             <div className="chapter-end">
               {onNextChapter && chapterIndex != null && chapterTotal != null && chapterIndex + 1 < chapterTotal ? (
-                <button type="button" className="primary-button" onClick={onNextChapter}>
+                <Button type="button" className="primary-button" onClick={onNextChapter}>
                   {t('下一章')}
-                </button>
+                </Button>
               ) : (
                 <span className="muted">{t('已经是最后一章')}</span>
               )}
               {onNextChapter && chapterIndex != null && chapterTotal != null && chapterIndex + 1 < chapterTotal ? (
-                <label className="auto-next-toggle">
-                  <input type="checkbox" checked={autoNext} onChange={(event) => toggleAutoNext(event.target.checked)} />
-                  {t('读到底自动进入下一章')}
-                </label>
+                <Checkbox className="auto-next-toggle" checked={autoNext} onChange={(next) => toggleAutoNext(next)} label={t('读到底自动进入下一章')} />
               ) : null}
             </div>
           </article>
@@ -1940,7 +1972,9 @@ export function Reader({
           selectedMarkIds={selectedMarks.map((mark) => mark.id)}
           onCreateMark={onCreateMark}
           onClearMarks={onClearMarks}
+          onExplore={onExplore}
           onAsk={onAsk}
+          onExcerpt={onExcerpt}
           onMarginNote={onMarginNote}
           onShareQuote={onShareQuote}
           onListenSelection={onListenSelection}
@@ -2067,9 +2101,9 @@ export function Reader({
                 <h2>{t('整本书播客化')}</h2>
                 <p className="modal-subtitle">{bookTitle}</p>
               </div>
-              <button type="button" className="icon-button" onClick={() => setBookDialog(null)} aria-label={t('关闭')}>
+              <Button type="button" className="icon-button" onClick={() => setBookDialog(null)} aria-label={t('关闭')}>
                 <CloseIcon />
-              </button>
+              </Button>
             </div>
             <p>{t('将按章节排队生成双人播客脚本：已有脚本的章节直接复用，单集失败会记录并继续后面的章节；取消只停止后续章节，已完成集保留。')}</p>
             <p className="podcast-book-estimate">
@@ -2080,12 +2114,12 @@ export function Reader({
             </p>
             <div className="modal-footer">
               <div className="modal-footer-actions">
-                <button type="button" className="ghost-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script')}>
+                <Button type="button" className="ghost-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script')}>
                   {t('仅生成脚本')}
-                </button>
-                <button type="button" className="primary-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script-audio')}>
+                </Button>
+                <Button type="button" className="primary-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script-audio')}>
                   {t('脚本 + 合成 MP3')}
-                </button>
+                </Button>
               </div>
             </div>
           </div>

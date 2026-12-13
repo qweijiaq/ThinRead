@@ -15,16 +15,22 @@
   <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a> · <a href="https://thinread.weijia.asia/">Website</a> · <a href="docs/user-manual.md">Manual</a> · <a href="docs/user-manual.pdf">PDF</a> · <a href="docs/user-manual.html">HTML</a> · <a href="https://github.com/qweijiaq/ThinRead/releases">Releases</a>
 </p>
 
-> Most reading tools optimize for **capture**: more highlights, more excerpts, a bigger library.
-> ThinRead optimizes for **output**: when you finish a chapter, you should have a draft you can publish.
+**ThinRead is a local-first reading and writing app.** Pick up a book where you left off, save a passage, and bring it into your draft. Optional AI tools turn a chapter into an editable draft and cards linked to the text.
 
-ThinRead is a local-first AI reading workbench. It rewrites each chapter of a book into a publishable draft that keeps every argument, distills core cards that actually change how the chapter is understood (roughly 3–6 per 1,000 characters, more for long chapters), and connects those cards and notes to the rest of your library through a local semantic index.
+[Download for Apple Silicon Macs](https://github.com/qweijiaq/ThinRead/releases/latest) · [User manual (Chinese)](docs/user-manual.md)
 
-Import EPUB / PDF / MOBI / web pages / WeChat Reading / Readwise / Kindle clippings. Export Markdown, self-contained HTML, print-ready PDF, or a complete publishing bundle.
+![Home and cover shelf](docs/features/01-library.png)
 
-Electron + React + TypeScript. Your data stays on your machine. MIT licensed.
+## From reading to writing
 
-![Reader](docs/features/02-reader.png)
+1. **Start with a book.** Try the sample, paste text, or import a file. Right-click a cover to add a favorite, change reading status, or make a plan.
+2. **Read a chapter.** Focus hides the surrounding panels. Deep reading brings chapter notes alongside the text. Select a passage and open More to save an excerpt, ask for an example, or get a quiz question.
+3. **Revisit your notes.** Browse cards, follow the timeline, or group notes by book. Open a daily review to return to its source.
+4. **Write alongside the original.** Generate or merge a draft in Compose, choose Write alongside, insert notes at the cursor, and save a new version.
+
+![Reader and chapter notes](docs/features/02-reader.png)
+
+Books and notes stay on your device. Demo mode needs no API key. Online AI requests send relevant material to your chosen provider. Built with Electron, React, and TypeScript. MIT licensed.
 
 ---
 
@@ -184,9 +190,7 @@ pnpm install
 pnpm dev
 ```
 
-The first launch shows an empty library. Click **Import**, pick an EPUB or PDF, keep **Demo mode** on in the top-right, open the book, and click **✦ Condense this chapter** to see the whole flow — no API key needed.
-
-A first-run guide offers a two-chapter sample book, one demo generation, and an optional model setup, so the whole path can be tried before any key exists. Only the visible × and "skip" buttons record that you finished it; clicking the backdrop or pressing Esc just closes it for this launch (with an empty shelf, it comes back next time).
+Choose **Try a sample book** on the empty shelf. Open a chapter and condense it in demo mode without an API key. You can open the guided tour from Settings at any time.
 
 No book handy? Import [samples/sample.epub](samples/sample.epub) (a two-chapter sample). To use a real model, see [Connecting a model](#connecting-a-model).
 
@@ -264,7 +268,7 @@ You can assign separate models to condensing, composition, and the workbench, an
 
 ### Reading and formatting
 
-- **Editorial typography**: serif body and headings, ~1.86 line height, ink-blue accent, and complete styling for quotes, inline code, code blocks, tables, and images. Five themes (ink blue / paper / white / warm / night), applied app-wide.
+- **Editorial typography**: serif body and headings, ~1.86 line height, pine green accent, and complete styling for quotes, inline code, code blocks, tables, and images. Five themes (pine / paper / white / warm / night), applied app-wide.
 - **Direct body editing**: edit the current chapter and remove noise; saves back to `formatted_html` and strips reader-only buttons and syntax-highlight wrappers.
 - **AI formatting**: one click removes ads, promos, duplicate headings, page watermarks, and garbled text, and normalizes heading, paragraph, quote, and list hierarchy. Every removal lists a reason and the original fragment; each can be kept individually, or the whole run reverted.
 - **Code block tools**: review conventions and error characters, one-click fix for definite errors, comment out prose that leaked into a code block using the language's own comment marker, and have the model explain code inline.
@@ -309,7 +313,7 @@ You can assign separate models to condensing, composition, and the workbench, an
 - **Global search**: `⌘K` / `Ctrl+K` across titles, chapter bodies, and notes. Keyword inverted index returns first, local semantic search follows, fused with RRF.
 - **Notes library**: filter by book, type, tag, and color; the audit view shows AI/human edits, citation verification status, and chapter coverage; export a Markdown folder with YAML frontmatter for Obsidian or Notion. Cards can be colored red / yellow / green / blue, filtered by color, or auto-colored by type without overwriting manual colors.
 - **Note linking**: `[[Note title]]` references, automatic backlinks, and same-book / cross-book related notes.
-- **Continue reading**: the shelf shows a continue card that jumps back to your last chapter. **Shelf status**: mark each book as to read / reading / finished / archived, filter the shelf by status with counts, and change it from the card. New imports start as to read and become reading when you open a chapter.
+- **Continue reading**: Home shows a continue card that jumps back to your last chapter. **Shelf status**: mark each book as to read / reading / finished / archived, filter the shelf by status with counts, and change it from the card. New imports start as to read and become reading when you open a chapter.
 - **Zero-config listening**: without a Qwen TTS key, ThinRead falls back to built-in macOS voices synthesized entirely on-device at no cost; with a key it still uses Qwen, with the same voices and cost estimates.
 - **Two-person podcast**: one click in the reader turns the current chapter into an A/B dialogue episode; "podcast the whole book" queues chapters through the task center — a failed chapter is logged and the queue moves on, cancelling keeps every finished episode, and episodes play as a playlist with MP3 export (export bytes move through staged files, not base64 across processes). Scripts are editable and a single dialogue turn can be regenerated while the rest reuses its audio cache; every save is a version snapshot. Exported episodes can record a publication in the ledger directly.
 - **Reading data**: time tracking, daily goals, streaks, 7/30/100-day milestone badges, a 90 / 180 / 365-day reading heatmap, monthly and yearly stats, weekly reviews, CSV export, plus note quality, citation pass rate, and an output section fed by the publication ledger.
@@ -465,7 +469,7 @@ For the full set of edge cases, see the [manual](docs/user-manual.md).
 
 ## Release
 
-Latest unsigned macOS builds are on [Releases](https://github.com/qweijiaq/ThinRead/releases). v0.3.0 is the latest MIT-licensed public beta with arm64 DMG / zip and a full installer. It closes the output loop — a publication ledger, whole-book podcasts, illustrations in the HTML share page, and an on-device year in review — on top of an AI quality pass that made long chapters stop losing their tails, made formatting fail per segment instead of per chapter, and fixed a condensing cache that never hit. v0.2.3 was the hardening release: a full code-review pass fixed merge data loss, an SSRF hole in URL import, cross-chapter transcript overwrites, and import irreproducibility, and added structural guards for the defects review kept finding by hand.
+Latest unsigned macOS builds are on [Releases](https://github.com/qweijiaq/ThinRead/releases). v0.4.0 is the latest MIT-licensed public beta with arm64 DMG / zip and a full installer. It closes the output loop — a publication ledger, whole-book podcasts, illustrations in the HTML share page, and an on-device year in review — on top of an AI quality pass that made long chapters stop losing their tails, made formatting fail per segment instead of per chapter, and fixed a condensing cache that never hit. v0.2.3 was the hardening release: a full code-review pass fixed merge data loss, an SSRF hole in URL import, cross-chapter transcript overwrites, and import irreproducibility, and added structural guards for the defects review kept finding by hand.
 
 Pushing a `v*` tag runs a hard gate: typecheck, tests, renderer and PDF smoke tests, and a check that the tag matches `package.json` — only then is the same build artifact packaged. The release job uploads dmg, zip, and blockmaps (needed for incremental updates).
 
@@ -489,6 +493,7 @@ Signing is optional: set `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE
 
 ## Changelog
 
+- **2026-12-14** · v0.4.0 adds Home, favorites, a notes timeline, and side-by-side writing, with refreshed themes and keyboard controls.
 - **2026-12-02** — v0.3.0. The output loop closes: a publication ledger records every place a draft went (platform chips, http/https link, date, note, many entries per draft; series numbering with an overdue badge; a stats-page output section with platform distribution); the reader generates a one-click two-person podcast and whole-book podcasting runs as a resumable per-chapter queue with script editing and per-segment regeneration; the HTML share page can inline hand-picked, compressed illustrations under an adjustable budget; and an on-device year in review assembles 6–9 fixed-format cards with no required model calls. Newcomer pass: a first-run guide that a stray backdrop click or Esc no longer kills, an import dialog with ordinary files first and scanned/complex-PDF options collapsed, plain-language network and auth errors, unified vocabulary (condense / cards / compose / AI workbench), compact mode by default with **More** in the top bar, a persistent **Condense again**, **Listen** merging read-aloud and podcast, recommended providers with a three-step setup, a **Next step** bar, three intent cards in the AI workbench, inline glossary tips, empty pages that teach three steps, and cost preflights plus a "session cost" receipt. AI quality: long chapters no longer silently lose their tails — card extraction splits when over window, claim audit covers the chapter in batched windows, formatting falls back per segment, and failed translation chapters can be re-run for just the missing ones; translation keeps a per-chapter glossary so terms stop drifting, and composition drafts a whole-book outline and term sheet before batching. A condensing batch cache that never hit — causing repeated paid regenerations — was fixed, and citation checks tightened to sentence-boundary matching for new generations. Formatting's chapter cap is now ~160k characters; the share page is no longer text-only; 580 tests.
 - **2026-11-29** — v0.2.3. Hardening release after a full code review (2,142 findings triaged). Data safety: merging books no longer drops reader marks, bookmarks, or reading positions; text-format imports keep the original file so reparsing is reproducible. Security: URL import no longer follows redirects into private address space (SSRF); chapter chat, Feynman, and the AI workbench no longer overwrite another chapter's saved transcript. Reading: passage retrieval is length-normalized so long paragraphs stop crowding out short hits; PDF outlines restore part/volume hierarchy. Engineering: two structural guards (module-scope `t()` calls, IPC schema coverage) run in CI alongside boundary/capability/docs checks; legacy books missing their original file are reported in diagnostics; 349 tests.
 - **2026-11-19** — v0.2.2. Atomic `settings.json` writes with corrupt-file backups, and a fix for WebDAV config being dropped on restart; vision PDF imports now batch past 120 pages into one book; startup maintenance moved off the first-paint path; higher condense concurrency; reader progress no longer re-renders the whole chapter; database split into `db-books` / `db-notes` / `db-content` / `db-reading` / `db-health`; manual update check, English mistranslation fix, and 1080px alignment fixes; OPDS import with pagination, Basic Auth, and OpenSearch; note colors with color filters and auto-color by type; a 90 / 180 / 365-day reading heatmap; vision PDF tables and formulas turned into tagged notes; WebDAV notes-only snapshots, daily auto-push, startup checks, and local/remote comparison; cross-platform vision PDF page rendering via pdfjs and canvas; 296 tests.

@@ -1,9 +1,11 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 
 import type { TrashedBook } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { EmptyState } from './EmptyState.js'
 import { DialogShell } from './DialogShell.js'
 import { shortDateTime } from './locale-date.js'
 import { SkeletonRows } from './Skeleton.js'
@@ -144,7 +146,7 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
       closeDisabled={Boolean(busy)}
       initialFocusSelector="button"
     >
-      {!loading && books.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
+      {!loading && books.length === 0 ? <EmptyState className="trash-empty" scene="trash" size={64} hint={t('回收站是空的。')} /> : null}
 
       {books.length > 0 ? (
         <div className="trash-list">
@@ -160,12 +162,12 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
                 </p>
               </div>
               <div className="trash-row-actions">
-                <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
+                <Button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
                   {busy === item.id ? t('处理中…') : t('恢复')}
-                </button>
-                <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
+                </Button>
+                <Button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
                   {t('彻底删除')}
-                </button>
+                </Button>
               </div>
             </article>
           ))}
@@ -174,9 +176,9 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
 
       <div className="trash-foot">
         <span className="muted">{books.length > 0 ? `${books.length} ${t('本书')}` : ''}</span>
-        <button type="button" className="ghost-button small" onClick={() => void empty()} disabled={books.length === 0 || Boolean(busy)}>
+        <Button type="button" className="ghost-button small" onClick={() => void empty()} disabled={books.length === 0 || Boolean(busy)}>
           {busy === 'empty' ? t('清理中…') : t('清空回收站')}
-        </button>
+        </Button>
       </div>
     </DialogShell>
   )

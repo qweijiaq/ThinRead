@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { useEffect, useMemo, useState, type JSX } from 'react'
 
 import {
@@ -70,15 +71,15 @@ export function NextStepBar({ bookId, input, onAction, allow }: NextStepBarProps
       <span className="next-step-label">{t('下一步')}</span>
       <p className="next-step-lead">
         {/* 主按钮不再挂 title：说明就在按钮右边，重复一遍只会在悬停时糊出两层同样的字。 */}
-        <button type="button" className="next-step-primary" onClick={() => onAction(primary!.action)}>
+        <Button type="button" className="next-step-primary" onClick={() => onAction(primary!.action)}>
           {t(primary!.label)}
-        </button>
+        </Button>
         <span className="next-step-hint">{t(primary!.hint)}</span>
       </p>
       {secondary.length > 0 ? (
         <span className="next-step-secondary">
           {secondary.map((step: NextStep) => (
-            <button
+            <Button
               key={step.id}
               type="button"
               className="next-step-link"
@@ -89,11 +90,11 @@ export function NextStepBar({ bookId, input, onAction, allow }: NextStepBarProps
               title={t(step.hint)}
             >
               {t(step.label)}
-            </button>
+            </Button>
           ))}
         </span>
       ) : null}
-      <button
+      <Button
         type="button"
         className="next-step-dismiss"
         // 可见文字「关闭提示」就是可访问名：原来的 aria-label「不再提示」既和屏幕上的字
@@ -107,7 +108,7 @@ export function NextStepBar({ bookId, input, onAction, allow }: NextStepBarProps
         }}
       >
         {t('关闭提示')}
-      </button>
+      </Button>
     </section>
   )
 }

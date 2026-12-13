@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import {
   isValidElement,
   memo,
@@ -376,9 +377,9 @@ function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
         if (href?.startsWith(WIKI_LINK_PREFIX)) {
           const title = safeDecode(href.slice(WIKI_LINK_PREFIX.length))
           return (
-            <button type="button" className="wiki-link" onClick={() => onWikiLink?.(title)}>
+            <Button type="button" className="wiki-link" onClick={() => onWikiLink?.(title)}>
               {children}
-            </button>
+            </Button>
           )
         }
         if (href?.startsWith('#')) {

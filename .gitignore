@@ -35,3 +35,8 @@ docs/features/README.md
 docs/i18n-inventory.json
 docs/ai-baseline.json
 docs/*.png
+.alma-snapshots
+
+.preview/
+
+release-polish/

@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
@@ -128,9 +129,9 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
             <h2>{t('AI 批注')}</h2>
             <p className="modal-subtitle">{chapter.title}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
         <blockquote className="margin-note-quote">“{quote}”</blockquote>
         {loading ? <p className="lab-empty">{t('正在读上下文…')}</p> : null}
@@ -144,7 +145,7 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
           <span className="modal-meta">{t('批注会保存为一条带原文引用的笔记')}</span>
           <div className="modal-footer-actions">
             {loading ? (
-              <button
+              <Button
                 type="button"
                 className="text-button"
                 onClick={() => {
@@ -158,22 +159,22 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
                 }}
               >
                 {t('取消生成')}
-              </button>
+              </Button>
             ) : null}
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => void copyText()}
               disabled={!result}
             >
               {copied ? t('已复制') : t('复制全文')}
-            </button>
-            <button type="button" className="ghost-button" onClick={onClose}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={onClose}>
               {t('关闭')}
-            </button>
-            <button type="button" className="primary-button" onClick={() => void save()} disabled={!result || saving || saved}>
+            </Button>
+            <Button type="button" className="primary-button" onClick={() => void save()} disabled={!result || saving || saved}>
               {saved ? t('已保存') : saving ? t('保存中…') : t('存为笔记')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

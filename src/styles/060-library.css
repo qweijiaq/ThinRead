@@ -20,7 +20,7 @@
 }
 .library-head p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-base);
   color: var(--muted);
 }
 
@@ -38,13 +38,10 @@
   background: var(--white);
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  transition: transform var(--dur) var(--ease-out-quart), box-shadow var(--dur) var(--ease-out-quart),
+    border-color var(--dur-fast) var(--ease-out-quart);
 }
-.book-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--line-strong);
-  box-shadow: 0 10px 26px rgba(43, 39, 32, 0.08);
-}
+/* .book-card:hover 由 250 统一接管（位移 -1px + 阴影族 + 过渡 token）。 */
 
 /* 书脊底色走 --cover-* 令牌（色板与「类型 → 颜色」映射见 175-highlights-covers.css，
    书脊本身只有骨架态在用这个类，`.sk-book-card .book-spine` 还会再覆盖成 --paper-3）。
@@ -107,7 +104,7 @@
   gap: 5px 10px;
   margin-bottom: 8px;
   overflow: hidden;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .book-body > .progress-track {
@@ -122,7 +119,7 @@
   justify-content: space-between;
   gap: 4px 10px;
   margin-top: 7px;
-  font-size: 11px;
+  font-size: var(--text-11);
   color: var(--muted);
 }
 .book-actions > span:first-child {
@@ -179,7 +176,7 @@
   margin: 0 0 7px;
 }
 .welcome-grid p {
-  font-size: 12.5px;
+  font-size: var(--text-base);
   line-height: 1.75;
   color: var(--muted);
   margin: 0;

@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { DoclingProgressEvent } from '../../shared/types.js'
@@ -157,7 +158,7 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
           <div>
             <h2>{t('正在深度解析 PDF')}</h2>
             {/* 书名/文件名可能很长：`title` 让截断的视觉文案仍有完整提示，读屏也会念全。 */}
-            <p className="modal-subtitle" title={title}>{title}</p>
+            <p className="modal-subtitle" data-tip={title}>{title}</p>
           </div>
           <span className="deep-parse-time">{elapsedLabel(now - startedAt)}</span>
         </div>
@@ -182,9 +183,9 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
         {onCancel ? (
           <div className="deep-parse-actions">
             {cancelError ? <span className="field-hint">{cancelError}</span> : null}
-            <button type="button" className="ghost-button" disabled={cancelling} onClick={() => void requestCancel()}>
+            <Button type="button" className="ghost-button" disabled={cancelling} onClick={() => void requestCancel()}>
               {cancelling ? t('正在取消…') : t('取消解析')}
-            </button>
+            </Button>
           </div>
         ) : null}
       </div>

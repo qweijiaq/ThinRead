@@ -1,9 +1,11 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { TrashedChapter } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { EmptyState } from './EmptyState.js'
 import { DialogShell } from './DialogShell.js'
 import { shortDateTime } from './locale-date.js'
 
@@ -151,7 +153,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
       closeDisabled={Boolean(busy)}
       initialFocusSelector="button"
     >
-      {!loading && chapters.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
+      {!loading && chapters.length === 0 ? <EmptyState className="trash-empty" scene="trash" size={64} hint={t('回收站是空的。')} /> : null}
 
       {/* 列表只在加载完成后渲染：重新打开对话框时 `chapters` 里还是上一轮的数据，
           不过滤的话「正在加载…」/错误提示会和过期章节行同屏，点这些行会对已被别处
@@ -169,12 +171,12 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
                 </p>
               </div>
               <div className="trash-row-actions">
-                <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
+                <Button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
                   {busy === item.id ? t('处理中…') : t('恢复')}
-                </button>
-                <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
+                </Button>
+                <Button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
                   {t('彻底删除')}
-                </button>
+                </Button>
               </div>
             </article>
           ))}
@@ -184,14 +186,14 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
       <div className="trash-foot">
         {/* 底部计数与「清空」同样不能读上一轮的 `chapters`：加载期间显示过期数量会让用户按错。 */}
         <span className="muted">{!loading && chapters.length > 0 ? `${chapters.length} ${t('个章节')}` : ''}</span>
-        <button
+        <Button
           type="button"
           className="ghost-button small"
           onClick={() => void empty()}
           disabled={loading || chapters.length === 0 || Boolean(busy)}
         >
           {busy === 'empty' ? t('清理中…') : t('清空回收站')}
-        </button>
+        </Button>
       </div>
     </DialogShell>
   )

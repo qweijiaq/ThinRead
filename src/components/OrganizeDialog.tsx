@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 
@@ -258,7 +259,7 @@ export function OrganizeDialog({
             <h2>{t('整理目录')}</h2>
             <p className="modal-subtitle">{t('识别目录、版权页、广告和乱码页；隐藏可恢复，删除会进入章节回收站。')}</p>
           </div>
-          <button
+          <Button
             type="button"
             className="icon-button"
             onClick={requestClose}
@@ -266,13 +267,13 @@ export function OrganizeDialog({
             aria-label={t('关闭')}
           >
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="organize-toolbar">
-          <button type="button" className="ghost-button" onClick={onClassify} disabled={busy || applying}>
+          <Button type="button" className="ghost-button" onClick={onClassify} disabled={busy || applying}>
             {busy ? t('识别中…') : t('✦ 识别无关章节')}
-          </button>
+          </Button>
           <span className="organize-mode">
             {busy
               ? t('正在判断每一节的内容…')
@@ -355,46 +356,46 @@ export function OrganizeDialog({
         <div className="organize-footer">
           <span className="muted">{t('已选')} {selected.size} {t('节')}</span>
           <div className="organize-actions">
-            <button
+            <Button
               type="button"
               className="text-button danger"
               onClick={() => void deleteSelected()}
               disabled={selected.size === 0 || applying}
             >
               {t('删除选中')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="ghost-button"
               onClick={() => void applySelected(false)}
               disabled={selected.size === 0 || applying}
             >
               {t('恢复选中')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="primary-button"
               onClick={() => void applySelected(true)}
               disabled={selected.size === 0 || applying}
             >
               {applying ? t('处理中…') : t('隐藏选中')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="text-button muted"
               onClick={onOpenTrash}
               disabled={busy || applying}
             >
               {t('章节回收站')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="text-button muted"
               onClick={requestClose}
               disabled={busy || applying}
             >
               {t('关闭')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

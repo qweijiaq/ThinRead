@@ -1,3 +1,5 @@
+import { Button } from './Controls.js'
+import { Checkbox } from './Checkbox.js'
 import { CloseIcon } from './Icon.js'
 import { useEffect, useState, type JSX, type ReactNode } from 'react'
 
@@ -88,9 +90,9 @@ export function GenerationPreflight({
             <h2>{heading ?? t('开始读薄这一章？')}</h2>
             <p className="modal-subtitle">{title}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onCancel} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onCancel} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="preflight-grid">
@@ -126,23 +128,20 @@ export function GenerationPreflight({
         ) : null}
 
         {showDontAsk ? (
-          <label className="preflight-check">
-            <input type="checkbox" checked={dontAsk} onChange={(event) => setDontAsk(event.target.checked)} />
-            <span>{t('本次会话不再提示')}</span>
-          </label>
+          <Checkbox className="preflight-check" checked={dontAsk} onChange={(next) => setDontAsk(next)} label={t('本次会话不再提示')} />
         ) : null}
 
         <div className="modal-footer">
-          <button type="button" className="text-button" onClick={onOpenSettings}>
+          <Button type="button" className="text-button" onClick={onOpenSettings}>
             {t('打开模型设置')}
-          </button>
+          </Button>
           <div className="modal-footer-actions">
-            <button type="button" className="ghost-button small" onClick={onCancel}>
+            <Button type="button" className="ghost-button small" onClick={onCancel}>
               {t('取消')}
-            </button>
-            <button type="button" className="primary-button small" onClick={() => onConfirm(dontAsk)}>
+            </Button>
+            <Button type="button" className="primary-button small" onClick={() => onConfirm(dontAsk)}>
               {confirmLabel ?? t('开始生成')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

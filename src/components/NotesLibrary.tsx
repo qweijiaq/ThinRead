@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { BookSummary, LibraryNote, LibraryNoteAudit, NoteAuditFilter, NoteKind, TagCount } from '../../shared/types.js'
@@ -6,9 +7,12 @@ import { snippet } from '../lib/links.js'
 import { noteDisplayTitle, titleRepeatsContent } from '../lib/note-display.js'
 import { NoteTrashDialog } from './NoteTrashDialog.js'
 import { ChevronIcon } from './Icon.js'
+import { relativeDateTime } from './locale-date.js'
 import { Select } from './Select.js'
+import { TagList } from './TagList.js'
 
 interface NotesLibraryProps {
+  onExplore?(term: string): void
   books: BookSummary[]
   onBack(): void
   onOpen(note: LibraryNote): void
@@ -62,8 +66,11 @@ const KIND_OPTIONS: Array<{ value: NoteKind | ''; label: string }> = [
   { value: 'condensed', label: '读薄稿' },
 ]
 
-export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: NotesLibraryProps): JSX.Element {
+export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShareDeck }: NotesLibraryProps): JSX.Element {
   useLocale()
+  const [layout, setLayout] = useState<'cards' | 'timeline' | 'books'>('cards')
+  const [advanced, setAdvanced] = useState(false)
+  const [review, setReview] = useState<LibraryNote | null>(null)
   const [notes, setNotes] = useState<LibraryNote[]>([])
   const [tags, setTags] = useState<TagCount[]>([])
   const [audit, setAudit] = useState<LibraryNoteAudit | null>(null)
@@ -287,6 +294,20 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
     setAuditFilter((current) => (current === next ? '' : next))
   }
 
+  // Deterministic for the local calendar day, independent of filtering and pagination.
+  useEffect(() => {
+    let active = true
+    async function loadReview(): Promise<void> {
+      const {total: count} = await bridge.listLibraryNotesPage({sort:'created', limit:1, offset:0})
+      if (!count || !active) { if (active) setReview(null); return }
+      const now = new Date()
+      const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000
+      const result = await bridge.listLibraryNotesPage({sort:'created', limit:1, offset:day % count})
+      if (active) setReview(result.items[0] ?? null)
+    }
+    void loadReview().catch(() => { if (active) setReview(null) })
+    return () => { active = false }
+  }, [refreshTick])
   const hasFilters = Boolean(query.trim() || bookId || kind || tag || auditFilter)
 
   return (
@@ -301,56 +322,74 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
         <div className="notes-library-actions">
           {selectMode ? (
             <>
-              <button type="button" className="ghost-button" onClick={exitSelectMode}>
+              <Button type="button" className="ghost-button" onClick={exitSelectMode}>
                 {t('取消多选')}
-              </button>
-              <button type="button" className="ghost-button" onClick={selectAllVisible} disabled={notes.length === 0}>
+              </Button>
+              <Button type="button" className="ghost-button" onClick={selectAllVisible} disabled={notes.length === 0}>
                 {t('全选本页')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="primary-button"
                 onClick={shareSelected}
                 disabled={selected.size < 2}
               >
                 {t('长图')} · {t('已选')} {selected.size}/{MAX_SELECTION}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="ghost-button"
                 onClick={() => void exportMarkdown()}
                 disabled={exporting || selected.size === 0}
               >
                 {exporting ? t('正在导出…') : t('导出选中')}
-              </button>
+              </Button>
             </>
           ) : (
             <>
-              <button type="button" className="ghost-button" onClick={() => setTrashOpen(true)}>
+              <Button type="button" className="ghost-button" onClick={() => setTrashOpen(true)}>
                 {t('回收站')}
-              </button>
-              <button type="button" className="ghost-button" onClick={() => setSelectMode(true)}>
+              </Button>
+              <Button type="button" className="ghost-button" onClick={() => setSelectMode(true)}>
                 {t('多选')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="ghost-button"
                 onClick={() => void exportMarkdown()}
                 disabled={exporting || total === 0}
               >
                 {exporting ? t('正在导出…') : t('导出 Markdown')}
-              </button>
-              <button type="button" className="ghost-button" onClick={onBack}>
+              </Button>
+              <Button type="button" className="ghost-button" onClick={onBack}>
                 {t('返回')}
-              </button>
+              </Button>
             </>
           )}
         </div>
       </div>
 
+      {review && !selectMode && !hasFilters && <section className="review-strip">
+        <Button type="button" onClick={() => onOpen(review)}>
+          <strong>{t('每日回顾')}</strong>
+          <span>{snippet((review.quote || review.content || review.title).replace(/^#{1,6}\s+/, ''), 90)}</span>
+          <small>{review.bookTitle}</small>
+        </Button>
+        {onExplore && <Button type="button" className="ghost-button" onClick={() => onExplore(review.tags[0] || review.title)}>{t('发现联系')}</Button>}
+      </section>}
       <div className="notes-filters">
+        <div className="notes-layout">
+          {(['cards', 'timeline', 'books'] as const).map((mode,i) =>
+            <Button key={mode} type="button" aria-pressed={layout===mode} onClick={() => {
+              setLayout(mode)
+              setSort(mode==='books' ? 'book' : mode==='timeline' ? 'created' : 'updated')
+            }}>{[t('卡片墙'),t('时间流'),t('按书整理')][i]}</Button>)}
+          <Button type="button" aria-expanded={advanced} onClick={() => setAdvanced(v => !v)}>
+            {t('高级筛选')}{auditFilter ? ' · 1' : ''}
+          </Button>
+        </div>
       <div className="notes-toolbar">
-        <input
+        <Field
           className="notes-filter-input"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -377,7 +416,7 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
         <Select
           className="filter-select"
           value={sort}
-          onChange={(value) => setSort(value as 'updated' | 'created' | 'title' | 'book')}
+          onChange={(value) => { setLayout('cards'); setSort(value as 'updated' | 'created' | 'title' | 'book') }}
           ariaLabel={t('排序')}
           options={[
             { value: 'updated', label: t('最近更新') },
@@ -390,7 +429,7 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
 
       {tags.length > 0 ? (
         <div className="tag-filter-wrap">
-          <button
+          <Button
             type="button"
             className="tag-scroll"
             onClick={() => scrollTags(-1)}
@@ -398,13 +437,13 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
             aria-label={t('向左滚动标签')}
           >
             <ChevronIcon direction="left" />
-          </button>
+          </Button>
           <div className="tag-filter" ref={tagStripRef}>
-            <button type="button" className={tag === null ? 'is-active' : ''} onClick={() => setTag(null)}>
+            <Button type="button" className={tag === null ? 'is-active' : ''} onClick={() => setTag(null)}>
               {t('全部标签')}
-            </button>
+            </Button>
             {tags.map((item) => (
-              <button
+              <Button
                 key={item.tag}
                 type="button"
                 className={tag === item.tag ? 'is-active' : ''}
@@ -412,10 +451,10 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
               >
                 {item.tag}
                 <span>{item.count}</span>
-              </button>
+              </Button>
             ))}
           </div>
-          <button
+          <Button
             type="button"
             className="tag-scroll"
             onClick={() => scrollTags(1)}
@@ -423,39 +462,39 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
             aria-label={t('向右滚动标签')}
           >
             <ChevronIcon direction="right" />
-          </button>
+          </Button>
         </div>
       ) : null}
       </div>
 
-      {audit ? (
+      {advanced && audit ? (
         <div className="notes-audit" role="group" aria-label={t('笔记审计')}>
           <span className="notes-audit-title">{t('笔记审计')}</span>
           <span>{audit.notes} {t('条笔记')}</span>
-          <button
+          <Button
             type="button"
             className={auditFilter === 'unverified' ? 'is-active' : ''}
             onClick={() => toggleAuditFilter('unverified')}
             disabled={audit.unverified === 0}
           >
             {t('待核对')} {audit.unverified}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className={auditFilter === 'noQuote' ? 'is-active' : ''}
             onClick={() => toggleAuditFilter('noQuote')}
             disabled={audit.noQuote === 0}
           >
             {t('无引用')} {audit.noQuote}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className={auditFilter === 'edited' ? 'is-active' : ''}
             onClick={() => toggleAuditFilter('edited')}
             disabled={audit.edited === 0}
           >
             {t('人工修改')} {audit.edited}
-          </button>
+          </Button>
           <span className="notes-audit-coverage">
             {t('有笔记')} {audit.chapterWithNotes}/{audit.chapterTotal} {t('章')} · {t('读薄覆盖')} {audit.chapterWithCondensed}/{audit.chapterTotal} {t('章')}
           </span>
@@ -472,9 +511,9 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
             : `${t('第')} ${page + 1} / ${Math.max(1, Math.ceil(total / PAGE_SIZE))} ${t('页')} · ${t('共')} ${total} ${t('条')}`}
         </span>
         {hasFilters ? (
-          <button type="button" className="text-button muted" onClick={clearFilters}>
+          <Button type="button" className="text-button muted" onClick={clearFilters}>
             {t('清除筛选')}
-          </button>
+          </Button>
         ) : null}
       </div>
 
@@ -524,23 +563,28 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
               </li>
             </ol>
             <div className="howto-actions">
-              <button type="button" className="primary-button" onClick={onBack}>
+              <Button type="button" className="primary-button" onClick={onBack}>
                 {t('回书架挑一本')}
-              </button>
+              </Button>
             </div>
           </div>
         )
       ) : (
         <>
-        <div className="notes-library-list">
+        <div className={`notes-library-list layout-${layout}`}>
           {notes.map((note, index) => {
             const statement = titleRepeatsContent(note)
             const displayTitle = statement ? noteDisplayTitle(note) : note.title
+            const updated = relativeDateTime(note.updatedAt)
+            const group = (n: LibraryNote) => layout === 'books' ? n.bookTitle : new Date(n.createdAt).toLocaleDateString()
+            const previous = notes[index-1]
+            const heading = layout !== 'cards' && (!previous || group(previous) !== group(note))
             return (
               // 入场错峰只给首屏前 8 行（45ms 步进，同书架网格口径；reduced-motion 由
               // 010 全局兜底关停），动画挂在 wrap 上让「卡片+分享按钮」整体上浮。
               <div
                 key={note.id}
+                data-group={heading ? group(note) : undefined}
                 className={`library-note-wrap${selectMode ? ' is-selecting' : ''}${index < 8 ? ' fade-up' : ''}`}
                 style={index < 8 ? { animationDelay: `${index * 45}ms` } : undefined}
               >
@@ -549,37 +593,33 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
                     {selected.has(note.id) ? '✓' : ''}
                   </span>
                 ) : null}
-                <button
+                <Button
                   type="button"
                   className={`library-note kind-${note.kind}${selected.has(note.id) ? ' is-selected' : ''}`}
                   onClick={() => (selectMode ? toggleSelected(note.id) : onOpen(note))}
                 >
                   <span className="library-note-top">
                     <span className={`kind-badge kind-${note.kind}`}>{t(KIND_LABEL[note.kind])}</span>
-                    <span className={`library-note-title${statement ? ' is-statement' : ''}`} title={displayTitle}>
+                    <span className={`library-note-title${statement ? ' is-statement' : ''}`} data-tip={displayTitle}>
                       {displayTitle}
                     </span>
-                    <span className="library-note-date">{note.updatedAt.slice(0, 10)}</span>
+                    <span className="library-note-date" data-tip={updated.full}>
+                      {updated.label || note.updatedAt.slice(0, 10)}
+                    </span>
                   </span>
                   <span className="library-note-meta">
                     {note.bookTitle}
                     {note.chapterTitle ? ` · ${note.chapterTitle}` : ''}
                   </span>
-                  {statement ? null : <span className="library-note-snippet">{snippet(note.content, 160)}</span>}
+                  {statement ? null : <span className="library-note-snippet">{snippet(note.content, 160).replace(/^#{1,6}\s+/, '')}</span>}
                   {note.tags.length > 0 ? (
-                    <span className="library-note-tags">
-                      {note.tags.slice(0, 5).map((item) => (
-                        <span key={item} className="tag">
-                          {item}
-                        </span>
-                      ))}
-                    </span>
+                    <TagList tags={note.tags} maxVisible={3} className="library-note-tags" />
                   ) : null}
-                </button>
+                </Button>
                 {selectMode ? null : (
-                  <button type="button" className="library-note-share" onClick={() => onShare(note)} title={t('分享这张卡片')}>
+                  <Button type="button" className="library-note-share" onClick={() => onShare(note)} title={t('分享这张卡片')}>
                     {t('分享')}
-                  </button>
+                  </Button>
                 )}
               </div>
             )
@@ -587,19 +627,19 @@ export function NotesLibrary({ books, onBack, onOpen, onShare, onShareDeck }: No
         </div>
         {Math.ceil(total / PAGE_SIZE) > 1 ? (
           <div className="library-pager">
-            <button type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>
+            <Button type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>
               {t('上一页')}
-            </button>
+            </Button>
             <span>
               {page + 1} / {Math.ceil(total / PAGE_SIZE)}
             </span>
-            <button
+            <Button
               type="button"
               disabled={page + 1 >= Math.ceil(total / PAGE_SIZE)}
               onClick={() => setPage((current) => current + 1)}
             >
               {t('下一页')}
-            </button>
+            </Button>
           </div>
         ) : null}
         </>

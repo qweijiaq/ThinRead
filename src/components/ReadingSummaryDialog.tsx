@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
@@ -211,7 +212,7 @@ export function ReadingSummaryDialog({
               {bookTitle} · {chapterTitle} · {t('约')} {minutes} {t('分钟')}
             </p>
           </div>
-          <button
+          <Button
             type="button"
             className="icon-button"
             onClick={() => void requestClose()}
@@ -219,7 +220,7 @@ export function ReadingSummaryDialog({
             aria-label={t('关闭')}
           >
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <p className="reading-summary-hint">
@@ -237,23 +238,23 @@ export function ReadingSummaryDialog({
         <div className="modal-footer">
           <span className="modal-meta">{t('小结会保存为当前章节的一条笔记，不会修改正文。')}</span>
           <div className="modal-footer-actions">
-            <button type="button" className="text-button" onClick={() => void copy()} disabled={!summary}>
+            <Button type="button" className="text-button" onClick={() => void copy()} disabled={!summary}>
               {copied ? t('已复制') : t('复制全文')}
-            </button>
-            <button type="button" className="ghost-button" onClick={() => void load()} disabled={loading}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={() => void load()} disabled={loading}>
               {loading ? t('正在生成…') : t('重新生成')}
-            </button>
-            <button type="button" className="ghost-button" onClick={() => void requestClose()} disabled={saving}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={() => void requestClose()} disabled={saving}>
               {t('关闭')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="primary-button"
               onClick={() => void save()}
               disabled={!summary || saving || saved}
             >
               {saved ? t('已保存') : saving ? t('保存中…') : t('存为笔记')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

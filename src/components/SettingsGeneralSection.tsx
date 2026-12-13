@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { useState, type JSX } from 'react'
 
 import { BUILTIN_EXTENSIONS } from '../../shared/extensions.js'
@@ -11,7 +12,7 @@ import { Select } from './Select.js'
 // 求值一次就把译文固化，本对话框里再切语言（`useLocale()` 只是重渲染）拿不回原文，
 // 「打开时为英文、之后切回中文」会让这几组按钮一直停在英文（#148）。
 const THEME_OPTIONS: Array<[ReaderStyle['theme'], string]> = [
-  ['folio', '墨蓝'],
+  ['folio', '松石'],
   ['paper', '纸色'],
   ['plain', '纯白'],
   ['warm', '暖色'],
@@ -70,7 +71,7 @@ export function SettingsGeneralSection({
   return (
     <>
       <div className="settings-quick-jump">
-        <button
+        <Button
           type="button"
           className="text-button"
           onClick={() =>
@@ -78,7 +79,7 @@ export function SettingsGeneralSection({
           }
         >
           {t('跳到模型服务')}
-        </button>
+        </Button>
       </div>
       <div className="form-row">
         <label>{t('界面模式')}</label>
@@ -102,20 +103,20 @@ export function SettingsGeneralSection({
           <strong>{t('显示高级设置')}</strong>
           <p className="field-hint">{t('TTS、Readwise、价格、备份和应用锁默认收起。')}</p>
         </div>
-        <button type="button" className="ghost-button small" onClick={onToggleAdvanced}>
+        <Button type="button" className="ghost-button small" onClick={onToggleAdvanced}>
           {showAdvanced ? t('收起高级设置') : t('显示高级设置')}
-        </button>
+        </Button>
       </div>
 
       <div className="form-row">
         <label>{t('界面语言（Beta）')}</label>
         <div className="segmented theme-segmented">
-          <button type="button" className={locale === 'zh' ? 'active' : ''} onClick={() => setLocale('zh')}>
+          <Button type="button" className={locale === 'zh' ? 'active' : ''} onClick={() => setLocale('zh')}>
             {t('中文')}
-          </button>
-          <button type="button" className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>
+          </Button>
+          <Button type="button" className={locale === 'en' ? 'active' : ''} onClick={() => setLocale('en')}>
             English
-          </button>
+          </Button>
         </div>
         <p className="field-hint">{t('主要界面已支持英文，剩余界面仍在迁移。')}</p>
       </div>
@@ -138,23 +139,23 @@ export function SettingsGeneralSection({
             </div>
           ))}
         </div>
-        <button type="button" className="text-button" onClick={onOpenManual}>
+        <Button type="button" className="text-button" onClick={onOpenManual}>
           {t('查看扩展说明')}
-        </button>
+        </Button>
       </div>
 
       <div className="form-row">
         <label>{t('主题')}</label>
         <div className="segmented theme-segmented">
           {THEME_OPTIONS.map(([value, label]) => (
-            <button
+            <Button
               key={value}
               type="button"
               className={theme === value ? 'active' : ''}
               onClick={() => onThemeChange(value)}
             >
               {t(label)}
-            </button>
+            </Button>
           ))}
         </div>
         <p className="field-hint">{t('主题应用到整个应用：顶栏、侧栏、书架、笔记和正文。')}</p>
@@ -164,14 +165,14 @@ export function SettingsGeneralSection({
         <label>{t('生成档位')}</label>
         <div className="segmented theme-segmented">
           {MODE_OPTIONS.map(([value, label]) => (
-            <button
+            <Button
               key={value}
               type="button"
               className={generationMode === value ? 'active' : ''}
               onClick={() => onGenerationModeChange(value)}
             >
               {t(label)}
-            </button>
+            </Button>
           ))}
         </div>
         <p className="field-hint">{t(MODE_HINTS[generationMode])}</p>
@@ -213,7 +214,7 @@ export function SettingsGeneralSection({
       <div className="form-row">
         <label>{t('每日阅读目标')}</label>
         <div className="goal-input">
-          <input
+          <Field
             type="number"
             min={0}
             max={240}

@@ -1,0 +1,61 @@
+/*
+ * 按下反馈（:active）统一定义。
+ *
+ * 审计现状：全库有 159 条 :hover 规则，但只有 9 条 :active——缺口集中在「整行/整卡可点」
+ * 的元素上（章节行、书卡、笔记卡、关联卡、选择器触发区）。用户点下去没有任何即时反馈，
+ * 在需要短暂等待的界面上尤其容易误判「没点上」。
+ *
+ * 原则：
+ * - 只做 0.5px 下移或 0.995 缩放 + 极轻的表面压暗，不加位移阴影（避免与 hover 的浮起语义打架）；
+ * - 一律 `:active:not(:disabled)`，Chromium 对 disabled 也会匹配 :active；
+ * - 用 --dur-fast，保证按下和抬起都是瞬时手感；
+ * - 不覆盖各组件自己的颜色规则，只补 transform / 滤镜级别的反馈。
+ */
+.chapter-row:active:not(:disabled),
+.part-header:active:not(:disabled),
+.hidden-chapters:active:not(:disabled),
+.related-card:active:not(:disabled),
+.search-command:active:not(:disabled),
+.search-filter:active:not(:disabled),
+.model-pill:active:not(:disabled),
+.topbar-book-button:active:not(:disabled),
+.add-note-button:active:not(:disabled),
+.focus-exit:active:not(:disabled),
+.ui-select-trigger:active:not(:disabled),
+.code-block-action:active:not(:disabled),
+.note-quote:active:not(:disabled) {
+  transition-duration: var(--dur-fast);
+}
+
+.chapter-row:active:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.book-card:active:not(:disabled) {
+  transform: translateY(0) scale(0.997);
+  box-shadow: var(--shadow-sm);
+}
+
+.note-card:active:not(:disabled),
+.related-card:active:not(:disabled) {
+  transform: scale(0.998);
+}
+
+.ui-select-trigger:active:not(:disabled) {
+  background: var(--paper-3);
+}
+
+.add-note-button:active:not(:disabled),
+.search-command:active:not(:disabled),
+.search-filter:active:not(:disabled),
+.model-pill:active:not(:disabled),
+.topbar-book-button:active:not(:disabled),
+.focus-exit:active:not(:disabled),
+.code-block-action:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.part-header:active:not(:disabled),
+.hidden-chapters:active:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}

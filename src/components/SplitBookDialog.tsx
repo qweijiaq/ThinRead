@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -101,9 +102,9 @@ export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: Spli
             <h2>{t('拆分书籍')}</h2>
             <p>{t('从选中的章节开始，把后面的章节和笔记移到一本新书。')}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
         {options.length === 0 ? (
           <p className="import-hint">{t('这本书只有一章，暂时无法拆分。')}</p>
@@ -123,14 +124,14 @@ export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: Spli
               {t('新书书名')}
               {/* 提交期间禁用（#71）：请求参数在点击「拆分成两本」那一刻就取好了，
                   还能继续改书名只会被静默丢弃，却让人以为改后生效。 */}
-              <input value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} />
+              <Field value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} />
             </label>
             <p className="import-hint">{t('原书保留前面的章节；两本书共用同一份章节和笔记数据，之后可以分别改名。')}</p>
             <div className="merge-actions">
               <span className="muted">{t('原书')}：{book.title}</span>
-              <button type="button" className="primary-button" onClick={() => void split()} disabled={busy || !fromChapterId}>
+              <Button type="button" className="primary-button" onClick={() => void split()} disabled={busy || !fromChapterId}>
                 {busy ? t('正在拆分…') : t('拆分成两本')}
-              </button>
+              </Button>
             </div>
           </>
         )}

@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { ChapterContent, ReaderStyle, RemovedPart } from '../../shared/types.js'
@@ -75,9 +76,9 @@ function RemovedRow({
         <span className={`verify-chip ${part.verified ? 'ok' : 'warn'}`}>
           {part.verified ? t('已核对') : t('未核对')}
         </span>
-        <button type="button" className="text-button" onClick={onRestore} disabled={disabled}>
+        <Button type="button" className="text-button" onClick={onRestore} disabled={disabled}>
           {t('保留')}
-        </button>
+        </Button>
       </div>
       <p className="removed-text">“{snippet(part.text)}”</p>
     </div>
@@ -195,9 +196,9 @@ export function FormatPanel({
           <p>{chapter.title}</p>
         </div>
         {hasFormatted ? (
-          <button type="button" className="text-button muted" onClick={onReset}>
+          <Button type="button" className="text-button muted" onClick={onReset}>
             {t('还原原文')}
-          </button>
+          </Button>
         ) : null}
       </div>
 
@@ -207,7 +208,7 @@ export function FormatPanel({
         </div>
       ) : null}
 
-      <button
+      <Button
         type="button"
         className="primary-button format-run"
         onClick={() =>
@@ -216,7 +217,7 @@ export function FormatPanel({
         disabled={busy || demo}
       >
         {busy ? t('AI 正在整理这一章…') : hasFormatted ? t('✦ 重新整理这一章') : t('✦ 整理这一章')}
-      </button>
+      </Button>
 
       <div className="format-reference-option">
         <Checkbox
@@ -282,28 +283,29 @@ export function FormatPanel({
         <div className="style-row">
           <span className="style-label">{t('字体')}</span>
           <div className="segmented">
-            <button
+            <Button
               type="button"
               className={style.fontFamily === 'serif' ? 'active' : ''}
               onClick={() => onStyleChange({ fontFamily: 'serif' })}
             >
               {t('衬线')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className={style.fontFamily === 'sans' ? 'active' : ''}
               onClick={() => onStyleChange({ fontFamily: 'sans' })}
             >
               {t('黑体')}
-            </button>
+            </Button>
           </div>
         </div>
 
         {STYLE_SLIDERS.map((slider) => (
           <div className="style-row" key={slider.key}>
             <span className="style-label">{t(slider.label)}</span>
-            <input
+            <Field
               type="range"
+              aria-label={t(slider.label)}
               min={slider.min}
               max={slider.max}
               step={slider.step}
@@ -349,7 +351,7 @@ export function FormatPanel({
         )}
 
         <div className="format-input-row">
-          <input
+          <Field
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
@@ -358,9 +360,9 @@ export function FormatPanel({
             placeholder={demo ? t('演示模式无法发送 AI 指令') : t('告诉 AI 你想怎么排…')}
             disabled={busy || demo}
           />
-          <button type="button" className="primary-button small" onClick={send} disabled={busy || demo || !input.trim()}>
+          <Button type="button" className="primary-button small" onClick={send} disabled={busy || demo || !input.trim()}>
             {t('发送')}
-          </button>
+          </Button>
         </div>
       </section>
     </div>

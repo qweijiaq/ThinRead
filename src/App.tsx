@@ -1,3 +1,4 @@
+import { Button, TooltipHost } from './components/Controls.js'
 import { CloseIcon } from './components/Icon.js'
 import { ShortcutsHelp } from './components/ShortcutsHelp.js'
 import type * as React from 'react'
@@ -62,7 +63,7 @@ import { OnboardingDialog, SAMPLE_BOOK } from './components/OnboardingDialog.js'
 import type { SearchCommandId } from './components/SearchDialog.js'
 import { ManualView } from './components/ManualView.js'
 import { TaskCenter } from './components/TaskCenter.js'
-import { TopBar } from './components/TopBar.js'
+import { TopBar, type ShelfSection } from './components/TopBar.js'
 import { messageOf } from './lib/errors.js'
 import { onOpenSettings } from './lib/app-events.js'
 import { reportRendererError } from './lib/report-error.js'
@@ -146,6 +147,11 @@ export function App(): JSX.Element {
   const [settings, setSettings] = useState<SettingsView | null>(null)
   const [planBook, setPlanBook] = useState<BookSummary | null>(null)
   const [planVersion, setPlanVersion] = useState(0)
+  const [shelfSection, setShelfSection] = useState<ShelfSection>('home')
+  const [returnBook, setReturnBook] = useState('')
+  const [railCollapsed, setRailCollapsed] = useState(false)
+  const [textImport, setTextImport] = useState(false)
+  const [mapQuery, setMapQuery] = useState('')
   const [booksLoaded, setBooksLoaded] = useState(false)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [bookTrashOpen, setBookTrashOpen] = useState(false)
@@ -314,15 +320,7 @@ export function App(): JSX.Element {
    */
   const dismissOnboarding = useCallback(() => setOnboardingOpen(false), [])
 
-  useEffect(() => {
-    if (!booksLoaded || books.length > 0) return
-    try {
-      if (localStorage.getItem('reading-notes-onboarding-done') === '1') return
-    } catch {
-      // 存储不可用时仍然显示。
-    }
-    setOnboardingOpen(true)
-  }, [books.length, booksLoaded])
+  // First launch starts in the interactive welcome view. The guide is still available in settings.
 
   const importSampleBook = useCallback(async (): Promise<string | null> => {
     const existing = books.find((item) => item.title === SAMPLE_BOOK.title)
@@ -691,10 +689,10 @@ export function App(): JSX.Element {
     if (!book) return
     const docling = book.format === 'pdf' ? await bridge.getDoclingStatus().catch(() => null) : null
     const result = await confirmOptionDialog({
-      title: t('重新解析目录'),
+      title: t('重新拆分章节'),
       message:
-        t('重新解析会用新的章节切分替换目录。已有笔记会先按原文引用、再按章节标题重新归属；匹配不上的笔记会保留，但不再显示在章节里。继续？'),
-      confirmLabel: t('继续解析'),
+        t('重新拆分会用新的章节切分替换目录。已有笔记会先按原文引用、再按章节标题重新归属；匹配不上的笔记会保留，但不再显示在章节里。继续？'),
+      confirmLabel: t('继续拆分'),
       danger: true,
       checkboxLabel: t('忽略参考文献 / 注释 / 索引'),
       checkboxDefault: false,
@@ -720,8 +718,8 @@ export function App(): JSX.Element {
       setToast({
         kind: 'info',
         text: result.checked
-          ? t('已重新解析目录并忽略参考文献，笔记已尽量保留。')
-          : t('已重新解析目录，笔记已尽量保留。'),
+          ? t('已重新拆分章节并忽略参考文献，笔记已尽量保留。')
+          : t('已重新拆分章节，笔记已尽量保留。'),
       })
     } catch (err) {
       setToast({ kind: 'error', text: messageOf(err) })
@@ -869,20 +867,33 @@ export function App(): JSX.Element {
     }
   }
 
+  const reading = mainView === 'reader' && Boolean(book)
+  const showSection = (section: ShelfSection): void => {
+    setReturnBook(reading && book ? book.id : '')
+    setShelfSection(section)
+    leaveReader()
+  }
   return (
-    <div className={`app${mainView === 'reader' && book && readerFocus ? ' is-focus' : ''}`}>
+    <div data-view={mainView} className={`app${reading ? readerFocus ? ' is-focus' : '' : ' has-rail'}${railCollapsed ? ' rail-collapsed' : ''}`}>
       <TopBar
         book={book}
         settings={settings}
         importing={importing}
-        onLibrary={leaveReader}
+        section={shelfSection}
+        activeView={mainView}
+        onSection={showSection}
+        onLibrary={() => showSection('books')}
+        collapsed={railCollapsed}
+        onCollapse={() => setRailCollapsed(v => !v)}
+        onDeepRead={() => { setReaderFocus(false); setSidePanelCollapsed(false); setSideTab('notes') }}
+        onStats={() => setMainView('stats')}
+        onTrash={() => setBookTrashOpen(true)}
         onImport={() => setImportOpen(true)}
         onSettings={() => setSettingsOpen(true)}
-        onReparse={() => void reparseBook()}
         onSearch={() => setSearchOpen(true)}
         onNotes={() => setMainView('notes')}
         notesActive={mainView === 'notes'}
-        onMap={() => setMainView('map')}
+        onMap={() => { setMapQuery(''); setMainView('map') }}
         mapActive={mainView === 'map'}
         onLab={() => {
           setLabTool('library-research')
@@ -900,6 +911,7 @@ export function App(): JSX.Element {
         onRenameBook={book ? () => startRenameBook(book) : undefined}
         coreMode={coreMode}
         onToggleCoreMode={setCoreMode}
+        onboardingOpen={onboardingOpen}
       />
 
       <TaskCenter
@@ -972,7 +984,7 @@ export function App(): JSX.Element {
         <div className={`toast ${toast.kind}`} role="status" aria-live="polite">
           <span>{toast.text}</span>
           {toast.action ? (
-            <button
+            <Button
               type="button"
               className="toast-action"
               onClick={() => {
@@ -981,11 +993,11 @@ export function App(): JSX.Element {
               }}
             >
               {toast.action.label}
-            </button>
+            </Button>
           ) : null}
-          <button type="button" onClick={() => setToast(null)} aria-label={t('关闭提示')}>
+          <Button type="button" onClick={() => setToast(null)} aria-label={t('关闭提示')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -1019,6 +1031,7 @@ export function App(): JSX.Element {
       ) : mainView === 'notes' ? (
         <Suspense fallback={<NotesSkeleton />}>
           <NotesLibrary
+            onExplore={term => { setMapQuery(term); setMainView('map') }}
             books={books}
             onBack={() => setMainView('reader')}
             onOpen={(note) => void openLibraryNote(note)}
@@ -1029,6 +1042,7 @@ export function App(): JSX.Element {
       ) : mainView === 'map' ? (
         <Suspense fallback={<MapSkeleton />}>
           <KnowledgeMap
+            initialQuery={mapQuery}
             books={books}
             onBack={() => setMainView('reader')}
             onOpenNote={(node) => void openMapNote(node)}
@@ -1114,8 +1128,19 @@ export function App(): JSX.Element {
             onRenameChapter={() => {
               if (chapter) startRenameChapter(chapter)
             }}
+            onExcerpt={text => {
+              if (!book || !chapter) return
+              void createNote({bookId:book.id, chapterId:chapter.id, kind:'highlight', quote:text, content:text})
+                .then(() => setToast({kind:'info',text:t('摘录已保存')}))
+                .catch(err => setToast({kind:'error',text:messageOf(err)}))
+            }}
             onMarginNote={(quote) => setMarginQuote(quote)}
-            onAsk={askAboutSelection}
+            onAsk={(text, intent) => {
+              setReaderFocus(false)
+              setSidePanelCollapsed(false)
+              askAboutSelection(text, intent)
+            }}
+            onExplore={term => { setMapQuery(term); setMainView('map') }}
             onShareQuote={shareQuote}
             onListenSelection={listenSelection}
             onOpenXhs={openChapterXhs}
@@ -1131,6 +1156,7 @@ export function App(): JSX.Element {
             focusMode={readerFocus}
             onToggleFocus={toggleReaderFocus}
             onNotify={setToast}
+            onReparseBook={() => void reparseBook()}
             onSaveSummary={
               chapter
                 ? async (title, markdown) => {
@@ -1159,47 +1185,47 @@ export function App(): JSX.Element {
           ) : null}
           {sidePanelCollapsed ? (
             <aside className="side-rail" aria-label={t('侧栏已收起')}>
-              <button type="button" onClick={() => { setSideTab('notes'); setSidePanelCollapsed(false) }}>
+              <Button type="button" onClick={() => { setSideTab('notes'); setSidePanelCollapsed(false) }}>
                 {t('本章笔记')}
-              </button>
-              <button type="button" onClick={() => { setSideTab('chat'); setSidePanelCollapsed(false) }}>
+              </Button>
+              <Button type="button" onClick={() => { setSideTab('chat'); setSidePanelCollapsed(false) }}>
                 {t('问答')}
-              </button>
+              </Button>
             </aside>
           ) : (
           <aside className="side-panel">
             <div className="side-tabs">
-              <button
+              <Button
                 type="button"
                 className={`side-tab${sideTab === 'notes' ? ' active' : ''}`}
                 onClick={() => setSideTab('notes')}
               >
                 {t('本章笔记')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className={`side-tab${sideTab === 'chat' ? ' active' : ''}`}
                 onClick={() => setSideTab('chat')}
               >
                 {t('问答')}
-              </button>
+              </Button>
               {!coreMode ? (
-                <button
+                <Button
                   type="button"
                   className={`side-tab${sideTab === 'feynman' ? ' active' : ''}`}
                   onClick={() => setSideTab('feynman')}
                 >
                   {t('自测')}
-                </button>
+                </Button>
               ) : null}
-              <button
+              <Button
                 type="button"
                 className={`side-tab${sideTab === 'format' ? ' active' : ''}`}
                 onClick={() => setSideTab('format')}
               >
                 {t('排版')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="side-tab-collapse"
                 onClick={() => setSidePanelCollapsed(true)}
@@ -1207,7 +1233,7 @@ export function App(): JSX.Element {
                 aria-label={t('收起侧栏')}
               >
                 <ChevronIcon direction="right" />
-              </button>
+              </Button>
             </div>
             {sideTab === 'notes' ? (
               <NotesPanel
@@ -1288,6 +1314,17 @@ export function App(): JSX.Element {
         </div>
       ) : (
         <Library
+          key={shelfSection}
+          returnBook={returnBook}
+          section={shelfSection}
+          onShowAll={() => showSection('books')}
+          onText={() => { setTextImport(true); setImportOpen(true) }}
+          onSample={async () => {
+            try {
+              const id = await importSampleBook()
+              if (id) await openSampleBook(id)
+            } catch (error) { setToast({ kind: 'error', text: messageOf(error) }) }
+          }}
           books={books}
           loading={!booksLoaded}
           importing={importing}
@@ -1594,8 +1631,9 @@ export function App(): JSX.Element {
       />
 
       <ImportDialog
+        initialMode={textImport ? 'text' : 'file'}
         open={importOpen}
-        onClose={() => setImportOpen(false)}
+        onClose={() => { setTextImport(false); setImportOpen(false) }}
         onFileImport={importFile}
         onImported={(imported) => void handleImported(imported)}
         onHighlightsImported={(result) => void handleHighlightsImported(result)}
@@ -1613,6 +1651,7 @@ export function App(): JSX.Element {
       />
 
       <ConfirmHost />
+      <TooltipHost />
       {locked ? <AppLockScreen onUnlock={unlockApp} /> : null}
     </div>
   )

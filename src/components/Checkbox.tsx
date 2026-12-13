@@ -1,3 +1,5 @@
+import { Button } from './Controls.js'
+import { Icon } from './icons.js'
 import type { JSX, ReactNode } from 'react'
 
 interface CheckboxProps {
@@ -48,7 +50,7 @@ export function Checkbox({
   const boxClass = `ui-checkbox${on ? ' is-on' : ''}${mixed ? ' is-mixed' : ''} ${className}`.trim()
   const box = (
     <span className="ui-checkbox-box" aria-hidden="true">
-      {mixed ? '−' : on ? '✓' : ''}
+      {mixed || on ? <Icon name={mixed ? 'minus' : 'check'} size={14} /> : null}
     </span>
   )
   // 纯展示方框：类名、勾号、is-on/is-mixed 态与交互版逐字一致，故像素不变；只是换成
@@ -62,7 +64,7 @@ export function Checkbox({
     )
   }
   return (
-    <button
+    <Button
       type="button"
       role="checkbox"
       aria-checked={mixed ? 'mixed' : on}
@@ -77,6 +79,6 @@ export function Checkbox({
     >
       {box}
       {label ? <span className="ui-checkbox-label">{label}</span> : null}
-    </button>
+    </Button>
   )
 }

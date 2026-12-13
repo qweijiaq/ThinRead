@@ -1,13 +1,17 @@
+import { Button, Field, TextArea } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { memo, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { Note, NoteKind, NotePatch } from '../../shared/types.js'
-import { getLocale, t, useLocale } from '../lib/i18n.js'
+import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { relativeDateTime } from './locale-date.js'
 import { Select } from './Select.js'
+import { TagList } from './TagList.js'
 import { TextDiffDialog } from './TextDiffDialog.js'
 import { titleRepeatsContent } from '../lib/note-display.js'
 import { SparkleIcon } from './Icon.js'
+import { Icon, type IconName } from './icons.js'
 import { Markdown } from './Markdown.js'
 import { SentenceCheck } from './SentenceCheck.js'
 
@@ -24,6 +28,17 @@ export const KIND_LABEL: Record<NoteKind, string> = {
   question: '问题',
   highlight: '高亮',
   thought: '想法',
+}
+
+/** NoteKind → 图标名。与 KIND_LABEL 同源，翻译仍在渲染处做。 */
+const KIND_ICON: Record<NoteKind, IconName> = {
+  condensed: 'kindCondensed',
+  summary: 'kindSummary',
+  claim: 'kindClaim',
+  point: 'kindPoint',
+  question: 'kindQuestion',
+  highlight: 'kindHighlight',
+  thought: 'kindThought',
 }
 
 const DIVERGENCE_LABEL = {
@@ -58,10 +73,10 @@ interface NoteCardProps {
  * `label` 存中文原文、渲染处 `t()`——模块顶层调 `t()` 会把译文固化在 import 时刻。
  */
 const NOTE_COLORS: Record<NonNullable<Note['color']>, { hex: string; label: string }> = {
-  red: { hex: '#d65345', label: '红' },
-  yellow: { hex: '#d8a53a', label: '黄' },
-  green: { hex: '#4f8a63', label: '绿' },
-  blue: { hex: '#4f7fa8', label: '蓝' },
+  red: { hex: 'var(--note-tag-red)', label: '红' },
+  yellow: { hex: 'var(--note-tag-yellow)', label: '黄' },
+  green: { hex: 'var(--note-tag-green)', label: '绿' },
+  blue: { hex: 'var(--note-tag-blue)', label: '蓝' },
 }
 
 /** 兜底到蓝色：`color` 的联合类型只是编译期承诺，库里可能存着别的值。 */
@@ -101,12 +116,6 @@ function parseTags(value: string): string[] {
   return [...seen].slice(0, 8)
 }
 
-function formatTime(iso: string): string {
-  const date = new Date(iso)
-  if (getLocale() === 'en') return `${date.getMonth() + 1}/${date.getDate()}`
-  return `${date.getMonth() + 1}${t('月')}${date.getDate()}${t('日')}`
-}
-
 function NoteCardImpl({
   note,
   backlinks,
@@ -126,6 +135,8 @@ function NoteCardImpl({
   demo = false,
 }: NoteCardProps): JSX.Element {
   useLocale()
+  // 相对时间 + 完整时间各一份：列表里只显示「5 分钟前」，精确时刻挂 title（准则 #12）。
+  const time = relativeDateTime(note.updatedAt)
   const [editing, setEditing] = useState(note.author === 'user' && note.content.trim() === '')
   const [draftTitle, setDraftTitle] = useState(note.title)
   const [draftContent, setDraftContent] = useState(note.content)
@@ -448,11 +459,14 @@ function NoteCardImpl({
         style={activeColor ? { borderLeftColor: colorHex(activeColor) } : undefined}
       >
       <div className="note-head">
-        <span className={`kind-badge kind-${note.kind}`}>{t(KIND_LABEL[note.kind])}</span>
+        <span className={`kind-badge kind-${note.kind}`}>
+          <Icon name={KIND_ICON[note.kind] ?? 'kindPoint'} size={14} />
+          {t(KIND_LABEL[note.kind])}
+        </span>
         {activeColor ? (
           <span
             className="note-color-dot"
-            title={t('笔记颜色')}
+            data-tip={t('笔记颜色')}
             style={{ background: colorHex(activeColor) }}
           />
         ) : null}
@@ -462,21 +476,23 @@ function NoteCardImpl({
         {note.importance != null && note.importance >= 4 ? (
           <span className="importance-badge">{t('核心')}</span>
         ) : null}
-        <span className="note-time">{formatTime(note.updatedAt)}</span>
+        <span className="note-time" data-tip={time.full}>
+          {time.label || note.updatedAt}
+        </span>
         <div className="note-actions">
           {editing ? (
             <>
-              <button type="button" className="text-button" onClick={() => void persist(true)} disabled={saving}>
+              <Button type="button" className="text-button" onClick={() => void persist(true)} disabled={saving}>
                 {saving ? t('保存中…') : t('完成')}
-              </button>
-              <button type="button" className="text-button muted" onClick={() => void cancel()}>
+              </Button>
+              <Button type="button" className="text-button muted" onClick={() => void cancel()}>
                 {t('取消')}
-              </button>
+              </Button>
             </>
           ) : (
             <>
               {onShare ? (
-                <button
+                <Button
                   type="button"
                   className="text-button"
                   onClick={() => onShare(note)}
@@ -484,20 +500,20 @@ function NoteCardImpl({
                   title={demo ? t('演示结果不能分享为真实内容') : undefined}
                 >
                   {t('分享')}
-                </button>
+                </Button>
               ) : null}
-              <button
+              <Button
                 type="button"
                 className="text-button"
                 aria-expanded={colorOpen}
                 onClick={() => setColorOpen((value) => !value)}
               >
                 {t('颜色')}
-              </button>
-              <button type="button" className="text-button" onClick={beginEdit}>
+              </Button>
+              <Button type="button" className="text-button" onClick={beginEdit}>
                 {t('编辑')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="text-button danger"
                 onClick={() => {
@@ -515,7 +531,7 @@ function NoteCardImpl({
                 }}
               >
                 {t('删除')}
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -533,7 +549,7 @@ function NoteCardImpl({
       {colorOpen && !editing ? (
         <div className="note-color-picker" aria-label={t('笔记颜色')}>
           {COLOR_ORDER.map((color) => (
-            <button
+            <Button
               key={color}
               type="button"
               className={note.color === color ? 'active' : ''}
@@ -543,21 +559,21 @@ function NoteCardImpl({
               onClick={() => pickColor(color)}
             />
           ))}
-          <button type="button" className="note-color-clear" onClick={() => pickColor(null)}>
+          <Button type="button" className="note-color-clear" onClick={() => pickColor(null)}>
             {t('清除颜色')}
-          </button>
+          </Button>
         </div>
       ) : null}
 
       {editing ? (
         <div className="note-editor">
-          <input
+          <Field
             className="note-title-input"
             value={draftTitle}
             onChange={(event) => setDraftTitle(event.target.value)}
             placeholder={t('笔记标题')}
           />
-          <input
+          <Field
             className="note-tags-input"
             value={draftTags}
             onChange={(event) => setDraftTags(event.target.value)}
@@ -566,7 +582,7 @@ function NoteCardImpl({
           />
           <div className="note-color-picker" aria-label={t('笔记颜色')}>
             {COLOR_ORDER.map((color) => (
-              <button
+              <Button
                 key={color}
                 type="button"
                 className={activeColor === color ? 'active' : ''}
@@ -576,11 +592,11 @@ function NoteCardImpl({
                 onClick={() => pickColor(color)}
               />
             ))}
-            <button type="button" className="note-color-clear" onClick={() => pickColor(null)}>
+            <Button type="button" className="note-color-clear" onClick={() => pickColor(null)}>
               {t('清除颜色')}
-            </button>
+            </Button>
           </div>
-          <textarea
+          <TextArea
             className="note-textarea"
             value={draftContent}
             onChange={(event) => setDraftContent(event.target.value)}
@@ -595,17 +611,17 @@ function NoteCardImpl({
             autoFocus={note.content.trim() === ''}
           />
           <div className="note-editor-tools">
-            <button type="button" className="text-button" onClick={insertMermaid}>
+            <Button type="button" className="text-button" onClick={insertMermaid}>
               {t('插入 Mermaid')}
-            </button>
+            </Button>
             {selection.text.trim().length >= 20 ? (
-              <button type="button" className="text-button" onClick={() => void rewriteSelection()} disabled={rewriting}>
+              <Button type="button" className="text-button" onClick={() => void rewriteSelection()} disabled={rewriting}>
                 {rewriting ? t('正在重写…') : t('重写选中')}
-              </button>
+              </Button>
             ) : null}
-            <button type="button" className="text-button" onClick={() => setPreviewOpen((value) => !value)}>
+            <Button type="button" className="text-button" onClick={() => setPreviewOpen((value) => !value)}>
               {previewOpen ? t('隐藏预览') : t('预览 Markdown')}
-            </button>
+            </Button>
             <span className="note-save-hint" role="status">
               {saving ? t('正在保存…') : autoSaved ? t('已自动保存') : ''}
             </span>
@@ -656,7 +672,7 @@ function NoteCardImpl({
       ) : null}
 
       {note.quote ? (
-        <button type="button" className="note-quote" onClick={() => onJumpQuote(note.quote!)} title={t('回到原文')}>
+        <Button type="button" className="note-quote" onClick={() => onJumpQuote(note.quote!)} title={t('回到原文')}>
           <span className="quote-label">{note.kind === 'point' || note.kind === 'claim' ? t('原文依据') : t('原文')}</span>
           <span className="quote-text">“{note.quote}”</span>
           {note.author === 'ai' ? (
@@ -670,18 +686,10 @@ function NoteCardImpl({
                     : t('未核对')}
             </span>
           ) : null}
-        </button>
+        </Button>
       ) : null}
 
-      {note.tags.length > 0 ? (
-        <div className="tag-row">
-          {note.tags.map((tag) => (
-            <span key={tag} className="tag">
-              {tag}
-            </span>
-          ))}
-        </div>
-      ) : null}
+      <TagList tags={note.tags} maxVisible={4} className="tag-row" />
 
       {note.divergences.length > 0 ? (
         <div className="note-divergences">
@@ -696,23 +704,23 @@ function NoteCardImpl({
           ))}
         </div>
       ) : note.author === 'ai' && (note.kind === 'point' || note.kind === 'claim') ? (
-        <button
+        <Button
           type="button"
           className="expansion-trigger"
           onClick={() => onExpand(note.id)}
           disabled={expanding}
         >
           {expanding ? t('正在延伸…') : <><SparkleIcon /> {t('延伸此笔记')}</>}
-        </button>
+        </Button>
       ) : null}
 
       {backlinks.length > 0 ? (
         <div className="backlinks">
           <span className="backlinks-label">{t('被引用')}</span>
           {backlinks.map((linked) => (
-            <button key={linked.id} type="button" className="backlink" onClick={() => onOpenNote(linked)}>
+            <Button key={linked.id} type="button" className="backlink" onClick={() => onOpenNote(linked)}>
               {linked.title}
-            </button>
+            </Button>
           ))}
         </div>
       ) : null}

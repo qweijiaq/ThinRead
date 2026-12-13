@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
@@ -72,18 +73,18 @@ export function CodeBlock({ code, className }: CodeBlockProps): JSX.Element {
         {language ? <span className="code-block-lang">{language}</span> : <span />}
         <span className="code-block-actions">
           {collapsible ? (
-            <button
+            <Button
               type="button"
               className="code-block-action"
               aria-expanded={!collapsed}
               onClick={() => setCollapsed((value) => !value)}
             >
               {collapsed ? t('展开') : t('收起')}
-            </button>
+            </Button>
           ) : null}
-          <button type="button" className="code-block-action" onClick={() => void copy()}>
+          <Button type="button" className="code-block-action" onClick={() => void copy()}>
             {copied ? t('已复制') : t('复制')}
-          </button>
+          </Button>
         </span>
       </div>
       <div className="code-block-body">

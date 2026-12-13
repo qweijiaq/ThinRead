@@ -1,3 +1,4 @@
+import { Button, TextArea } from './Controls.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { messageOf } from '../lib/errors.js'
@@ -200,7 +201,7 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
           <h2>{t('讲给我听')}</h2>
           <p>{bookTitle ? `${bookTitle} · ` : ''}{chapter?.title ?? t('选择一章开始')}</p>
         </div>
-        <button
+        <Button
           type="button"
           className="ghost-button small"
           onClick={() => {
@@ -213,14 +214,14 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
           disabled={busy}
         >
           {t('清空')}
-        </button>
+        </Button>
       </div>
       <p className="feynman-hint">
         {t('不看笔记，用自己的话把这一章讲清楚。讲完会对照读薄稿和卡片，指出讲对、漏掉和理解偏的地方。')}
       </p>
       {!hasNotes ? <p className="feynman-warning">{t('这一章还没有读薄稿。先生成笔记，检查会更准确；也可以先凭记忆试一次。')}</p> : null}
 
-      <textarea
+      <TextArea
         className="feynman-input"
         value={explanation}
         onChange={(event) => {
@@ -233,14 +234,14 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
       />
       <div className="feynman-actions">
         <span className="muted">{explanation.trim().length} {t('字')}</span>
-        <button
+        <Button
           type="button"
           className="primary-button small"
           onClick={() => void evaluate()}
           disabled={!chapter || busy || explanation.trim().length < 12}
         >
           {busy ? t('正在对照…') : t('检查我的理解')}
-        </button>
+        </Button>
       </div>
 
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
@@ -296,7 +297,7 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
             </section>
           ) : null}
           <div className="feynman-result-actions">
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => {
@@ -326,13 +327,13 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
               }}
             >
               {copied ? t('已复制') : t('复制全文')}
-            </button>
-            <button type="button" className="ghost-button small" onClick={() => setResult(null)}>
+            </Button>
+            <Button type="button" className="ghost-button small" onClick={() => setResult(null)}>
               {t('再讲一次')}
-            </button>
-            <button type="button" className="primary-button small" onClick={() => void save()} disabled={saved}>
+            </Button>
+            <Button type="button" className="primary-button small" onClick={() => void save()} disabled={saved}>
               {saved ? t('已存为笔记') : t('存为笔记')}
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}

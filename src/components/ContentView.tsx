@@ -1,3 +1,5 @@
+import { Button, Field } from './Controls.js'
+import { DateField } from './DateField.js'
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
@@ -16,6 +18,7 @@ import { isSeriesOverdue, platformLabelOf, platformShortOf, publicationBadgeView
 import { countUnit, t, useLocale, useT } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { GlossaryTip } from './GlossaryTip.js'
+import { relativeDateTime } from './locale-date.js'
 import { PublicationRecordPanel } from './PublishDialog.js'
 import { Select } from './Select.js'
 import { SkeletonBlock } from './Skeleton.js'
@@ -145,7 +148,7 @@ export function PublicationBadges({
     tips.push(overdue ? translate('连载目标日期已过，还没有发表记录') : `${translate('目标日期')} ${series.seriesDate}`)
   }
   return (
-    <span className="pub-badges" title={tips.join(' · ')}>
+    <span className="pub-badges" data-tip={tips.join(' · ')}>
       {badge ? (
         <>
           {badge.shorts.map((short, index) => (
@@ -205,6 +208,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     () => items.find((item) => item.id === selectedId) ?? items[0] ?? null,
     [items, selectedId],
   )
+  const selectedUpdated = selected ? relativeDateTime(selected.updatedAt) : null
   const pageCount = pageCountOf(total)
   /**
    * 预览正文的转换结果按选中项缓存。
@@ -545,13 +549,13 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
           <h1>{t('生成内容库')}</h1>
           <p>{t('所有 AI 生成的结果都在这里；可以收藏、归档、删除，或重新应用到章节和笔记。')}</p>
         </div>
-        <button type="button" className="ghost-button" onClick={onBack}>
+        <Button type="button" className="ghost-button" onClick={onBack}>
           {t('返回')}
-        </button>
+        </Button>
       </div>
 
       <div className="content-toolbar">
-        <input
+        <Field
           className="notes-filter-input"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -578,30 +582,30 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
           ariaLabel={t('内容状态')}
           options={STATUS_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))}
         />
-        <button
+        <Button
           type="button"
           className={`ghost-button small${favoriteOnly ? ' is-active' : ''}`}
           onClick={() => setFavoriteOnly((value) => !value)}
         >
           ★ {t('收藏')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className="ghost-button small"
           onClick={() => setListCollapsed((value) => !value)}
           aria-pressed={listCollapsed}
         >
           {listCollapsed ? t('展开列表') : t('收起列表')}
-        </button>
+        </Button>
         {status === 'deleted' && total > 0 ? (
-          <button
+          <Button
             type="button"
             className="text-button danger"
             onClick={() => void purgeAll()}
             disabled={busy !== null}
           >
             {busy === 'purge-all' ? t('清空中…') : t('清空回收站')}
-          </button>
+          </Button>
         ) : null}
         <span className="content-count">{loading ? t('加载中…') : `${total} ${countUnit(total, t('条'), t('条一'))}`}</span>
       </div>
@@ -626,47 +630,52 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
           {!loading && items.length === 0 ? (
             <p className="content-empty">{t('还没有符合条件的生成内容。')}</p>
           ) : null}
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`content-row${selected?.id === item.id ? ' is-active' : ''}`}
-              onClick={() => {
-                setSelectedId(item.id)
-                setNotice(null)
-                setError(null)
-              }}
-            >
-              <span className="content-row-top">
-                <span className={`content-kind kind-${item.kind}`}>{t(CONTENT_KIND_LABELS[item.kind])}</span>
-                <span className="content-row-title">{item.title}</span>
-                {item.favorite ? <span className="content-star">★</span> : null}
-                <PublicationBadges
-                  publications={ledger.byContent.get(item.id) ?? []}
-                  series={ledger.seriesByContent.get(item.id)}
-                />
-              </span>
-              <span className="content-row-meta">
-                {sourceLabel(item)} · {formatDate(item.updatedAt)} · {t(STATUS_LABEL[item.status])}
-              </span>
-              <span className="content-row-snippet">{contentSnippet(item)}</span>
-            </button>
-          ))}
+          {items.map((item) => {
+            const updated = relativeDateTime(item.updatedAt)
+            return (
+              <Button
+                key={item.id}
+                type="button"
+                className={`content-row${selected?.id === item.id ? ' is-active' : ''}`}
+                onClick={() => {
+                  setSelectedId(item.id)
+                  setNotice(null)
+                  setError(null)
+                }}
+              >
+                <span className="content-row-top">
+                  <span className={`content-kind kind-${item.kind}`}>{t(CONTENT_KIND_LABELS[item.kind])}</span>
+                  <span className="content-row-title">{item.title}</span>
+                  {item.favorite ? <span className="content-star">★</span> : null}
+                  <PublicationBadges
+                    publications={ledger.byContent.get(item.id) ?? []}
+                    series={ledger.seriesByContent.get(item.id)}
+                  />
+                </span>
+                <span className="content-row-meta">
+                  {sourceLabel(item)} ·{' '}
+                  <span data-tip={updated.full}>{updated.label || formatDate(item.updatedAt)}</span> ·{' '}
+                  {t(STATUS_LABEL[item.status])}
+                </span>
+                <span className="content-row-snippet">{contentSnippet(item)}</span>
+              </Button>
+            )
+          })}
           {pageCount > 1 ? (
             <div className="content-pager">
-              <button type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>
+              <Button type="button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>
                 {t('上一页')}
-              </button>
+              </Button>
               <span>
                 {page + 1} / {pageCount}
               </span>
-              <button
+              <Button
                 type="button"
                 disabled={page + 1 >= pageCount}
                 onClick={() => setPage((current) => current + 1)}
               >
                 {t('下一页')}
-              </button>
+              </Button>
             </div>
           ) : null}
         </div>
@@ -679,11 +688,13 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                   <span className={`content-kind kind-${selected.kind}`}>{t(CONTENT_KIND_LABELS[selected.kind])}</span>
                   <h2>{selected.title}</h2>
                   <p>
-                    {sourceLabel(selected)} · {formatDate(selected.updatedAt)} · {t(STATUS_LABEL[selected.status])}
+                    {sourceLabel(selected)} ·{' '}
+                    <span data-tip={selectedUpdated?.full}>{selectedUpdated?.label || formatDate(selected.updatedAt)}</span> ·{' '}
+                    {t(STATUS_LABEL[selected.status])}
                     {selected.appliedNoteId ? ` · ${t('已存为笔记')}` : ''}
                   </p>
                 </div>
-                <button
+                <Button
                   type="button"
                   className={`icon-button content-favorite${selected.favorite ? ' is-on' : ''}`}
                   onClick={() => void toggleFavorite(selected)}
@@ -692,113 +703,113 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                   aria-label={selected.favorite ? t('取消收藏') : t('收藏')}
                 >
                   {selected.favorite ? '★' : '☆'}
-                </button>
+                </Button>
               </div>
 
               <div className="content-actions">
-                <button
+                <Button
                   type="button"
                   className="primary-button small"
                   onClick={() => void apply(selected, 'note')}
                   disabled={busy !== null || selected.status === 'deleted'}
                 >
                   {busy === `apply:note:${selected.id}` ? t('保存中…') : t('存为笔记')}
-                </button>
+                </Button>
                 {canApplySource ? (
-                  <button
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => void apply(selected, 'source')}
                     disabled={busy !== null || selected.status === 'deleted'}
                   >
                     {busy === `apply:source:${selected.id}` ? t('应用中…') : t('应用到章节')}
-                  </button>
+                  </Button>
                 ) : null}
                 {canSetCurrent ? (
-                  <button
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => void apply(selected, 'current')}
                     disabled={busy !== null || selected.status === 'deleted'}
                   >
                     {busy === `apply:current:${selected.id}` ? t('设置中…') : t('设为当前')}
-                  </button>
+                  </Button>
                 ) : null}
                 {undoToken ? (
-                  <button type="button" className="ghost-button small" onClick={() => void undoApply()} disabled={busy !== null}>
+                  <Button type="button" className="ghost-button small" onClick={() => void undoApply()} disabled={busy !== null}>
                     {t('撤销上次应用')}
-                  </button>
+                  </Button>
                 ) : null}
-                <button
+                <Button
                   type="button"
                   className="ghost-button small"
                   onClick={() => void copy(selected)}
                   disabled={busy !== null}
                 >
                   {busy === `copy:${selected.id}` ? t('复制中…') : t('复制全文')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   className="ghost-button small"
                   onClick={() => void exportItem(selected)}
                   disabled={busy !== null}
                 >
                   {busy === `export:${selected.id}` ? t('导出中…') : t('导出 .md')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   className="ghost-button small"
                   onClick={() => void openVersionDiff(selected)}
                   disabled={busy !== null}
                 >
                   {busy === `diff:${selected.id}` ? t('读取中…') : t('对比版本')}
-                </button>
+                </Button>
                 {selected.bookId ? (
-                  <button
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => onOpenSource(selected.bookId!, selected.chapterId)}
                   >
                     {t('打开来源')}
-                  </button>
+                  </Button>
                 ) : null}
                 {selected.status === 'deleted' || selected.status === 'archived' ? (
-                  <button
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => void changeStatus(selected, 'draft')}
                     disabled={busy !== null}
                   >
                     {t('恢复')}
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
                     className="text-button muted"
                     onClick={() => void changeStatus(selected, 'archived')}
                     disabled={busy !== null}
                   >
                     {t('归档')}
-                  </button>
+                  </Button>
                 )}
                 {selected.status !== 'deleted' ? (
-                  <button
+                  <Button
                     type="button"
                     className="text-button danger"
                     onClick={() => void remove(selected)}
                     disabled={busy !== null}
                   >
                     {t('删除')}
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
                     className="text-button danger"
                     onClick={() => void purge(selected)}
                     disabled={busy !== null}
                   >
                     {busy === `purge:${selected.id}` ? t('删除中…') : t('彻底删除')}
-                  </button>
+                  </Button>
                 )}
               </div>
 
@@ -817,9 +828,9 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                 {ledger.error ? (
                   <div className="inline-error" role="alert">
                     {ledger.error}
-                    <button type="button" className="text-button" onClick={ledger.refresh}>
+                    <Button type="button" className="text-button" onClick={ledger.refresh}>
                       {t('重试')}
-                    </button>
+                    </Button>
                   </div>
                 ) : null}
                 {(ledger.byContent.get(selected.id) ?? []).map((record) => (
@@ -827,7 +838,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                     <span className="pub-badge" aria-hidden="true">
                       {platformShortOf(record.platform, record.platformCustom)}
                     </span>
-                    <span className="content-publish-main" title={record.url ?? undefined}>
+                    <span className="content-publish-main" data-tip={record.url ?? undefined}>
                       <strong>{t(platformLabelOf(record.platform, record.platformCustom))}</strong>
                       <span>{record.publishedAt}</span>
                       {record.note ? <span className="muted">{record.note}</span> : null}
@@ -837,13 +848,13 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                         </a>
                       ) : null}
                     </span>
-                    <button
+                    <Button
                       type="button"
                       className="text-button danger"
                       onClick={() => void removePublication(record)}
                     >
                       {t('删除')}
-                    </button>
+                    </Button>
                   </div>
                 ))}
                 <PublicationRecordPanel
@@ -854,7 +865,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                 />
                 <div className="content-series">
                   <span className="content-series-label">{t('连载')}</span>
-                  <input
+                  <Field
                     className="content-series-no"
                     value={seriesNoInput}
                     onChange={(event) => setSeriesNoInput(event.target.value)}
@@ -862,21 +873,15 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                     placeholder="1"
                     aria-label={t('连载序号')}
                   />
-                  <input
-                    className="content-series-date"
-                    type="date"
-                    value={seriesDateInput}
-                    onChange={(event) => setSeriesDateInput(event.target.value)}
-                    aria-label={t('目标日期')}
-                  />
-                  <button
+                  <DateField className="content-series-date" label={t('目标日期')} value={seriesDateInput} onChange={setSeriesDateInput} />
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => void saveSeries()}
                     disabled={seriesBusy}
                   >
                     {seriesBusy ? t('保存中…') : t('保存连载')}
-                  </button>
+                  </Button>
                 </div>
               </div>
 

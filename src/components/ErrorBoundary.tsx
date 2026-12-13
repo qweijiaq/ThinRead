@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
@@ -157,15 +158,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             {t('这一步的界面没能渲染出来。书和笔记都还在本地，重新加载通常可以恢复；如果反复出现，先导出诊断包再反馈。')}
           </p>
           <div className="crash-actions">
-            <button type="button" className="primary-button" onClick={this.reload}>
+            <Button type="button" className="primary-button" onClick={this.reload}>
               {t('重新加载')}
-            </button>
-            <button type="button" className="ghost-button" onClick={this.copy}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={this.copy}>
               {copied ? t('已复制') : copyFailed ? t('复制失败，请改用导出诊断包') : t('复制错误信息')}
-            </button>
-            <button type="button" className="ghost-button" onClick={this.exportDiagnostics} disabled={exportBusy}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={this.exportDiagnostics} disabled={exportBusy}>
               {exportBusy ? t('正在导出…') : t('导出诊断包')}
-            </button>
+            </Button>
           </div>
           {exportNotice ? (
             <p className={exportFailed ? 'inline-error' : 'field-hint'} role={exportFailed ? 'alert' : 'status'}>

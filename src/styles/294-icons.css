@@ -1,0 +1,61 @@
+/* ─── 图标系统 ───────────────────────────────────────────────
+   图标本体样式复用 250 的 `.od-icon`（currentColor / 1.5 描边 / 圆头圆角 /
+   --od-icon-size 尺寸）。本文件只负责「图标 + 文字」在各种宿主里的排布。 */
+
+/* 带图标的按钮统一成水平排列。只在真的含图标时生效（:has），纯文字按钮不受影响。 */
+.ghost-button:has(> .od-icon),
+.topbar-more-menu button:has(> .od-icon),
+.selection-toolbar button:has(> .od-icon),
+.selection-more-items button:has(> .od-icon) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 顶栏导航的页签间距比通用按钮紧一档：导航项多，6px 会把整条导航撑宽。 */
+.topbar-nav .ghost-button.small:has(> .od-icon) {
+  gap: 5px;
+}
+
+/* 「更多」的箭头：展开时朝上。 */
+.topbar-more-caret {
+  transition: transform var(--dur-fast) var(--ease-out-quart);
+}
+.topbar-more-caret.is-open {
+  transform: rotate(180deg);
+}
+
+/* ─── 侧栏目录 ───────────────────────────────────────────────
+   这三处的宿主原本靠字形撑起内容（✎ / ▾），换成 SVG 后需要显式居中或成行。 */
+
+/* 重命名按钮是固定 22×22 的方块：字形靠 line-height: 1 落在中间，SVG 得用网格居中。 */
+.chapter-rename:has(> .od-icon) {
+  display: inline-grid;
+  place-items: center;
+}
+
+/* 分篇折叠箭头：span 本身要继续是块级（transform 才对它生效），只是把 SVG 垂直居中。 */
+.part-caret:has(> .od-icon) {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 书签行：原来标签与百分比分两行，加图标后收成一行（标签可截断，百分比贴右）。 */
+.sidebar-bookmark:has(> .od-icon) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sidebar-bookmark:has(> .od-icon) > span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ─── 元信息行 ─────────────────────────────────────────────── */
+.book-format,
+.kind-badge,
+.task-row-head em {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

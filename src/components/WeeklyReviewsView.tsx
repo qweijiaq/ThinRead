@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
@@ -98,9 +99,9 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
   return (
     <main className="weekly-view">
       <div className="stats-view-head">
-        <button type="button" className="text-button muted" onClick={onBack}>
+        <Button type="button" className="text-button muted" onClick={onBack}>
           ← {t('返回')}
-        </button>
+        </Button>
         <h1>{t('历次周复盘')}</h1>
         <p>{heading}</p>
       </div>
@@ -109,9 +110,9 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
       {!loading && error ? (
         <div className="inline-error" role="alert">
           <p>{`${t('加载周复盘失败')}：${error}`}</p>
-          <button type="button" className="text-button" onClick={() => setReloadTick((value) => value + 1)}>
+          <Button type="button" className="text-button" onClick={() => setReloadTick((value) => value + 1)}>
             {t('重新加载')}
-          </button>
+          </Button>
         </div>
       ) : null}
       {!loading && !error && items.length === 0 ? (
@@ -137,7 +138,7 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
           const expanded = expandedId === item.id
           return (
             <div key={item.id} className={`weekly-item${expanded ? ' is-open' : ''}`}>
-              <button
+              <Button
                 type="button"
                 className="weekly-item-head"
                 aria-expanded={expanded}
@@ -147,13 +148,13 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
                 <strong>{item.title}</strong>
                 <span className="weekly-item-snippet">{item.content.replace(/[#*\n]/g, ' ').slice(0, 100)}</span>
                 <span className="weekly-item-time">{item.updatedAt.slice(0, 10)}</span>
-              </button>
+              </Button>
               {expanded ? (
                 <div className="weekly-item-body">
                   <div className="weekly-item-actions">
-                    <button type="button" className="text-button" onClick={() => void copyReview(item)}>
+                    <Button type="button" className="text-button" onClick={() => void copyReview(item)}>
                       {copiedId === item.id ? t('已复制') : t('复制全文')}
-                    </button>
+                    </Button>
                   </div>
                   <Markdown text={item.content} />
                 </div>

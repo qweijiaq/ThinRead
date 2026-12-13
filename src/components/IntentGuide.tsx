@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import type { JSX } from 'react'
 
 import type { LabToolId } from '../../shared/types.js'
@@ -70,7 +71,7 @@ export function IntentGuide({ onSelect, activeTool }: IntentGuideProps): JSX.Ele
       {INTENT_CARDS.map((card) => {
         const isActive = activeTool === card.tool
         return (
-          <button
+          <Button
             key={card.id}
             type="button"
             className={`intent-card${isActive ? ' is-active' : ''}`}
@@ -85,7 +86,7 @@ export function IntentGuide({ onSelect, activeTool }: IntentGuideProps): JSX.Ele
                 光靠它等于把「这张卡会选中哪个工具」只告诉了鼠标用户。
                 独立的 span 让读屏在标题与描述之后自然停顿，不再手工拼标点。 */}
             <span className="sr-only">{t(labTool(card.tool).title)}</span>
-          </button>
+          </Button>
         )
       })}
       <p className="intent-guide-hint">{t('不知道用哪个？看这三张就够了。')}</p>

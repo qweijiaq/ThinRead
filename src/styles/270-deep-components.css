@@ -559,7 +559,7 @@
   min-height: 112px;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--white);
 }
 .sk-note-card:first-child {
@@ -655,7 +655,7 @@
 }
 .sk-plan-stat {
   height: 58px;
-  border-radius: 10px;
+  border-radius: var(--radius-10);
 }
 .sk-plan-day {
   height: 64px;

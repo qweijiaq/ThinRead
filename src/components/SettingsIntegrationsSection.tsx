@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { useState, type Dispatch, type JSX, type SetStateAction } from 'react'
 
 import type { SettingsView, TestResult } from '../../shared/types.js'
@@ -75,7 +76,7 @@ export function SettingsIntegrationsSection({
     <>
       <div className="form-row settings-advanced">
         <label>Readwise API Token</label>
-        <input
+        <Field
           type="password"
           value={readwiseToken}
           onChange={(event) => setReadwiseToken(event.target.value)}
@@ -84,9 +85,9 @@ export function SettingsIntegrationsSection({
         />
         <p className="field-hint">{t('在 readwise.io/access_token 获取；Token 用系统钥匙串加密保存在本机。')}</p>
         <div className="backup-actions">
-          <button type="button" className="ghost-button small" onClick={() => void testReadwiseToken()}>
+          <Button type="button" className="ghost-button small" onClick={() => void testReadwiseToken()}>
             {t('测试 Readwise')}
-          </button>
+          </Button>
         </div>
         {readwiseTest ? (
           <div className={`test-result ${readwiseTest.ok ? 'ok' : 'fail'}`}>{readwiseTest.message}</div>
@@ -95,42 +96,43 @@ export function SettingsIntegrationsSection({
 
       <div className="form-row settings-advanced">
         <label>{t('千问 TTS（阿里云百炼）')}</label>
-        <input
+        <Field
           value={qwenTtsBaseUrl}
           onChange={(event) => setQwenTtsBaseUrl(event.target.value)}
           placeholder="https://dashscope.aliyuncs.com/api/v1"
           spellCheck={false}
         />
         <div className="form-row-inline">
-          <input
+          <Field
             value={qwenTtsModel}
             onChange={(event) => setQwenTtsModel(event.target.value)}
             placeholder="qwen-audio-3.1-tts-flash"
             spellCheck={false}
           />
-          <input
+          <Field
             value={qwenTtsVoiceA}
             onChange={(event) => setQwenTtsVoiceA(event.target.value)}
             placeholder={t('A 音色，如 longanhuan_v3.1')}
             spellCheck={false}
           />
-          <input
+          <Field
             value={qwenTtsVoiceB}
             onChange={(event) => setQwenTtsVoiceB(event.target.value)}
             placeholder={t('B 音色，可留空复用 A')}
             spellCheck={false}
           />
         </div>
-        <input
+        <Field
           value={qwenTtsVoiceEn}
           onChange={(event) => setQwenTtsVoiceEn(event.target.value)}
           placeholder={t('英文音色（可选，留空复用 A）')}
           spellCheck={false}
         />
-        <input
+        <Field
           type="number"
           min={0}
           step={0.001}
+          className="short-number"
           value={qwenTtsPricePerK}
           onChange={(event) => setQwenTtsPricePerK(event.target.value)}
           placeholder={t('价格（元/千字符，可选）')}
@@ -140,33 +142,33 @@ export function SettingsIntegrationsSection({
           {qwenTtsVoices.map((voice) => (
             <span key={voice} className="voice-chip">
               <code>{voice}</code>
-              <button type="button" onClick={() => setQwenTtsVoiceA(voice)}>{t('设为 A')}</button>
-              <button type="button" onClick={() => setQwenTtsVoiceB(voice)}>{t('设为 B')}</button>
-              <button type="button" onClick={() => setQwenTtsVoiceEn(voice)}>{t('设为英文')}</button>
-              <button
+              <Button type="button" onClick={() => setQwenTtsVoiceA(voice)}>{t('设为 A')}</Button>
+              <Button type="button" onClick={() => setQwenTtsVoiceB(voice)}>{t('设为 B')}</Button>
+              <Button type="button" onClick={() => setQwenTtsVoiceEn(voice)}>{t('设为英文')}</Button>
+              <Button
                 type="button"
                 className="voice-chip-remove"
                 onClick={() => removeVoice(voice)}
                 aria-label={`${t('删除音色')} ${voice}`}
               >
                 <CloseIcon />
-              </button>
+              </Button>
             </span>
           ))}
         </div>
         <div className="backup-actions">
-          <input
+          <Field
             value={newVoice}
             onChange={(event) => setNewVoice(event.target.value)}
             placeholder={t('输入音色 ID，例如 longanhuan_v3.1')}
             spellCheck={false}
           />
-          <button type="button" className="ghost-button small" onClick={addVoice}>
+          <Button type="button" className="ghost-button small" onClick={addVoice}>
             {t('加入音色库')}
-          </button>
+          </Button>
         </div>
         <p className="field-hint">{t('音色库只保存 ID，不会自动验证；建议先在百炼控制台确认音色可用。')}</p>
-        <input
+        <Field
           type="password"
           value={qwenTtsKey}
           onChange={(event) => setQwenTtsKey(event.target.value)}

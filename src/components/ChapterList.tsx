@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { useEffect, useMemo, useState, type JSX } from 'react'
 
@@ -5,6 +6,7 @@ import type { ChapterMeta } from '../../shared/types.js'
 import type { BookmarkView } from '../lib/bookmarks.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { Icon } from './icons.js'
 
 interface ChapterListProps {
   chapters: ChapterMeta[]
@@ -152,23 +154,23 @@ export function ChapterList({
     const displayTitle = chapter.isPart ? t('篇首页') : chapter.title
     return (
       <div key={chapter.id} className={`chapter-row${chapter.id === currentId ? ' active' : ''}`}>
-        <button type="button" className="chapter-item" onClick={() => onSelect(chapter)} title={chapter.title}>
+        <Button type="button" className="chapter-item" onClick={() => onSelect(chapter)} title={chapter.title}>
           <span className="chapter-index">{String(number).padStart(2, '0')}</span>
           <span className="chapter-title">{displayTitle}</span>
           {count > 0 ? <span className="chapter-count">{count}</span> : null}
-        </button>
+        </Button>
         {chapter.isPart ? null : (
-          <button
+          <Button
             type="button"
             className="chapter-rename"
             title={t('重命名本章')}
             aria-label={`${t('重命名')} ${chapter.title}`}
             onClick={() => onRename(chapter)}
           >
-            ✎
-          </button>
+            <Icon name="rename" size={14} />
+          </Button>
         )}
-        <button
+        <Button
           type="button"
           className="chapter-delete"
           title={t('删除本章')}
@@ -185,7 +187,7 @@ export function ChapterList({
           }}
         >
           <CloseIcon />
-        </button>
+        </Button>
       </div>
     )
   }
@@ -194,9 +196,9 @@ export function ChapterList({
     <aside className="sidebar">
       <div className="sidebar-head">
         <span>{t('目录')}</span>
-        <button type="button" className="text-button" onClick={onOrganize}>
+        <Button type="button" className="text-button" onClick={onOrganize}>
           {t('整理')}
-        </button>
+        </Button>
       </div>
       <div className="sidebar-meta">
         <span>{visible.length} {t('节')}</span>
@@ -213,29 +215,30 @@ export function ChapterList({
           </div>
           {shownBookmarks.map((bookmark) => (
             <div key={bookmark.id} className="sidebar-bookmark-row">
-              <button type="button" className="sidebar-bookmark" onClick={() => onOpenBookmark(bookmark)} title={bookmark.label}>
+              <Button type="button" className="sidebar-bookmark" onClick={() => onOpenBookmark(bookmark)} title={bookmark.label}>
+                <Icon name="bookmark" size={14} />
                 <span>{bookmark.label}</span>
                 <em>{Math.round(bookmark.scrollRatio * 100)}%</em>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="chapter-delete"
                 aria-label={`${t('删除书签')} ${bookmark.label}`}
                 onClick={() => onDeleteBookmark(bookmark.id)}
               >
                 <CloseIcon />
-              </button>
+              </Button>
             </div>
           ))}
           {bookmarks.length > BOOKMARK_PREVIEW_LIMIT ? (
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => setShowAllBookmarks((current) => !current)}
               aria-expanded={showAllBookmarks}
             >
               {showAllBookmarks ? t('收起书签') : t('显示全部书签')}
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : null}
@@ -249,22 +252,24 @@ export function ChapterList({
           return (
             <div key={block.key} className="part-block">
               <div className="part-row">
-                <button type="button" className="part-header" onClick={() => togglePart(block.key)}>
-                  <span className={`part-caret${isCollapsed ? ' collapsed' : ''}`}>▾</span>
+                <Button type="button" className="part-header" onClick={() => togglePart(block.key)}>
+                  <span className={`part-caret${isCollapsed ? ' collapsed' : ''}`}>
+                    <Icon name="caretDown" size={14} />
+                  </span>
                   <span className="part-title">{block.title}</span>
                   <span className="part-count">{block.chapters.length}</span>
-                </button>
+                </Button>
                 {/* 没有 partIndex 的旧分篇无法通过 IPC 重命名，就不显示按钮，避免点了完全没反馈。 */}
                 {partIndex === null ? null : (
-                  <button
+                  <Button
                     type="button"
                     className="chapter-rename part-rename"
                     title={t('重命名分篇')}
                     aria-label={`${t('重命名 ')}${block.title}`}
                     onClick={() => onRenamePart(partIndex, block.title)}
                   >
-                    ✎
-                  </button>
+                    <Icon name="rename" size={14} />
+                  </Button>
                 )}
               </div>
               {isCollapsed ? null : <div className="part-chapters">{block.chapters.map(renderChapter)}</div>}
@@ -273,9 +278,9 @@ export function ChapterList({
         })}
       </nav>
       {hiddenCount > 0 ? (
-        <button type="button" className="hidden-chapters" onClick={onOrganize}>
+        <Button type="button" className="hidden-chapters" onClick={onOrganize}>
           {t('已隐藏')} {hiddenCount} {t('节')} · {t('管理')}
-        </button>
+        </Button>
       ) : null}
     </aside>
   )

@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -251,9 +252,9 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
             <h2>{t('阅读计划')}</h2>
             <p className="muted">{book.title}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         {loading ? (
@@ -271,9 +272,9 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
         ) : error ? (
           <div className="inline-error" role="alert">
             <span>{error}</span>
-            <button type="button" className="text-button" onClick={() => setLoadTick((tick) => tick + 1)}>
+            <Button type="button" className="text-button" onClick={() => setLoadTick((tick) => tick + 1)}>
               {t('重试')}
-            </button>
+            </Button>
           </div>
         ) : !plan || plan.days.length === 0 ? (
           <p className="content-empty">{t('这本书还没有可排入计划的章节。')}</p>
@@ -346,9 +347,9 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
                               onChange={() => toggleChapter(chapterId)}
                               ariaLabel={`${chapter.title} ${t('已读')}`}
                             />
-                            <button type="button" className="text-button" onClick={() => onOpenChapter(chapterId)}>
+                            <Button type="button" className="text-button" onClick={() => onOpenChapter(chapterId)}>
                               {chapter.title}
-                            </button>
+                            </Button>
                             <span className="muted">{formatChars(chapter.chars)}</span>
                           </li>
                         )
@@ -364,12 +365,12 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
         <div className="modal-footer">
           <span className="modal-meta">{saving ? t('保存中…') : t('勾选章节即可记录进度')}</span>
           <div className="modal-footer-actions">
-            <button type="button" className="text-button danger" onClick={() => void clearPlan()} disabled={!plan || saving}>
+            <Button type="button" className="text-button danger" onClick={() => void clearPlan()} disabled={!plan || saving}>
               {t('清除计划')}
-            </button>
-            <button type="button" className="ghost-button" onClick={onClose}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={onClose}>
               {t('关闭')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

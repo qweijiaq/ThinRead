@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
 import type { CompressedIllustration, IllustrationCandidate } from '../../shared/types.js'
@@ -144,9 +145,9 @@ export function ImagePickerDialog({
             <h2>{t('选择插图')}</h2>
             <p>{t('勾选要内联到分享页末尾「插图」节的图片，顺序即页面顺序。')}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
         {loading ? (
           <div className="image-picker-empty" role="status">
@@ -170,19 +171,19 @@ export function ImagePickerDialog({
                     {item.thumbDataUrl ? <img src={item.thumbDataUrl} alt="" loading="lazy" /> : <span className="image-picker-thumb-empty" aria-hidden="true" />}
                   </span>
                   <span className="image-picker-meta">
-                    <span className="image-picker-chapter" title={item.chapterTitle}>
+                    <span className="image-picker-chapter" data-tip={item.chapterTitle}>
                       {item.chapterTitle}
                     </span>
                     <span className="image-picker-caption">{item.caption || item.alt || ''}</span>
                   </span>
                   <span className="image-picker-sizes">
-                    <span title={t('原始大小')}>{formatBytes(item.originalBytes)}</span>
-                    <span className={checked && size !== undefined && overBudget ? 'is-over' : ''} title={t('压缩后估算')}>
+                    <span data-tip={t('原始大小')}>{formatBytes(item.originalBytes)}</span>
+                    <span className={checked && size !== undefined && overBudget ? 'is-over' : ''} data-tip={t('压缩后估算')}>
                       {size !== undefined ? `→ ${formatBytes(size)}` : pending.has(item.id) ? t('估算中…') : '→ —'}
                     </span>
                   </span>
                   <span className="image-picker-order">
-                    <button
+                    <Button
                       type="button"
                       className="icon-button small"
                       onClick={() => move(index, -1)}
@@ -190,8 +191,8 @@ export function ImagePickerDialog({
                       aria-label={t('上移')}
                     >
                       ↑
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
                       className="icon-button small"
                       onClick={() => move(index, 1)}
@@ -199,7 +200,7 @@ export function ImagePickerDialog({
                       aria-label={t('下移')}
                     >
                       ↓
-                    </button>
+                    </Button>
                   </span>
                 </li>
               )
@@ -227,12 +228,12 @@ export function ImagePickerDialog({
             </span>
           ) : null}
           <span className="image-picker-actions">
-            <button type="button" className="ghost-button" onClick={onClose}>
+            <Button type="button" className="ghost-button" onClick={onClose}>
               {t('取消')}
-            </button>
-            <button type="button" className="primary-button" onClick={confirm}>
+            </Button>
+            <Button type="button" className="primary-button" onClick={confirm}>
               {t('确认')}
-            </button>
+            </Button>
           </span>
         </div>
       </div>

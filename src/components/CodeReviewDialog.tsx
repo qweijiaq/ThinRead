@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
@@ -87,9 +88,9 @@ export function CodeReviewDialog({
               {loading ? t('正在检查代码…') : model ? `${t('使用')} ${model}` : ''}
             </p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <details className="code-review-source">
@@ -113,13 +114,13 @@ export function CodeReviewDialog({
         )}
 
         <div className="modal-footer">
-          <button type="button" className="text-button" onClick={() => void copyReview()} disabled={!review || loading}>
+          <Button type="button" className="text-button" onClick={() => void copyReview()} disabled={!review || loading}>
             {copied ? t('已复制') : t('复制检查结果')}
-          </button>
+          </Button>
           <div className="modal-footer-actions">
-            <button type="button" className="primary-button" onClick={onClose}>
+            <Button type="button" className="primary-button" onClick={onClose}>
               {t('关闭')}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

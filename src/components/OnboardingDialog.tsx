@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
@@ -136,16 +137,15 @@ export function OnboardingDialog({
       >
         <div className="onboarding-head">
           <div>
-            <span className="manual-kicker">START HERE / 3 MINUTES</span>
             <h2>{t('先看看它能把一章变成什么。')}</h2>
             <p>{t('不用先配 Key。用一本两章的示例书走一遍，看到改写结果后再决定要不要用自己的书。')}</p>
             <p className="onboarding-privacy">
               {t('书和笔记保存在本机；使用真实模型时，相关正文和图片会发送给你选择的模型服务商。')}
             </p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="onboarding-example" aria-label={t('改写效果示例')}>
@@ -167,22 +167,22 @@ export function OnboardingDialog({
               <p>{t('两章、带小标题和例子，足够看出「读薄」和「卡片」到底长什么样。')}</p>
               <div className="onboarding-actions">
                 {hasSample ? (
-                  <button
+                  <Button
                     type="button"
                     className="primary-button small"
                     onClick={() => onOpenSample()}
                     disabled={busy}
                   >
                     {t('打开示例书')}
-                  </button>
+                  </Button>
                 ) : (
-                  <button type="button" className="primary-button small" onClick={() => void importSample()} disabled={busy}>
+                  <Button type="button" className="primary-button small" onClick={() => void importSample()} disabled={busy}>
                     {busy ? t('正在导入…') : t('导入并打开示例书')}
-                  </button>
+                  </Button>
                 )}
-                <button type="button" className="text-button" onClick={onOpenImport} disabled={busy}>
+                <Button type="button" className="text-button" onClick={onOpenImport} disabled={busy}>
                   {t('导入我自己的书')}
-                </button>
+                </Button>
               </div>
             </div>
           </li>
@@ -190,12 +190,17 @@ export function OnboardingDialog({
           <li className={hasSample ? 'is-active' : ''}>
             <span className="onboarding-no">02</span>
             <div>
-              <h3>{t('点一次「改写成文章」')}</h3>
-              <p>{t('打开示例书后，点右侧「✦ 改写成文章」。演示模式会给出固定样例，但流程和真实生成一致。')}</p>
+              <h3>{t('点一次「读薄这一章」')}</h3>
+              <p>
+                {t('打开示例书后，点右侧「读薄这一章」——AI 会把这一章浓缩成可编辑的读薄稿，再提炼成卡片。演示模式会给出固定样例，但流程和真实生成一致。')}
+              </p>
+              <p className="field-hint" style={{ margin: 0 }}>
+                {t('如果这一章已经有示例结果，可以直接看草稿和卡片，或点「重新读薄」再看一次生成过程。')}
+              </p>
               <div className="onboarding-actions">
-                <button type="button" className="ghost-button small" onClick={() => onOpenSample()} disabled={!hasSample || busy}>
+                <Button type="button" className="ghost-button small" onClick={() => onOpenSample()} disabled={!hasSample || busy}>
                   {t('打开示例书')}
-                </button>
+                </Button>
                 {/*
                   按钮禁用时必须说明原因（新手体验 #5）：旧版只有一颗灰按钮，用户不知道是
                   没打开示例书、还是导入没成功。禁用的同时给一句显式的前置条件说明。
@@ -217,9 +222,9 @@ export function OnboardingDialog({
                   : t('当前已经配置了真实模型。建议先跑一章快速档，确认质量和费用，再跑整本。')}
               </p>
               <div className="onboarding-actions">
-                <button type="button" className="ghost-button small" onClick={onOpenSettings} disabled={busy}>
+                <Button type="button" className="ghost-button small" onClick={onOpenSettings} disabled={busy}>
                   {t('打开模型设置')}
-                </button>
+                </Button>
                 {demo ? (
                   <span className="field-hint" style={{ margin: 0 }}>{t('「测试连接」只验证，不会自动保存。')}</span>
                 ) : null}
@@ -234,9 +239,9 @@ export function OnboardingDialog({
           <span>
             {t('读薄 = 把一章改写成可发布文章；卡片 = 核心观点；成书 = 把整本读薄稿合成一篇长文。完整说明在顶栏「?」或设置 →「使用手册」里。')}
           </span>
-          <button type="button" className="text-button" onClick={onClose}>
+          <Button type="button" className="text-button" onClick={onClose}>
             {t('跳过，先自己看看')}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

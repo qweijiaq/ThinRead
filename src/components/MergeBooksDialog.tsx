@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
@@ -174,11 +175,11 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
             {/* 用 `||` 而不是 `??`：导入数据缺标题时 `chosen[0].title` 是空串（不是 undefined），
                 `??` 会把它当有效值，placeholder 变空、说明文案永远不显示，用户不知道实际会用什么
                 标题合并。下一个字段（作者）本来就是 `||`，两处口径现在一致。 */}
-            <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={chosen[0]?.title || t('默认使用第一本书的书名')} />
+            <Field value={title} onChange={(event) => setTitle(event.target.value)} placeholder={chosen[0]?.title || t('默认使用第一本书的书名')} />
           </label>
           <label className="import-field">
             {t('作者')}
-            <input value={author} onChange={(event) => setAuthor(event.target.value)} placeholder={chosen[0]?.author || t('可选')} />
+            <Field value={author} onChange={(event) => setAuthor(event.target.value)} placeholder={chosen[0]?.author || t('可选')} />
           </label>
         </div>
         <p className="import-hint">{t('合并会移动章节和笔记，其他选中的书会从书架移除；原文件不再单独保留。')}</p>
@@ -191,11 +192,11 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
         <div className="merge-actions">
           <span className="muted">{t('已选')} {chosen.length} {t('本')}</span>
           {longRunning ? (
-            <button type="button" className="ghost-button" onClick={onClose}>
+            <Button type="button" className="ghost-button" onClick={onClose}>
               {t('先关闭，合并会在后台继续')}
-            </button>
+            </Button>
           ) : null}
-          <button
+          <Button
             type="button"
             className={`primary-button${armed ? ' is-danger' : ''}`}
             onClick={() => {
@@ -209,7 +210,7 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
             disabled={busy || chosen.length < 2}
           >
             {busy ? t('正在合并…') : armed ? t('确认合并，源书的目录会被删除') : t('合并书籍')}
-          </button>
+          </Button>
         </div>
     </DialogShell>
   )

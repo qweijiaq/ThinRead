@@ -1,14 +1,16 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { ChapterContent, GeneratePartial, GenerationMode, Note, NoteColor, NoteDraft, NotePatch, NoteReport, ReaderMark, RelatedNote } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
+import { requestOpenSettings } from '../lib/app-events.js'
 import { messageOf } from '../lib/errors.js'
 import { buildChapterMarkdown, markdownFilename, todayStamp } from '../lib/export.js'
 import { backlinksFor, buildNoteIndex } from '../lib/note-index.js'
 import { relatedNotes, snippet } from '../lib/links.js'
 import { contentToMarkdown } from '../lib/content-view.js'
-import { Checkbox } from './Checkbox.js'
 import { CompareModelDialog } from './CompareModelDialog.js'
+import { EmptyState } from './EmptyState.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { GlossaryTip } from './GlossaryTip.js'
 import { SparkleIcon } from './Icon.js'
@@ -107,9 +109,9 @@ function StreamingCard({ partial, onCancel }: { partial: GeneratePartial | null;
       <div className="streaming-head">
         <span className="spinner" />
         <span>{phaseLabel}…</span>
-        <button type="button" className="text-button muted" onClick={onCancel}>
+        <Button type="button" className="text-button muted" onClick={onCancel}>
           {t('取消')}
-        </button>
+        </Button>
       </div>
       {progress ? (
         <div className="streaming-progress">
@@ -304,6 +306,10 @@ function NotesPanelImpl({
   const [includeCards, setIncludeCards] = useState(false)
   const [exportState, setExportState] = useState<'idle' | 'copied' | 'saved'>('idle')
   const [exportError, setExportError] = useState<string | null>(null)
+  // 「更多操作」下拉（附卡片 / 逐句核对 / 对比原文 / 分享 / 朗读）：低频动作收进去，
+  // 读薄稿标题行只留高频的三项（#5）。
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const toolsRef = useRef<HTMLDivElement | null>(null)
   // 「已复制 / 已导出」的复位计时器：句柄只留一个，切章与卸载都要清（#111）。
   const exportTimerRef = useRef<number | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
@@ -337,6 +343,7 @@ function NotesPanelImpl({
     setCompareOpen(false)
     setCompareDiff(null)
     setCompareError(null)
+    setToolsOpen(false)
     return () => {
       // 卸载同样让在途 run 失效。
       colorRunRef.current += 1
@@ -347,6 +354,23 @@ function NotesPanelImpl({
       }
     }
   }, [chapter?.id])
+
+  // 「更多操作」菜单：点外面或按 Esc 收起（与顶栏「更多」同一套做法）。
+  useEffect(() => {
+    if (!toolsOpen) return
+    function onPointerDown(event: PointerEvent): void {
+      if (!toolsRef.current?.contains(event.target as Node)) setToolsOpen(false)
+    }
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === 'Escape') setToolsOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [toolsOpen])
 
   function markdown(): string {
     if (!condensedNote) return ''
@@ -491,32 +515,45 @@ function NotesPanelImpl({
     <div className="notes-panel" data-active-tab={panelTab}>
       <div className="notes-head">
         <div>
-          <h2>{t('本章笔记')}</h2>
+          <h2>
+            {t('本章笔记')}
+            {/* 已有笔记时两段机制说明都收起来，只留这个术语解释入口（#5）。 */}
+            {notes.length > 0 ? <GlossaryTip term="读薄" /> : null}
+          </h2>
           <p>{chapter ? chapter.title : t('选择一章开始')}</p>
         </div>
         {generating ? (
-          <button type="button" className="ghost-button small" onClick={onCancel}>
+          <Button type="button" className="ghost-button small" onClick={onCancel}>
             {t('取消生成')}
-          </button>
+          </Button>
         ) : null}
       </div>
 
-
-      <p className="condense-hint">
-        {t('AI 会把这一章重写成可直接发博客的读薄稿：保留断言，删掉铺垫，写成连贯行文；压缩幅度由内容密度决定。')}
-        {/* 术语解释挂在「读薄」旁边：新手最先卡住的就是这个词，位置固定且常驻。 */}
-        <GlossaryTip term="读薄" />
-      </p>
-      {modelLabel ? (
-        <p className="condense-hint">
-          {t('将使用')} <strong>{modelLabel}</strong> · {generationMode === 'fast' ? t('快速') : generationMode === 'deep' ? t('精读') : t('标准')}
-          {coreMode ? ` · ${t('推荐路径')}：${t('读')} → ${t('读薄')} → ${t('卡片')} → ${t('成书')}` : ''}
-        </p>
+      {/* 机制说明只在空态给：读完一章后每次打开都再读一遍「AI 会把这一章重写成…」，
+          换来的是读薄稿被挤出首屏（#5）。 */}
+      {notes.length === 0 ? (
+        <>
+          <p className="condense-hint">
+            {t('AI 会把这一章重写成可直接发博客的读薄稿：保留断言，删掉铺垫，写成连贯行文；压缩幅度由内容密度决定。')}
+            {/* 术语解释挂在「读薄」旁边：新手最先卡住的就是这个词，位置固定且常驻。 */}
+            <GlossaryTip term="读薄" />
+          </p>
+          {modelLabel ? (
+            <p className="condense-hint">
+              {t('将使用')} <strong>{modelLabel}</strong> · {generationMode === 'fast' ? t('快速') : generationMode === 'deep' ? t('精读') : t('标准')}
+              {coreMode ? ` · ${t('推荐路径')}：${t('读')} → ${t('读薄')} → ${t('卡片')} → ${t('成书')}` : ''}
+            </p>
+          ) : null}
+        </>
       ) : null}
       {demo ? (
         <div className="demo-note-banner" role="status">
           <strong>{t('演示模式')}</strong>
           <span>{t('这里用示例结果展示效果；配置真实模型后会按你的书重新生成。')}</span>
+          {/* 想从演示转成真实模型时，入口必须就在他正看着的地方（书架横幅已有同样按钮）。 */}
+          <Button type="button" className="ghost-button small" onClick={() => requestOpenSettings({ focus: 'models' })}>
+            {t('配置真实模型')}
+          </Button>
         </div>
       ) : null}
 
@@ -546,38 +583,38 @@ function NotesPanelImpl({
 
       {notes.length > 0 ? (
         <nav className="notes-jump" aria-label={t('跳到')}>
-          <button
+          <Button
             type="button"
             className={panelTab === 'draft' ? 'is-active' : ''}
             aria-pressed={panelTab === 'draft'}
             onClick={() => setPanelTab('draft')}
           >
             {t('草稿')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className={panelTab === 'cards' ? 'is-active' : ''}
             aria-pressed={panelTab === 'cards'}
             onClick={() => setPanelTab('cards')}
           >
             {t('卡片')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className={panelTab === 'audit' ? 'is-active' : ''}
             aria-pressed={panelTab === 'audit'}
             onClick={() => setPanelTab('audit')}
           >
             {t('核对')}
-          </button>
+          </Button>
         </nav>
       ) : null}
 
       {chapter && compareModels.length > 0 ? (
         <div className="notes-compare-line">
-          <button type="button" className="text-button" onClick={() => setCompareOpen(true)}>
+          <Button type="button" className="text-button" onClick={() => setCompareOpen(true)}>
             {t('模型对比')}
-          </button>
+          </Button>
           <span>{t('用另一个模型重跑本章，先不覆盖当前笔记。')}</span>
         </div>
       ) : null}
@@ -608,9 +645,9 @@ function NotesPanelImpl({
           <span>
             {degradedSummary(report)} {t('失败。已完成的小节会保留，再次生成只重试失败步骤，不会整章从头跑。')}
           </span>
-          <button type="button" className="ghost-button small" onClick={() => onGenerate()} disabled={generating}>
+          <Button type="button" className="ghost-button small" onClick={() => onGenerate()} disabled={generating}>
             {t('重试失败步骤')}
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -626,7 +663,7 @@ function NotesPanelImpl({
           </summary>
           <div
             className="condense-ratio-bar"
-            title={`${t('读薄稿约为原文的')} ${Math.round((report.condensedChars / Math.max(1, report.originalChars)) * 100)}%`}
+            data-tip={`${t('读薄稿约为原文的')} ${Math.round((report.condensedChars / Math.max(1, report.originalChars)) * 100)}%`}
           >
             <span
               style={{
@@ -652,9 +689,9 @@ function NotesPanelImpl({
           {report.cached ? (
             <div className="condense-cached">
               <span>{t('这次直接复用了同一章、同一模型的上次结果。')}</span>
-              <button type="button" className="text-button" onClick={() => onGenerate(true)}>
+              <Button type="button" className="text-button" onClick={() => onGenerate(true)}>
                 {t('强制重新生成')}
-              </button>
+              </Button>
             </div>
           ) : null}
           {report.omittedItems && report.omittedItems.length > 0 ? (
@@ -674,21 +711,25 @@ function NotesPanelImpl({
       ) : null}
 
       {!generating && !loading && notes.length === 0 ? (
-        <div className="notes-empty notes-tab-section" data-tab="draft">
-          <p className="notes-empty-title">{t('这一章还没有读薄稿')}</p>
-          <p>{t('AI 会先把这一章重写成可发博客的读薄稿（保留断言、写成连贯行文，压缩幅度由内容密度决定），再从稿子里按「不知道它是否影响全文理解」的标准提炼核心卡片，最后做最多 3 条延伸。')}</p>
+        <EmptyState
+          className="notes-empty notes-tab-section"
+          data-tab="draft"
+          scene="notes"
+          title={t('这一章还没有读薄稿')}
+          hint={t('AI 会先把这一章重写成可发博客的读薄稿（保留断言、写成连贯行文，压缩幅度由内容密度决定），再从稿子里按「不知道它是否影响全文理解」的标准提炼核心卡片，最后做最多 3 条延伸。')}
+        >
           <p className="field-hint">
             {t('当前档位')}：{generationMode === 'fast' ? t('快速（跳过回查和延伸）') : generationMode === 'deep' ? t('精读（额外细节回查）') : t('标准')}{t('，可在右上角设置里调整。')}
           </p>
           <div className="notes-empty-actions">
-            <button type="button" className="primary-button" onClick={() => onGenerate()}>
+            <Button type="button" className="primary-button" onClick={() => onGenerate()}>
               <><SparkleIcon /> {t('读薄这一章')}</>
-            </button>
-            <button type="button" className="ghost-button" onClick={() => void addNote()}>
+            </Button>
+            <Button type="button" className="ghost-button" onClick={() => void addNote()}>
               {t('自己写一条')}
-            </button>
+            </Button>
           </div>
-        </div>
+        </EmptyState>
       ) : null}
 
       {condensedNote ? (
@@ -701,12 +742,15 @@ function NotesPanelImpl({
                 {report.ratio.toFixed(1)}
               </span>
             ) : null}
-            <button type="button" className="text-button condensed-export" onClick={() => void exportDraft()}>
+            <Button type="button" className="text-button condensed-export" onClick={() => void exportDraft()}>
               {exportState === 'saved' ? t('已导出') : t('导出 .md')}
-            </button>
+            </Button>
+            <Button type="button" className="text-button" onClick={() => void copyDraft()}>
+              {exportState === 'copied' ? t('已复制') : t('复制全文')}
+            </Button>
             {/* 读薄原来只能跑一次：生成按钮只在「无稿」时出现，有稿后只有命中缓存才给「强制重新生成」。
                 这里常驻一个入口，走既有 force 逻辑（fresh=true），并先确认「会重新调用模型、产生费用」。 */}
-            <button
+            <Button
               type="button"
               className="text-button condensed-rerun"
               onClick={() => void rerunCondense()}
@@ -714,52 +758,71 @@ function NotesPanelImpl({
               title={t('重新读薄这一章：会再次调用模型并产生费用')}
             >
               {generating ? t('生成中…') : t('重新读薄')}
-            </button>
-            <div className="condensed-tools">
-              <Checkbox
-                className="export-check"
-                checked={includeCards}
-                onChange={setIncludeCards}
-                label={t('附卡片')}
-              />
-              {/* 之前两个分支都是空串（`text-button${cond ? '' : ''}`）：开/关只有文案变化，
-                  与 aria-pressed 的状态不一致。补上 is-active + 内联选中样式（#112）。 */}
-              <button
+            </Button>
+            {/* 低频动作（附卡片 / 逐句核对 / 对比原文 / 分享 / 朗读）收进这里，
+                标题行只留导出、复制、重新读薄三项（#5）。 */}
+            <div className="reader-more condensed-more" ref={toolsRef}>
+              <Button
                 type="button"
-                className={`text-button${sentenceCheck ? ' is-active' : ''}`}
-                style={
-                  sentenceCheck
-                    ? { background: 'var(--paper-3)', borderRadius: 4, color: 'var(--ink)', fontWeight: 600 }
-                    : undefined
-                }
-                aria-pressed={sentenceCheck}
-                onClick={() => setSentenceCheck((value) => !value)}
+                className={`ghost-button small${toolsOpen ? ' is-active' : ''}`}
+                aria-haspopup="menu"
+                aria-expanded={toolsOpen}
+                onClick={() => setToolsOpen((value) => !value)}
               >
-                {sentenceCheck ? t('显示全文') : t('逐句核对')}
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                aria-pressed={compareOriginal}
-                onClick={() => setCompareOriginal((value) => !value)}
-              >
-                {compareOriginal ? t('收起对照') : t('对比原文')}
-              </button>
-              <button
-                type="button"
-                className="text-button"
-                onClick={() => onShare(condensedNote)}
-                disabled={demo}
-                title={demo ? t('演示结果不能分享为真实内容') : undefined}
-              >
-                {t('分享')}
-              </button>
-              <button type="button" className="text-button" onClick={() => onListen(condensedNote.content)}>
-                {t('朗读')}
-              </button>
-              <button type="button" className="text-button" onClick={() => void copyDraft()}>
-                {exportState === 'copied' ? t('已复制') : t('复制全文')}
-              </button>
+                {t('更多操作')}
+              </Button>
+              {toolsOpen ? (
+                <div className="reader-more-menu" role="menu" aria-label={t('更多操作')}>
+                  <Button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={includeCards}
+                    onClick={() => setIncludeCards((value) => !value)}
+                  >
+                    <span>{t('导出时附卡片')}</span>
+                  </Button>
+                  {/* 之前两个分支都是空串（`text-button${cond ? '' : ''}`）：开/关只有文案变化，
+                      与 aria-pressed 的状态不一致。补上 is-active + 内联选中样式（#112）。 */}
+                  <Button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={sentenceCheck}
+                    onClick={() => setSentenceCheck((value) => !value)}
+                  >
+                    <span>{sentenceCheck ? t('显示全文') : t('逐句核对')}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={compareOriginal}
+                    onClick={() => setCompareOriginal((value) => !value)}
+                  >
+                    <span>{compareOriginal ? t('收起对照') : t('对比原文')}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsOpen(false)
+                      onShare(condensedNote)
+                    }}
+                    disabled={demo}
+                    title={demo ? t('演示结果不能分享为真实内容') : undefined}
+                  >
+                    <span>{t('分享')}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsOpen(false)
+                      onListen(condensedNote.content)
+                    }}
+                  >
+                    <span>{t('朗读')}</span>
+                  </Button>
+                </div>
+              ) : null}
             </div>
           </div>
           {exportError ? <div className="inline-error" role="alert">{exportError}</div> : null}
@@ -791,12 +854,12 @@ function NotesPanelImpl({
                 <span className={`reader-mark-style style-${mark.style}`}>
                   {mark.style === 'highlight' ? t('高亮') : mark.style === 'underline' ? t('划线') : t('删除线')}
                 </span>
-                <button type="button" className="reader-mark-quote" onClick={() => onRevealMark(mark.quote)}>
+                <Button type="button" className="reader-mark-quote" onClick={() => onRevealMark(mark.quote)}>
                   {mark.quote}
-                </button>
-                <button type="button" className="text-button muted" onClick={() => onDeleteMark(mark.id)}>
+                </Button>
+                <Button type="button" className="text-button muted" onClick={() => onDeleteMark(mark.id)}>
                   {t('移除')}
-                </button>
+                </Button>
               </div>
             ))}
           </div>
@@ -804,16 +867,16 @@ function NotesPanelImpl({
       ) : null}
 
       <div className="notes-color-filter notes-tab-section" data-tab="cards" aria-label={t('按颜色筛选笔记')}>
-        <button type="button" className={colorFilter === 'all' ? 'active' : ''} onClick={() => setColorFilter('all')}>
+        <Button type="button" className={colorFilter === 'all' ? 'active' : ''} onClick={() => setColorFilter('all')}>
           {t('全部')}
-        </button>
+        </Button>
         {([
-          ['red', '#d65345'],
-          ['yellow', '#d8a53a'],
-          ['green', '#4f8a63'],
-          ['blue', '#4f7fa8'],
+          ['red', 'var(--note-tag-red)'],
+          ['yellow', 'var(--note-tag-yellow)'],
+          ['green', 'var(--note-tag-green)'],
+          ['blue', 'var(--note-tag-blue)'],
         ] as const).map(([color, hex]) => (
-          <button
+          <Button
             key={color}
             type="button"
             className={colorFilter === color ? 'active' : ''}
@@ -821,9 +884,9 @@ function NotesPanelImpl({
             onClick={() => setColorFilter(colorFilter === color ? 'all' : color)}
           >
             <span style={{ background: hex }} />
-          </button>
+          </Button>
         ))}
-        <button
+        <Button
           type="button"
           className="notes-color-auto"
           title={t('只给未标色的卡片按类型自动配色')}
@@ -834,7 +897,7 @@ function NotesPanelImpl({
           {colorBusy
             ? `${t('配色中')} ${colorProgress.done}/${colorProgress.total}`
             : t('按类型配色')}
-        </button>
+        </Button>
       </div>
       {colorStatus ? (
         <p className="notes-color-status" role="status">
@@ -850,9 +913,9 @@ function NotesPanelImpl({
               {evidenceVerified.length}/{evidenceWithQuote.length} {t('已核对')} · {evidenceUnverified.length} {t('待核对')} · {evidenceMissing.length} {t('无依据')}
             </span>
           </div>
-          <button type="button" className="text-button" aria-pressed={verifyOnly} onClick={() => { setVerifyOnly((value) => !value); setPanelTab('audit') }}>
+          <Button type="button" className="text-button" aria-pressed={verifyOnly} onClick={() => { setVerifyOnly((value) => !value); setPanelTab('audit') }}>
             {verifyOnly ? t('显示全部卡片') : t('只看待核对')}
-          </button>
+          </Button>
         </section>
       ) : null}
       <div className="notes-tab-section" data-tab="cards audit">{renderGroup(t('核心观点'), byColor(pointNotesForDisplay))}</div>
@@ -861,9 +924,9 @@ function NotesPanelImpl({
       <div className="notes-tab-section" data-tab="cards">{renderGroup(t('我的笔记'), byColor(mineNotes))}</div>
 
       {!generating && notes.length > 0 ? (
-        <button type="button" className="add-note-button notes-tab-section" data-tab="cards" onClick={() => void addNote()}>
+        <Button type="button" className="add-note-button notes-tab-section" data-tab="cards" onClick={() => void addNote()}>
           {t('＋ 添加一条自己的笔记')}
-        </button>
+        </Button>
       ) : null}
 
       {related.length > 0 ? (
@@ -873,7 +936,7 @@ function NotesPanelImpl({
             <span className="muted">{related.length}</span>
           </div>
           {related.map((note) => (
-            <button key={note.id} type="button" className="related-card" onClick={() => onOpenNote(note)}>
+            <Button key={note.id} type="button" className="related-card" onClick={() => onOpenNote(note)}>
               <span className="related-chapter">{note.chapterId ? (chapterTitles[note.chapterId] ?? t('其他章节')) : t('其他章节')}</span>
               <span className="related-title">{note.title}</span>
               <span className="related-snippet">{snippet(note.content)}</span>
@@ -886,7 +949,7 @@ function NotesPanelImpl({
                   ))}
                 </span>
               ) : null}
-            </button>
+            </Button>
           ))}
         </section>
       ) : null}
@@ -898,14 +961,14 @@ function NotesPanelImpl({
             <span className="muted">{crossBookNotes.length}</span>
           </div>
           {crossBookNotes.map((note) => (
-            <button key={note.id} type="button" className="related-card" onClick={() => onOpenRelated(note)}>
+            <Button key={note.id} type="button" className="related-card" onClick={() => onOpenRelated(note)}>
               <span className="related-chapter">
                 {note.bookTitle}
                 {note.chapterTitle ? ` · ${note.chapterTitle}` : ''}
               </span>
               <span className="related-title">{note.title}</span>
               <span className="related-snippet">{snippet(note.content)}</span>
-            </button>
+            </Button>
           ))}
         </section>
       ) : null}

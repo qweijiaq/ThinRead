@@ -79,3 +79,5 @@ await Promise.all([
 ])
 
 console.log('[build:electron] 完成：dist-electron/main.cjs、dist-electron/preload.cjs')
+
+fs.copyFileSync('electron/picker.cjs', 'dist-electron/picker.cjs')

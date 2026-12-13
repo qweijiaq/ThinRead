@@ -1,9 +1,10 @@
+import { dialog } from './desktop-dialog.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { app, BrowserWindow, dialog, screen, shell } from 'electron'
+import { app, BrowserWindow, screen, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
 
 import { generateChapterNotes } from './ai/notes.js'
@@ -161,11 +162,11 @@ app.on('open-url', (event, url) => {
 
 // 主进程兜底：未捕获异常、未处理的 Promise 和渲染进程崩溃都要落盘，
 // 否则用户只能报“白屏了”，诊断包里什么也看不到。
-process.on('uncaughtException', (error) => {
+process.on('uncaughtException', async (error) => {
   logError('main:uncaughtException', error)
   // 未捕获异常后继续跑等于带着未知状态写用户数据；记完日志就退出，让下次启动走正常恢复。
   try {
-    dialog.showErrorBox(
+    await dialog.showErrorBox(
       '页边遇到错误',
       ['主进程发生了未处理的错误，应用将退出。', '', error instanceof Error ? error.message : String(error), '', '日志已写入数据目录的 logs/ 文件夹。'].join('\n'),
     )
@@ -197,7 +198,7 @@ const RENDERER_RELOAD_WINDOW_MS = 5 * 60 * 1000
 let rendererReloads = 0
 let lastRendererReloadAt = 0
 
-app.on('render-process-gone', (_event, contents, details) => {
+app.on('render-process-gone', async (_event, contents, details) => {
   logError('main:render-process-gone', new Error(`渲染进程退出：${details.reason}`), {
     reason: details.reason,
     exitCode: details.exitCode,
@@ -219,7 +220,7 @@ app.on('render-process-gone', (_event, contents, details) => {
   // 无人值守运行（截图/冒烟/e2e）不能弹阻塞式对话框，否则脚本会一直挂住。
   if (isHeadlessRun()) return
   try {
-    dialog.showErrorBox('页边渲染进程异常', '界面已多次异常退出，请重启应用。诊断信息已写入 logs/ 文件夹。')
+    await dialog.showErrorBox('页边渲染进程异常', '界面已多次异常退出，请重启应用。诊断信息已写入 logs/ 文件夹。')
   } catch {
     // 对话框失败时日志已经落盘。
   }
@@ -868,11 +869,11 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
-}).catch((error: unknown) => {
+}).catch(async (error: unknown) => {
   // 启动失败（迁移、数据库损坏、权限）以前是“进程活着但没有窗口”，用户完全无从下手。
   logError('startup', error)
   const dataDir = app.getPath('userData')
-  dialog.showErrorBox(
+  await dialog.showErrorBox(
     '页边无法启动',
     [
       '启动时遇到错误，应用已退出。',

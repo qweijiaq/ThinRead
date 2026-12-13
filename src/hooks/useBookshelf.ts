@@ -9,6 +9,7 @@ import { DEFAULT_READER_STYLE, type BookSummary,
 } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
+import { SAMPLE_BOOK } from '../components/OnboardingDialog.js'
 import { withMigratedTypography } from './useReaderStyle.js'
 
 import type { ToastState } from './useToast.js'
@@ -151,10 +152,16 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
         helpers.setStyle({ ...DEFAULT_READER_STYLE, ...withMigratedTypography(opened.style), theme: helpers.appTheme })
         helpers.resetBookView()
         if (opened.chapters.length > 0 && opened.chapters.every((item) => item.classifiedBy === null)) {
-          helpers.notify({
-            kind: 'info',
-            text: t('这本书还没有整理过目录。点左侧「整理」可以识别目录、版权页、广告等无关页面。'),
-          })
+          // 「没整理过目录」只对真有整理价值的书提示：内置示例书只有两章纯正文，
+          // 短且全是正文的小书同理——刚点开就被告知「没整理过目录」会让人以为导入坏了。
+          const shortPlainBook =
+            opened.chapters.length <= 3 && opened.chapters.every((item) => item.kind === 'content')
+          if (opened.book.title !== SAMPLE_BOOK.title && !shortPlainBook) {
+            helpers.notify({
+              kind: 'info',
+              text: t('这本书还没有整理过目录。点左侧「整理」可以识别目录、版权页、广告等无关页面。'),
+            })
+          }
         }
         const visible = opened.chapters.filter((item) => !item.hidden)
         const target =

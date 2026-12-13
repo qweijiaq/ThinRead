@@ -33,3 +33,29 @@ export function fullDateTime(value: string): string {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(localeTag(), { hour12: false })
 }
+
+/**
+ * 相对时间（准则 #12）：列表里显示「刚刚 / 5 分钟前 / 2 小时前 / 昨天 / 3 天前」，
+ * 完整时间放进 `title`，鼠标悬停与读屏都能拿到精确值。
+ *
+ * 返回 `{ label, full }` 而不是裸字符串：调用点必须同时挂 `title`，否则「5 分钟前」
+ * 之后用户再也查不到具体时刻。`label` 为空串表示输入不可解析——调用方直接回退原值显示。
+ */
+export function relativeDateTime(value: string, now: Date = new Date()): { label: string; full: string } {
+  const date = new Date(value)
+  const full = fullDateTime(value)
+  if (!value || Number.isNaN(date.getTime())) return { label: '', full: value }
+  const diffMs = now.getTime() - date.getTime()
+  const zh = getLocale() === 'zh'
+  // 未来时间（时钟偏移、手工改过的记录）不编造「-3 分钟前」，直接给绝对日期。
+  if (diffMs < 0) return { label: shortDateTime(value), full }
+  const minutes = Math.floor(diffMs / 60_000)
+  if (minutes < 1) return { label: zh ? '刚刚' : 'just now', full }
+  if (minutes < 60) return { label: zh ? `${minutes} 分钟前` : `${minutes} min ago`, full }
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return { label: zh ? `${hours} 小时前` : `${hours} h ago`, full }
+  const days = Math.floor(hours / 24)
+  if (days === 1) return { label: zh ? '昨天' : 'yesterday', full }
+  if (days < 7) return { label: zh ? `${days} 天前` : `${days} days ago`, full }
+  return { label: shortDateTime(value), full }
+}

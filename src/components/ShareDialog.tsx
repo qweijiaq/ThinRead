@@ -1,3 +1,4 @@
+import { Button, Field, TextArea } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -114,11 +115,11 @@ function titleAndBodyFields({ title, body, onTitle, onBody }: TemplateFields): J
     <>
       <label className="share-field">
         {t('标题')}
-        <textarea value={title} onChange={(event) => onTitle(event.target.value)} rows={2} />
+        <TextArea value={title} onChange={(event) => onTitle(event.target.value)} rows={2} />
       </label>
       <label className="share-field">
         {t('正文')}
-        <textarea value={body} onChange={(event) => onBody(event.target.value)} rows={7} />
+        <TextArea value={body} onChange={(event) => onBody(event.target.value)} rows={7} />
       </label>
     </>
   )
@@ -134,7 +135,7 @@ const TEMPLATE_FIELDS: Record<ShareTemplate, (fields: TemplateFields) => JSX.Ele
     <>
       <label className="share-field">
         {t('摘录集标题')}
-        <input value={title} onChange={(event) => onTitle(event.target.value)} />
+        <Field value={title} onChange={(event) => onTitle(event.target.value)} />
       </label>
       <p className="share-hint">
         {t('已选')} {deckCount} {t('张笔记，会排成一张长图；最多显示 12 张。')}
@@ -145,11 +146,11 @@ const TEMPLATE_FIELDS: Record<ShareTemplate, (fields: TemplateFields) => JSX.Ele
     <>
       <label className="share-field">
         {t('书名')}
-        <input value={title} onChange={(event) => onTitle(event.target.value)} />
+        <Field value={title} onChange={(event) => onTitle(event.target.value)} />
       </label>
       <label className="share-field">
         {t('结尾一句')}
-        <textarea
+        <TextArea
           value={body}
           onChange={(event) => onBody(event.target.value)}
           rows={3}
@@ -162,11 +163,11 @@ const TEMPLATE_FIELDS: Record<ShareTemplate, (fields: TemplateFields) => JSX.Ele
     <>
       <label className="share-field">
         {t('摘录')}
-        <textarea value={quote} onChange={(event) => onQuote(event.target.value)} rows={6} />
+        <TextArea value={quote} onChange={(event) => onQuote(event.target.value)} rows={6} />
       </label>
       <label className="share-field">
         {t('卡片署名')}
-        <input value={title} onChange={(event) => onTitle(event.target.value)} placeholder={t('这张卡在说什么')} />
+        <Field value={title} onChange={(event) => onTitle(event.target.value)} placeholder={t('这张卡在说什么')} />
       </label>
     </>
   ),
@@ -588,9 +589,9 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
             <h2>{t('做一张分享卡')}</h2>
             <p>{t(TEMPLATE_HINT[template])}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="share-layout">
@@ -599,25 +600,25 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
               {preview ? <img src={preview} alt={t('分享卡预览')} /> : <span className="muted">{t('正在排版…')}</span>}
             </div>
             <div className="share-preview-actions">
-              <button
+              <Button
                 type="button"
                 className="primary-button small"
                 onClick={() => void copyImage()}
                 disabled={!preview || previewStale || busy !== null}
               >
                 {busy === 'copy' ? t('复制中…') : t('复制图片')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="ghost-button small"
                 onClick={() => void saveImage()}
                 disabled={!preview || previewStale || busy !== null}
               >
                 {busy === 'save' ? t('保存中…') : t('保存 PNG')}
-              </button>
-              <button type="button" className="ghost-button small" onClick={() => void copyText()} disabled={busy !== null}>
+              </Button>
+              <Button type="button" className="ghost-button small" onClick={() => void copyText()} disabled={busy !== null}>
                 {busy === 'text' ? t('复制中…') : t('复制文字')}
-              </button>
+              </Button>
             </div>
             {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
             {receipt ? (
@@ -631,18 +632,18 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
           <div className="share-controls">
           {template !== 'quote' && template !== 'badge' && template !== 'deck' ? (
             <div className="share-optimize">
-              <button
+              <Button
                 type="button"
                 className="ghost-button small"
                 disabled={optimizing || !body.trim()}
                 onClick={requestOptimize}
               >
                 {optimizing ? t('优化中…') : t('AI 优化文案')}
-              </button>
+              </Button>
               {optimizeUndo ? (
-                <button type="button" className="text-button small" onClick={undoOptimize} disabled={optimizing}>
+                <Button type="button" className="text-button small" onClick={undoOptimize} disabled={optimizing}>
                   {t('撤销')}
-                </button>
+                </Button>
               ) : null}
               <span className="field-hint">{t('用当前模型改写成 3 条更适合分享的要点。')}</span>
             </div>
@@ -652,14 +653,14 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
               <span className="share-control-label">{t('模板')}</span>
               <div className="share-segmented">
                 {templateOptions.map((option) => (
-                  <button
+                  <Button
                     key={option.value}
                     type="button"
                     className={template === option.value ? 'active' : ''}
                     onClick={() => setTemplate(option.value)}
                   >
                     {t(option.label)}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
@@ -668,27 +669,27 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
               <div className="share-control-group">
                 <span className="share-control-label">{t('主题')}</span>
                 <div className="share-segmented compact">
-                  <button type="button" className={theme === 'paper' ? 'active' : ''} onClick={() => setTheme('paper')}>
+                  <Button type="button" className={theme === 'paper' ? 'active' : ''} onClick={() => setTheme('paper')}>
                     {t('纸')}
-                  </button>
-                  <button type="button" className={theme === 'ink' ? 'active' : ''} onClick={() => setTheme('ink')}>
+                  </Button>
+                  <Button type="button" className={theme === 'ink' ? 'active' : ''} onClick={() => setTheme('ink')}>
                     {t('墨')}
-                  </button>
-                  <button type="button" className={theme === 'sage' ? 'active' : ''} onClick={() => setTheme('sage')}>
+                  </Button>
+                  <Button type="button" className={theme === 'sage' ? 'active' : ''} onClick={() => setTheme('sage')}>
                     {t('苔绿')}
-                  </button>
+                  </Button>
                 </div>
               </div>
               {template === 'deck' ? null : (
                 <div className="share-control-group">
                   <span className="share-control-label">{t('比例')}</span>
                   <div className="share-segmented compact">
-                    <button type="button" className={ratio === 'portrait' ? 'active' : ''} onClick={() => setRatio('portrait')}>
+                    <Button type="button" className={ratio === 'portrait' ? 'active' : ''} onClick={() => setRatio('portrait')}>
                       3:4
-                    </button>
-                    <button type="button" className={ratio === 'square' ? 'active' : ''} onClick={() => setRatio('square')}>
+                    </Button>
+                    <Button type="button" className={ratio === 'square' ? 'active' : ''} onClick={() => setRatio('square')}>
                       1:1
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
@@ -706,11 +707,11 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
 
             <label className="share-field">
               {t('出处')}
-              <input value={source} onChange={(event) => setSource(event.target.value)} placeholder={t('书名 · 章节')} />
+              <Field value={source} onChange={(event) => setSource(event.target.value)} placeholder={t('书名 · 章节')} />
             </label>
             <label className="share-field">
               {t('署名 / 品牌（可选）')}
-              <input value={brand} onChange={(event) => setBrand(event.target.value)} placeholder={t('例如 @你的名字')} />
+              <Field value={brand} onChange={(event) => setBrand(event.target.value)} placeholder={t('例如 @你的名字')} />
             </label>
 
             <div className="share-toggles">

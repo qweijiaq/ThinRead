@@ -38,13 +38,13 @@ export interface ReaderSessionState {
   setScrollTarget: React.Dispatch<React.SetStateAction<{ quote: string; key: number } | null>>
   sideTab: SideTab
   setSideTab: React.Dispatch<React.SetStateAction<SideTab>>
-  chatSeed: { text: string; key: number } | null
-  setChatSeed: React.Dispatch<React.SetStateAction<{ text: string; key: number } | null>>
+  chatSeed: { text: string; key: number; intent?: string } | null
+  setChatSeed: React.Dispatch<React.SetStateAction<{ text: string; key: number; intent?: string } | null>>
   refreshBookmarks(bookId: string): Promise<void>
   createReaderMark(style: ReaderMarkStyle, text: string): Promise<void>
   clearReaderMarks(ids: string[]): Promise<void>
   deleteReaderMark(id: string): void
-  askAboutSelection(text: string): void
+  askAboutSelection(text: string, intent?: string): void
   listenSelection(text: string): void
   listenChapter(text: string): void
   jumpToQuote(quote: string): void
@@ -65,7 +65,7 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
   const [pendingNoteId, setPendingNoteId] = useState<string | null>(null)
   const [scrollTarget, setScrollTarget] = useState<{ quote: string; key: number } | null>(null)
   const [sideTab, setSideTab] = useState<SideTab>('notes')
-  const [chatSeed, setChatSeed] = useState<{ text: string; key: number } | null>(null)
+  const [chatSeed, setChatSeed] = useState<{ text: string; key: number; intent?: string } | null>(null)
 
   /**
    * `pendingNoteId` 上下文：记下它是「在哪个书/章节下」被发起的。
@@ -189,8 +189,8 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
     [clearReaderMarks],
   )
 
-  const askAboutSelection = useCallback((text: string) => {
-    setChatSeed({ text, key: nextKey() })
+  const askAboutSelection = useCallback((text: string, intent?: string) => {
+    setChatSeed({ text, intent, key: nextKey() })
     setSideTab('chat')
   }, [nextKey])
 

@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { useEffect, useState, type JSX } from 'react'
 
 import type { SyncStatus } from '../../shared/types.js'
@@ -126,29 +127,29 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
     <div className="form-row settings-advanced">
       <label>{t('同步文件夹')}</label>
       <div className="backup-actions">
-        <button type="button" className="ghost-button small" onClick={() => void chooseSyncFolder()} disabled={syncBusy !== null}>
+        <Button type="button" className="ghost-button small" onClick={() => void chooseSyncFolder()} disabled={syncBusy !== null}>
           {syncBusy === 'choose' ? t('选择中…') : t('选择文件夹')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className="ghost-button small"
           onClick={() => void pushSync()}
           disabled={syncBusy !== null || !syncStatus?.folder}
         >
           {syncBusy === 'push' ? t('推送中…') : t('推送快照')}
-        </button>
-        <button type="button" className="text-button muted" onClick={() => void refreshSync()} disabled={syncBusy !== null}>
+        </Button>
+        <Button type="button" className="text-button muted" onClick={() => void refreshSync()} disabled={syncBusy !== null}>
           {t('刷新')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className="text-button muted"
           onClick={() => onOpenPath(() => bridge.openSyncFolder())}
           disabled={!syncStatus?.folder || syncBusy !== null}
         >
           {t('打开同步文件夹')}
-        </button>
-        <input
+        </Button>
+        <Field
           type="password"
           value={syncPassphrase}
           onChange={(event) => setSyncPassphrase(event.target.value)}
@@ -180,30 +181,30 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
                 <span>{formatBytes(item.size)}{item.encrypted ? ` · ${t('已加密')}` : ''}</span>
               </div>
               <div className="backup-row-actions">
-                <button
+                <Button
                   type="button"
                   className="text-button"
                   onClick={() => void mergeSync(item.name)}
                   disabled={syncBusy !== null}
                 >
                   {t('合并笔记')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   className="text-button"
                   onClick={() => void pullSync(item.name)}
                   disabled={syncBusy !== null}
                 >
                   {syncBusy === item.name ? t('恢复中…') : t('恢复')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   className="text-button danger"
                   onClick={() => void deleteSync(item.name)}
                   disabled={syncBusy !== null}
                 >
                   {t('删除')}
-                </button>
+                </Button>
               </div>
             </div>
           ))}

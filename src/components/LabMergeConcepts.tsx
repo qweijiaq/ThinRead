@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
@@ -247,11 +248,11 @@ export function LabMergeConcepts(): JSX.Element {
         <span className="lab-run-hint">
           {done != null ? `${t('已更新')} ${done} ${t('条笔记的标签。')}` : t('AI 只给建议，合并前可以改标准名。')}
         </span>
-        <button type="button" className="ghost-button small" onClick={() => void load()} disabled={loading || merging !== null}>
+        <Button type="button" className="ghost-button small" onClick={() => void load()} disabled={loading || merging !== null}>
           {loading ? t('分析中…') : t('重新分析')}
-        </button>
+        </Button>
         {loading ? (
-          <button
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => {
@@ -261,7 +262,7 @@ export function LabMergeConcepts(): JSX.Element {
             }}
           >
             {t('取消')}
-          </button>
+          </Button>
         ) : null}
       </div>
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
@@ -284,19 +285,19 @@ export function LabMergeConcepts(): JSX.Element {
               <div className="lab-merge-action">
                 <label>
                   {t('合并为标准名')}
-                  <input
+                  <Field
                     value={names[key] ?? group.canonical}
                     onChange={(event) => setNames((current) => ({ ...current, [key]: event.target.value }))}
                   />
                 </label>
-                <button
+                <Button
                   type="button"
                   className="primary-button small"
                   onClick={() => void merge(key)}
                   disabled={merging !== null || loading}
                 >
                   {merging === key ? t('合并中…') : t('合并')}
-                </button>
+                </Button>
               </div>
             </article>
           )

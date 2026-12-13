@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import type { JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
@@ -52,9 +53,9 @@ export function EchoDialog({ bookTitle, chapterTitle, excerpt, echoes, onOpen, o
             <h2>{t('相关笔记')}</h2>
             <p>{t('这一章和你其他书里的笔记，靠语义相似度找到的连接。')}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="echo-grid">
@@ -79,7 +80,7 @@ export function EchoDialog({ bookTitle, chapterTitle, excerpt, echoes, onOpen, o
                 echoes.map((echo) => {
                   const body = echoSnippet(echo.content)
                   return (
-                    <button key={echo.id} type="button" className="echo-card" onClick={() => onOpen(echo)}>
+                    <Button key={echo.id} type="button" className="echo-card" onClick={() => onOpen(echo)}>
                       <span className="echo-card-source">
                         {echo.bookTitle}
                         {echo.chapterTitle ? ` · ${echo.chapterTitle}` : ''}
@@ -90,7 +91,7 @@ export function EchoDialog({ bookTitle, chapterTitle, excerpt, echoes, onOpen, o
                         {body.truncated ? '…' : ''}
                       </span>
                       <span className="echo-card-open">{t('打开这一章')}</span>
-                    </button>
+                    </Button>
                   )
                 })
               )}

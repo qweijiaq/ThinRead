@@ -1,3 +1,5 @@
+import { Button, Field } from './Controls.js'
+import { Icon } from './icons.js'
 import { t } from '../lib/i18n.js'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
@@ -186,7 +188,7 @@ export function Select({
 
   return (
     <div className={`ui-select ${className}`}>
-      <button
+      <Button
         ref={triggerRef}
         type="button"
         className="ui-select-trigger"
@@ -211,7 +213,7 @@ export function Select({
             <path d="M2 2.5 8 8l6-5.5" />
           </svg>
         </span>
-      </button>
+      </Button>
 
       {open && position
         ? createPortal(
@@ -231,7 +233,7 @@ export function Select({
             >
               {searchable ? (
                 <div className="ui-select-search">
-                  <input
+                  <Field
                     ref={searchRef}
                     value={query}
                     onChange={(event) => {
@@ -239,6 +241,7 @@ export function Select({
                       setActiveIndex(0)
                     }}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return
                       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                         event.preventDefault()
                         // 焦点与 activeIndex 一起移动，否则高亮项和实际焦点会对不上。
@@ -284,7 +287,7 @@ export function Select({
                   aria-activedescendant={optionId(activeIndex)}
                 >
                   {filteredOptions.map((option, index) => (
-                    <button
+                    <Button
                       key={`${option.value}-${index}`}
                       id={optionId(index)}
                       ref={(node) => {
@@ -298,6 +301,7 @@ export function Select({
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => choose(option)}
                       onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) return
                         if (event.key === 'ArrowDown') {
                           event.preventDefault()
                           moveActive(1)
@@ -322,8 +326,8 @@ export function Select({
                       }}
                     >
                       <span>{option.label}</span>
-                      {option.value === value ? <span className="ui-select-check">✓</span> : null}
-                    </button>
+                      {option.value === value ? <span className="ui-select-check"><Icon name="check" size={14} /></span> : null}
+                    </Button>
                   ))}
                 </div>
               ) : null}

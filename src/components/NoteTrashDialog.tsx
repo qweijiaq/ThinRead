@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 
@@ -6,6 +7,7 @@ import { t, useLocale } from '../lib/i18n.js'
 import { shortDateTime } from './locale-date.js'
 import { SkeletonRows } from './Skeleton.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { EmptyState } from './EmptyState.js'
 import { DialogShell } from './DialogShell.js'
 
 interface NoteTrashDialogProps {
@@ -141,9 +143,9 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
         error ? (
           <>
             {error}{' '}
-            <button type="button" className="text-button" onClick={() => setReloadKey((value) => value + 1)}>
+            <Button type="button" className="text-button" onClick={() => setReloadKey((value) => value + 1)}>
               {t('重试')}
-            </button>
+            </Button>
           </>
         ) : null
       }
@@ -160,7 +162,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
     >
       {/* 空态必须同时排除 error：拉取失败时 `notes` 也是空数组，两个提示同屏会让人
           以为回收站真的被清空了（数据可能还在）。失败时只留错误 + 重试。 */}
-      {!loading && !error && notes.length === 0 ? <p className="trash-empty">{t('回收站是空的。')}</p> : null}
+      {!loading && !error && notes.length === 0 ? <EmptyState className="trash-empty" scene="trash" size={64} hint={t('回收站是空的。')} /> : null}
 
       {/* loading 期间只留骨架屏：即便有残留数据也不渲染旧行。 */}
       {!loading && notes.length > 0 ? (
@@ -179,12 +181,12 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
                 {item.preview ? <p className="trash-row-preview">{item.preview}</p> : null}
               </div>
               <div className="trash-row-actions">
-                <button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
+                <Button type="button" className="text-button" onClick={() => void restore(item)} disabled={Boolean(busy)}>
                   {busy === item.id ? t('处理中…') : t('恢复')}
-                </button>
-                <button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
+                </Button>
+                <Button type="button" className="text-button muted" onClick={() => void purge(item)} disabled={Boolean(busy)}>
                   {t('彻底删除')}
-                </button>
+                </Button>
               </div>
             </article>
           ))}
@@ -193,14 +195,14 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
 
       <div className="trash-foot">
         <span className="muted">{!loading && notes.length > 0 ? `${notes.length} ${t('条笔记')}` : ''}</span>
-        <button
+        <Button
           type="button"
           className="ghost-button small"
           onClick={() => void empty()}
           disabled={loading || notes.length === 0 || Boolean(busy)}
         >
           {busy === 'empty' ? t('清理中…') : t('清空回收站')}
-        </button>
+        </Button>
       </div>
     </DialogShell>
   )

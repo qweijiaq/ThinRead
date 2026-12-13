@@ -1,3 +1,4 @@
+import { Button, TextArea } from './Controls.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
@@ -395,11 +396,11 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
           {chapterTitle ? `《${bookTitle}》 · ${chapterTitle} · ` : ''}
           {t('生成 5 道需要理解才能回答的问题，不考死记硬背。')}
         </span>
-        <button type="button" className="primary-button small" onClick={requestGenerate} disabled={busy}>
+        <Button type="button" className="primary-button small" onClick={requestGenerate} disabled={busy}>
           {busy ? t('出题中…') : quiz ? t('重新生成') : t('开始出题')}
-        </button>
+        </Button>
         {busy ? (
-          <button
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => {
@@ -409,7 +410,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
             }}
           >
             {t('取消')}
-          </button>
+          </Button>
         ) : null}
       </div>
       {history.length > 1 ? (
@@ -470,7 +471,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
                   <span className="lab-quiz-index">{t('第')} {index + 1} {t('题')}</span>
                 </div>
                 <h3>{question.question}</h3>
-                <textarea
+                <TextArea
                   value={answers[index] ?? ''}
                   onChange={(event) => {
                     setAnswers((current) => ({ ...current, [index]: event.target.value }))
@@ -485,10 +486,10 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
                   rows={3}
                 />
                 <div className="lab-quiz-actions">
-                  <button type="button" className="text-button" onClick={() => void check(index)} disabled={!answers[index]?.trim() || checking === index}>
+                  <Button type="button" className="text-button" onClick={() => void check(index)} disabled={!answers[index]?.trim() || checking === index}>
                     {checking === index ? t('检查中…') : t('检查')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
                     className="text-button muted"
                     onClick={() =>
@@ -501,7 +502,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
                     }
                   >
                     {revealed.has(index) ? t('收起答案') : t('显示答案')}
-                  </button>
+                  </Button>
                 </div>
                 {checkResult ? (
                   <div className={`lab-quiz-check ${checkResult.verdict}`}>

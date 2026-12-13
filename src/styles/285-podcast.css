@@ -6,7 +6,7 @@
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  color: var(--text-muted, #666);
+  color: var(--muted);
 }
 
 .listen-episode-bar span {
@@ -34,7 +34,7 @@
 .listen-turn-regen {
   flex: none;
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity var(--dur-fast) var(--ease-out-quart);
 }
 
 .listen-sentence-row:hover .listen-turn-regen,
@@ -60,7 +60,7 @@
 .listen-script-issue {
   margin: 0;
   font-size: 12px;
-  color: var(--danger, #b3261e);
+  color: var(--danger);
 }
 
 .listen-script-edit-actions {

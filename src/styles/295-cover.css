@@ -1,0 +1,69 @@
+/* ─── 封面质感（典藏布面精装）──────────────────────────────────
+   占位封面叠三层纯 CSS 质感：书脊压痕 + 折痕高光线、布面细织纹、内框微浮雕与顶部高光。
+   全部用黑/白 color-mix，夜间自动成立，不需要 theme-night 补丁。有真实封面图时（.has-cover）
+   质感层完全不出现。 */
+
+.book-cover-frame {
+  border-radius: 3px 9px 9px 3px;
+  transition: transform var(--dur) var(--ease-spring), box-shadow var(--dur) var(--ease-spring);
+}
+
+.book-cover-frame:not(.has-cover) {
+  position: relative;
+}
+
+.book-cover-frame:not(.has-cover)::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 1;
+  width: 11px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, #000 26%, transparent) 0%,
+    color-mix(in srgb, #000 10%, transparent) 42%,
+    color-mix(in srgb, #fff 16%, transparent) 64%,
+    color-mix(in srgb, #000 12%, transparent) 78%,
+    transparent 100%
+  );
+  content: '';
+  pointer-events: none;
+}
+
+.book-cover-frame:not(.has-cover)::after {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(
+      145deg,
+      color-mix(in srgb, #fff 10%, transparent) 0%,
+      transparent 44%,
+      color-mix(in srgb, #000 14%, transparent) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, #fff 4%, transparent) 0 0.5px,
+      transparent 0.5px 3px
+    );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, #000 22%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+/* 占位文字必须压在质感层之上：质感层是 z-index:1 的定位层，不提层会被盖住。 */
+.book-cover-frame:not(.has-cover) .book-cover-placeholder {
+  position: relative;
+  z-index: 2;
+  padding: 14px 12px 14px 18px;
+}
+
+.book-cover-frame:not(.has-cover) .book-cover-placeholder::before {
+  position: absolute;
+  inset: 8px 8px 8px 13px;
+  border: 1px solid color-mix(in srgb, #fff 14%, transparent);
+  border-radius: 2px 5px 5px 2px;
+  content: '';
+  pointer-events: none;
+}

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 
 import type { DeepLinkTarget } from '../shared/deep-link.js'
@@ -217,6 +217,13 @@ const api: ReadingApi = {
   listBooks: () => ipcRenderer.invoke('books:list') as Promise<BookSummary[]>,
   importBook: (options?: ImportBookOptions) =>
     ipcRenderer.invoke('books:import', options) as Promise<BookSummary | null>,
+  // 路径只在这里解析：Electron 32+ 去掉了 `File.path`，而渲染层不该拿到本地绝对路径。
+  // JS 构造的 `File`（没有磁盘对应物）会拿到空串，主进程的 schema 会直接拒绝。
+  importDroppedBook: (file: File, options?: ImportBookOptions) =>
+    ipcRenderer.invoke('books:import-dropped', {
+      ...options,
+      path: webUtils.getPathForFile(file),
+    }) as Promise<BookSummary | null>,
   cancelBookImport: () => ipcRenderer.invoke('books:import-cancel') as Promise<void>,
   listOpds: (url: string, auth?: OpdsAuth) => ipcRenderer.invoke('opds:list', url, auth) as Promise<OpdsPage>,
   importOpdsBook: (entry: OpdsEntry, auth?: OpdsAuth) =>

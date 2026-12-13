@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { messageOf } from '../lib/errors.js'
@@ -221,13 +222,13 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
         </label>
         <label>
           {t('页码')}
-          <input value={page} onChange={(event) => setPage(event.target.value)} inputMode="numeric" />
+          <Field value={page} onChange={(event) => setPage(event.target.value)} inputMode="numeric" />
         </label>
-        <button type="button" className="primary-button small" onClick={() => void analyze()} disabled={busy || !bookId}>
+        <Button type="button" className="primary-button small" onClick={() => void analyze()} disabled={busy || !bookId}>
           {busy ? t('识别中…') : result ? t('重新识别') : t('理解这一页')}
-        </button>
+        </Button>
         {busy ? (
-          <button
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => {
@@ -235,7 +236,7 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
             }}
           >
             {t('取消')}
-          </button>
+          </Button>
         ) : null}
       </div>
       <p className="lab-run-hint">{t('用 macOS Vision 在本机渲染并识别这一页；图表会按坐标轴、关键数据和趋势解释。')}</p>
@@ -245,7 +246,7 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
         <div className="lab-result">
           <div className="lab-result-head">
             <h3>{result.title}</h3>
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => {
@@ -253,7 +254,7 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
               }}
             >
               {t('复制全文')}
-            </button>
+            </Button>
           </div>
           <div className="lab-markdown">
             <Markdown text={result.markdown} />

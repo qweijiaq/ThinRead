@@ -1,3 +1,4 @@
+import { Button, TextArea } from './Controls.js'
 import { isFreshJobError } from '../lib/task-status.js'
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -158,6 +159,21 @@ export function BookCompose({
 }: BookComposeProps): JSX.Element {
   useLocale()
   const visible = useMemo(() => chapters.filter((chapter) => !chapter.hidden), [chapters])
+
+  const [sourceMode, setSourceMode] = useState(false)
+  const [sourceId, setSourceId] = useState('')
+  const source = visible.find(item => item.id === sourceId) ?? visible[0]
+  const [original, setOriginal] = useState('')
+  const editor = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    setOriginal('')
+    if (!sourceMode || !source) return
+    let active = true
+    void bridge.getChapter(source.id).then(chapter => {
+      if (active) setOriginal(chapter.text)
+    }).catch(err => { if (active) setError(String(err)) })
+    return () => { active = false }
+  }, [sourceMode, source])
 
   const [notes, setNotes] = useState<Note[]>([])
   const [loadingNotes, setLoadingNotes] = useState(true)
@@ -968,9 +984,9 @@ export function BookCompose({
     <main className="compose-view">
       <div className="compose-head fade-up">
         <div>
-          <button type="button" className="text-button muted" onClick={onBack}>
+          <Button type="button" className="text-button muted" onClick={onBack}>
             {t('← 回到阅读')}
-          </button>
+          </Button>
           <h1>{book.title}</h1>
           <p>
             {t(bookGenreLabel(genre))} · {visible.length} {countUnit(visible.length, t('节'), t('节一'))} · {t('已生成')} {generatedChapters} {countUnit(generatedChapters, t('节'), t('节一'))} · {totalCards} {countUnit(totalCards, t('张卡片'), t('张卡片一'))}
@@ -978,17 +994,23 @@ export function BookCompose({
           </p>
         </div>
         <div className="compose-head-actions">
-          <button
+          <Button className="ghost-button small" aria-pressed={sourceMode} disabled={!source}
+            onClick={() => {
+              setChaptersCollapsed(false)
+              if (!sourceMode && result) setEditing(true)
+              setSourceMode(value => !value)
+            }}>{sourceMode ? t('章节管理') : t('对照写作')}</Button>
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => setChaptersCollapsed((value) => !value)}
             aria-pressed={chaptersCollapsed}
           >
             {chaptersCollapsed ? t('展开章节') : t('收起章节')}
-          </button>
-          <button type="button" className="ghost-button small" onClick={onSplitBook}>
+          </Button>
+          <Button type="button" className="ghost-button small" onClick={onSplitBook}>
             {t('拆分本书')}
-          </button>
+          </Button>
           {/*
             「分享与导出」收拢入口：原来头部（分享这本书 / 小红书图文）与成稿结果区
             （发布包 / 分享卡 / 小红书图文）各有一套同义按钮，同一个动作能在两处点到、
@@ -996,7 +1018,7 @@ export function BookCompose({
             没有成稿时「发布包」置灰（它导出的就是右栏那份 markdown）。
           */}
           <div className="reader-more" ref={shareMenuRef}>
-            <button
+            <Button
               type="button"
               className="primary-button small"
               aria-haspopup="menu"
@@ -1004,10 +1026,10 @@ export function BookCompose({
               onClick={() => setShareMenuOpen((value) => !value)}
             >
               {t('分享与导出')}
-            </button>
+            </Button>
             {shareMenuOpen ? (
               <div className="reader-more-menu" role="menu" aria-label={t('分享与导出')}>
-                <button
+                <Button
                   type="button"
                   role="menuitem"
                   title={t('把书名和关键卡片做成一张图')}
@@ -1018,8 +1040,8 @@ export function BookCompose({
                 >
                   <span className="reader-more-icon">〰</span>
                   <span>{t('分享卡')}</span>
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   role="menuitem"
                   title={t('整本书的多张竖版图文')}
@@ -1030,8 +1052,8 @@ export function BookCompose({
                 >
                   <span className="reader-more-icon">▤</span>
                   <span>{t('小红书图文')}</span>
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   role="menuitem"
                   disabled={!result}
@@ -1043,7 +1065,7 @@ export function BookCompose({
                 >
                   <span className="reader-more-icon">⤓</span>
                   <span>{t('发布包')}</span>
-                </button>
+                </Button>
               </div>
             ) : null}
           </div>
@@ -1055,6 +1077,32 @@ export function BookCompose({
 
       <div className={`compose-grid${chaptersCollapsed ? ' is-chapters-collapsed' : ''}`}>
         <section className="compose-chapters fade-up" style={{ animationDelay: '50ms' }}>
+          {sourceMode && source ? <div className="compose-sources">
+            <Select value={source.id} ariaLabel={t('章节')} options={visible.map(item => ({ value: item.id, label: item.title }))}
+              searchable={visible.length > 8} onChange={setSourceId} />
+            <div key={source.id} className="source-text" tabIndex={0}>{original}</div>
+            <h3>{t('本章笔记')}</h3>
+            <div className="source-notes">
+              {!notes.some(note => note.chapterId === source.id) && <p>{t('本章暂无笔记')}</p>}
+              {notes.filter(note => note.chapterId === source.id).map(note => {
+                const text = note.content || note.quote || note.title
+                return <div key={note.id}>
+                  <p>{text.replace(/^#{1,6}\s+/, '')}</p>
+                  {result && <Button className="text-button" disabled={!editing || composing || !!sectionRewrite}
+                    onClick={() => {
+                      const pos = editor.current?.selectionEnd ?? article.length
+                      const quote = '\n\n' + text + '\n\n'
+                      setArticle(article.slice(0, pos) + quote + article.slice(pos))
+                      setDirty(true)
+                      requestAnimationFrame(() => {
+                        editor.current?.focus()
+                        editor.current?.setSelectionRange(pos + quote.length, pos + quote.length)
+                      })
+                    }}>{t('插入文稿')}</Button>}
+                </div>
+              })}
+            </div>
+          </div> : <>
           <div className="compose-section-head">
             <div>
               <h2>{t('整本生成')}</h2>
@@ -1064,30 +1112,30 @@ export function BookCompose({
           </div>
 
           <div className="compose-generate-actions">
-            <button
+            <Button
               type="button"
               className="primary-button"
               onClick={() => void generateBook(true)}
               disabled={generation.running || loadingNotes || missing === 0}
             >
               {generation.running ? t('生成中…') : missing > 0 ? `${t('生成未完成章节')} · ${missing}` : t('全部章节已生成')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="ghost-button"
               onClick={() => void generateBook(false)}
               disabled={generation.running || visible.length === 0}
             >
               {t('整本重新生成')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="ghost-button"
               onClick={() => void formatBook()}
               disabled={formatting || generation.running || visible.length === 0}
             >
               {formatting ? t('整本排版中…') : t('整本 AI 排版')}
-            </button>
+            </Button>
           </div>
 
           {generation.running || generation.status ? (
@@ -1098,9 +1146,9 @@ export function BookCompose({
                   {generation.total > 0 ? ` · ${generation.done}/${generation.total}` : ''}
                 </span>
                 {generation.running ? (
-                  <button type="button" className="text-button muted" onClick={() => void cancelGeneration()}>
+                  <Button type="button" className="text-button muted" onClick={() => void cancelGeneration()}>
                     {t('取消')}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
               <div className="progress-track">
@@ -1141,9 +1189,9 @@ export function BookCompose({
                   {formatProgress && formatProgress.total > 0 ? ` · ${formatProgress.done}/${formatProgress.total}` : ''}
                 </span>
                 {formatting ? (
-                  <button type="button" className="text-button muted" onClick={() => void cancelFormat()}>
+                  <Button type="button" className="text-button muted" onClick={() => void cancelFormat()}>
                     {t('取消')}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
               {formatProgress && formatProgress.total > 0 ? (
@@ -1187,7 +1235,7 @@ export function BookCompose({
               const condensed = condensedByChapter.get(chapter.id)
               const cards = cardsByChapter.get(chapter.id)?.length ?? 0
               return (
-                <button
+                <Button
                   key={chapter.id}
                   type="button"
                   className={`compose-chapter-row${condensed ? ' is-ready' : ''}`}
@@ -1207,10 +1255,11 @@ export function BookCompose({
                   <span className={`compose-chapter-state${condensed ? ' ready' : ''}`}>
                     {condensed ? t('已读薄') : t('待生成')}
                   </span>
-                </button>
+                </Button>
               )
             })}
           </div>
+          </>}
         </section>
 
         <section className="compose-article fade-up" style={{ animationDelay: '100ms' }}>
@@ -1272,7 +1321,7 @@ export function BookCompose({
                 ]}
               />
             </label>
-            <button
+            <Button
               type="button"
               className="primary-button"
               onClick={() => void oneClick()}
@@ -1280,15 +1329,15 @@ export function BookCompose({
               title={t('先补全未生成的章节，再自动合并成一篇')}
             >
               {t('一键成稿')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="ghost-button"
               onClick={() => void compose()}
               disabled={composing || generatedChapters === 0 || generation.running}
             >
               {composing ? t('正在合并…') : result ? t('重新合并全文') : t('只合并已有稿')}
-            </button>
+            </Button>
           </div>
 
           {missing > 0 ? (
@@ -1320,9 +1369,9 @@ export function BookCompose({
             <div className="compose-progress-card">
               <div className="compose-progress-head">
                 <span>{composeProgress?.message ?? t('正在合并整本书')}</span>
-                <button type="button" className="text-button muted" onClick={() => void cancelCompose()}>
+                <Button type="button" className="text-button muted" onClick={() => void cancelCompose()}>
                   {t('取消')}
-                </button>
+                </Button>
               </div>
               <div className="progress-track">
                 <div
@@ -1372,42 +1421,42 @@ export function BookCompose({
                   </span>
                 </div>
                 <div className="compose-result-actions">
-                  <button
+                  <Button
                     type="button"
                     className="text-button"
                     onClick={() => setEditing((value) => !value)}
                   >
                     {editing ? t('预览') : t('编辑')}
-                  </button>
+                  </Button>
                   {dirty ? (
-                    <button
+                    <Button
                       type="button"
                       className="text-button"
                       onClick={() => void saveArticle()}
                       disabled={busyAction === 'save'}
                     >
                       {busyAction === 'save' ? t('保存中…') : t('保存修改')}
-                    </button>
+                    </Button>
                   ) : null}
                   {selectedIsHistorical ? (
-                    <button
+                    <Button
                       type="button"
                       className="text-button"
                       onClick={() => void restoreSelectedVersion()}
                       disabled={busyAction === 'save'}
                     >
                       {busyAction === 'save' ? t('恢复中…') : t('恢复为当前')}
-                    </button>
+                    </Button>
                   ) : null}
                   {editing && selection.text.trim().length >= 20 ? (
-                    <button type="button" className="text-button" onClick={() => void rewriteSelection()} disabled={rewriting}>
+                    <Button type="button" className="text-button" onClick={() => void rewriteSelection()} disabled={rewriting}>
                       {rewriting ? t('正在重写…') : t('重写选中')}
-                    </button>
+                    </Button>
                   ) : null}
                   {compareModels.length > 0 ? (
-                    <button type="button" className="text-button" onClick={() => setCompareOpen(true)}>
+                    <Button type="button" className="text-button" onClick={() => setCompareOpen(true)}>
                       {t('模型对比')}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               </div>
@@ -1420,7 +1469,8 @@ export function BookCompose({
 
               {editing ? (
                 <>
-                  <textarea
+                  <TextArea
+                    ref={editor}
                     className="compose-editor"
                     value={article}
                     onChange={(event) => {
@@ -1446,23 +1496,23 @@ export function BookCompose({
               )}
 
               <div className="compose-export-actions">
-                <button type="button" className="ghost-button small" onClick={() => void copyArticle()} disabled={busyAction === 'copy'}>
+                <Button type="button" className="ghost-button small" onClick={() => void copyArticle()} disabled={busyAction === 'copy'}>
                   {busyAction === 'copy' ? t('已复制') : t('复制全文')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   className="ghost-button small"
                   onClick={() => void exportMarkdown()}
                   disabled={busyAction === 'markdown'}
                 >
                   {busyAction === 'markdown' ? t('导出中…') : t('导出 .md')}
-                </button>
-                <button type="button" className="ghost-button small" onClick={() => void exportHtml()} disabled={busyAction === 'html'}>
+                </Button>
+                <Button type="button" className="ghost-button small" onClick={() => void exportHtml()} disabled={busyAction === 'html'}>
                   {busyAction === 'html' ? t('导出中…') : t('导出博客分享页')}
-                </button>
-                <button type="button" className="ghost-button small" onClick={() => void exportPdf()} disabled={busyAction === 'pdf'}>
+                </Button>
+                <Button type="button" className="ghost-button small" onClick={() => void exportPdf()} disabled={busyAction === 'pdf'}>
                   {busyAction === 'pdf' ? t('排版中…') : t('导出排版 PDF')}
-                </button>
+                </Button>
                 {/* 分享类入口统一收进头部那个「分享与导出」菜单，这里只留文件导出动作。 */}
               </div>
             </div>

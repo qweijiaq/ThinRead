@@ -8,38 +8,64 @@
  */
 :root,
 html.theme-paper {
-  /* 纸色主题：暖白纸面，克制的墨色与单一的赭红强调 */
-  --paper: #f7f5f0;
-  --paper-2: #fcfbf7;
-  --paper-3: #efede6;
-  --white: #fffefb;
-  --ink: #1b1a17;
-  --ink-soft: #45433d;
-  --muted: #6f6a5e;
+  /* 纸色主题（典藏宣纸）：柔和暖纸分层，克制松烟墨与朱砂赭红点缀 */
+  --paper: #f4efe6;
+  --paper-2: #faf7f1;
+  --paper-3: #e8e1d5;
+  --white: #fffdf9;
+  --ink: #1a1815;
+  --ink-soft: #413d36;
+  --muted: #615b50;
   --soft: var(--ink-soft);
   /* 发丝线降一档对比：分隔靠"层次"而不是靠"线"。--line 只做同表面内的轻分隔，
      --line-strong 保留给真正的结构边界（输入框描边、卡片 hover、拖拽条等）。 */
-  --line: #eae7df;
-  --line-strong: #d5cfc2;
-  --accent: #9c4a2f;
-  --accent-dark: #7e3a24;
-  --accent-soft: #f3e7e0;
-  --ai: #35604f;
-  --ai-soft: #e8f0eb;
-  --warn: #8a6420;
-  --danger: #9d3b30;
+  --line: #e5dfd3;
+  --line-strong: #cfc6b6;
+  /* 表单控件的描边。输入框的 --white 底叠在 --paper 上几乎没有对比（≈1.02），
+     描边就是「这里能输入」的唯一视觉指示，而 --line-strong 对纸面只有 1.42:1。
+     WCAG 1.4.11 要求非文本指示 ≥3:1，这里从 --muted 混入 70%（实测 3.23–4.07）。
+     只给表单控件用：--line-strong 在卡片 hover / 拖拽条上仍是「轻边界」。 */
+  --control-border: color-mix(in srgb, var(--muted) 70%, var(--line-strong));
+  --accent: #9a4427;
+  --accent-dark: #78331c;
+  --accent-soft: #f4e5dc;
+  --ai: #2f5e4d;
+  --ai-soft: #e6f0eb;
+  --warn: #875f1b;
+  --danger: #9c382d;
+  --surface-glass: rgba(250, 247, 241, 0.84);
+  --specular-edge: rgba(255, 255, 255, 0.72);
+  /* 状态语义色：--ok 是「验证通过/成功」，以前四处 ok 态直接借 --ai 绿，
+     用户分不清「验证通过」和「AI 生成内容」。--ok-soft 与之配套（实测 5.18:1）。
+     --warn-soft / --danger-soft 收掉了 18 处 color-mix 百分比漂移（10/12/14%）：
+     比例按「warn 字在 soft 底上仍 ≥4.5:1」反推（warn 6% / danger 8% 叠白）。 */
+  --ok: #3f6b57;
+  --ok-soft: #e6efe9;
+  --warn-soft: color-mix(in srgb, var(--warn) 6%, var(--white));
+  --danger-soft: color-mix(in srgb, var(--danger) 8%, var(--white));
+  /* 危险实心按钮：folio/plain 的 --accent 是墨蓝，删除/彻底清除以前直接被渲染成主色
+     （160 用 (0,3,1) 特异性压过 250）。危险动作在所有主题里都必须是砖红家族。 */
+  --danger-solid: #a8432f;
+  --danger-solid-hover: #8f3826;
   --note-highlight: #6a5c88;
   --note-thought: #536a7c;
+  /* 笔记四色标签。以前在 NoteCard.tsx 与 NotesPanel.tsx 各写一遍同值字面量，
+     token 化后只留一处；深色底上标签本身是实心色块，四色在小面积上要够亮。 */
+  --note-tag-red: #d65345;
+  --note-tag-yellow: #d8a53a;
+  --note-tag-green: #4f8a63;
+  --note-tag-blue: #4f7fa8;
   --hover: rgba(27, 26, 23, 0.045);
-  /* 封面配色：书脊/封面框按书籍类型取色，映射只在 175-highlights-covers.css 写一处。
-     以前 #a9502f/#3e6e63/#405566… 分散在 060、160、175、250 四个文件（前三处还是被 250
-     完全覆盖的死代码），换配色得改四处且不知道哪一处真的生效。 */
-  --cover-default: #3f444b;
-  --cover-pdf: #3d5a53;
-  --cover-mobi: #405566;
-  --cover-url: #405566;
-  --cover-text: #6b5c42;
-  --cover-ink: #f2f0ea;
+  /* 封面配色：精装布面书脊色系（典藏炭灰、松林深绿、牛津靛蓝、醇酒暗红、焦糖胡桃） */
+  --sun: #d8a666;
+  --cloth-slate: #43586b;
+  --cloth-russet: #894a36;
+  --cover-default: #2e343d;
+  --cover-pdf: #294840;
+  --cover-mobi: #2a3e54;
+  --cover-url: #53323c;
+  --cover-text: #594936;
+  --cover-ink: #f5f2eb;
   /* 深色遮罩（弹窗背景 / 阅读帮助浮层的浅遮罩）与代码块的表面色：
      250-visual-upgrade.css 里原本是 rgba(16,18,22,.34) 这类字面量，夜间的代码块也只能
      靠同一组字面量，主题一换就脱节。 */
@@ -81,8 +107,10 @@ html.theme-paper {
   --sidebar-width: 232px;
   --radius-xs: 4px;
   --radius-sm: 6px;
+  --radius-8: 8px;     /* 全库最大单簇（8px×58），与 --radius-md 9px 并存 */
   --radius-md: 9px;
   --radius-lg: 13px;
+  --radius-10: 10px;   /* 次大单簇（10px×22） */
   /* 胶囊/圆形（滚动条、chip、头像）。以前 999px 在全库写了 60 次。 */
   --radius-full: 999px;
   /* radius 现状（全库频率）：8px×64、999px×60、10px×31、6px×25、7px×24、9px×23、12px×19。
@@ -91,8 +119,10 @@ html.theme-paper {
   /* 字号阶梯（按全库 font-size 高频值归并：10.5px×176、11.5px×107、12px×93、11px×91、
      12.5px×73、13px×34、body 13.5px、15px×20、18px×8、22px×7）。
      本轮只建阶梯并在 010/250 示范替换等值字面量，全量迁移后续按组件渐进。 */
+  --text-2xs: 10px;    /* 纯数字角标、语言标记（对齐 10px×115 这一大簇） */
   --text-xs: 10.5px;   /* 次要信息、角标、计数 */
   --text-sm: 11.5px;   /* 辅助说明、chip、标签 */
+  --text-11: 11px;     /* 微型标签（对齐 11px×90 这一簇） */
   --text-base: 12.5px; /* 控件文字（按钮、输入框） */
   --text-md: 13.5px;   /* 正文默认，与 body 一致 */
   --text-lg: 15px;     /* 区块/弹窗标题 */
@@ -127,14 +157,25 @@ html.theme-paper {
   --z-deep-parse: 230;  /* .deep-parse-backdrop */
   --z-popover: 300;     /* .ui-select-popover，选择器必须浮出弹窗层 */
   --z-max: 1000;        /* .app-lock-screen 锁屏盖一切 */
-  /* 阴影体系（纸本精装重造）：多层低透明度——0.5-1px 接触阴影锚定边缘，8/24/48px 大模糊
-     环境影撑出悬浮感，alpha 压在 0.03-0.10 之间；基色用品牌暖灰 rgba(43, 33, 22)（R>G>B）
-     而不是纯灰，浅底上不会发脏。夜间在 html.theme-night 里整族换更深 + inset 微亮边缘。 */
-  --shadow-sm: 0 0.5px 1px rgba(43, 33, 22, 0.06), 0 2px 4px rgba(43, 33, 22, 0.04);
-  --shadow-md: 0 0.5px 1px rgba(43, 33, 22, 0.07), 0 2px 4px rgba(43, 33, 22, 0.04),
-    0 8px 24px rgba(43, 33, 22, 0.07);
-  --shadow-lg: 0 0.5px 1px rgba(43, 33, 22, 0.08), 0 4px 8px rgba(43, 33, 22, 0.04),
-    0 12px 24px rgba(43, 33, 22, 0.06), 0 24px 48px rgba(43, 33, 22, 0.10);
+  /* 阴影体系（静谧书房光学多层影）：0.5px 贴合接触影 + 柔扩散环境光影 + 顶部镜面微高光，
+     基色使用暖炭灰 rgba(34, 28, 20)，浅底清澈不发脏。夜间在 html.theme-night 中整族切换。 */
+  --shadow-sm: 0 1px 2px rgba(34, 28, 20, 0.045), 0 2px 6px rgba(34, 28, 20, 0.035);
+  --shadow-md: 0 1px 2px rgba(34, 28, 20, 0.05), 0 6px 18px rgba(34, 28, 20, 0.065),
+    0 14px 32px rgba(34, 28, 20, 0.04);
+  --shadow-lg: 0 1px 3px rgba(34, 28, 20, 0.06), 0 12px 28px rgba(34, 28, 20, 0.08),
+    0 28px 56px rgba(34, 28, 20, 0.11);
+  --shadow-topbar: 0 1px 0 rgba(34, 28, 20, 0.055), 0 6px 18px rgba(34, 28, 20, 0.03);
+  --shadow-up: 0 -8px 26px rgba(34, 28, 20, 0.055);
+  /* 画布缩略图遮罩：160 的 CSS 规则已改成由 --paper-2 派生，但两个组件的 inline
+     maskColor prop 优先级更高、仍是纸白，夜间等于在深色缩略图上盖白纱。 */
+  --minimap-mask: color-mix(in srgb, var(--paper-2) 66%, transparent);
+  /* 「压在图片/画布上的深色浮层」三合一：220 的阅读图片操作条、180 的小红书缩略图页码、
+     180 的图片遮罩各写一套近似字面量。浮层底色固定深色（不随主题，因为底下是用户图片），
+     只把颜色收拢成 token，避免三处各调各的。 */
+  --media-scrim: rgba(24, 21, 17, 0.74);
+  --media-scrim-strong: rgba(24, 21, 17, 0.9);
+  --media-scrim-ink: #f7f2e8;
+  --media-scrim-edge: rgba(255, 255, 255, 0.18);
   /* 主按钮渐变（砖红/主题 accent 底 + 1-2% 明度差）：color-mix 让四个浅色主题的
      hover 自动落到 --accent-dark（更深），夜间落到更浅——方向随主题正确，无需逐主题覆盖。 */
   --btn-primary-bg: linear-gradient(180deg,
@@ -146,106 +187,141 @@ html.theme-paper {
      时长统一为 120/200/320 三档。 */
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-fast: 120ms;
   --dur: 200ms;
   --dur-slow: 320ms;
-  --focus-ring: 0 0 0 2px var(--paper-2), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent);
+  /* 列表错峰：每项延迟 40ms，总延迟封顶 240ms（超过 6 项后不再继续累加，
+     否则长列表的尾巴要等一秒多才出现）。 */
+  --stagger-step: 40ms;
+  --stagger-cap: 240ms;
+  /* 键盘焦点指示：以前是 45% 混色的 box-shadow 环（对纸面实测 1.99:1，全主题低于 3:1），
+     而且任何自带阴影的组件都会把整条 box-shadow 覆盖掉。现在统一由 292-focus.css 用
+     outline 绘制，这里只提供颜色（accent 实色，5.61–9.28:1）。 */
+  --focus-ring-color: var(--accent);
   color-scheme: light;
 }
 
 html.theme-plain {
-  /* 纯白主题：冷白纸面，高对比 */
-  --paper: #ffffff;
-  --paper-2: #fbfbfb;
-  --paper-3: #f1f2f2;
+  /* 纯白主题（瑞士画廊）：冷调极简纸面，柔和雾灰画布托出纯白卡片 */
+  --paper: #f7f8fa;
+  --paper-2: #ffffff;
+  --paper-3: #eceef2;
   --white: #ffffff;
-  --ink: #141517;
-  --ink-soft: #3d4147;
-  --muted: #666a70;
-  --line: #ebece9;
-  --line-strong: #d4d6d3;
-  --accent: #2b4a63;
-  --accent-dark: #1d3548;
-  --accent-soft: #edf1f4;
-  --ai: #35604f;
-  --ai-soft: #e9f0ec;
-  --warn: #7f5c1c;
-  --danger: #9c3a30;
-  --note-highlight: #6a5c88;
-  --note-thought: #52687a;
-  --hover: rgba(20, 21, 23, 0.04);
+  --ink: #131518;
+  --ink-soft: #3a3f46;
+  --muted: #5c616a;
+  --line: #e6e8ec;
+  --line-strong: #cfd3da;
+  --accent: #234561;
+  --accent-dark: #173147;
+  --accent-soft: #e8f0f6;
+  --ai: #2f5e4d;
+  --ai-soft: #e7f0eb;
+  --warn: #7e5a1b;
+  --danger: #9c382d;
+  --note-highlight: #685987;
+  --note-thought: #4f6678;
+  --hover: rgba(19, 21, 24, 0.04);
+  --surface-glass: rgba(255, 255, 255, 0.86);
+  --specular-edge: rgba(255, 255, 255, 0.85);
 }
 
 html.theme-warm {
-  /* 暖色主题：米色纸面，保留手作温度 */
-  --paper: #f6efe3;
-  --paper-2: #fdf8ee;
-  --paper-3: #efe6d6;
-  --white: #fffcf5;
-  --ink: #1f1c17;
-  --ink-soft: #474038;
-  --muted: #6d6658;
-  --line: #eae1d2;
-  --line-strong: #d3c3aa;
-  --accent: #8f4a2c;
-  --accent-dark: #733a22;
-  --accent-soft: #f4e5da;
-  --ai: #35604f;
-  --ai-soft: #e8efe6;
-  --warn: #7f5c1c;
-  --danger: #9c3a30;
-  --note-highlight: #7c6478;
-  --note-thought: #5e6f78;
-  --hover: rgba(31, 28, 23, 0.045);
+  /* 暖色主题（羊皮手账）：温润米杏纸面，书卷手作温度 */
+  --paper: #f3eadb;
+  --paper-2: #faf4e8;
+  --paper-3: #e7dbc6;
+  --white: #fffcf4;
+  --ink: #1e1b16;
+  --ink-soft: #433c33;
+  --muted: #61594c;
+  --line: #e4d8c5;
+  --line-strong: #cbbba0;
+  --accent: #8c4426;
+  --accent-dark: #6d331a;
+  --accent-soft: #f2e1d2;
+  --ai: #2f5e4d;
+  --ai-soft: #e6efe6;
+  --warn: #7e5a1b;
+  --danger: #9c382d;
+  --note-highlight: #796175;
+  --note-thought: #596b74;
+  --hover: rgba(30, 27, 22, 0.045);
+  --surface-glass: rgba(250, 244, 232, 0.84);
+  --specular-edge: rgba(255, 252, 244, 0.72);
 }
 
 html.theme-folio {
-  /* 墨蓝主题（默认）：冷调近白，编辑感最强 */
-  --paper: #f6f6f4;
-  --paper-2: #fbfbfa;
-  --paper-3: #eeefec;
+  /* 松石主题（默认） */
+  --paper: #f8f8f6;
+  --paper-2: #f3f4f1;
+  --paper-3: #e5e9e8;
   --white: #ffffff;
-  --ink: #17181a;
-  --ink-soft: #3c4046;
-  --muted: #64686e;
-  --line: #ebece8;
-  --line-strong: #d3d5d0;
-  --accent: #2b4a63;
-  --accent-dark: #1d3548;
-  --accent-soft: #eaf0f4;
-  --ai: #35604f;
-  --ai-soft: #e8f0eb;
-  --warn: #856021;
-  --danger: #9d3b30;
-  --note-highlight: #6a5c88;
-  --note-thought: #536a7c;
-  --hover: rgba(23, 24, 26, 0.045);
+  --ink: #202624;
+  --ink-soft: #394741;
+  --muted: #59665f;
+  --line: #e3e7e3;
+  --line-strong: #c3ccce;
+  --accent: #24574c;
+  --accent-dark: #173f36;
+  --accent-soft: #e4eee8;
+  --ai: #2f5e4d;
+  --ai-soft: #e6f0eb;
+  --warn: #835d1e;
+  --danger: #9c382d;
+  --note-highlight: #685987;
+  --note-thought: #506779;
+  --hover: rgba(22, 24, 28, 0.042);
+  --surface-glass: rgba(249, 248, 245, 0.84);
+  --specular-edge: rgba(255, 255, 255, 0.78);
 }
 
 html.theme-night {
-  /* 夜间（唯一的深色主题）：token 与其他主题放在一起，新增 token 时才不会漏掉这一套。
-     以前它在 260-late-polish.css 里，往本文件加 `--focus-ring` 这类派生变量时
-     很容易忘了确认深色下的表现。 */
+  /* 夜间（深夜松烟墨）：深邃柔润暗底 + 暖象牙文字（零眩光） + 月光靛蓝强调 */
   color-scheme: dark;
-  --paper: #15171a;
-  --paper-2: #191c20;
-  --paper-3: #23272d;
-  --white: #1d2126;
-  --ink: #e9e7e1;
-  --ink-soft: #c4c2bb;
-  --muted: #939089;
-  --line: #282d34;
-  --line-strong: #3b414a;
-  --accent: #8fb4d8;
-  --accent-dark: #b6d0ea;
-  --accent-soft: #22303c;
-  --ai: #8fbfa8;
-  --ai-soft: #1e2e28;
-  --warn: #d6ae74;
-  --danger: #e09188;
+  --paper: #121417;
+  --paper-2: #171a1f;
+  --paper-3: #22262e;
+  --white: #1b1f26;
+  --ink: #edeae3;
+  --ink-soft: #c7c4bc;
+  --muted: #98958d;
+  --line: #252a32;
+  --line-strong: #39404b;
+  --accent: #8db7de;
+  --accent-dark: #b3d1ed;
+  --accent-soft: #1d2b3a;
+  --ai: #8ec1a9;
+  --ai-soft: #1b2c25;
+  --warn: #d8b075;
+  --danger: #e29389;
+  --surface-glass: rgba(23, 26, 31, 0.84);
+  --specular-edge: rgba(255, 255, 255, 0.06);
+  /* 夜间状态色：--ok 换成更亮的薄荷绿（对 ok-soft 7.58:1）；soft 底叠在 --white 上，
+     比例与浅色主题同口径（warn 6% / danger 8%），夜间 warn 字对底 7.87:1。 */
+  --ok: #8fc7a6;
+  --ok-soft: #1c2c25;
+  --warn-soft: color-mix(in srgb, var(--warn) 6%, var(--white));
+  --danger-soft: color-mix(in srgb, var(--danger) 8%, var(--white));
+  /* 夜间危险实心按钮：--accent 已是浅钢蓝，danger-solid 也必须是浅珊瑚，
+     --danger-ink（= --paper）深字压在上面才读得出来。 */
+  --danger-solid: #e09188;
+  --danger-solid-hover: #efb0a9;
+  /* 表单描边：muted 70% 叠 line-strong，夜间 4.07:1（浅色 3.23–3.47）。 */
+  --control-border: color-mix(in srgb, var(--muted) 70%, var(--line-strong));
   --note-highlight: #b3a2d6;
   --note-thought: #8fb0c8;
+  --note-tag-red: #e47466;
+  --note-tag-yellow: #e5b757;
+  --note-tag-green: #6fa987;
+  --note-tag-blue: #6f9cc4;
   --hover: rgba(255, 255, 255, 0.06);
+  /* 弹窗遮罩：34% 近黑叠在 #15171a 上几乎没效果，以前只能在 070 里给 .modal-backdrop
+     打组件级补丁（rgba(8,9,12,.5)）。现在归位到主题变量，组件统一走 --scrim。 */
+  --scrim: rgba(8, 9, 12, 0.5);
+  /* 缩略图遮罩 / 图片浮层在夜间不跟主题走（底下是画布/用户图片）。 */
+  --minimap-mask: color-mix(in srgb, var(--paper-2) 66%, transparent);
   /* 夜间阴影族：纯黑大模糊撑深度，同时在族首叠一条 1px inset 微亮边缘
      （rgba(255,255,255,0.04)）勾出浮层轮廓——深色底上纯黑阴影会"沉"成脏块，
      高光边让浮层是"浮起"而不是"糊上去"。inset 层混在 box-shadow 列表里合法，
@@ -255,6 +331,10 @@ html.theme-night {
     0 8px 24px rgba(0, 0, 0, 0.5);
   --shadow-lg: inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 2px 4px rgba(0, 0, 0, 0.45),
     0 12px 24px rgba(0, 0, 0, 0.5), 0 24px 48px rgba(0, 0, 0, 0.55);
+  /* 骨架阴影的夜间版：顶栏接触影原来靠 260 的组件补丁整条替换，现在随 token 走；
+     抽屉向上影同理（深色底上暖灰不可见）。 */
+  --shadow-topbar: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-up: 0 -8px 24px rgba(0, 0, 0, 0.45);
   /* 夜间的主按钮（250 起改为 accent 底 + --paper-2 深字）：accent 在夜间是浅钢蓝，
      hover 落 --accent-dark（更浅）深字对比只升不降。--primary-hover 保留给仍按「墨底」
      取色的旧引用方：若沿用 :root 的 #000，hover 时底变纯黑、字还是近黑，对比度 ≈1.1:1，
@@ -264,10 +344,21 @@ html.theme-night {
      深字即 --paper。以前只在 260-late-polish.css 打组件级补丁
      （`html.theme-night .primary-button.is-danger { color: var(--paper) }`），现在归位到主题变量。 */
   --danger-ink: var(--paper);
-  /* 阅读区代码块（.chapter-html pre）在浅色主题下也是深色表面，夜间与 .code-block
-     （220/260 的夜间取值）统一为同一暗调，同一阅读区亮/暗表现一致。 */
+  /* 代码块整族（surface/header/hljs）——浅色主题在 220 的 .code-block 作用域里按 --paper
+     派生，夜间必须整族覆盖。以前它们在 260 的 `html.theme-night .code-block` 里，与阅读区
+     `.chapter-html pre` 的暗色值又各写一遍；现在两处都从这里读，新增 token 不会再漏夜间。 */
   --code-surface: #1d1b18;
+  --code-head-bg: #25221e;
   --code-ink: #e7e0d2;
+  --code-muted: #a59d8e;
+  --code-line: #3a352d;
+  --hljs-comment: #8b8375;
+  --hljs-keyword: #e6a07a;
+  --hljs-string: #9fd0b3;
+  --hljs-number: #e0c07a;
+  --hljs-title: #8fb4f0;
+  --hljs-builtin: #c4a6e8;
+  --hljs-meta: #b8ad9a;
   /* --reader-bg、--focus-ring 不在这里重复：它们在 `:root` 里是 var() 别名，
      本块覆盖 --paper / --paper-2 / --accent / --muted 后自动跟随。 */
 }

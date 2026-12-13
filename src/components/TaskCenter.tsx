@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 
@@ -5,6 +6,7 @@ import type { AiUsageSummary, BookComposeOptions, FormatChapterOptions } from '.
 import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { onOpenTaskCenter, requestOpenSettings } from '../lib/app-events.js'
+import { Icon, type IconName } from './icons.js'
 
 export interface TaskFailure {
   chapterId: string
@@ -79,6 +81,15 @@ const STATUS_LABEL: Record<BackgroundTask['status'], string> = {
   done: '已完成',
   error: '有失败',
   cancelled: '已取消',
+}
+
+/** 任务状态 → 图标名。未知状态兜底到 statusInfo。 */
+const STATUS_ICON: Record<BackgroundTask['status'], IconName> = {
+  running: 'statusRunning',
+  paused: 'statusWarn',
+  done: 'statusDone',
+  error: 'statusError',
+  cancelled: 'statusCancelled',
 }
 
 /** 未知状态（旧版本存档/手工改过的 localStorage）的兜底文案。 */
@@ -195,7 +206,7 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
 
   return (
     <div className={`task-center${open ? ' is-open' : ''}`} aria-live="polite">
-      <button
+      <Button
         type="button"
         className="task-center-toggle"
         onClick={() => setOpen((value) => !value)}
@@ -204,19 +215,19 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
         <span className={`task-dot${running > 0 ? ' is-running' : ''}`} />
         {t('任务')}
         {running > 0 ? ` · ${running} ${t('进行中')}` : finished > 0 ? ` · ${finished} ${t('已结束')}` : ''}
-      </button>
+      </Button>
       {open ? (
         <div className="task-center-panel fade-up">
           <div className="task-center-head">
             <strong>{t('后台任务')}</strong>
             {finished > 0 ? (
-              <button
+              <Button
                 type="button"
                 className="text-button muted"
                 onClick={dismissFinished}
               >
                 {t('清除已结束')}
-              </button>
+              </Button>
             ) : null}
           </div>
           {usage ? (
@@ -230,9 +241,9 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                 </strong>
               </div>
               {onOpenStats ? (
-                <button type="button" className="text-button" onClick={onOpenStats}>
+                <Button type="button" className="text-button" onClick={onOpenStats}>
                   {t('查看统计')}
-                </button>
+                </Button>
               ) : null}
             </div>
           ) : null}
@@ -256,7 +267,10 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
               <div key={task.id} className={`task-row status-${task.status}`}>
                 <div className="task-row-head">
                   <span>{task.title}</span>
-                  <em>{t(STATUS_LABEL[task.status] ?? STATUS_FALLBACK)}</em>
+                  <em>
+                    <Icon name={STATUS_ICON[task.status] ?? 'statusInfo'} size={14} />
+                    {t(STATUS_LABEL[task.status] ?? STATUS_FALLBACK)}
+                  </em>
                 </div>
                 {task.detail ? <p>{task.detail}</p> : null}
                 {task.failures && task.failures.length > 0 ? (
@@ -308,18 +322,18 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                             <span className="task-row-buttons">
                               <strong>{failure.title}</strong>
                               {retryOne ? (
-                                <button
+                                <Button
                                   type="button"
                                   className="text-button"
                                   title={`${t('只重试这一章')}：${failure.title}`}
                                   onClick={retryOne}
                                 >
                                   {t('重试')}
-                                </button>
+                                </Button>
                               ) : null}
                             </span>
                             {/* 摘要只显示一行：完整报错（带堆栈前缀的长消息）放在 title 里，hover 可见。 */}
-                            <span title={failure.message}>{failure.message}</span>
+                            <span data-tip={failure.message}>{failure.message}</span>
                           </li>
                         )
                       })}
@@ -347,9 +361,9 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                     </span>
                   ) : <span />}
                   {task.status === 'running' ? (
-                    <button type="button" className="text-button muted" onClick={() => cancelTask(task)}>
+                    <Button type="button" className="text-button muted" onClick={() => cancelTask(task)}>
                       {task.kind === 'import' || task.kind === 'compose' || task.kind === 'podcast' || task.chapterId ? t('取消') : t('暂停')}
-                    </button>
+                    </Button>
                   ) : (
                     <span className="task-row-buttons">
                       {/* retry 来自 localStorage 里 `JSON.parse` 出来的对象（useTasks 只做了 `item is
@@ -359,27 +373,27 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
                       (task.retry.kind === 'compose' ||
                         (Array.isArray(task.retry.chapterIds) && task.retry.chapterIds.length > 0)) &&
                       (task.status === 'error' || task.status === 'paused') ? (
-                        <button type="button" className="text-button" onClick={() => onRetry(task)}>
+                        <Button type="button" className="text-button" onClick={() => onRetry(task)}>
                           {task.status === 'paused'
                             ? t('继续')
                             : task.retry.kind === 'compose'
                               ? t('重新成稿')
                               : t('重试失败章节')}
-                        </button>
+                        </Button>
                       ) : null}
                       {task.status === 'error' && hasModelIssue ? (
-                        <button
+                        <Button
                           type="button"
                           className="text-button"
                           title={t('在设置里换一个模型、档位或补上价格后，回到这里重试')}
                           onClick={() => requestOpenSettings({ focus: 'models' })}
                         >
                           {t('打开设置')}
-                        </button>
+                        </Button>
                       ) : null}
-                      <button type="button" className="text-button muted" onClick={() => onDismiss(task.id)}>
+                      <Button type="button" className="text-button muted" onClick={() => onDismiss(task.id)}>
                         {t('移除')}
-                      </button>
+                      </Button>
                     </span>
                   )}
                 </div>

@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
@@ -43,10 +44,12 @@ import { exportFlowImage, graphImageFilename } from '../lib/flow-image.js'
 import { knowledgeMapToMermaid, mermaidFence } from '../lib/mermaid-graph.js'
 import { noteDisplayTitle } from '../lib/note-display.js'
 import { Checkbox } from './Checkbox.js'
+import { EmptyState } from './EmptyState.js'
 import { LabRelationGraph } from './LabRelationGraph.js'
 import { Select } from './Select.js'
 
 interface KnowledgeMapProps {
+  initialQuery?: string
   books: BookSummary[]
   onBack(): void
   onOpenNote(node: KnowledgeMapNode): void
@@ -280,7 +283,7 @@ function readMapPositions(): Record<string, { x: number; y: number }> {
   }
 }
 
-export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: KnowledgeMapProps): JSX.Element {
+export function KnowledgeMap({ initialQuery = '', books, onBack, onOpenNote, onOpenBook }: KnowledgeMapProps): JSX.Element {
   useLocale()
   const [mode, setMode] = useState<'map' | 'relation'>('map')
   const [relationBookId, setRelationBookId] = useState(
@@ -289,7 +292,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
   const [data, setData] = useState<KnowledgeMapData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [bookFilter, setBookFilter] = useState('')
   const [crossOnly, setCrossOnly] = useState(false)
   const [hovered, setHovered] = useState<string | null>(null)
@@ -571,7 +574,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
     setEdges(flowEdges)
 
     const frame = requestAnimationFrame(() => {
-      void flowRef.current?.fitView({ padding: 0.16, duration: 0 })
+      void flowRef.current?.fitView({ padding: 0.34, maxZoom: 1.4, duration: 0 })
     })
     return () => cancelAnimationFrame(frame)
   }, [conceptBooks, data, layoutKey, setEdges, setNodes])
@@ -676,7 +679,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
     // 从人物关系切回地图时 React Flow 会重新挂载，补一次 fitView 恢复全图
     if (instance.getNodes().length > 0) {
       requestAnimationFrame(() => {
-        void instance.fitView({ padding: 0.16, duration: 0 })
+        void instance.fitView({ padding: 0.34, maxZoom: 1.4, duration: 0 })
       })
     }
   }, [])
@@ -802,7 +805,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
   }
 
   function fitGraph(): void {
-    void flowRef.current?.fitView({ padding: 0.16, duration: 240 })
+    void flowRef.current?.fitView({ padding: 0.34, maxZoom: 1.4, duration: 240 })
   }
 
   function focusNode(id: string): void {
@@ -893,7 +896,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
         </div>
         <div className="map-actions">
           <div className="map-mode-switch" role="tablist" aria-label={t('地图模式')}>
-            <button
+            <Button
               type="button"
               role="tab"
               aria-selected={mode === 'map'}
@@ -901,8 +904,8 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               onClick={() => setMode('map')}
             >
               {t('知识地图')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               role="tab"
               aria-selected={mode === 'relation'}
@@ -910,13 +913,13 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               onClick={() => setMode('relation')}
             >
               {t('人物关系')}
-            </button>
+            </Button>
           </div>
-          <button type="button" className="ghost-button" onClick={onBack}>
+          <Button type="button" className="ghost-button" onClick={onBack}>
             {t('返回')}
-          </button>
+          </Button>
           {mode === 'map' ? (
-            <button
+            <Button
               type="button"
               className="ghost-button"
               onClick={() => {
@@ -929,7 +932,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               }}
             >
               {t('重新布局')}
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>
@@ -948,13 +951,13 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
           {selectedRelationBook ? (
             <LabRelationGraph bookId={selectedRelationBook.id} bookTitle={selectedRelationBook.title} />
           ) : (
-            <p className="map-empty">{t('书架里还没有书。先导入一本书，再来抽取人物关系。')}</p>
+            <EmptyState className="map-empty" scene="map" hint={t('书架里还没有书。先导入一本书，再来抽取人物关系。')} />
           )}
         </div>
       ) : (
         <>
       <div className="map-toolbar">
-        <input
+        <Field
           className="map-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -979,21 +982,21 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
         />
         <Checkbox className="map-toggle" checked={crossOnly} onChange={setCrossOnly} label={t('只看跨书概念')} />
         <div className="map-zoom">
-          <button type="button" onClick={() => zoomBy(1.2)} aria-label={t('放大')}>
+          <Button type="button" onClick={() => zoomBy(1.2)} aria-label={t('放大')}>
             ＋
-          </button>
-          <button type="button" onClick={() => zoomBy(0.83)} aria-label={t('缩小')}>
+          </Button>
+          <Button type="button" onClick={() => zoomBy(0.83)} aria-label={t('缩小')}>
             －
-          </button>
-          <button type="button" onClick={fitGraph} aria-label={t('重置视图')}>
+          </Button>
+          <Button type="button" onClick={fitGraph} aria-label={t('重置视图')}>
             {t('全图')}
-          </button>
-          <button type="button" onClick={() => void copyMermaid()} aria-label={t('复制 Mermaid 图')}>
+          </Button>
+          <Button type="button" onClick={() => void copyMermaid()} aria-label={t('复制 Mermaid 图')}>
             {t('复制 Mermaid')}
-          </button>
-          <button type="button" onClick={() => void exportImage()} disabled={imageBusy} aria-label={t('导出地图图片')}>
+          </Button>
+          <Button type="button" onClick={() => void exportImage()} disabled={imageBusy} aria-label={t('导出地图图片')}>
             {imageBusy ? t('导出中…') : t('导出图片')}
-          </button>
+          </Button>
         </div>
         {mapNotice ? <span className="map-copy-notice" role="status">{mapNotice}</span> : null}
       </div>
@@ -1016,7 +1019,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
           </div>
         ) : null}
         {!loading && data && data.nodes.length === 0 ? (
-          <p className="map-empty">{t('还没有带标签的笔记。先去读一章生成卡片，地图会从概念里长出来。')}</p>
+          <EmptyState className="map-empty" scene="map" hint={t('还没有带标签的笔记。先去读一章生成卡片，地图会从概念里长出来。')} />
         ) : null}
         {data && data.nodes.length > 0 ? (
           <ReactFlow
@@ -1055,7 +1058,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               zoomable
               style={{ width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT }}
               bgColor="var(--paper-2)"
-              maskColor="rgba(251, 248, 241, 0.66)"
+              maskColor="var(--minimap-mask)"
               nodeColor={minimapColor}
               nodeStrokeColor={minimapStroke}
               nodeStrokeWidth={2}
@@ -1100,14 +1103,14 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
             <span className="map-edge-detail-path">
               {selectedEdgeSource?.label ?? selectedEdge.source} → {selectedEdgeTarget?.label ?? selectedEdge.target}
             </span>
-            <button
+            <Button
               type="button"
               className="icon-button"
               onClick={() => setSelectedEdgeId(null)}
               aria-label={t('关闭关系详情')}
             >
               <CloseIcon />
-            </button>
+            </Button>
           </div>
         ) : null}
 
@@ -1121,16 +1124,16 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
                       conceptBooks.get(selectedNode.id)?.size ?? 0
                     } ${countUnit(conceptBooks.get(selectedNode.id)?.size ?? 0, t('本书'), t('本书一'))}`}
               </span>
-              <button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label={t('关闭详情')}>
+              <Button type="button" className="icon-button" onClick={() => setSelected(null)} aria-label={t('关闭详情')}>
                 <CloseIcon />
-              </button>
+              </Button>
             </div>
             <h3>{selectedNode.label}</h3>
             {selectedNode.type === 'concept' && conceptBooksList.length > 0 ? (
               <div className="map-detail-links">
                 <span>{t('所属书')}</span>
                 {conceptBooksList.map((node) => (
-                  <button
+                  <Button
                     key={node.id}
                     type="button"
                     onClick={() => {
@@ -1139,7 +1142,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
                     }}
                   >
                     《{node.label}》
-                  </button>
+                  </Button>
                 ))}
               </div>
             ) : null}
@@ -1147,7 +1150,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               <div className="map-detail-links">
                 <span>{t('相关概念')}</span>
                 {conceptLinks.slice(0, 8).map((node) => (
-                  <button
+                  <Button
                     key={node.id}
                     type="button"
                     onClick={() => {
@@ -1156,7 +1159,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
                     }}
                   >
                     {node.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             ) : null}
@@ -1166,10 +1169,10 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
                   {detailSampled ? `${t('跨书分布')}（${t('按最近')} ${DETAIL_NOTE_LIMIT} ${t('条笔记统计')}）` : t('跨书分布')}
                 </span>
                 {detailBookGroups.slice(0, 6).map((group) => (
-                  <button key={group.bookId} type="button" onClick={() => onOpenBook(group.bookId)}>
+                  <Button key={group.bookId} type="button" onClick={() => onOpenBook(group.bookId)}>
                     <strong>《{group.title}》</strong>
                     <span>{group.count} {t('条')}</span>
-                  </button>
+                  </Button>
                 ))}
                 {detailRange ? (
                   <p className="muted">
@@ -1182,7 +1185,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               <div className="map-detail-links">
                 <span>{t('这本书的概念')}</span>
                 {bookConcepts.slice(0, 10).map((node) => (
-                  <button
+                  <Button
                     key={node.id}
                     type="button"
                     onClick={() => {
@@ -1191,7 +1194,7 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
                     }}
                   >
                     {node.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             ) : null}
@@ -1201,13 +1204,13 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               {detailError ? <p className="inline-error" role="alert">{detailError}</p> : null}
               {!detailLoading && detailNotes.length === 0 ? <p className="muted">{t('没有可显示的笔记。')}</p> : null}
               {detailNotes.slice(0, DETAIL_NOTE_SHOWN).map((note) => (
-                <button key={note.id} type="button" className="map-detail-note" onClick={() => openLibraryNote(note)}>
+                <Button key={note.id} type="button" className="map-detail-note" onClick={() => openLibraryNote(note)}>
                   <strong>{noteDisplayTitle(note)}</strong>
                   <em>
                     {note.bookTitle}
                     {note.chapterTitle ? ` · ${note.chapterTitle}` : ''}
                   </em>
-                </button>
+                </Button>
               ))}
               {detailRemaining > 0 ? (
                 <p className="muted">
@@ -1217,13 +1220,13 @@ export function KnowledgeMap({ books, onBack, onOpenNote, onOpenBook }: Knowledg
               ) : null}
             </div>
             <div className="map-detail-actions">
-              <button type="button" className="ghost-button small" onClick={() => focusNode(selectedNode.id)}>
+              <Button type="button" className="ghost-button small" onClick={() => focusNode(selectedNode.id)}>
                 {t('聚焦')}
-              </button>
+              </Button>
               {selectedNode.type === 'book' ? (
-                <button type="button" className="primary-button small" onClick={() => onOpenBook(selectedNode.bookId)}>
+                <Button type="button" className="primary-button small" onClick={() => onOpenBook(selectedNode.bookId)}>
                   {t('打开这本书')}
-                </button>
+                </Button>
               ) : null}
             </div>
           </aside>

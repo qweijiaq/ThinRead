@@ -151,13 +151,13 @@ const html = `<!doctype html>
 <title>页边 ThinRead 用户手册</title>
 <style>
   :root {
-    --paper: #f6f3ec;
-    --sheet: #fffdf8;
-    --ink: #1b1915;
-    --muted: #6a6358;
-    --faint: #9a9284;
-    --line: #ddd4c4;
-    --accent: #b23a2e;
+    --paper: #f8f8f6;
+    --sheet: #ffffff;
+    --ink: #202c28;
+    --muted: #53635d;
+    --faint: #64736d;
+    --line: #dce4df;
+    --accent: #24574c;
   }
   * { box-sizing: border-box; }
   body {
@@ -205,7 +205,7 @@ const html = `<!doctype html>
     padding: 12px 18px;
     border-left: 3px solid var(--accent);
     color: var(--muted);
-    background: #faf6ee;
+    background: #f4f7f5;
   }
   blockquote p { margin: 2px 0; }
   ul, ol { padding-left: 1.4em; margin: 10px 0; }
@@ -214,7 +214,7 @@ const html = `<!doctype html>
   code {
     padding: 2px 5px;
     border-radius: 4px;
-    background: #f1ebdf;
+    background: #e9f0ec;
     font-family: "IBM Plex Mono", "SFMono-Regular", Menlo, monospace;
     font-size: 0.88em;
   }
@@ -223,7 +223,7 @@ const html = `<!doctype html>
     overflow-x: auto;
     border: 1px solid var(--line);
     border-radius: 8px;
-    background: #faf6ee;
+    background: #f4f7f5;
   }
   pre code { padding: 0; background: transparent; font-size: 12.5px; line-height: 1.65; }
   table {
@@ -234,7 +234,7 @@ const html = `<!doctype html>
     line-height: 1.65;
   }
   th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-  th { background: #f5eee2; font-weight: 600; }
+  th { background: #e8f1ec; font-weight: 600; }
   img {
     display: block;
     width: 100%;

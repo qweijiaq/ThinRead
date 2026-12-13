@@ -1,3 +1,5 @@
+import { Button } from './Controls.js'
+import { Checkbox } from './Checkbox.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
@@ -595,13 +597,13 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
   return (
     <main className="stats-view">
       <div className="stats-view-head fade-up">
-        <button type="button" className="text-button muted" onClick={onBack}>
+        <Button type="button" className="text-button muted" onClick={onBack}>
           ← {t('返回')}
-        </button>
+        </Button>
         <div className="stats-view-title-row">
           <h1>{t('阅读统计')}</h1>
           <div className="stats-view-actions">
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => {
@@ -619,34 +621,34 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               }}
             >
               {copied ? t('已复制') : t('复制 CSV')}
-            </button>
-            <button type="button" className="text-button" onClick={refreshStats}>
+            </Button>
+            <Button type="button" className="text-button" onClick={refreshStats}>
               {t('刷新')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="text-button"
               disabled={imageBusy !== null}
               onClick={() => void exportImage('month')}
             >
               {imageBusy === 'month' ? t('正在生成图片…') : t('导出月图')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="text-button"
               disabled={imageBusy !== null}
               onClick={() => void exportImage('year')}
             >
               {imageBusy === 'year' ? t('正在生成图片…') : t('导出年图')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="text-button"
               disabled={imageBusy !== null}
               onClick={() => void exportImage('compare')}
             >
               {imageBusy === 'compare' ? t('正在生成图片…') : t('导出对比图')}
-            </button>
+            </Button>
           </div>
         </div>
         <p>{t('看看时间花在了哪些书和哪些日子上。')}</p>
@@ -685,9 +687,9 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               </li>
             </ol>
             <div className="howto-actions">
-              <button type="button" className="primary-button" onClick={onBack}>
+              <Button type="button" className="primary-button" onClick={onBack}>
                 {t('去读书')}
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -718,14 +720,14 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
           <h2>{t('阅读热力图')}</h2>
           <div className="heatmap-range">
             {HEATMAP_RANGES.map((range) => (
-              <button
+              <Button
                 key={range.days}
                 type="button"
                 className={heatmapDays === range.days ? 'active' : ''}
                 onClick={() => setHeatmapDays(range.days)}
               >
                 {t(range.label)}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
@@ -736,7 +738,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         >
           {heatmap.map((day) => {
             const level = heatLevel(day.seconds)
-            return <span key={day.date} className={`heatmap-cell level-${level}`} title={`${day.date} · ${duration(day.seconds)}`} />
+            return <span key={day.date} className={`heatmap-cell level-${level}`} data-tip={`${day.date} · ${duration(day.seconds)}`} />
           })}
         </div>
         <div className="heatmap-legend">
@@ -752,7 +754,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
           {summary.longestStreak >= 7 ? (
             <div className="stats-badge-actions">
               <div className="segmented compact">
-                <button
+                <Button
                   type="button"
                   className={badgeTheme === 'paper' ? 'active' : ''}
                   onClick={() => {
@@ -765,8 +767,8 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
                   }}
                 >
                   {t('纸')}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
                   className={badgeTheme === 'ink' ? 'active' : ''}
                   onClick={() => {
@@ -779,9 +781,9 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
                   }}
                 >
                   {t('墨')}
-                </button>
+                </Button>
               </div>
-              <button
+              <Button
                 type="button"
                 className="text-button"
                 disabled={imageBusy !== null}
@@ -790,7 +792,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
                 }}
               >
                 {imageBusy === 'badge' ? t('正在生成图片…') : t('分享徽章')}
-              </button>
+              </Button>
             </div>
           ) : null}
         </div>
@@ -816,17 +818,17 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         </p>
         <div className="stats-weekly-actions">
           {onOpenWeeklyReview ? (
-            <button type="button" className="ghost-button small" onClick={onOpenWeeklyReview}>
+            <Button type="button" className="ghost-button small" onClick={onOpenWeeklyReview}>
               {t('去工作台做本周复盘')}
-            </button>
+            </Button>
           ) : null}
           {onOpenWeeklyReviews ? (
-            <button type="button" className="ghost-button small" onClick={onOpenWeeklyReviews}>
+            <Button type="button" className="ghost-button small" onClick={onOpenWeeklyReviews}>
               {t('查看历次周复盘')}
-            </button>
+            </Button>
           ) : null}
           {onSaveWeeklyReview ? (
-            <button
+            <Button
               type="button"
               className="ghost-button small"
               disabled={savingReview}
@@ -848,7 +850,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               }}
             >
               {savingReview ? t('保存中…') : t('存为本周复盘笔记')}
-            </button>
+            </Button>
           ) : null}
         </div>
         <p className="muted stats-weekly-hint">
@@ -860,23 +862,23 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         <div className="stats-month-head">
           <h3>{t('月度')}</h3>
           <div className="stats-month-nav">
-            <button type="button" className="text-button" onClick={() => setOffset((value) => value - 1)}>
+            <Button type="button" className="text-button" onClick={() => setOffset((value) => value - 1)}>
               ‹ {t('上个月')}
-            </button>
+            </Button>
             <strong>{month.label}</strong>
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => setOffset((value) => Math.min(0, value + 1))}
               disabled={offset >= 0}
             >
               {t('下个月')} ›
-            </button>
+            </Button>
           </div>
         </div>
         <div className="stats-month-days">
           {month.days.map((day) => (
-            <div key={day.date} className="stats-month-day" title={`${day.date} · ${duration(day.seconds)}`}>
+            <div key={day.date} className="stats-month-day" data-tip={`${day.date} · ${duration(day.seconds)}`}>
               <div className="stats-month-track">
                 <span style={{ height: `${Math.max(2, (day.seconds / maxDay) * 100)}%` }} />
               </div>
@@ -891,23 +893,23 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         <div className="stats-month-head">
           <h3>{t('年度')}</h3>
           <div className="stats-month-nav">
-            <button type="button" className="text-button" onClick={() => setYearOffset((value) => value - 1)}>
+            <Button type="button" className="text-button" onClick={() => setYearOffset((value) => value - 1)}>
               ‹ {t('上一年')}
-            </button>
+            </Button>
             <strong>{year.year}</strong>
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => setYearOffset((value) => Math.min(0, value + 1))}
               disabled={yearOffset >= 0}
             >
               {t('下一年')} ›
-            </button>
+            </Button>
           </div>
         </div>
         <div className="stats-year-months">
           {year.months.map((item) => (
-            <div key={item.month} className="stats-year-month" title={`${item.month} · ${duration(item.seconds)}`}>
+            <div key={item.month} className="stats-year-month" data-tip={`${item.month} · ${duration(item.seconds)}`}>
               <div className="stats-month-track">
                 <span style={{ height: `${Math.max(2, (item.seconds / maxYearMonth) * 100)}%` }} />
               </div>
@@ -970,9 +972,9 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
             <p className="muted">{t('还没有阅读记录。')}</p>
             <p className="field-hint">
               {t('打开一本书开始阅读，停留时长会自动累计到这里。')}{' '}
-              <button type="button" className="text-button" onClick={onBack}>
+              <Button type="button" className="text-button" onClick={onBack}>
                 {t('去读书')}
-              </button>
+              </Button>
             </p>
           </>
         ) : (
@@ -995,9 +997,9 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
         {ledger.error ? (
           <div className="inline-error" role="alert">
             {ledger.error}
-            <button type="button" className="text-button" onClick={ledger.refresh}>
+            <Button type="button" className="text-button" onClick={ledger.refresh}>
               {t('重试')}
-            </button>
+            </Button>
           </div>
         ) : adoptedCount === null && ledger.publications.length === 0 ? (
           <>
@@ -1065,15 +1067,8 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
             }}
             options={reportYears.map((value) => ({ value: String(value), label: String(value) }))}
           />
-          <label className="year-report-ai-toggle">
-            <input
-              type="checkbox"
-              checked={withAiSummary}
-              onChange={(event) => setWithAiSummary(event.target.checked)}
-            />
-            {t('AI 一句话年度总结')}
-          </label>
-          <button
+          <Checkbox className="year-report-ai-toggle" checked={withAiSummary} onChange={(next) => setWithAiSummary(next)} label={t('AI 一句话年度总结')} />
+          <Button
             type="button"
             className="primary-button small"
             disabled={reportBusy !== null}
@@ -1084,7 +1079,7 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
               : reportBusy === 'reading'
                 ? t('正在汇总年度报告…')
                 : `${t('生成')} ${reportYear} ${t('年度报告')}`}
-          </button>
+          </Button>
         </div>
         <p className="field-hint">
           {withAiSummary
@@ -1206,9 +1201,9 @@ export function StatsView({ books, onBack, onOpenWeeklyReview, onOpenWeeklyRevie
       {qualityError ? (
         <div className="inline-error" role="alert">
           <p>{qualityError}</p>
-          <button type="button" className="text-button" onClick={refreshStats}>
+          <Button type="button" className="text-button" onClick={refreshStats}>
             {t('重试')}
-          </button>
+          </Button>
         </div>
       ) : null}
       {summary.totalSeconds === 0 ? <p className="field-hint">{t('读几页之后，这里会按天和按书汇总。')}</p> : null}

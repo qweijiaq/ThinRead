@@ -160,7 +160,7 @@
    */
   const MAX_SELECTION_BUTTONS = 6
   // 「清除」只在选区与已有标记重叠时出现，冒烟里的选区是全新文字，因此不列入必须项。
-  const SELECTION_ACTIONS = ['高亮', '划线', '问 AI', 'AI 批注', '分享', '删除', '朗读', '复制']
+  const SELECTION_ACTIONS = ['高亮', '划线', '问 AI', 'AI 批注', '分享', '删除', '朗读', '复制', '保存摘录', '举例说明', '考考我', '发现联系']
   /** 书籍信息编辑弹窗必有的输入框数（书名 + 作者）。 */
   const MIN_RENAME_FIELDS = 2
   /** 演示库里预置的 A 音色显示名，对应 settings.qwenTtsVoiceA = 'longanlingxin_v3.1'。 */
@@ -207,7 +207,14 @@
     step('书架与书籍卡片')
     const bookCards = await waitFor(() => document.querySelectorAll('.book-card').length, '书架书籍')
     assert(bookCards >= 1, '示例书没有出现在书架')
-    const renameBookButton = findButton(document, '改名', '.book-card .book-action-buttons button')
+    async function openBookActions() {
+      const entry = document.querySelector('.book-card .book-options')
+      entry.focus()
+      entry.click()
+      await waitFor(() => document.querySelector('.book-pop'), '打开书籍菜单')
+    }
+    await openBookActions()
+    const renameBookButton = findButton(document, '改名', '.book-pop .book-action-buttons button')
     assert(renameBookButton, '书籍卡片没有改名入口')
     renameBookButton.click()
     const renameBookModal = await waitFor(() => document.querySelector('.rename-modal'), '打开书籍信息编辑')
@@ -219,6 +226,7 @@
     assert(closeRenameBook, '书籍信息编辑没有关闭按钮')
     closeRenameBook.click()
     await waitFor(() => !document.querySelector('.rename-modal'), '关闭书籍信息编辑')
+    await openBookActions()
     const actionButtons = [...document.querySelectorAll('.book-action-buttons button')]
     assert(actionButtons.length >= MIN_SHELF_BUTTONS, '书架卡片动作按钮不完整')
     for (const button of actionButtons) {
@@ -229,6 +237,17 @@
       range.selectNodeContents(button)
       assert(range.getClientRects().length <= 1, `书架按钮文字换行：${button.textContent.trim()}`)
     }
+
+    document.querySelector('.book-layer').click()
+    await waitFor(() => !document.querySelector('.book-pop'), '关闭书籍菜单')
+    const density = document.querySelector('.shelf-density')
+    assert(density?.getAttribute('aria-pressed') === 'false', '书架默认应为封面')
+    density.click()
+    await waitFor(() => document.querySelector('.book-grid.is-compact'), '切换紧凑列表')
+    assert(density.getAttribute('aria-pressed') === 'true', '紧凑列表状态未同步')
+    assert(document.querySelectorAll('.book-card').length === bookCards, '切换布局后书籍数量发生变化')
+    density.click()
+    await waitFor(() => !document.querySelector('.book-grid.is-compact'), '还原封面书架')
 
     const moreNav = findButton(document, '更多', '.topbar button')
     assert(moreNav, '顶栏没有「更多」入口')
@@ -262,6 +281,7 @@
     assert(book && book.id, '示例书没有写入数据库')
 
     step('阅读计划')
+    await openBookActions()
     const planButton = findButton(document, '计划', '.book-action-buttons button')
     assert(planButton, '书架没有阅读计划入口')
     planButton.click()
@@ -446,7 +466,7 @@
       return (
         element.textContent.trim() ||
         element.getAttribute('aria-label')?.trim() ||
-        element.getAttribute('title')?.trim() ||
+        element.getAttribute('data-tip')?.trim() ||
         element.getAttribute('value')?.trim() ||
         ''
       )
@@ -497,7 +517,7 @@
     // 上一章的残留正文。这里断言章节数，并等左侧高亮真的换章、正文重新渲染完成。
     assert(chapterItems.length > 1, `侧栏章节不足 2 个（${chapterItems.length}），无法验证切换`)
     const activeChapterTitle = () =>
-      document.querySelector('.chapter-row.active .chapter-item')?.getAttribute('title') ?? ''
+      document.querySelector('.chapter-row.active .chapter-item')?.getAttribute('data-tip') ?? ''
     const chapterBefore = activeChapterTitle()
     chapterItems[1].click()
     await waitFor(() => {
@@ -658,7 +678,7 @@
 
     const firstChapter = document.querySelector('.chapter-item')
     assert(firstChapter, '侧栏没有章节')
-    const firstChapterTitle = firstChapter.getAttribute('title') ?? ''
+    const firstChapterTitle = firstChapter.getAttribute('data-tip') ?? ''
     firstChapter.click()
     await waitFor(
       () => !document.querySelector('.reader-skeleton') && activeChapterTitle() === firstChapterTitle,
@@ -826,7 +846,8 @@
     await waitFor(() => document.querySelector('.book-card'), '返回书架')
 
     step('成书与发布包')
-    const composeButton = findButton(document, '成书')
+    await openBookActions()
+    const composeButton = findButton(document, '成书', '.book-pop button')
     assert(composeButton, '找不到成书按钮')
     composeButton.click()
     await waitFor(() => document.querySelector('.compose-view'), '打开成书页')
@@ -876,6 +897,16 @@
     assert(closePublish, '发布包弹窗没有关闭按钮')
     closePublish.click()
     await waitFor(() => !document.querySelector('.publish-dialog'), '关闭发布包弹窗')
+    findButton(document, '对照写作').click()
+    const draft = await waitFor(() => document.querySelector('.compose-editor'), '对照写作编辑器')
+    await waitFor(() => document.querySelector('.source-text')?.textContent.trim(), '读取原文')
+    const insert = await waitFor(() => findButton(document, '插入文稿'), '可插入的本章笔记')
+    const beforeInsert = draft.value
+    draft.setSelectionRange(0, 0)
+    insert.click()
+    await waitFor(() => draft.value.length > beforeInsert.length && draft.value.endsWith(beforeInsert), '在光标处插入且保留原稿')
+    findButton(document, '保存修改').click()
+    await waitFor(() => !findButton(document, '保存修改') && !findButton(document, '保存中…'), '保存对照写作稿件')
     const composeBack = findButton(document, '书架')
     assert(composeBack, '成书页找不到返回书架按钮')
     composeBack.click()
@@ -930,6 +961,7 @@
     await waitFor(() => document.querySelector('.notes-library'), '打开笔记库')
     const notesPager = await waitFor(() => document.querySelector('.library-pager'), '笔记库分页')
     assert(notesPager.textContent.includes('/'), '笔记库分页缺少页码')
+    findButton(document, '高级筛选', '.notes-layout button').click()
     const noteAudit = await waitFor(() => document.querySelector('.notes-audit'), '笔记审计摘要')
     assert(noteAudit.textContent.includes('笔记审计'), '笔记审计摘要缺少标题')
     const exportNotesButton = findButton(document, '导出 Markdown', '.notes-library-actions button')
@@ -950,6 +982,14 @@
     contentButton.click()
     await waitFor(() => document.querySelector('.content-view'), '打开内容库')
     await waitFor(() => document.querySelectorAll('.content-row').length > 0, '内容库列表')
+    const dateTrigger = await waitFor(() => document.querySelector('.content-series-date'), '连载日期')
+    dateTrigger.focus()
+    dateTrigger.click()
+    const focusedDate = await waitFor(() => document.activeElement?.closest('.calendar-days button'), '日历初始焦点')
+    focusedDate.dispatchEvent(new KeyboardEvent('keydown', { key:'ArrowRight', bubbles:true, cancelable:true }))
+    await waitFor(() => document.activeElement?.closest('.calendar-days button') && document.activeElement !== focusedDate, '键盘切换日期')
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}))
+    await waitFor(() => !document.querySelector('.calendar-sheet') && document.activeElement === dateTrigger, '日历关闭并归还焦点')
     const contentPager = await waitFor(() => document.querySelector('.content-pager'), '内容库分页')
     assert(contentPager.textContent.includes('/'), '内容库分页缺少页码')
     const contentSearch = document.querySelector('.content-toolbar input')

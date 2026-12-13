@@ -1,9 +1,14 @@
+import { ModelField } from './ModelField.js'
+import { Button, Field } from './Controls.js'
+import { Checkbox } from './Checkbox.js'
 import { useEffect, useRef, useState, type Dispatch, type JSX, type SetStateAction } from 'react'
 
 import { AI_PRICING_REFERENCE_DATE, PROVIDER_PRESETS } from '../../shared/types.js'
 import type { ProviderId, SettingsView, TestResult } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
 import { t } from '../lib/i18n.js'
+import { groupDigits } from '../lib/text-format.js'
+import { Icon } from './icons.js'
 import { Select } from './Select.js'
 import type { PricingDraft } from './settingsFormat.js'
 
@@ -17,6 +22,18 @@ const RECOMMENDED_PROVIDERS: Partial<Record<ProviderId, string>> = {
   moonshot: '推荐',
   anthropic: '推荐',
 }
+
+/**
+ * 演示模式下的「一键快选」卡片（#4）：从「配置真实模型」进来时服务商还停在演示模式，
+ * 让用户自己在 11 个厂商里翻一遍是转化断崖。点一下就展开对应表单。
+ * 只存中文源文，翻译在使用点做。
+ */
+const QUICK_PICKS: ReadonlyArray<{ id: ProviderId; title: string; note: string }> = [
+  { id: 'deepseek', title: 'DeepSeek', note: '国内直连，注册即送额度' },
+  { id: 'zhipu', title: '智谱 GLM', note: '国内直连，中文长文稳' },
+  { id: 'ollama', title: '本地 Ollama', note: '免费，书和笔记不出设备' },
+  { id: 'openai', title: 'OpenAI', note: '其他 OpenAI 兼容服务从这里改 Base URL' },
+]
 
 interface SettingsModelsSectionProps {
   open: boolean
@@ -75,6 +92,10 @@ export function SettingsModelsSection({
   const [modelListLoading, setModelListLoading] = useState(false)
   const [detectingLocal, setDetectingLocal] = useState(false)
   const [modelListError, setModelListError] = useState<string | null>(null)
+  /** 「模型」入口的两种形态：下拉选择 / 手输自定义 ID（#4）。 */
+  const [customModel, setCustomModel] = useState(false)
+  /** API Key 明文显隐（#4）：盲贴时看不见前缀空格与换行，这是配置失败最常见的原因。 */
+  const [showKey, setShowKey] = useState(false)
   /** 「复制链接」的成功态闪一下：复制是静默动作，没有反馈就分不清点没点到。 */
   const [keyUrlCopied, setKeyUrlCopied] = useState(false)
   // 模型列表请求的序号：自动刷新（打开 / 切服务商）与手动刷新会并发，响应顺序没有保证，
@@ -207,6 +228,26 @@ export function SettingsModelsSection({
 
   return (
     <>
+      {/* 演示模式下的「一键快选」（#4）：正在看示例结果的人想换真实模型时，
+          不必先在 13 个厂商里挑。点一下直接切到对应表单，Key 获取链接就在下面。 */}
+      {provider === 'demo' ? (
+        <div className="form-row">
+          <label>{t('从哪个模型开始？')}</label>
+          <div className="provider-quick-picks">
+            {QUICK_PICKS.map((item) => (
+              <Button
+                key={item.id}
+                type="button"
+                className="provider-quick-pick"
+                onClick={() => changeProviderWithListReset(item.id)}
+              >
+                <strong>{t(item.title)}</strong>
+                <span>{t(item.note)}</span>
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="form-row" id="settings-models">
         <label>
           {t('模型服务')}
@@ -236,7 +277,7 @@ export function SettingsModelsSection({
         <>
           <div className="form-row">
             <label>Base URL</label>
-            <input
+            <Field
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
               placeholder={preset?.baseUrl || 'https://…/v1'}
@@ -246,16 +287,18 @@ export function SettingsModelsSection({
 
           <div className="form-row">
             <label>{t('模型')}</label>
-            <div className="form-row-inline">
-              <input
+            {/* 只呈现一个入口（#4）：默认是可搜索下拉；点「自定义模型 ID」换成文本输入，
+                两态互斥，不再出现「左右两个模型框到底填哪个」的困惑。 */}
+            {customModel ? (
+              <Field
                 value={model}
                 onChange={(event) => setModel(event.target.value)}
                 placeholder={t('模型 ID')}
-                list="model-suggestions"
                 spellCheck={false}
+                autoFocus
               />
+            ) : (
               <Select
-                className="filter-select"
                 value={model}
                 onChange={setModel}
                 ariaLabel={t('选择模型')}
@@ -264,29 +307,31 @@ export function SettingsModelsSection({
                 searchPlaceholder={t('搜索模型…')}
                 options={modelOptions.map((id) => ({ value: id, label: id }))}
               />
-            </div>
-            <datalist id="model-suggestions">
-              {modelOptions.map((id) => (
-                <option key={id} value={id} />
-              ))}
-            </datalist>
+            )}
             <div className="model-list-tools">
-              <button
+              <Button
+                type="button"
+                className="text-button"
+                onClick={() => setCustomModel((value) => !value)}
+              >
+                {customModel ? t('从列表中选择') : t('自定义模型 ID')}
+              </Button>
+              <Button
                 type="button"
                 className="text-button"
                 onClick={() => void refreshModels(true)}
                 disabled={modelListLoading}
               >
                 {modelListLoading ? t('正在读取模型…') : t('从服务刷新模型列表')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 className="text-button"
                 onClick={() => void detectLocalModels()}
                 disabled={detectingLocal}
               >
                 {detectingLocal ? t('正在检测…') : t('检测本机模型')}
-              </button>
+              </Button>
               <span className="field-hint">
                 {modelListError
                   ? modelListError
@@ -299,13 +344,32 @@ export function SettingsModelsSection({
 
           <div className="form-row">
             <label>API Key</label>
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              placeholder={settings.apiKeyConfigured ? `${t('已保存')} ${settings.apiKeyHint}${t('，留空则不修改')}` : t('粘贴 API Key')}
-              spellCheck={false}
-            />
+            <div className="api-key-field">
+              <Field
+                type={showKey ? 'text' : 'password'}
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                // 误粘的首尾空格/换行肉眼不可见，却是「Key 无效」最常见的原因（#4）：
+                // 失焦时直接裁掉，用户看到的和保存的就是同一个值。
+                onBlur={(event) => setApiKey(event.target.value.trim())}
+                placeholder={
+                  settings.apiKeyConfigured
+                    ? `${t('已保存')} ${groupDigits(settings.apiKeyHint)}${t('，留空则不修改')}`
+                    : t('粘贴 API Key')
+                }
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <Button
+                type="button"
+                className="icon-button api-key-toggle"
+                aria-label={showKey ? t('隐藏 API Key') : t('显示 API Key')}
+                title={showKey ? t('隐藏 API Key') : t('显示 API Key')}
+                onClick={() => setShowKey((value) => !value)}
+              >
+                <Icon name={showKey ? 'eyeOff' : 'eye'} size={16} />
+              </Button>
+            </div>
             {preset?.keyUrl ? (
               <p className="field-hint key-link-row">
                 <span>{t('获取地址')}</span>
@@ -314,13 +378,13 @@ export function SettingsModelsSection({
                 <a className="key-link" href={preset.keyUrl} target="_blank" rel="noreferrer">
                   {preset.keyUrl}
                 </a>
-                <button
+                <Button
                   type="button"
                   className="text-button"
                   onClick={() => void copyKeyUrl(preset.keyUrl)}
                 >
                   {keyUrlCopied ? t('已复制') : t('复制链接')}
-                </button>
+                </Button>
               </p>
             ) : null}
             <p className={`field-hint${settings.apiKeyStorage === 'plain' ? ' is-warning' : ''}`}>
@@ -332,9 +396,9 @@ export function SettingsModelsSection({
           <div className="form-row settings-advanced">
             <label>{t('任务模型覆盖')}</label>
             <div className="task-model-grid">
-              <input value={notesModel} onChange={(event) => setNotesModel(event.target.value)} placeholder={t('读薄模型（留空用默认）')} list="model-suggestions" spellCheck={false} />
-              <input value={composeModel} onChange={(event) => setComposeModel(event.target.value)} placeholder={t('成稿模型（留空用默认）')} list="model-suggestions" spellCheck={false} />
-              <input value={labModel} onChange={(event) => setLabModel(event.target.value)} placeholder={t('工作台模型（留空用默认）')} list="model-suggestions" spellCheck={false} />
+              <ModelField value={notesModel} onChange={setNotesModel} placeholder={t('读薄模型（留空用默认）')} suggestions={modelOptions} />
+              <ModelField value={composeModel} onChange={setComposeModel} placeholder={t('成稿模型（留空用默认）')} suggestions={modelOptions} />
+              <ModelField value={labModel} onChange={setLabModel} placeholder={t('工作台模型（留空用默认）')} suggestions={modelOptions} />
             </div>
             <p className="field-hint">{t('只覆盖模型 ID，Base URL 和 Key 继续使用上面的服务商。')}</p>
           </div>
@@ -345,7 +409,7 @@ export function SettingsModelsSection({
                 {priceModels.map((id) => (
                   <div className="price-row" key={id}>
                     <span className="price-model">{id}</span>
-                    <input
+                    <Field
                       value={aiPricing[id]?.input ?? ''}
                       onChange={(event) => {
                         const value = event.target.value
@@ -358,7 +422,7 @@ export function SettingsModelsSection({
                       placeholder={t('输入 ¥/百万 token')}
                       aria-label={`${id} ${t('输入价格')}`}
                     />
-                    <input
+                    <Field
                       value={aiPricing[id]?.output ?? ''}
                       onChange={(event) => {
                         const value = event.target.value
@@ -383,15 +447,9 @@ export function SettingsModelsSection({
           <div className="form-row settings-advanced">
             <label>{t('月度 AI 预算')}</label>
             <div className="task-model-grid">
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={aiBudgetEnabled}
-                  onChange={(event) => setAiBudgetEnabled(event.target.checked)}
-                />
-                <span>{t('超出后停止调用模型')}</span>
-              </label>
-              <input
+              <Checkbox className="checkbox-label" checked={aiBudgetEnabled} onChange={(next) => setAiBudgetEnabled(next)} label={t('超出后停止调用模型')} />
+              <Field
+                className="short-number"
                 value={aiBudgetMonthly}
                 onChange={(event) => setAiBudgetMonthly(event.target.value)}
                 inputMode="decimal"

@@ -41,7 +41,7 @@
 }
 
 .note-group .note-time {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 
 .note-group .note-actions {
@@ -51,12 +51,12 @@
 
 .note-group .note-actions .text-button {
   padding: 1px 0;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .note-group .note-section {
   margin: 6px 0 0;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .note-group .note-title {
@@ -104,12 +104,12 @@
   margin-top: 8px;
   padding: 7px 8px;
   border-radius: var(--radius-xs);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   line-height: 1.6;
 }
 .note-group .quote-label,
 .note-group .verify-chip {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .note-group .tag-row {
@@ -118,22 +118,22 @@
 }
 .note-group .tag {
   padding: 1px 6px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .note-group .backlinks {
   gap: 4px;
   margin-top: 8px;
   padding-top: 6px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .note-group .note-role {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   line-height: 1.55;
 }
 .note-group .note-role span {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
 .note-group .note-divergences {
@@ -205,7 +205,7 @@
 }
 
 .condensed-title {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-soft);
   letter-spacing: 0.06em;
@@ -217,14 +217,14 @@
   border-radius: 999px;
   background: var(--paper-3);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
 .condensed-export {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--text-11);
   white-space: nowrap;
 }
 
@@ -237,7 +237,7 @@
 }
 
 .condensed-head .text-button {
-  font-size: 11px;
+  font-size: var(--text-11);
   letter-spacing: 0;
   color: var(--muted);
   white-space: nowrap;
@@ -251,7 +251,7 @@
 }
 .condensed-head .export-check {
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--text-11);
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -454,8 +454,8 @@
   width: 100%;
   margin-top: 8px;
   padding: 7px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-8);
   background: var(--white);
   color: var(--ink);
   font: inherit;
@@ -468,7 +468,7 @@
 .note-save-hint {
   margin-left: auto;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 
 /* ─── 可读性下限与点击热区 ──────────────────────────────── */
@@ -476,28 +476,28 @@
 .kind-badge,
 .author-badge,
 .importance-badge {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .note-time {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .note-group .kind-badge,
 .note-group .author-badge,
 .note-group .importance-badge {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .note-group .note-time {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .note-group .quote-label,
 .note-group .verify-chip {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .note-group .tag {
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .note-group .note-actions .text-button {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 
 .text-button,
@@ -533,27 +533,10 @@
 /* 夜间主题的 token 块已收拢到 010-foundation.css（与其他主题放在一起，新增 token 时不会漏掉
    深色那一套）。这里只保留夜间特有的、依赖具体组件的派生规则。 */
 
-/* 250 顶栏的接触影用的是品牌暖灰 rgba(43,33,22,…)——深色底上几乎不可见，夜间换成
-   纯黑一档，保住顶栏与阅读区的分界。 */
-html.theme-night .topbar {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.35);
-}
-html.theme-night .code-block {
-  /* 与 010-foundation.css 夜间块的 --code-surface/--code-ink 同一暗调：
-     代码 surface/ink 家族已收敛为 --code-surface/--code-ink 一组，这里只覆盖组件作用域。 */
-  --code-surface: #1d1b18;
-  --code-head-bg: #25221e;
-  --code-ink: #e7e0d2;
-  --code-muted: #a59d8e;
-  --code-line: #3a352d;
-  --hljs-comment: #8b8375;
-  --hljs-keyword: #e6a07a;
-  --hljs-string: #9fd0b3;
-  --hljs-number: #e0c07a;
-  --hljs-title: #8fb4f0;
-  --hljs-builtin: #c4a6e8;
-  --hljs-meta: #b8ad9a;
-}
+/* 顶栏阴影已归位到 --shadow-topbar（夜间在 010 的 theme-night 块里换纯黑一档），
+   不再需要这里覆盖整条 box-shadow。 */
+/* 代码块夜间整族已归位到 010-foundation.css 的 html.theme-night 块。220 的 .code-block
+   只声明浅色派生值，夜间由 :root 层级覆盖。 */
 html.theme-night .code-block-action:hover {
   background: rgba(255, 255, 255, 0.09);
   color: #f2ebdd;
@@ -584,7 +567,7 @@ html.theme-night .xhs-thumb img {
 .topbar-more-label {
   padding: 4px 10px 2px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.12em;
 }
 .topbar-more-sep {
@@ -592,21 +575,26 @@ html.theme-night .xhs-thumb img {
   margin: 4px 6px;
   background: var(--line);
 }
-/* 首次进入的一次性提示：贴住「更多」按钮下方，虚线左边线暗示它属于这个入口。 */
+/* 首次进入的一次性提示：贴住「更多」按钮下方左对齐（按钮位于顶栏偏左，right:0 会把收缩盒
+   挤出左边界或压成一字一行），白底浮层 + 轻影，避免与顶部通知碰撞。 */
 .topbar-hint {
   position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  top: calc(100% + 8px);
+  left: 0;
+  right: auto;
   z-index: var(--z-sticky);
-  max-width: 220px;
-  padding: 6px 10px;
-  border-left: 2px solid var(--accent);
-  border-radius: 4px;
-  background: var(--paper-3);
+  width: max-content;
+  max-width: min(280px, 72vw);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 2.5px solid var(--accent);
+  border-radius: var(--radius-8);
+  background: var(--white);
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: var(--text-11);
   line-height: 1.5;
-  box-shadow: var(--shadow-sm);
+  white-space: normal;
+  box-shadow: var(--shadow-md);
   pointer-events: none;
 }
 
@@ -646,11 +634,11 @@ html.theme-night .xhs-thumb img {
   gap: 2px;
   padding: 8px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: transparent;
   color: var(--ink-soft);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-base);
   text-align: left;
   cursor: pointer;
 }
@@ -661,7 +649,7 @@ html.theme-night .xhs-thumb img {
 }
 .reader-listen-items button span {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 
 /* ─── 划词工具条「更多」━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -689,7 +677,7 @@ html.theme-night .xhs-thumb img {
 .notes-empty-hint,
 .stats-firstrun-hint {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 
 /* 章节头「更多」从 11 项增到 14 项（排版 / 编辑正文 / 理解图片并入），菜单整体高约 520px。
@@ -707,7 +695,7 @@ html.theme-night .xhs-thumb img {
   max-width: 640px;
   margin: 26px auto 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.75;
   text-align: center;
 }
@@ -723,7 +711,7 @@ html.theme-night .xhs-thumb img {
 }
 .key-link {
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   text-decoration: underline;
   text-underline-offset: 2px;
   word-break: break-all;
@@ -741,7 +729,7 @@ html.theme-night .xhs-thumb img {
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.04em;
   vertical-align: 1px;
 }

@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -561,9 +562,9 @@ export function XhsCarouselDialog({
                     : t('还没有可排的知识点')}
             </p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="xhs-layout">
@@ -589,49 +590,49 @@ export function XhsCarouselDialog({
                   {currentPreview ? <img src={currentPreview} alt={`${t('小红书图文第')} ${index + 1} ${t('页')}`} /> : <span>{t('正在排版…')}</span>}
                 </div>
                 <div className="xhs-pager">
-                  <button
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => setIndex((current) => Math.max(0, current - 1))}
                     disabled={index === 0}
                   >
                     {t('上一张')}
-                  </button>
+                  </Button>
                   <span>
                     {String(index + 1).padStart(2, '0')} / {String(previews.length).padStart(2, '0')}
                   </span>
-                  <button
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => setIndex((current) => Math.min(previews.length - 1, current + 1))}
                     disabled={index >= previews.length - 1}
                   >
                     {t('下一张')}
-                  </button>
+                  </Button>
                 </div>
                 <div className="xhs-preview-actions">
-                  <button
+                  <Button
                     type="button"
                     className="primary-button small"
                     onClick={() => void copyCurrent()}
                     disabled={busy !== null || !currentPreview}
                   >
                     {busy === 'copy' ? t('复制中…') : t('复制当前页')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => void saveCurrent()}
                     disabled={busy !== null || !currentPreview}
                   >
                     {busy === 'save-one' ? t('保存中…') : t('保存当前页')}
-                  </button>
+                  </Button>
                 </div>
                 {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
                 {actionError ? <div className="inline-error" role="alert">{actionError}</div> : null}
                 <div className="xhs-thumbs" aria-label={t('小红书图文页')}>
                   {previews.map((url, pageIndex) => (
-                    <button
+                    <Button
                       key={pageIndex}
                       type="button"
                       className={`xhs-thumb${pageIndex === index ? ' active' : ''}`}
@@ -640,7 +641,7 @@ export function XhsCarouselDialog({
                     >
                       <img src={url} alt="" />
                       <span>{String(pageIndex + 1).padStart(2, '0')}</span>
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </>
@@ -658,20 +659,20 @@ export function XhsCarouselDialog({
               <div className="xhs-control-group">
                 <span className="xhs-control-label">{t('范围')}</span>
                 <div className="share-segmented">
-                  <button
+                  <Button
                     type="button"
                     className={scope === 'chapter' ? 'active' : ''}
                     onClick={() => switchScope('chapter')}
                   >
                     {t('这一章')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
                     className={scope === 'book' ? 'active' : ''}
                     onClick={() => switchScope('book')}
                   >
                     {t('整本书')}
-                  </button>
+                  </Button>
                 </div>
                 {scope === 'chapter' ? (
                   <Select
@@ -693,12 +694,12 @@ export function XhsCarouselDialog({
             <div className="xhs-control-group">
               <span className="xhs-control-label">{t('篇幅')}</span>
               <div className="share-segmented">
-                <button type="button" className={!concise ? 'active' : ''} onClick={() => setConcise(false)}>
+                <Button type="button" className={!concise ? 'active' : ''} onClick={() => setConcise(false)}>
                   {t('全部知识点')}
-                </button>
-                <button type="button" className={concise ? 'active' : ''} onClick={() => setConcise(true)}>
+                </Button>
+                <Button type="button" className={concise ? 'active' : ''} onClick={() => setConcise(true)}>
                   {t('精选 7 条')}
-                </button>
+                </Button>
               </div>
               <p className="share-hint">
                 {t('精选会挑出更适合作为观点的卡片，排成一条叙事线；完整版会排进全部知识点。')}
@@ -708,16 +709,16 @@ export function XhsCarouselDialog({
             <div className="share-field">
               <div className="share-field-head">
                 <span>{t('封面标题')}</span>
-                <button
+                <Button
                   type="button"
                   className="text-button"
                   onClick={() => void suggestTitle()}
                   disabled={titleBusy || loading || notes.length === 0}
                 >
                   {titleBusy ? t('起标题中…') : t('AI 起标题')}
-                </button>
+                </Button>
               </div>
-              <input
+              <Field
                 value={title}
                 onChange={(event) => {
                   setTitle(event.target.value)
@@ -734,7 +735,7 @@ export function XhsCarouselDialog({
               <h3>{t('样式')}</h3>
             <label className="share-field">
               {t('署名 / 品牌（可选）')}
-              <input
+              <Field
                 value={brand}
                 onChange={(event) => {
                   setBrand(event.target.value)
@@ -751,15 +752,15 @@ export function XhsCarouselDialog({
             <div className="xhs-control-group">
               <span className="xhs-control-label">{t('主题')}</span>
               <div className="share-segmented compact">
-                <button type="button" className={theme === 'paper' ? 'active' : ''} onClick={() => setTheme('paper')}>
+                <Button type="button" className={theme === 'paper' ? 'active' : ''} onClick={() => setTheme('paper')}>
                   {t('纸')}
-                </button>
-                <button type="button" className={theme === 'ink' ? 'active' : ''} onClick={() => setTheme('ink')}>
+                </Button>
+                <Button type="button" className={theme === 'ink' ? 'active' : ''} onClick={() => setTheme('ink')}>
                   {t('墨')}
-                </button>
-                <button type="button" className={theme === 'sage' ? 'active' : ''} onClick={() => setTheme('sage')}>
+                </Button>
+                <Button type="button" className={theme === 'sage' ? 'active' : ''} onClick={() => setTheme('sage')}>
                   {t('苔绿')}
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -786,14 +787,14 @@ export function XhsCarouselDialog({
             <div className="xhs-audit">
               <div className="xhs-audit-head">
                 <strong>{t('原书覆盖检查')}</strong>
-                <button
+                <Button
                   type="button"
                   className="ghost-button small"
                   onClick={() => void runCoverageAudit()}
                   disabled={auditBusy || !plan || plan.cards.length === 0}
                 >
                   {auditBusy ? t('检查中…') : t('用 AI 检查漏点')}
-                </button>
+                </Button>
               </div>
               <p className="share-hint">
                 {t('覆盖报告只统计已有卡片。AI 检查按每章前 1 万字符、全书最多 3.6 万字符抽取原文找漏点；补漏卡只用于本次图文，不写入笔记。')}
@@ -810,9 +811,9 @@ export function XhsCarouselDialog({
                     </div>
                   ))}
                   {audit.missing.length > 0 ? (
-                    <button type="button" className="text-button" onClick={addMissingToPlan}>
+                    <Button type="button" className="text-button" onClick={addMissingToPlan}>
                       {t('把')} {audit.missing.length} {t('条补漏加入本次图文')}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               ) : null}
@@ -828,14 +829,14 @@ export function XhsCarouselDialog({
             </section>
 
             <div className="xhs-save-bar">
-            <button
+            <Button
               type="button"
               className="primary-button"
               onClick={() => void saveAll()}
               disabled={busy !== null || !plan || plan.totalCards === 0 || previews.length === 0}
             >
               {busy === 'save-all' ? t('保存中…') : `${t('保存全部')} ${previews.length || 0} ${t('张 PNG')}`}
-            </button>
+            </Button>
             </div>
             {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
           </div>

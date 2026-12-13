@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { memo, useEffect, useMemo, useState, type JSX } from 'react'
 
@@ -120,9 +121,9 @@ export const TextDiffDialog = memo(function TextDiffDialog({
               {onApply ? t('应用后只替换选中的片段，原版本仍保留。') : t('只比较文本内容，不修改任何版本。')}
             </p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="version-diff-controls">
@@ -143,14 +144,14 @@ export const TextDiffDialog = memo(function TextDiffDialog({
             if (block.type === 'gap') {
               return (
                 <div key={block.key} className="diff-line is-collapsed">
-                  <button
+                  <Button
                     type="button"
                     className="text-button small"
                     onClick={() => toggleGap(block.start)}
                     aria-expanded={block.expanded}
                   >
                     {block.count} {t('行未变')} · {block.expanded ? t('收起') : t('展开')}
-                  </button>
+                  </Button>
                 </div>
               )
             }
@@ -169,13 +170,13 @@ export const TextDiffDialog = memo(function TextDiffDialog({
             {noChange ? t('内容没有变化，无需应用改写。') : t('确认后只替换选中的片段。')}
           </span>
           <div className="modal-footer-actions">
-            <button type="button" className="ghost-button" onClick={onClose}>
+            <Button type="button" className="ghost-button" onClick={onClose}>
               {t('取消')}
-            </button>
+            </Button>
             {onApply ? (
-              <button type="button" className="primary-button" onClick={onApply} disabled={noChange}>
+              <Button type="button" className="primary-button" onClick={onApply} disabled={noChange}>
                 {applyLabel ?? t('应用改写')}
-              </button>
+              </Button>
             ) : null}
           </div>
         </div>

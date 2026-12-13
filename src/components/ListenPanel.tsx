@@ -1,3 +1,5 @@
+import { AudioPlayer, Button, TextArea } from './Controls.js'
+import { Checkbox } from './Checkbox.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -15,6 +17,7 @@ import { estimateSpeechCost } from '../lib/tts-cost.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { EmptyState } from './EmptyState.js'
 import { PublicationRecordPanel } from './PublishDialog.js'
 import { Select } from './Select.js'
 
@@ -1097,10 +1100,10 @@ export function ListenPanel({
           </span>
         </div>
         <div className="listen-mini-actions">
-          <button type="button" className="ghost-button small" onClick={() => jump(index - 1)} disabled={index === 0}>
+          <Button type="button" className="ghost-button small" onClick={() => jump(index - 1)} disabled={index === 0}>
             {t('上一句')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className="primary-button small"
             onClick={() => void toggle()}
@@ -1108,21 +1111,21 @@ export function ListenPanel({
             title={configured ? undefined : t('还没有可用的语音合成：配置千问 TTS Key，或使用 macOS 内置语音。')}
           >
             {audioLoading ? t('生成中…') : !playing ? t('播放') : paused ? t('继续') : t('暂停')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => jump(index + 1)}
             disabled={index >= segments.length - 1}
           >
             {t('下一句')}
-          </button>
-          <button type="button" className="ghost-button small" onClick={() => setMinimized(false)}>
+          </Button>
+          <Button type="button" className="ghost-button small" onClick={() => setMinimized(false)}>
             {t('展开')}
-          </button>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          </Button>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
       </div>
     )
@@ -1156,10 +1159,10 @@ export function ListenPanel({
             </div>
           ) : null}
           <div className="listen-controls">
-            <button type="button" className="ghost-button small" onClick={() => jump(index - 1)} disabled={index === 0}>
+            <Button type="button" className="ghost-button small" onClick={() => jump(index - 1)} disabled={index === 0}>
               {t('上一句')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="primary-button small"
               onClick={() => void toggle()}
@@ -1167,15 +1170,15 @@ export function ListenPanel({
               title={configured ? undefined : t('还没有可用的语音合成：配置千问 TTS Key，或使用 macOS 内置语音。')}
             >
               {audioLoading ? t('生成中…') : !playing ? t('播放') : paused ? t('继续') : t('暂停')}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               className="ghost-button small"
               onClick={() => jump(index + 1)}
               disabled={index >= segments.length - 1}
             >
               {t('下一句')}
-            </button>
+            </Button>
             <Select
               className="listen-speed"
               value={String(speed)}
@@ -1188,22 +1191,14 @@ export function ListenPanel({
                 { value: '1.5', label: '1.5×' },
               ]}
             />
-            <label className="listen-prefetch">
-              <input
-                type="checkbox"
-                checked={prefetch}
-                onChange={(event) => {
-                  const next = event.target.checked
+            <Checkbox className="listen-prefetch" checked={prefetch} onChange={(next) => {
                   setPrefetch(next)
                   try {
                     localStorage.setItem('reading-notes-tts-prefetch', next ? 'on' : 'off')
                   } catch {
                     // 忽略。
                   }
-                }}
-              />
-              {t('预取下一句')}
-            </label>
+                }} label={t('预取下一句')} />
             <span className="listen-timer">
               <span className="listen-timer-label">{t('定时')}</span>
               <Select
@@ -1223,12 +1218,12 @@ export function ListenPanel({
                 ]}
               />
             </span>
-            <button type="button" className="icon-button" onClick={() => setMinimized(true)} aria-label={t('最小化')}>
+            <Button type="button" className="icon-button" onClick={() => setMinimized(true)} aria-label={t('最小化')}>
               –
-            </button>
-            <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+            </Button>
+            <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
               <CloseIcon />
-            </button>
+            </Button>
           </div>
         </div>
 
@@ -1291,12 +1286,12 @@ export function ListenPanel({
                 />
               </label>
               {exporting ? (
-                <button type="button" className="ghost-button small" onClick={cancelFullAudio}>
+                <Button type="button" className="ghost-button small" onClick={cancelFullAudio}>
                   {t('取消')}
-                </button>
+                </Button>
               ) : (
                 <>
-                  <button
+                  <Button
                     type="button"
                     className="ghost-button small"
                     onClick={() => void generateFullAudio()}
@@ -1304,42 +1299,42 @@ export function ListenPanel({
                     title={!configured ? t('还没有可用的语音合成') : undefined}
                   >
                     {t('生成整章音频')}
-                  </button>
+                  </Button>
                   {episodes && episodes.length > 1 && !exporting ? (
-                    <button
+                    <Button
                       type="button"
                       className="ghost-button small"
                       onClick={() => void generateBookPodcastAudio()}
                       disabled={bookAudioBusy || !qwenConfigured}
                     >
                       {bookAudioBusy ? t('生成中…') : t('整本打包导出')}
-                    </button>
+                    </Button>
                   ) : null}
                   {podcastCtx?.run?.mode === 'script-audio' && !exporting && !bookAudioBusy ? (
                     <>
-                      <button
+                      <Button
                         type="button"
                         className="text-button"
                         onClick={() => void exportRunAudio(podcastCtx.chapterId)}
                       >
                         {t('导出本集 MP3')}
-                      </button>
-                      <button type="button" className="text-button" onClick={() => void exportRunAudio('book')}>
+                      </Button>
+                      <Button type="button" className="text-button" onClick={() => void exportRunAudio('book')}>
                         {t('导出整本 MP3')}
-                      </button>
+                      </Button>
                     </>
                   ) : null}
                 </>
               )}
               {fullAudioUrl && fullAudioBase64 ? (
-                <button type="button" className="ghost-button small" onClick={() => void saveFullAudio()}>
+                <Button type="button" className="ghost-button small" onClick={() => void saveFullAudio()}>
                   {t('保存 WAV')}
-                </button>
+                </Button>
               ) : null}
               {fullAudioMp3Base64 ? (
-                <button type="button" className="ghost-button small" onClick={() => void saveFullAudioMp3()}>
+                <Button type="button" className="ghost-button small" onClick={() => void saveFullAudioMp3()}>
                   {t('保存 MP3')}
-                </button>
+                </Button>
               ) : null}
             </div>
           </div>
@@ -1352,7 +1347,7 @@ export function ListenPanel({
             </div>
           ) : null}
           {fullAudioUrl ? (
-            <audio className="listen-full-audio-player" controls src={fullAudioUrl} preload="metadata" />
+            <AudioPlayer key={fullAudioUrl} src={fullAudioUrl} />
           ) : null}
           {fullAudioDuration > 0 ? <span className="listen-full-audio-meta">{t('约')} {Math.ceil(fullAudioDuration / 60)} {t('分钟')}</span> : null}
           {audioSaved ? (
@@ -1384,13 +1379,13 @@ export function ListenPanel({
 
         {podcastCtx ? (
           <div className="listen-podcast-actions">
-            <button type="button" className="text-button" onClick={startEditing} disabled={editing}>
+            <Button type="button" className="text-button" onClick={startEditing} disabled={editing}>
               {editing ? t('编辑中…') : t('编辑脚本')}
-            </button>
+            </Button>
             {onPodcastWholeBook ? (
-              <button type="button" className="text-button" onClick={onPodcastWholeBook}>
+              <Button type="button" className="text-button" onClick={onPodcastWholeBook}>
                 {t('整本书播客化')}
-              </button>
+              </Button>
             ) : null}
           </div>
         ) : null}
@@ -1398,7 +1393,7 @@ export function ListenPanel({
         <div className="listen-body">
           {editing ? (
             <div className="listen-script-edit">
-              <textarea
+              <TextArea
                 className="listen-script-textarea"
                 value={draft}
                 rows={16}
@@ -1411,16 +1406,16 @@ export function ListenPanel({
                 </p>
               ))}
               <div className="listen-script-edit-actions">
-                <button type="button" className="primary-button small" onClick={() => void saveDraft()}>
+                <Button type="button" className="primary-button small" onClick={() => void saveDraft()}>
                   {t('保存脚本')}
-                </button>
-                <button type="button" className="ghost-button small" onClick={() => setEditing(false)}>
+                </Button>
+                <Button type="button" className="ghost-button small" onClick={() => setEditing(false)}>
                   {t('取消')}
-                </button>
+                </Button>
               </div>
             </div>
           ) : segments.length === 0 ? (
-            <p className="listen-empty">{t('这一章没有可朗读的文字。')}</p>
+            <EmptyState className="listen-empty" scene="listen" size={72} hint={t('这一章没有可朗读的文字。')} />
           ) : (
             segments.map((segment, segmentIndex) => {
               const isTurnEnd =
@@ -1429,7 +1424,7 @@ export function ListenPanel({
                 (segmentIndex === segments.length - 1 || segments[segmentIndex + 1]?.speaker !== segment.speaker)
               return (
                 <div className={`listen-sentence-row${segmentIndex === index ? ' is-current' : ''}`} key={segmentIndex}>
-                  <button
+                  <Button
                     ref={segmentIndex === index ? currentRef : undefined}
                     type="button"
                     className={`listen-sentence${segmentIndex === index ? ' is-current' : ''}`}
@@ -1439,9 +1434,9 @@ export function ListenPanel({
                       <span className={`listen-speaker speaker-${segment.speaker.toLowerCase()}`}>{segment.speaker}</span>
                     ) : null}
                     <span className="listen-sentence-text">{segment.text}</span>
-                  </button>
+                  </Button>
                   {isTurnEnd ? (
-                    <button
+                    <Button
                       type="button"
                       className="listen-turn-regen text-button"
                       disabled={regenBusy !== null}
@@ -1449,7 +1444,7 @@ export function ListenPanel({
                       onClick={() => void regenerateTurn(segmentIndex)}
                     >
                       {regenBusy !== null ? t('重做中…') : t('重新生成此段')}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               )

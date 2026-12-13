@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
@@ -193,11 +194,11 @@ export function LabDuplicateCards(): JSX.Element {
             ? `${t('已合并')} ${done} ${t('组卡片。')}`
             : t('只扫描同一章里的知识点 / 论点卡片；跨章相近内容不会被合并。合并后保留左边这张。')}
         </span>
-        <button type="button" className="ghost-button small" onClick={() => void load()} disabled={loading}>
+        <Button type="button" className="ghost-button small" onClick={() => void load()} disabled={loading}>
           {loading ? t('扫描中…') : t('重新扫描')}
-        </button>
+        </Button>
         {loading ? (
-          <button
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => {
@@ -208,7 +209,7 @@ export function LabDuplicateCards(): JSX.Element {
             }}
           >
             {t('取消')}
-          </button>
+          </Button>
         ) : null}
       </div>
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
@@ -239,14 +240,14 @@ export function LabDuplicateCards(): JSX.Element {
                 <p className="lab-dedupe-preview">{pair.mergePreview}</p>
               </div>
             </div>
-            <button
+            <Button
               type="button"
               className="primary-button small"
               onClick={() => void merge(pair)}
               disabled={merging !== null || loading}
             >
               {merging === pairKey(pair) ? t('合并中…') : t('合并为一条')}
-            </button>
+            </Button>
           </article>
         ))}
       </div>

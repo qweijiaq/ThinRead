@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { type JSX, type ReactNode } from 'react'
 
@@ -106,7 +107,7 @@ export function DialogShell({
             <h2>{title}</h2>
             {subtitle ? <p className={subtitleClassName}>{subtitle}</p> : null}
           </div>
-          <button
+          <Button
             type="button"
             className="icon-button dialog-close"
             onClick={onClose}
@@ -114,7 +115,7 @@ export function DialogShell({
             aria-label={closeLabel ?? t('关闭')}
           >
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         {error ? <div className="inline-error" role="alert">{error}</div> : null}

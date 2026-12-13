@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent } from 'react'
@@ -914,27 +915,27 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
         <div className="relation-head-actions">
           {graph ? (
             <>
-              <button type="button" className="ghost-button small" onClick={() => void exportGraph()}>
+              <Button type="button" className="ghost-button small" onClick={() => void exportGraph()}>
                 {t('导出 Markdown')}
-              </button>
-              <button type="button" className="ghost-button small" onClick={() => void copyMermaid()}>
+              </Button>
+              <Button type="button" className="ghost-button small" onClick={() => void copyMermaid()}>
                 {t('导出 Mermaid')}
-              </button>
-              <button type="button" className="ghost-button small" onClick={() => void exportImage()} disabled={imageBusy}>
+              </Button>
+              <Button type="button" className="ghost-button small" onClick={() => void exportImage()} disabled={imageBusy}>
                 {imageBusy ? t('导出中…') : t('导出图片')}
-              </button>
-              <button type="button" className="ghost-button small" onClick={() => setFullscreen((value) => !value)}>
+              </Button>
+              <Button type="button" className="ghost-button small" onClick={() => setFullscreen((value) => !value)}>
                 {fullscreen ? t('退出全屏') : t('全屏')}
-              </button>
+              </Button>
             </>
           ) : null}
-          <button type="button" className="primary-button small" onClick={() => void generate()} disabled={busy}>
+          <Button type="button" className="primary-button small" onClick={() => void generate()} disabled={busy}>
             {busy ? t('抽取中…') : graph ? t('重新生成') : t('生成关系图')}
-          </button>
+          </Button>
           {busy ? (
-            <button type="button" className="ghost-button small" onClick={() => void bridge.cancelLab()}>
+            <Button type="button" className="ghost-button small" onClick={() => void bridge.cancelLab()}>
               {t('取消')}
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>
@@ -949,13 +950,13 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
             <span className="relation-genre">{graph.genre}</span>
             <strong>{graph.title}</strong>
             <span>{graph.nodes.length} {t('个节点')} · {graph.edges.length} {t('条关系')}</span>
-            <button
+            <Button
               type="button"
               className="text-button"
               onClick={() => setLayoutKey((value) => value + 1)}
             >
               {t('重新布局')}
-            </button>
+            </Button>
           </div>
           {graph.summary ? <p className="relation-summary">{graph.summary}</p> : null}
           {graph.plot ? (
@@ -979,9 +980,9 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
           <div className="relation-body">
             <div className="relation-canvas" ref={canvasRef}>
               <div className="relation-canvas-tools">
-                <button type="button" onClick={() => zoomBy(1.18)} aria-label={t('放大')}>＋</button>
-                <button type="button" onClick={() => zoomBy(0.85)} aria-label={t('缩小')}>−</button>
-                <button type="button" onClick={fitGraph} aria-label={t('全图')}>{t('全图')}</button>
+                <Button type="button" onClick={() => zoomBy(1.18)} aria-label={t('放大')}>＋</Button>
+                <Button type="button" onClick={() => zoomBy(0.85)} aria-label={t('缩小')}>−</Button>
+                <Button type="button" onClick={fitGraph} aria-label={t('全图')}>{t('全图')}</Button>
                 <span>{Math.round(zoom * 100)}%</span>
               </div>
               <ReactFlow
@@ -1011,7 +1012,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
                   zoomable
                   style={{ width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT }}
                   bgColor="var(--paper-2)"
-                  maskColor="rgba(251, 248, 241, 0.66)"
+                  maskColor="var(--minimap-mask)"
                   nodeColor={minimapColor}
                   nodeStrokeColor={minimapStroke}
                   nodeStrokeWidth={2}
@@ -1038,9 +1039,9 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
                       </small>
                     ) : null}
                   </div>
-                  <button type="button" className="icon-button" onClick={clearSelection} aria-label={t('关闭关系详情')}>
+                  <Button type="button" className="icon-button" onClick={clearSelection} aria-label={t('关闭关系详情')}>
                     <CloseIcon />
-                  </button>
+                  </Button>
                 </div>
               ) : null}
             </div>
@@ -1077,7 +1078,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
                     <span>{t('关系')}</span>
                     {selectedRelations.length === 0 ? <p className="muted">{t('还没有连接到其他节点。')}</p> : null}
                     {selectedRelations.map(({ id, edge, label, other }) => (
-                      <button
+                      <Button
                         key={id}
                         type="button"
                         onClick={() => other && selectAndFocus(other.id)}
@@ -1086,7 +1087,7 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
                         <span>{other?.label ?? t('未知节点')}</span>
                         {edge.description ? <em>{edge.description}</em> : null}
                         {edge.chapters?.length ? <small>{t('出处：')}{edge.chapters.join('、')}</small> : null}
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </>
@@ -1111,9 +1112,9 @@ export function LabRelationGraph({ bookId, bookTitle }: LabRelationGraphProps): 
       ) : (
         <div className="relation-empty">
           <p>{t('历史、传记和侦探故事最适合看人物关系：谁和谁结盟、谁在隐瞒、哪件事改变了局面。')}</p>
-          <button type="button" className="primary-button small" onClick={() => void generate()} disabled={busy}>
+          <Button type="button" className="primary-button small" onClick={() => void generate()} disabled={busy}>
             {busy ? t('抽取中…') : t('生成人物关系图')}
-          </button>
+          </Button>
         </div>
       )}
     </div>

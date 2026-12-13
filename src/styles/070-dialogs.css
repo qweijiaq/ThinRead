@@ -63,8 +63,9 @@
   -webkit-backdrop-filter: blur(5px);
   animation: dialog-backdrop-in var(--dur-fast) var(--ease-out) both;
 }
-.theme-night .modal-backdrop {
-  background: rgba(8, 9, 12, 0.5);
+/* 夜间遮罩色已归位到 --scrim（010 的 theme-night 块）；这里只保留夜间更重的模糊，
+   打开弹窗时深色界面更需要虚化背景来建立层次。 */
+html.theme-night .modal-backdrop {
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -147,7 +148,7 @@
 }
 
 .stats-badge-icon {
-  font-size: 22px;
+  font-size: var(--text-2xl);
   color: var(--muted);
 }
 
@@ -163,7 +164,7 @@
 }
 
 .stats-badge small {
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 
 .stats-weekly-actions {
@@ -220,7 +221,7 @@
   gap: 8px;
   margin-top: 10px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 
 .stats-compare-legend span {
@@ -240,7 +241,7 @@
 
 .stats-compare-month small {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 
 .weekly-view {
@@ -271,7 +272,7 @@
 
 .weekly-item {
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--paper-2);
 }
 
@@ -298,22 +299,22 @@
 }
 
 .weekly-item-body .md {
-  font-size: 13.5px;
+  font-size: var(--text-md);
 }
 
 .weekly-item-book {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 
 .weekly-item strong {
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 500;
 }
 
 .weekly-item-snippet {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-base);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -321,7 +322,7 @@
 
 .weekly-item-time {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 
 .stats-compare {
@@ -342,7 +343,7 @@
 
 .stats-compare-item span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
   letter-spacing: 0.08em;
 }
 
@@ -353,13 +354,13 @@
 
 .stats-compare-item small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
 }
 
 .stats-compare-delta {
   min-width: 80px;
   text-align: center;
-  font-size: 15px;
+  font-size: var(--text-lg);
   color: var(--reader-accent-strong);
 }
 
@@ -418,7 +419,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 
 .stats-month-nav strong {
@@ -468,12 +469,12 @@
 
 .stats-year-month small {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 
 .stats-month-day small {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 
 .stats-modal {
@@ -516,7 +517,7 @@
   gap: 5px;
   align-items: center;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
   white-space: nowrap;
 }
 
@@ -548,7 +549,7 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-11);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
@@ -566,18 +567,18 @@
   gap: 4px;
   padding: 12px 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--paper-2);
 }
 
 .stats-card span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
   letter-spacing: 0.08em;
 }
 
 .stats-card strong {
-  font-size: 18px;
+  font-size: var(--text-xl);
   font-weight: 500;
 }
 
@@ -623,7 +624,7 @@
 
 .stats-day small {
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 
@@ -637,7 +638,7 @@
   grid-template-columns: minmax(0, 160px) minmax(0, 1fr) 70px;
   gap: 10px;
   align-items: center;
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 
 .stats-book-title {
@@ -708,7 +709,7 @@
   width: 110px;
   min-height: 30px;
   padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: var(--white);
   color: var(--ink);
@@ -739,7 +740,7 @@
 .form-row textarea {
   width: 100%;
   padding: 9px var(--space-5);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: var(--white);
   color: var(--ink);
@@ -801,11 +802,11 @@
   line-height: 1.6;
 }
 .test-result.ok {
-  background: var(--ai-soft);
-  color: var(--ai);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .test-result.fail {
-  background: color-mix(in srgb, var(--danger) 12%, var(--white));
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
@@ -813,15 +814,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  /* 22/16（070 原值与 250 的收口值）折到 --space-7/--space-6，`html` 前缀的理由同
-     `.modal`：250 的 `.modal-footer` 重写了 margin/padding 字面量，本次禁动。 */
+  /* 22/16（070 原值与 250 的收口值）折到 --space-7/--space-6。 */
   margin-top: var(--space-7);
   padding-top: var(--space-6);
   border-top: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-}
-html .modal-footer {
-  margin-top: var(--space-7);
-  padding-top: var(--space-6);
 }
 .modal-footer-actions {
   display: flex;
@@ -867,7 +863,7 @@ html .modal-footer {
   border-bottom: 1px solid var(--line);
 }
 .search-icon {
-  font-size: 18px;
+  font-size: var(--text-xl);
   line-height: 1;
   color: var(--accent);
 }
@@ -878,14 +874,14 @@ html .modal-footer {
   background: transparent;
   color: var(--ink);
   font-family: inherit;
-  font-size: 15px;
+  font-size: var(--text-lg);
 }
 .search-shortcut {
   padding: 1px 5px;
   border: 1px solid var(--line);
   border-radius: 4px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 .search-results {
   min-height: 90px;
@@ -897,7 +893,7 @@ html .modal-footer {
   justify-content: space-between;
   padding: 8px 10px 4px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.08em;
 }
 .search-result {
@@ -905,7 +901,7 @@ html .modal-footer {
   width: 100%;
   padding: 8px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -924,11 +920,11 @@ html .modal-footer {
   border-radius: 3px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
 }
 .search-result-title {
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: var(--text-base);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -939,14 +935,14 @@ html .modal-footer {
   margin-top: 2px;
   overflow: hidden;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .search-result-snippet {
   color: var(--ink-soft);
-  font-size: 11px;
+  font-size: var(--text-11);
   white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -955,7 +951,7 @@ html .modal-footer {
 .search-empty {
   margin: 16px 12px 20px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   text-align: center;
 }
 
@@ -988,7 +984,7 @@ html .modal-footer {
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  font-size: 12.5px;
+  font-size: var(--text-base);
 }
 .shortcuts-list dt {
   color: var(--muted);
@@ -1009,7 +1005,7 @@ html .modal-footer {
 }
 
 .organize-mode {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -1028,7 +1024,7 @@ html .modal-footer {
   gap: 10px;
   padding: 8px 11px;
   border-bottom: 1px solid var(--line);
-  font-size: 12.5px;
+  font-size: var(--text-base);
   cursor: pointer;
 }
 .organize-row:last-child {
@@ -1040,7 +1036,7 @@ html .modal-footer {
 /* 整行现在承载 role="checkbox"（可聚焦），补与旧方框一致的键盘焦点环，
    否则纯键盘用户 Tab 进来看不到落点（#118 无障碍）。 */
 .organize-row:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline: 2px solid var(--focus-ring-color);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -1052,7 +1048,7 @@ html .modal-footer {
   top: 0;
   z-index: 1;
   background: var(--paper-3);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
 .organize-row-head .organize-title {
@@ -1067,7 +1063,7 @@ html .modal-footer {
   /* 走设计令牌：这里原本硬写 'SF Mono'，而令牌里是 'SFMono-Regular'——前者在新系统上
      未必安装，字体会悄悄回退；令牌同时带 Menlo/等宽兜底。 */
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--muted);
   flex: 0 0 20px;
 }
@@ -1087,7 +1083,7 @@ html .modal-footer {
 }
 
 .organize-sub {
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1096,13 +1092,13 @@ html .modal-footer {
 
 .organize-chars {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 
 .kind-tag {
   flex: 0 0 auto;
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--paper-3);
@@ -1114,7 +1110,7 @@ html .modal-footer {
   color: var(--ai);
 }
 .kind-tag.kind-front {
-  background: color-mix(in srgb, var(--warn) 14%, var(--white));
+  background: var(--warn-soft);
   color: var(--warn);
 }
 .kind-tag.kind-nav,
@@ -1129,7 +1125,7 @@ html .modal-footer {
 
 .organize-status {
   flex: 0 0 36px;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--ai);
   text-align: right;
 }
@@ -1142,7 +1138,7 @@ html .modal-footer {
   align-items: center;
   justify-content: space-between;
   margin-top: 14px;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 
 .organize-actions {
@@ -1171,7 +1167,7 @@ html .modal-footer {
   padding: 30px 10px;
   text-align: center;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-base);
   line-height: 1.7;
 }
 
@@ -1184,12 +1180,12 @@ html .modal-footer {
 }
 .format-head h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--text-lg);
   letter-spacing: 0.04em;
 }
 .format-head p {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
   max-width: 260px;
   overflow: hidden;
@@ -1199,10 +1195,10 @@ html .modal-footer {
 
 .format-hint {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--accent-soft);
   color: var(--accent-dark);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.7;
   margin-bottom: 10px;
 }
@@ -1219,7 +1215,7 @@ html .modal-footer {
 
 .format-note {
   padding: 9px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--ai-soft);
   color: var(--ai);
   font-size: 12px;
@@ -1236,7 +1232,7 @@ html .modal-footer {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: var(--text-11);
   letter-spacing: 0.06em;
   color: var(--muted);
   margin-bottom: 8px;
@@ -1244,7 +1240,7 @@ html .modal-footer {
 
 .format-section-note {
   margin: 0 0 8px;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.7;
   color: var(--muted);
 }
@@ -1252,7 +1248,7 @@ html .modal-footer {
 .removed-row {
   background: var(--white);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   padding: 8px 10px;
   margin-bottom: 6px;
 }
@@ -1266,7 +1262,7 @@ html .modal-footer {
 .removed-reason {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1276,7 +1272,7 @@ html .modal-footer {
 .removed-text {
   margin: 4px 0 0;
   font-family: var(--font-serif);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--muted);
 }
@@ -1290,7 +1286,7 @@ html .modal-footer {
 
 .style-label {
   flex: 0 0 30px;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
 
@@ -1303,7 +1299,7 @@ html .modal-footer {
 .style-value {
   flex: 0 0 42px;
   text-align: right;
-  font-size: 11px;
+  font-size: var(--text-11);
   color: var(--muted);
 }
 
@@ -1358,8 +1354,8 @@ html .modal-footer {
 .format-message {
   max-width: 92%;
   padding: 6px 9px;
-  border-radius: 8px;
-  font-size: 11.5px;
+  border-radius: var(--radius-8);
+  font-size: var(--text-sm);
   line-height: 1.65;
 }
 .format-message.user {
@@ -1381,7 +1377,7 @@ html .modal-footer {
 .format-input-row input {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: var(--white);
   padding: var(--space-3) var(--space-3);
@@ -1408,10 +1404,10 @@ html .modal-footer {
   max-width: 620px;
   padding: 10px 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--white);
-  box-shadow: 0 12px 34px rgba(43, 39, 32, 0.14);
-  font-size: 12.5px;
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-base);
   line-height: 1.5;
   /* toast 是 provider 报错信息的主要落点：长 URL / 无空格的英文错误串原本会直接
      顶出圆角容器。实测改前：620px 宽的 toast 里 scrollWidth 696px（溢出 78px），

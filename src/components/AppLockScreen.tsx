@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 
 import { bridge } from '../lib/bridge.js'
@@ -149,7 +150,7 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
         <span className="manual-kicker">THINREAD LOCK</span>
         <h1>{t('页边已锁定')}</h1>
         <p>{t('输入应用锁密码继续。密码只保存在本机；忘记后可以打开数据目录，删除 settings.json 里的 lock 字段再重启。')}</p>
-        <input
+        <Field
           ref={inputRef}
           type="password"
           value={passcode}
@@ -161,10 +162,10 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
           disabled={cooldown > 0}
         />
         {error ? <div className="inline-error" role="alert">{error.text}</div> : null}
-        <button type="submit" className="primary-button" disabled={busy || cooldown > 0 || !passcode.trim()}>
+        <Button type="submit" className="primary-button" disabled={busy || cooldown > 0 || !passcode.trim()}>
           {busy ? t('解锁中…') : cooldown > 0 ? waitMessage(cooldown) : t('解锁')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className="text-button muted"
           onClick={() => {
@@ -175,7 +176,7 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
           }}
         >
           {t('打开数据目录')}
-        </button>
+        </Button>
       </form>
     </div>
   )

@@ -1,17 +1,21 @@
+import { Button, Field, TextArea } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import type { OpdsEntry as InputOpdsEntry } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
+import { middleTruncate } from '../lib/text-format.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 
 import type { BookSummary, DoclingProgressEvent, DoclingStatus, HighlightImportResult, OcrJob } from '../../shared/types.js'
 import { Checkbox } from './Checkbox.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { pagesProgressLabel } from './DeepParseOverlay.js'
+import { Icon } from './icons.js'
 
 interface ImportDialogProps {
+  initialMode?: ImportMode
   open: boolean
   onClose(): void
   onFileImport(options?: { skipReferences?: boolean; deepPdf?: boolean; visionPdf?: boolean; visionPdfMaintainFormat?: boolean; visionPdfPages?: string; visionPdfStructure?: boolean }): Promise<BookSummary | null>
@@ -48,6 +52,7 @@ function parsePageInput(value: string): number | null | undefined {
 }
 
 export function ImportDialog({
+  initialMode = 'file',
   open,
   onClose,
   onFileImport,
@@ -83,6 +88,7 @@ export function ImportDialog({
   const [doclingProgress, setDoclingProgress] = useState<DoclingProgressEvent | null>(null)
   const [ocrJobs, setOcrJobs] = useState<OcrJob[]>([])
   const [busy, setBusy] = useState(false)
+  const [dropActive, setDropActive] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -100,12 +106,12 @@ export function ImportDialog({
     return () => {
       cancelled = true
     }
-  }, [open])
+  }, [open, initialMode])
 
   useEffect(() => {
     if (!open) return
     return bridge.onDoclingProgress((event) => setDoclingProgress(event))
-  }, [open])
+  }, [open, initialMode])
 
   /**
    * 每次打开都回到默认值：这个对话框**不记忆**任何跨次状态。
@@ -117,7 +123,7 @@ export function ImportDialog({
    */
   useEffect(() => {
     if (!open) return
-    setMode('file')
+    setMode(initialMode)
     setTitle('')
     setAuthor('')
     setText('')
@@ -144,7 +150,7 @@ export function ImportDialog({
     setOcrJobs([])
     setError(null)
     void bridge.listOcrJobs().then(setOcrJobs).catch(() => setOcrJobs([]))
-  }, [open])
+  }, [open, initialMode])
 
   // Esc 只由 useDialogFocus 处理（捕获阶段 + 只认栈顶 + 下拉弹层优先）。
   // 旧实现在 document 冒泡阶段另注册了一份，绕过了那些保护：下拉展开时按 Esc 会把整个
@@ -166,6 +172,30 @@ export function ImportDialog({
     setDoclingProgress(null)
     try {
       const book = await onFileImport({
+        skipReferences,
+        deepPdf: deepPdf && doclingStatus?.available === true,
+        visionPdf,
+        visionPdfMaintainFormat: visionMaintain && visionPdf,
+        visionPdfPages: visionPages.trim() || undefined,
+        visionPdfStructure: visionStructure,
+      })
+      if (book) onImported(book)
+    } catch (err) {
+      setError(messageOf(err))
+    } finally {
+      setBusy(false)
+      setDoclingProgress(null)
+    }
+  }
+
+  /** 拖进投放区的电子书：路径由 preload 解析，这里只把 `File` 交给 bridge。 */
+  async function importDropped(file: File): Promise<void> {
+    if (importing) return
+    setBusy(true)
+    setError(null)
+    setDoclingProgress(null)
+    try {
+      const book = await bridge.importDroppedBook(file, {
         skipReferences,
         deepPdf: deepPdf && doclingStatus?.available === true,
         visionPdf,
@@ -417,6 +447,21 @@ export function ImportDialog({
    */
   const pendingOcrJob = ocrJobs.find((job) => job.status !== 'done') ?? null
 
+  /**
+   * 「忽略参考文献」是文件 / 文本 / 网页三种导入共用的轻量开关。
+   * 放在各页签的主行动下面：首屏最上面只留主行动（投放区 / 表单），这条不跟它抢焦点。
+   */
+  const skipReferencesOption = (
+    <div className="import-option import-option-inline">
+      <Checkbox
+        checked={skipReferences}
+        onChange={setSkipReferences}
+        label={t('忽略参考文献 / 注释 / 索引')}
+      />
+      <span className="field-hint">{t('跳过书末的参考文献、注释、索引和延伸阅读。')}</span>
+    </div>
+  )
+
   return (
     <div className="modal-backdrop import-backdrop" onMouseDown={() => !busy && onClose()}>
       <div
@@ -432,103 +477,85 @@ export function ImportDialog({
             <h2>{t('导入一本书')}</h2>
             <p>{t('从电子书、粘贴的文字或网页开始读。')}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} disabled={busy} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="import-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={mode === 'file'} className={mode === 'file' ? 'active' : ''} onClick={() => setMode('file')} disabled={busy}>
+          <Button type="button" role="tab" aria-selected={mode === 'file'} className={mode === 'file' ? 'active' : ''} onClick={() => setMode('file')} disabled={busy}>
             {t('电子书文件')}
-          </button>
-          <button type="button" role="tab" aria-selected={mode === 'text'} className={mode === 'text' ? 'active' : ''} onClick={() => setMode('text')} disabled={busy}>
+          </Button>
+          <Button type="button" role="tab" aria-selected={mode === 'text'} className={mode === 'text' ? 'active' : ''} onClick={() => setMode('text')} disabled={busy}>
             {t('粘贴文本')}
-          </button>
-          <button type="button" role="tab" aria-selected={mode === 'url'} className={mode === 'url' ? 'active' : ''} onClick={() => setMode('url')} disabled={busy}>
+          </Button>
+          <Button type="button" role="tab" aria-selected={mode === 'url'} className={mode === 'url' ? 'active' : ''} onClick={() => setMode('url')} disabled={busy}>
             {t('网页链接')}
-          </button>
-          <button type="button" role="tab" aria-selected={mode === 'highlights'} className={mode === 'highlights' ? 'active' : ''} onClick={() => setMode('highlights')} disabled={busy}>
+          </Button>
+          <Button type="button" role="tab" aria-selected={mode === 'highlights'} className={mode === 'highlights' ? 'active' : ''} onClick={() => setMode('highlights')} disabled={busy}>
             {t('划线 / 标注')}
-          </button>
-          <button type="button" role="tab" aria-selected={mode === 'opds'} className={mode === 'opds' ? 'active' : ''} onClick={() => setMode('opds')} disabled={busy}>
+          </Button>
+          <Button type="button" role="tab" aria-selected={mode === 'opds'} className={mode === 'opds' ? 'active' : ''} onClick={() => setMode('opds')} disabled={busy}>
             {t('OPDS 书库')}
-          </button>
+          </Button>
         </div>
-
-        {mode !== 'highlights' ? (
-          <div className="import-option">
-            <Checkbox
-              checked={skipReferences}
-              onChange={setSkipReferences}
-              label={t('忽略参考文献 / 注释 / 索引')}
-            />
-            <p className="field-hint">
-              {t('导入时跳过书末的参考文献、注释、索引和延伸阅读；不勾选则保留全部内容。')}
-            </p>
-          </div>
-        ) : null}
 
         {/*
           普通导入区排在最前：深度解析 / 视觉解析需要本机装 Python + Docling、或消耗较多 token，
           把「pip install docling」这类终端命令放在第一屏，会让只想导入一本 EPUB 的人当场放弃。
-          两个增强选项收进默认折叠的 details，展开后安装说明与原来完全一致（#新手体验）。
+          扫描版 OCR 的页码范围也一并收进默认折叠的 details（#3）：首屏只留投放区。
         */}
         {mode === 'file' ? (
           <section className="import-pane">
-            <p className="import-hint">{t('支持 EPUB、PDF、MOBI、AZW3、DOCX、HTML、Markdown 和 TXT。DRM 加密的电子书无法导入。DOCX 目前只保留文字，图片不会导入。')}</p>
-            <div className="import-field-row">
-              <label className="import-field">
-                {t('扫描版起始页')}
-                <input
-                  type="number"
-                  min={1}
-                  value={ocrStart}
-                  onChange={(event) => setOcrStart(event.target.value)}
-                  placeholder={t('留空为第 1 页')}
-                />
-              </label>
-              <label className="import-field">
-                {t('结束页')}
-                <input
-                  type="number"
-                  min={1}
-                  value={ocrEnd}
-                  onChange={(event) => setOcrEnd(event.target.value)}
-                  placeholder={t('留空为最后一页')}
-                />
-              </label>
+            <div
+              className={`import-dropzone${dropActive ? ' is-active' : ''}`}
+              role="button"
+              tabIndex={0}
+              aria-label={t('选择电子书文件')}
+              aria-disabled={importing || undefined}
+              onClick={() => void chooseFile()}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                void chooseFile()
+              }}
+              onDragOver={(event) => {
+                event.preventDefault()
+                if (!importing) setDropActive(true)
+              }}
+              onDragLeave={(event) => {
+                // 在子元素之间移动时也会冒泡 dragleave；只有真的离开投放区才撤掉高亮。
+                if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+                setDropActive(false)
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                setDropActive(false)
+                const file = event.dataTransfer.files[0]
+                if (file) void importDropped(file)
+              }}
+            >
+              <Icon name="import" size={20} />
+              <strong>{busy ? t('正在解析…') : t('点击选择电子书，或把文件拖到这里')}</strong>
+              <span className="field-hint">EPUB · PDF · MOBI · AZW3 · DOCX · Markdown · TXT</span>
             </div>
-            <div className="import-actions">
-              <button type="button" className="primary-button" onClick={() => void chooseFile()} disabled={importing}>
-                {busy ? t('正在解析…') : t('选择电子书文件')}
-              </button>
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={() => void chooseScannedPdf()}
-                disabled={importing || !isMac}
-                title={isMac ? undefined : t('扫描版 OCR 目前只支持 macOS')}
-              >
-                {t('扫描版 PDF（OCR）')}{isMac ? '' : ` · ${t('仅 macOS')}`}
-              </button>
-            </div>
+            {skipReferencesOption}
             {pendingOcrJob ? (
               <div className="ocr-resume">
-                <span>
-                  {t('上次 OCR 未完成')}：{pendingOcrJob.fileName}
+                <span data-tip={pendingOcrJob.fileName}>
+                  {t('上次 OCR 未完成')}：{middleTruncate(pendingOcrJob.fileName, 36)}
                   {pendingOcrJob.total > 0 ? ` · ${pendingOcrJob.current}/${pendingOcrJob.total}` : ''}
                 </span>
-                <button
+                <Button
                   type="button"
                   className="ghost-button small"
                   onClick={() => void resumeOcr(pendingOcrJob)}
                   disabled={importing}
                 >
                   {t('继续')}
-                </button>
+                </Button>
               </div>
             ) : null}
-            <p className="import-foot">{t('普通 PDF 会优先读取文字层；扫描版请用 OCR 入口（仅 macOS，最多 300 页）。选完文件后会转到右下角任务中心，导入过程中可以离开这个页面或取消。页码范围只对扫描版 OCR 生效，留空表示整本；单次最多 300 页。Markdown / HTML / DOCX 会保留标题层级并切成章节。')}</p>
 
             {/*
               增强解析默认折叠：默认展开时，「未检测到 Docling。需要 Python 3.10+，并在终端运行
@@ -539,6 +566,42 @@ export function ImportDialog({
             <details className="import-option">
               <summary style={{ cursor: 'pointer' }}>{t('扫描版 / 复杂 PDF 增强（可选）')}</summary>
               <div>
+                <div className="import-field-row">
+                  <label className="import-field">
+                    {t('扫描版起始页')}
+                    <Field
+                      className="short-number"
+                      type="number"
+                      min={1}
+                      value={ocrStart}
+                      onChange={(event) => setOcrStart(event.target.value)}
+                      placeholder={t('留空为第 1 页')}
+                    />
+                  </label>
+                  <label className="import-field">
+                    {t('结束页')}
+                    <Field
+                      className="short-number"
+                      type="number"
+                      min={1}
+                      value={ocrEnd}
+                      onChange={(event) => setOcrEnd(event.target.value)}
+                      placeholder={t('留空为最后一页')}
+                    />
+                  </label>
+                </div>
+                <div className="import-actions">
+                  <Button
+                    type="button"
+                    className="ghost-button"
+                    onClick={() => void chooseScannedPdf()}
+                    disabled={importing || !isMac}
+                    title={isMac ? t('页码范围只对扫描版 OCR 生效，留空表示整本；单次最多 300 页') : t('扫描版 OCR 目前只支持 macOS')}
+                  >
+                    {t('扫描版 PDF（OCR）')}{isMac ? '' : ` · ${t('仅 macOS')}`}
+                  </Button>
+                </div>
+                <p className="field-hint">{t('页码范围只对扫描版 OCR 生效，留空表示整本；单次最多 300 页。')}</p>
                 <Checkbox
                   checked={deepPdf && doclingStatus?.available === true}
                   onChange={(value) => {
@@ -561,7 +624,7 @@ export function ImportDialog({
                     setVisionPdf(value)
                     if (value) setDeepPdf(false)
                   }}
-                  label={t('PDF 视觉解析（Zerox 式，较慢）')}
+                  label={t('PDF 逐页识图解析（适合扫描版、表格与公式，较慢）')}
                 />
                 <p className="field-hint">
                   {t('用当前笔记模型把每一页渲染成图片再转成 Markdown，适合扫描版、教材和图表/表格多的 PDF。每批 120 页，超过会自动分批；会消耗较多 token。')}
@@ -570,7 +633,7 @@ export function ImportDialog({
                   <div className="import-option">
                     <label className="import-field">
                       {t('视觉解析页码范围')}
-                      <input
+                      <Field
                         value={visionPages}
                         onChange={(event) => setVisionPages(event.target.value)}
                         placeholder={t('例如 1-20,25；留空解析全书')}
@@ -596,7 +659,7 @@ export function ImportDialog({
                 ) : null}
               </div>
             </details>
-
+            <p className="import-foot">{t('普通 PDF 会优先读取文字层；扫描版请展开上面的增强选项用 OCR 入口（仅 macOS，最多 300 页）。选完文件后会转到右下角任务中心，导入过程中可以离开这个页面或取消。Markdown / HTML / DOCX 会保留标题层级并切成章节；DRM 加密的电子书无法导入，DOCX 目前只保留文字。')}</p>
             {busy && (deepPdf || visionPdf) && (deepPdf ? doclingStatus?.available === true : true) ? (
               <p className="field-hint">
                 {doclingProgress?.phase === 'pages' && doclingProgress.total
@@ -611,13 +674,13 @@ export function ImportDialog({
               </p>
             ) : null}
             {busy && (deepPdf || visionPdf) ? (
-              <button
+              <Button
                 type="button"
                 className="text-button danger"
                 onClick={() => void cancelDeepParse()}
               >
                 {visionPdf ? t('取消视觉解析') : t('取消深度解析')}
-              </button>
+              </Button>
             ) : null}
           </section>
         ) : mode === 'text' ? (
@@ -625,23 +688,24 @@ export function ImportDialog({
             <div className="import-field-row">
               <label className="import-field">
                 {t('标题')}
-                <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('不填则使用「未命名文本」')} />
+                <Field value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('不填则使用「未命名文本」')} />
               </label>
               <label className="import-field">
                 {t('作者')}
-                <input value={author} onChange={(event) => setAuthor(event.target.value)} placeholder={t('可选')} />
+                <Field value={author} onChange={(event) => setAuthor(event.target.value)} placeholder={t('可选')} />
               </label>
             </div>
             <label className="import-field">
               {t('正文')}
-              <textarea value={text} onChange={(event) => setText(event.target.value)} rows={12} placeholder={t('粘贴文章、读书笔记或整本书的文字…')} />
+              <TextArea value={text} onChange={(event) => setText(event.target.value)} rows={12} placeholder={t('粘贴文章、读书笔记或整本书的文字…')} />
             </label>
             <div className="import-actions">
               <span className="muted">{text.trim().length.toLocaleString()} {t('字')}</span>
-              <button type="button" className="primary-button" onClick={() => void importText()} disabled={importing || text.trim().length < 20}>
+              <Button type="button" className="primary-button" onClick={() => void importText()} disabled={importing || text.trim().length < 20}>
                 {busy ? t('正在整理…') : t('导入文本')}
-              </button>
+              </Button>
             </div>
+            {skipReferencesOption}
           </section>
         ) : mode === 'highlights' ? (
           <section className="import-pane">
@@ -654,15 +718,15 @@ export function ImportDialog({
               label={t('合并到同名书（书名和作者都匹配时追加划线）')}
             />
             <div className="import-actions">
-              <button type="button" className="primary-button" onClick={() => void chooseHighlights()} disabled={importing}>
+              <Button type="button" className="primary-button" onClick={() => void chooseHighlights()} disabled={importing}>
                 {busy ? t('正在整理划线…') : t('选择划线文件')}
-              </button>
-              <button type="button" className="ghost-button" onClick={() => void chooseWechatHighlights()} disabled={importing}>
+              </Button>
+              <Button type="button" className="ghost-button" onClick={() => void chooseWechatHighlights()} disabled={importing}>
                 {t('导入微信读书笔记')}
-              </button>
-              <button type="button" className="ghost-button" onClick={() => void syncReadwise()} disabled={importing}>
+              </Button>
+              <Button type="button" className="ghost-button" onClick={() => void syncReadwise()} disabled={importing}>
                 {t('同步 Readwise')}
-              </button>
+              </Button>
             </div>
             <p className="import-foot">
               {t('微信读书：在 App 的笔记页复制笔记，或导出为 .txt / .md / .html 后选择文件；支持书名、作者、章节标题和「想法 / 笔记」。Readwise 请选择 readwise.csv 或先在设置里配置 Token 后直接同步；Kindle 请选择 My Clippings.txt。重复划线会自动去重；不勾选合并时会为每本书建立新书。')}
@@ -670,14 +734,14 @@ export function ImportDialog({
           </section>
         ) : mode === 'opds' ? (
           <section className="import-pane">
-            <p className="import-hint">{t('填一个公开的 OPDS 目录地址，列出 EPUB / PDF 后可以直接导入。')}</p>
+            <p className="import-hint">{t('连接 Calibre / 局域网在线书库：填一个公开的 OPDS 目录地址，列出 EPUB / PDF 后可以直接导入。')}</p>
             <label className="import-field">
               {t('OPDS 地址')}
-              <input value={opdsUrl} onChange={(event) => setOpdsUrl(event.target.value)} placeholder="https://example.com/opds" />
+              <Field value={opdsUrl} onChange={(event) => setOpdsUrl(event.target.value)} placeholder="https://example.com/opds" />
             </label>
             {opdsSearchTemplate ? (
               <div className="import-actions">
-                <input
+                <Field
                   value={opdsQuery}
                   onChange={(event) => setOpdsQuery(event.target.value)}
                   placeholder={t('在书库中搜索')}
@@ -685,11 +749,11 @@ export function ImportDialog({
                     if (event.key === 'Enter') void searchOpds()
                   }}
                 />
-                <button type="button" className="ghost-button" onClick={() => void searchOpds()} disabled={importing || !opdsQuery.trim()}>
+                <Button type="button" className="ghost-button" onClick={() => void searchOpds()} disabled={importing || !opdsQuery.trim()}>
                   {opdsBusy === 'search' ? t('搜索中…') : t('搜索')}
-                </button>
+                </Button>
                 {opdsQuery ? (
-                  <button
+                  <Button
                     type="button"
                     className="text-button muted"
                     onClick={() => {
@@ -699,13 +763,13 @@ export function ImportDialog({
                     disabled={importing}
                   >
                     {t('清除')}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             ) : null}
             <div className="opds-auth">
-              <input value={opdsUser} onChange={(event) => setOpdsUser(event.target.value)} placeholder={t('用户名（可选）')} />
-              <input
+              <Field value={opdsUser} onChange={(event) => setOpdsUser(event.target.value)} placeholder={t('用户名（可选）')} />
+              <Field
                 type="password"
                 value={opdsPass}
                 onChange={(event) => setOpdsPass(event.target.value)}
@@ -714,9 +778,9 @@ export function ImportDialog({
               />
             </div>
             <div className="import-actions">
-              <button type="button" className="primary-button" onClick={() => void browseOpds()} disabled={importing || !opdsUrl.trim()}>
+              <Button type="button" className="primary-button" onClick={() => void browseOpds()} disabled={importing || !opdsUrl.trim()}>
                 {opdsBusy === 'list' ? t('正在读取…') : t('浏览书库')}
-              </button>
+              </Button>
             </div>
             {opdsEntries.length > 0 ? (
               <div className="opds-list">
@@ -726,18 +790,18 @@ export function ImportDialog({
                       <strong>{entry.title}</strong>
                       <span>{entry.author || t('未知作者')} · {entry.format}</span>
                     </div>
-                    <button type="button" className="text-button" onClick={() => void importOpds(entry)} disabled={importing}>
+                    <Button type="button" className="text-button" onClick={() => void importOpds(entry)} disabled={importing}>
                       {opdsBusy === entry.url ? t('导入中…') : t('导入')}
-                    </button>
+                    </Button>
                   </div>
                 ))}
               </div>
             ) : null}
             {opdsNext ? (
               <div className="import-actions">
-                <button type="button" className="ghost-button" onClick={() => void loadMoreOpds()} disabled={importing}>
+                <Button type="button" className="ghost-button" onClick={() => void loadMoreOpds()} disabled={importing}>
                   {opdsBusy === 'more' ? t('正在读取…') : t('加载更多')}
-                </button>
+                </Button>
               </div>
             ) : null}
           </section>
@@ -745,15 +809,16 @@ export function ImportDialog({
           <section className="import-pane">
             <label className="import-field">
               {t('网页地址')}
-              <input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/article" autoFocus />
+              <Field value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/article" autoFocus />
             </label>
             <p className="import-hint">{t('会抓取网页正文，去掉导航和广告，并把正文图片下载到本地；失败的图片会跳过。也可以直接导入本地 HTML 文件。')}</p>
             <div className="import-actions">
               <span className="muted">{t('只支持公开的 http / https 页面')}</span>
-              <button type="button" className="primary-button" onClick={() => void importUrl()} disabled={importing || !url.trim()}>
+              <Button type="button" className="primary-button" onClick={() => void importUrl()} disabled={importing || !url.trim()}>
                 {busy ? t('正在抓取…') : t('抓取并导入')}
-              </button>
+              </Button>
             </div>
+            {skipReferencesOption}
           </section>
         )}
 

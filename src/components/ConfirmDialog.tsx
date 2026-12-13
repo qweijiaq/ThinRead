@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -170,17 +171,17 @@ export function ConfirmHost(): JSX.Element | null {
           </div>
         ) : null}
         <div className="confirm-actions">
-          <button type="button" className="ghost-button" onClick={() => finish(false)}>
+          <Button type="button" className="ghost-button" onClick={() => finish(false)}>
             {t(request.cancelLabel ?? t('取消'))}
-          </button>
-          <button
+          </Button>
+          <Button
             ref={confirmRef}
             type="button"
             className={`primary-button${request.danger ? ' is-danger' : ''}`}
             onClick={() => finish(true)}
           >
             {t(request.confirmLabel ?? t('确定'))}
-          </button>
+          </Button>
         </div>
       </div>
     </div>,

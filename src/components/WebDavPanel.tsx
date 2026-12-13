@@ -1,3 +1,5 @@
+import { Button, Field } from './Controls.js'
+import { Checkbox } from './Checkbox.js'
 import { useEffect, useState, type JSX } from 'react'
 
 import type { SyncSnapshot, WebDavConfigView, WebDavInspection } from '../../shared/types.js'
@@ -290,26 +292,26 @@ export function WebDavPanel(): JSX.Element {
     <div className="form-row settings-advanced">
       <label>{t('WebDAV 同步')}</label>
       <div className="webdav-fields">
-        <input
+        <Field
           value={url}
           onChange={(event) => setUrl(event.target.value)}
           placeholder="https://dav.example.com/remote.php/dav/files/me"
           aria-label={t('WebDAV 地址')}
         />
-        <input
+        <Field
           value={remotePath}
           onChange={(event) => setRemotePath(event.target.value)}
           placeholder="ThinRead"
           aria-label={t('WebDAV 目录')}
         />
-        <input
+        <Field
           value={username}
           onChange={(event) => setUsername(event.target.value)}
           placeholder={t('用户名')}
           aria-label={t('WebDAV 用户名')}
           autoComplete="username"
         />
-        <input
+        <Field
           type="password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
@@ -319,21 +321,21 @@ export function WebDavPanel(): JSX.Element {
         />
       </div>
       <div className="backup-actions">
-        <button type="button" className="ghost-button small" onClick={() => void saveAndTest()} disabled={busy !== null}>
+        <Button type="button" className="ghost-button small" onClick={() => void saveAndTest()} disabled={busy !== null}>
           {busy === 'test' ? t('连接中…') : t('保存并测试')}
-        </button>
-        <button type="button" className="ghost-button small" onClick={() => void push()} disabled={busy !== null || !config?.url}>
+        </Button>
+        <Button type="button" className="ghost-button small" onClick={() => void push()} disabled={busy !== null || !config?.url}>
           {busy === 'push' ? t('推送中…') : t('推送到 WebDAV')}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
           className="ghost-button small"
           onClick={() => void refreshSnapshots(config)}
           disabled={busy !== null || snapshotBusy || !config?.url}
         >
           {snapshotBusy ? t('读取中…') : t('刷新快照列表')}
-        </button>
-        <input
+        </Button>
+        <Field
           type="password"
           value={passphrase}
           onChange={(event) => setPassphrase(event.target.value)}
@@ -343,18 +345,9 @@ export function WebDavPanel(): JSX.Element {
         />
       </div>
       <div className="backup-actions">
-        <label className="checkbox-label">
-          <input type="checkbox" checked={notesOnly} onChange={(event) => setNotesOnly(event.target.checked)} />
-          {t('只传笔记库（不含书文件）')}
-        </label>
-        <label className="checkbox-label">
-          <input type="checkbox" checked={autoPushDaily} onChange={(event) => setAutoPushDaily(event.target.checked)} />
-          {t('每天自动推送一次笔记库')}
-        </label>
-        <label className="checkbox-label">
-          <input type="checkbox" checked={checkOnStartup} onChange={(event) => setCheckOnStartup(event.target.checked)} />
-          {t('启动时检查远端更新')}
-        </label>
+        <Checkbox className="checkbox-label" checked={notesOnly} onChange={(next) => setNotesOnly(next)} label={t('只传笔记库（不含书文件）')} />
+        <Checkbox className="checkbox-label" checked={autoPushDaily} onChange={(next) => setAutoPushDaily(next)} label={t('每天自动推送一次笔记库')} />
+        <Checkbox className="checkbox-label" checked={checkOnStartup} onChange={(next) => setCheckOnStartup(next)} label={t('启动时检查远端更新')} />
       </div>
       <p className="field-hint">
         {t('WebDAV 适合 Nextcloud、坚果云、群晖等；推送会把整库打包成一份快照，不会实时同步。恢复前会自动做本地安全备份。')}
@@ -376,9 +369,9 @@ export function WebDavPanel(): JSX.Element {
       {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
       {pendingReload ? (
         <div className="backup-actions">
-          <button type="button" className="primary-button small" onClick={() => window.location.reload()}>
+          <Button type="button" className="primary-button small" onClick={() => window.location.reload()}>
             {t('立即重新加载')}
-          </button>
+          </Button>
         </div>
       ) : null}
       {snapshots.length > 0 ? (
@@ -394,20 +387,20 @@ export function WebDavPanel(): JSX.Element {
                 </span>
               </div>
               <div className="backup-row-actions">
-                <button type="button" className="text-button" onClick={() => void inspect(item.name)} disabled={busy !== null}>
+                <Button type="button" className="text-button" onClick={() => void inspect(item.name)} disabled={busy !== null}>
                   {t('比较')}
-                </button>
-                <button type="button" className="text-button" onClick={() => void merge(item.name)} disabled={busy !== null}>
+                </Button>
+                <Button type="button" className="text-button" onClick={() => void merge(item.name)} disabled={busy !== null}>
                   {t('合并笔记')}
-                </button>
+                </Button>
                 {item.notesOnly ? null : (
-                  <button type="button" className="text-button" onClick={() => void pull(item.name)} disabled={busy !== null}>
+                  <Button type="button" className="text-button" onClick={() => void pull(item.name)} disabled={busy !== null}>
                     {busy === item.name ? t('恢复中…') : t('恢复')}
-                  </button>
+                  </Button>
                 )}
-                <button type="button" className="text-button danger" onClick={() => void remove(item.name)} disabled={busy !== null}>
+                <Button type="button" className="text-button danger" onClick={() => void remove(item.name)} disabled={busy !== null}>
                   {t('删除')}
-                </button>
+                </Button>
               </div>
             </div>
           ))}

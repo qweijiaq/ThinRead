@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
@@ -114,15 +115,15 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
       <div className="citation-fields">
           <label>
             <span>{t('标题')}</span>
-            <input value={meta.title} onChange={(event) => patch('title', event.target.value)} />
+            <Field value={meta.title} onChange={(event) => patch('title', event.target.value)} />
           </label>
           <label>
             <span>{t('作者')}</span>
-            <input value={meta.author} onChange={(event) => patch('author', event.target.value)} />
+            <Field value={meta.author} onChange={(event) => patch('author', event.target.value)} />
           </label>
           <label>
             <span>{t('年份')}</span>
-            <input
+            <Field
               value={meta.year}
               // 年份会被原样写进 BibTeX 的 `PY  - ` 与 RIS 的 `PY`：只设 `inputMode` 仍能输入任意
               // 字符串（甚至粘贴 1 万个字符），导出文件就不合法、`}` 和换行还会破坏 BibTeX 结构。
@@ -135,7 +136,7 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
           </label>
           <label>
             <span>{t('出版社 / 来源')}</span>
-            <input
+            <Field
               value={meta.publisher}
               onChange={(event) => patch('publisher', event.target.value)}
               placeholder={t('可留空')}
@@ -143,11 +144,11 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
           </label>
           <label>
             <span>URL</span>
-            <input value={meta.url} onChange={(event) => patch('url', event.target.value)} placeholder="https://…" />
+            <Field value={meta.url} onChange={(event) => patch('url', event.target.value)} placeholder="https://…" />
           </label>
           <label>
             <span>DOI</span>
-            <input value={meta.doi} onChange={(event) => patch('doi', event.target.value)} placeholder="10.…" />
+            <Field value={meta.doi} onChange={(event) => patch('doi', event.target.value)} placeholder="10.…" />
           </label>
           <label className="citation-style">
             <span>{t('格式')}</span>
@@ -171,12 +172,12 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
             {status ?? t('信息只保存在本次导出里，不会写回书籍。')}
           </span>
           <div className="modal-footer-actions">
-            <button type="button" className="ghost-button small" onClick={() => void copy()} disabled={busy}>
+            <Button type="button" className="ghost-button small" onClick={() => void copy()} disabled={busy}>
               {t('复制引用')}
-            </button>
-            <button type="button" className="primary-button small" onClick={() => void exportFile()} disabled={busy}>
+            </Button>
+            <Button type="button" className="primary-button small" onClick={() => void exportFile()} disabled={busy}>
               {busy ? t('处理中…') : t('导出文件')}
-            </button>
+            </Button>
           </div>
         </div>
     </DialogShell>

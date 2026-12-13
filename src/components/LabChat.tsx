@@ -1,3 +1,4 @@
+import { Button, TextArea } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { ChatTurn, LabToolId, SettingsView } from '../../shared/types.js'
@@ -406,9 +407,9 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     <div className="lab-chat">
       {turns.length > 0 ? (
         <div className="lab-chat-toolbar">
-          <button type="button" className="text-button muted" onClick={clearChat}>
+          <Button type="button" className="text-button muted" onClick={clearChat}>
             {t('新对话')}
-          </button>
+          </Button>
         </div>
       ) : null}
       <div className="lab-chat-messages" ref={scrollRef}>
@@ -419,9 +420,9 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
               {(SUGGESTIONS[tool] ?? [t('我该从哪里开始？')]).map((suggestion) => (
                 // 常量里存中文原文，这里翻译**唯一一次**：按钮文案与真正发出去的提问用同一份译文
                 // （模型侧收到的仍是当前界面语言，而不是中文原文）。
-                <button key={suggestion} type="button" onClick={() => submit(t(suggestion))} disabled={busy}>
+                <Button key={suggestion} type="button" onClick={() => submit(t(suggestion))} disabled={busy}>
                   {t(suggestion)}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -433,13 +434,13 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
               {turn.role === 'assistant' ? <Markdown text={turn.content} /> : <p>{turn.content}</p>}
               {turn.role === 'assistant' ? (
                 <div className="lab-chat-actions">
-                  <button type="button" className="text-button muted" onClick={() => speak(turn.id, turn.content)}>
+                  <Button type="button" className="text-button muted" onClick={() => speak(turn.id, turn.content)}>
                     {speaking === turn.id ? t('停止朗读') : t('朗读')}
-                  </button>
+                  </Button>
                   {index === turns.length - 1 ? (
-                    <button type="button" className="text-button" onClick={() => void regenerateLast()} disabled={busy}>
+                    <Button type="button" className="text-button" onClick={() => void regenerateLast()} disabled={busy}>
                       {t('重新生成')}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               ) : null}
@@ -452,9 +453,9 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
             <div className={`lab-chat-bubble${streamingAnswer ? '' : ' lab-chat-thinking'}`}>
               {streamingAnswer ? <Markdown text={streamingAnswer} /> : <span className="spinner" />}
               {streamingAnswer ? null : t('正在整理…')}
-              <button type="button" className="text-button lab-chat-cancel" onClick={() => void bridge.cancelLab()}>
+              <Button type="button" className="text-button lab-chat-cancel" onClick={() => void bridge.cancelLab()}>
                 {t('取消')}
-              </button>
+              </Button>
             </div>
           </div>
         ) : null}
@@ -466,7 +467,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
         </p>
       ) : null}
       <div className="lab-chat-input">
-        <textarea
+        <TextArea
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
@@ -478,9 +479,9 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
           rows={2}
           placeholder={t('继续追问…')}
         />
-        <button type="button" className="primary-button small" onClick={() => submit(input)} disabled={!input.trim() || busy}>
+        <Button type="button" className="primary-button small" onClick={() => submit(input)} disabled={!input.trim() || busy}>
           {t('发送')}
-        </button>
+        </Button>
       </div>
       <GenerationPreflight
         open={Boolean(pendingAsk)}

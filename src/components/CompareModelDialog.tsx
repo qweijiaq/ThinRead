@@ -1,3 +1,5 @@
+import { ModelField } from './ModelField.js'
+import { Button } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useId, useRef, useState, type FormEvent, type JSX } from 'react'
@@ -27,13 +29,7 @@ export function CompareModelDialog({
   // 打开后直接按 Enter 会关掉弹窗，而不是提交对比。autoFocus 与 hook 二选一，保留 hook。
   const dialogRef = useDialogFocus<HTMLFormElement>(true, onClose, 'input')
   const overlayClose = useOverlayClose(onClose)
-  /**
-   * 输入框、标签、`datalist` 的 id 都用 `useId()` 生成：`<label>` 与 `<input>` 原本是兄弟节点、
-   * 既没有 `htmlFor`/`id` 也没有包裹关系，点标签不会聚焦、读屏读不出字段名；
-   * 而 `datalist` 的 id 原来是硬编码常量，同页出现第二个同类弹窗就会撞 DOM id。
-   */
   const fieldId = useId()
-  const datalistId = useId()
   const [model, setModel] = useState(suggestions[0] ?? '')
   const [availableModels, setAvailableModels] = useState<string[]>(suggestions)
   /**
@@ -124,32 +120,26 @@ export function CompareModelDialog({
             <h2>{t('模型对比')}</h2>
             <p className="modal-subtitle">{t('用另一个模型完整重跑，不会覆盖当前结果。')}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
+          <Button type="button" className="icon-button" onClick={onClose} aria-label={t('关闭')}>
             <CloseIcon />
-          </button>
+          </Button>
         </div>
 
         <div className="form-row">
           <label htmlFor={fieldId}>{t('对比模型 ID')}</label>
-          <input
+          <ModelField
             id={fieldId}
             value={model}
-            onChange={(event) => setModel(event.target.value)}
-            list={datalistId}
+            onChange={setModel}
+            suggestions={availableModels}
             placeholder={t('例如 deepseek-chat')}
-            spellCheck={false}
           />
-          <datalist id={datalistId}>
-            {availableModels.map((id) => (
-              <option key={id} value={id} />
-            ))}
-          </datalist>
           {availableModels.length > 0 ? (
             <div className="compare-model-chips">
               {availableModels.slice(0, 8).map((id) => (
-                <button key={id} type="button" onClick={() => setModel(id)}>
+                <Button key={id} type="button" onClick={() => setModel(id)}>
                   {id}
-                </button>
+                </Button>
               ))}
             </div>
           ) : null}
@@ -161,12 +151,12 @@ export function CompareModelDialog({
         {shownError ? <div className="inline-error" role="alert">{shownError}</div> : null}
 
         <div className="modal-footer">
-          <button type="button" className="ghost-button" onClick={onClose}>
+          <Button type="button" className="ghost-button" onClick={onClose}>
             {t('取消')}
-          </button>
-          <button type="submit" className="primary-button" disabled={busy || !model.trim()}>
+          </Button>
+          <Button type="submit" className="primary-button" disabled={busy || !model.trim()}>
             {busy ? t('生成中…') : t('开始对比')}
-          </button>
+          </Button>
         </div>
       </form>
     </div>

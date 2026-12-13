@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { LabReport as LabReportData, LabRequest, LabToolId } from '../../shared/types.js'
@@ -330,11 +331,11 @@ export function LabReport({
                 ? t('先选择章节')
                 : t('准备好后运行')}
         </span>
-        <button type="button" className="primary-button small" onClick={() => void run()} disabled={!ready || busy}>
+        <Button type="button" className="primary-button small" onClick={() => void run()} disabled={!ready || busy}>
           {busy ? t('生成中…') : t('运行')}
-        </button>
+        </Button>
         {busy ? (
-          <button
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => {
@@ -342,7 +343,7 @@ export function LabReport({
             }}
           >
             {t('取消')}
-          </button>
+          </Button>
         ) : null}
       </div>
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
@@ -388,22 +389,22 @@ export function LabReport({
             <h3>{result.title}</h3>
             <div className="lab-result-actions">
               {tool === 'podcast' && onListen ? (
-                <button type="button" className="text-button" onClick={() => onListen(result.title, result.markdown)}>
+                <Button type="button" className="text-button" onClick={() => onListen(result.title, result.markdown)}>
                   {t('播放播客')}
-                </button>
+                </Button>
               ) : null}
-              <button type="button" className="text-button" onClick={() => void copy()}>
+              <Button type="button" className="text-button" onClick={() => void copy()}>
                 {status === 'copied' ? t('已复制') : t('复制全文')}
-              </button>
-              <button type="button" className="text-button" onClick={() => void exportFile()}>
+              </Button>
+              <Button type="button" className="text-button" onClick={() => void exportFile()}>
                 {t('导出')}
-              </button>
-              <button type="button" className="text-button" onClick={regenerate} disabled={busy}>
+              </Button>
+              <Button type="button" className="text-button" onClick={regenerate} disabled={busy}>
                 {busy ? t('生成中…') : t('重新生成')}
-              </button>
-              <button type="button" className="text-button" onClick={() => void save()}>
+              </Button>
+              <Button type="button" className="text-button" onClick={() => void save()}>
                 {status === 'saved' ? t('已存为笔记') : t('存为笔记')}
-              </button>
+              </Button>
             </div>
           </div>
           <div className="lab-markdown">

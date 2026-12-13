@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { useEffect, useState, type JSX } from 'react'
 
 import type { BackupInfo } from '../../shared/types.js'
@@ -154,37 +155,37 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
       <div className="form-row settings-advanced">
         <label>{t('数据备份')}</label>
         <div className="backup-actions">
-          <button type="button" className="ghost-button small" onClick={() => void makeBackup()} disabled={backupBusy !== null}>
+          <Button type="button" className="ghost-button small" onClick={() => void makeBackup()} disabled={backupBusy !== null}>
             {backupBusy === 'create' ? t('备份中…') : t('立即备份')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => void exportLatestBackup()}
             disabled={backups.length === 0 || backupBusy !== null}
           >
             {backupBusy === 'export' ? t('导出中…') : t('导出最新备份')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => void exportLibrary()}
             disabled={backupBusy !== null}
           >
             {backupBusy === 'library-export' ? t('导出中…') : t('导出整库')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className="ghost-button small"
             onClick={() => void importLibrary()}
             disabled={backupBusy !== null}
           >
             {backupBusy === 'library-import' ? t('导入中…') : t('导入整库')}
-          </button>
-          <button type="button" className="text-button muted" onClick={() => onOpenPath(() => bridge.openBackupsDir())}>
+          </Button>
+          <Button type="button" className="text-button muted" onClick={() => onOpenPath(() => bridge.openBackupsDir())}>
             {t('打开备份目录')}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
             className="text-button muted"
             onClick={() => void exportDiagnostics()}
@@ -192,10 +193,10 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
             title={t('导出不含书籍正文、笔记内容和 API Key 的本地日志与运行信息')}
           >
             {backupBusy === 'diagnostics' ? t('打包中…') : t('导出诊断包')}
-          </button>
+          </Button>
         </div>
         <p className="field-hint">
-          {t('备份包含数据库、设置和书文件引用；书文件按内容去重，多个备份只存一份。合并、拆分、重新解析或删除书籍前会自动备份；恢复后会重新加载应用。')}{' '}
+          {t('备份包含数据库、设置和书文件引用；书文件按内容去重，多个备份只存一份。合并、拆分、重新拆分章节或删除书籍前会自动备份；恢复后会重新加载应用。')}{' '}
           {t('诊断包用于排查问题：包含版本、日志和脱敏后的模型设置，不包含书籍正文、笔记内容或 API Key。')}
         </p>
         {backupError ? <div className="inline-error" role="alert">{backupError}</div> : null}
@@ -214,22 +215,22 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
                   </span>
                 </div>
                 <div className="backup-row-actions">
-                  <button
+                  <Button
                     type="button"
                     className="text-button"
                     onClick={() => void restoreBackup(item)}
                     disabled={backupBusy !== null}
                   >
                     {t('恢复')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
                     className="text-button danger"
                     onClick={() => void removeBackup(item)}
                     disabled={backupBusy !== null}
                   >
                     {t('删除')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))

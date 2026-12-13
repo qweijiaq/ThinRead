@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { useMemo, useRef, useState, type JSX } from 'react'
 
 import manual from '../assets/user-manual.md?raw'
@@ -11,7 +12,7 @@ import { Markdown, headingSlug } from './Markdown.js'
  * 「最后更新」。渲染层不做构建期注入（vite 只注入 import.meta.env，不读 package.json），
  * 所以这里写死；`tests/manual-version.test.ts` 会对照 package.json 与手册首行，漂移即红。
  */
-const MANUAL_VERSION = 'v0.3.0 · 2026-12'
+const MANUAL_VERSION = 'v0.4.0 · 2026-12'
 
 interface ManualViewProps {
   onBack(): void
@@ -91,9 +92,9 @@ export function ManualView({ onBack }: ManualViewProps): JSX.Element {
   return (
     <main className="manual-view">
       <header className="manual-header">
-        <button type="button" className="ghost-button small" onClick={onBack}>
+        <Button type="button" className="ghost-button small" onClick={onBack}>
           ← {t('返回')}
-        </button>
+        </Button>
         <div className="manual-heading">
           <span className="manual-kicker">THINREAD / FIELD MANUAL</span>
           <h1>{t('用户手册')}</h1>
@@ -106,7 +107,7 @@ export function ManualView({ onBack }: ManualViewProps): JSX.Element {
         <aside className="manual-toc" aria-label={t('手册目录')}>
           <label className="manual-search">
             <span>{t('搜索章节')}</span>
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('例如：API Key')} />
+            <Field value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('例如：API Key')} />
           </label>
           <nav>
             {visible.map((heading, index) => {
@@ -114,10 +115,10 @@ export function ManualView({ onBack }: ManualViewProps): JSX.Element {
               // （搜「API Key」只剩第 4 节，却显示成 01，用户按编号翻正文会找不到）。
               const number = /^(\d+)\./.exec(heading)?.[1] ?? String(index + 1)
               return (
-                <button key={heading} type="button" onClick={() => jump(heading)}>
+                <Button key={heading} type="button" onClick={() => jump(heading)}>
                   <span>{number.padStart(2, '0')}</span>
                   {heading.replace(/^\d+\.\s*/, '')}
-                </button>
+                </Button>
               )
             })}
             {visible.length === 0 ? <p className="manual-empty">{t('没有匹配的章节')}</p> : null}

@@ -1,0 +1,102 @@
+/* ─── 动效（静谧书房 · 丝滑微交互）──────────────────────────────
+   所有时长走 --dur-* / --stagger-*，不写裸毫秒与裸色值。阅读正文区不参与入场动效。
+   010 的 prefers-reduced-motion 全局规则会把这里的时长压到瞬时。 */
+
+@keyframes view-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes menu-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes toast-float-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes modal-spring-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 视图切换淡入：靠「分支根节点被重新挂载」触发，不需要改 React 结构。
+   只列 .app 的直接子节点里的视图根；.lab-shell / .compose-shell 是常驻节点
+   （靠 .is-active 切换显隐），不参与挂载淡入。
+   正文区与阅读外壳故意不在列：打开书立刻能读。 */
+.app > .library,
+.app > .stats-view,
+.app > .weekly-view,
+.app > .notes-library,
+.app > .map-view,
+.app > .content-view,
+.app > .manual-view {
+  animation: view-fade var(--dur) var(--ease-spring) backwards;
+}
+
+/* 列表错峰：--stagger-index 由行内 style 给出，封顶由 token 决定。 */
+.book-card.fade-up {
+  animation-delay: min(calc(var(--stagger-index, 0) * var(--stagger-step)), var(--stagger-cap));
+}
+
+/* 浮层、下拉与弹窗的优雅入场 */
+.topbar-more-menu,
+.ui-select-popover,
+.topbar-hint {
+  transform-origin: top center;
+  animation: menu-reveal var(--dur-fast) var(--ease-spring) backwards;
+}
+
+.modal,
+.confirm-dialog,
+.onboarding-card,
+.share-modal {
+  animation: modal-spring-in var(--dur) var(--ease-spring) backwards;
+}
+
+.toast {
+  animation: toast-float-in var(--dur) var(--ease-spring) backwards;
+}
+
+/* 进度条与图标旋转的丝滑过渡 */
+.progress-fill {
+  transition: width var(--dur-slow) var(--ease-spring);
+}
+
+.topbar-more-caret {
+  transition: transform var(--dur) var(--ease-spring);
+}
+
+/* 010 的 reduced-motion 兜底只压 animation-duration，不碰 animation-delay：
+   错峰延迟会原样留着，要求减少动画的用户仍要等最多 240ms 才看到卡片。 */
+@media (prefers-reduced-motion: reduce) {
+  .book-card.fade-up {
+    animation-delay: 0s !important;
+  }
+}

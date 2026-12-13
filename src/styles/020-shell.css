@@ -99,10 +99,10 @@
 
 .ghost-button {
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: transparent;
   color: var(--ink-soft);
-  font-size: 12.5px;
+  font-size: var(--text-base);
   padding: 7px 12px;
   transition: background var(--dur-fast) var(--ease-out-quart), border-color var(--dur-fast) var(--ease-out-quart),
     color var(--dur-fast) var(--ease-out-quart), transform var(--dur-fast) var(--ease-out-quart);
@@ -116,7 +116,7 @@
   transform: translateY(0.5px);
 }
 .ghost-button.small {
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   padding: 5px 9px;
 }
 .ghost-button:disabled {
@@ -127,7 +127,7 @@
   width: 30px;
   height: 30px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: transparent;
   color: var(--muted);
   font-size: 16px;
@@ -146,7 +146,7 @@
   border: 0;
   background: none;
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   padding: 2px 4px;
   border-radius: var(--radius-xs);
 }

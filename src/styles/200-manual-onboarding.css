@@ -33,7 +33,7 @@
   margin-bottom: 8px;
   color: var(--muted);
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.18em;
 }
 
@@ -57,7 +57,7 @@
   margin-top: 7px;
   color: var(--muted);
   font-family: 'IBM Plex Mono', 'SFMono-Regular', Menlo, monospace;
-  font-size: 10px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.12em;
 }
 
@@ -89,19 +89,19 @@
   display: block;
   margin-bottom: 6px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--text-xs);
   letter-spacing: 0.08em;
 }
 
 .manual-search input {
   width: 100%;
   padding: 7px 9px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   background: var(--paper-2);
   color: var(--ink);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
 }
 
 .manual-toc nav { display: flex; flex-direction: column; gap: 1px; }
@@ -117,7 +117,7 @@
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.45;
   text-align: left;
   cursor: pointer;
@@ -128,10 +128,10 @@
   flex: 0 0 22px;
   color: var(--muted);
   font-family: 'IBM Plex Mono', Menlo, monospace;
-  font-size: 10px;
+  font-size: var(--text-2xs);
 }
 
-.manual-empty { color: var(--muted); font-size: 11px; }
+.manual-empty { color: var(--muted); font-size: var(--text-11); }
 
 .manual-content {
   min-height: 0;
@@ -151,7 +151,7 @@
   padding-top: 14px;
   border-top: 1px solid var(--line);
   font-family: var(--font-serif);
-  font-size: 22px;
+  font-size: var(--text-2xl);
   font-weight: 600;
   line-height: 1.35;
   scroll-margin-top: 20px;
@@ -161,7 +161,7 @@
 
 .manual-content h3 {
   margin: 26px 0 6px;
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 600;
   line-height: 1.45;
 }
@@ -195,11 +195,11 @@
   padding: 12px 14px;
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--paper-2);
 }
 
-.manual-content pre code { padding: 0; background: transparent; font-size: 11px; line-height: 1.65; }
+.manual-content pre code { padding: 0; background: transparent; font-size: var(--text-11); line-height: 1.65; }
 
 .manual-content table {
   width: 100%;
@@ -209,7 +209,7 @@
      这类长文本列和「档位」「按键」这类短列一样宽，行高翻倍）。手册表格的列宽应由内容决定。 */
   table-layout: auto;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: var(--text-sm);
   line-height: 1.65;
 }
 
@@ -280,7 +280,7 @@
 .onboarding-head p {
   margin: 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--text-base);
   line-height: 1.7;
 }
 
@@ -378,7 +378,7 @@
   gap: var(--space-6);
   padding-top: var(--space-6);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--text-11);
   line-height: 1.6;
 }
 

@@ -578,17 +578,21 @@ export const readerStyleArgs = z.tuple([
   }),
 ])
 /** 与 `ImportBookOptions`（shared/types.ts）逐字段对应；页码范围是 "1-20,25" 式短串。 */
-export const importBookOptionsArgs = z.tuple([
-  z
-    .object({
-      skipReferences: optionalBool(),
-      deepPdf: optionalBool(),
-      visionPdf: optionalBool(),
-      visionPdfMaintainFormat: optionalBool(),
-      visionPdfPages: optionalText(200),
-      visionPdfStructure: optionalBool(),
-    })
-    .nullish(),
+const importBookOptionsObject = z.object({
+  skipReferences: optionalBool(),
+  deepPdf: optionalBool(),
+  visionPdf: optionalBool(),
+  visionPdfMaintainFormat: optionalBool(),
+  visionPdfPages: optionalText(200),
+  visionPdfStructure: optionalBool(),
+})
+export const importBookOptionsArgs = z.tuple([importBookOptionsObject.nullish()])
+/**
+ * 拖拽导入：路径由 preload 用 `webUtils.getPathForFile` 解析后传入，渲染层无法伪造
+ * （它只能传自己真拿到手的 `File`）。
+ */
+export const importDroppedBookArgs = z.tuple([
+  importBookOptionsObject.extend({ path: z.string().min(1).max(4_096) }),
 ])
 export const importUrlArgs = z.tuple([
   httpUrlSchema,

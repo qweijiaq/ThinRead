@@ -1,3 +1,4 @@
+import { Button, TextArea } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { ChapterContent, ChatCitation, ChatMode, ChatTurn } from '../../shared/types.js'
@@ -10,7 +11,7 @@ import { Markdown } from './Markdown.js'
 interface ChatPanelProps {
   chapter: ChapterContent | null
   bookTitle: string
-  seed?: { text: string; key: number } | null
+  seed?: { text: string; key: number; intent?: string } | null
   onJumpQuote(quote: string): void
   onSave(text: string): Promise<void>
 }
@@ -111,10 +112,10 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     // 引用块标记只留一处：词条只放「请解释这段原文：」这句话本身，换行和 `> ` 都在这里拼，
     // 旧写法词条自带 `\n\n> `、模板又补一个 `> `，最终会得到 `> > 原文`。
     const quote = `> ${text.replace(/\n/g, '\n> ')}`
-    const prompt = `${t('请解释这段原文：')}\n\n${quote}\n\n`
+    const prompt = `${seed?.intent ?? t('请解释这段原文：')}\n\n${quote}\n\n`
     // 追加而不是覆盖：划词求助时用户可能已经写了一半的提问，直接 setInput 会静默吞掉草稿。
     setInput((current) => (current.trim() ? `${current.trimEnd()}\n\n${prompt}` : prompt))
-  }, [seed?.key, seed?.text, chapter?.id])
+  }, [seed?.key, seed?.text, seed?.intent, chapter?.id])
 
   useEffect(
     () =>
@@ -278,12 +279,12 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
           <p>{bookTitle ? `${bookTitle} · ` : ''}{chapter?.title ?? t('选择一章开始')}</p>
         </div>
         <div className="qa-modes" role="group" aria-label={t('问答模式')}>
-          <button type="button" className={mode === 'answer' ? 'active' : ''} onClick={() => void switchMode('answer')} disabled={busy}>
+          <Button type="button" className={mode === 'answer' ? 'active' : ''} onClick={() => void switchMode('answer')} disabled={busy}>
             {t('问答')}
-          </button>
-          <button type="button" className={mode === 'socratic' ? 'active' : ''} onClick={() => void switchMode('socratic')} disabled={busy}>
+          </Button>
+          <Button type="button" className={mode === 'socratic' ? 'active' : ''} onClick={() => void switchMode('socratic')} disabled={busy}>
             {t('考考我')}
-          </button>
+          </Button>
         </div>
       </div>
       <p className="qa-hint">
@@ -298,9 +299,9 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
             <p>{mode === 'answer' ? t('读到哪里卡住了，就直接问。') : t('试着把这一章讲清楚，看看会被问到哪里。')}</p>
             <div className="qa-suggestions">
               {(mode === 'socratic' ? SOCRATIC_SUGGESTIONS : ANSWER_SUGGESTIONS).map((suggestion) => (
-                <button key={suggestion} type="button" onClick={() => void ask(t(suggestion))} disabled={!chapter || busy}>
+                <Button key={suggestion} type="button" onClick={() => void ask(t(suggestion))} disabled={!chapter || busy}>
                   {t(suggestion)}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -314,7 +315,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
               {turn.citations && turn.citations.length > 0 ? (
                 <div className="qa-citations">
                   {turn.citations.map((citation, citationIndex) => (
-                    <button
+                    <Button
                       key={citationIndex}
                       type="button"
                       className="qa-citation"
@@ -325,7 +326,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
                         {citation.verified ? t('原文') : t('待核对')}
                       </span>
                       “{citation.quote}”
-                    </button>
+                    </Button>
                   ))}
                 </div>
               ) : turn.role === 'assistant' ? (
@@ -333,18 +334,18 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
               ) : null}
               {turn.role === 'assistant' ? (
                 <div className="qa-turn-actions">
-                  <button
+                  <Button
                     type="button"
                     className="text-button muted"
                     onClick={() => void save(index, turn)}
                     disabled={saved === index}
                   >
                     {saved === index ? t('已存为笔记') : t('存为笔记')}
-                  </button>
+                  </Button>
                   {index === turns.length - 1 ? (
-                    <button type="button" className="text-button" onClick={() => void regenerateLast()} disabled={busy}>
+                    <Button type="button" className="text-button" onClick={() => void regenerateLast()} disabled={busy}>
                       {t('重新生成')}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
               ) : null}
@@ -365,7 +366,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
 
       <div className="qa-input-row">
-        <textarea
+        <TextArea
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
@@ -378,9 +379,9 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
           rows={2}
           disabled={!chapter || busy}
         />
-        <button type="button" className="primary-button small" onClick={() => void ask(input)} disabled={!chapter || busy || !input.trim()}>
+        <Button type="button" className="primary-button small" onClick={() => void ask(input)} disabled={!chapter || busy || !input.trim()}>
           {t('发送')}
-        </button>
+        </Button>
       </div>
     </div>
   )

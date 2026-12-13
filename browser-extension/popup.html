@@ -3,51 +3,365 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>收录到 ThinRead</title>
+    <title>收录到页边 ThinRead</title>
     <style>
-      :root { color-scheme: light; }
-      * { box-sizing: border-box; }
+      /*
+       * 视觉口径与桌面端 `src/styles/010-foundation.css` 的「墨蓝（静谧书房）」/「夜间」主题对齐：
+       * 浅色 --bg/--surface/--ink/--muted/--accent 取自 html.theme-folio，深色取自 html.theme-night。
+       * 扩展是零构建的纯静态页面，token 只能在这里就地声明一份，不引远程资源。
+       */
+      :root {
+        color-scheme: light dark;
+        --bg: #f3f2ee;
+        --surface: #ffffff;
+        --ink: #16181c;
+        --muted: #5c626c;
+        --accent: #274863;
+        --accent-dark: #1b3449;
+        --accent-soft: #e7eff5;
+        --on-accent: #ffffff;
+        --line: #e4e1d9;
+        --line-strong: #cecbc2;
+        --warn: #835d1e;
+        --danger: #9c382d;
+        --warn-soft: color-mix(in srgb, var(--warn) 8%, var(--surface));
+        --shadow-sm: 0 1px 2px rgba(34, 28, 20, 0.045), 0 2px 6px rgba(34, 28, 20, 0.035);
+        --radius: 9px;
+        --radius-sm: 6px;
+        --dur: 160ms;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #111317;
+          --surface: #181c22;
+          --ink: #edeae3;
+          --muted: #98958d;
+          --accent: #8db7de;
+          --accent-dark: #b3d1ed;
+          --accent-soft: #1d2b3a;
+          /* 夜间主按钮是浅钢蓝底，必须压深字才够 4.5:1。 */
+          --on-accent: #111317;
+          --line: #252a32;
+          --line-strong: #39404b;
+          --warn: #d8b075;
+          --danger: #e29389;
+          --shadow-sm: inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 1px 2px rgba(0, 0, 0, 0.4);
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
       body {
-        width: 320px;
+        width: 340px;
         margin: 0;
-        padding: 16px;
-        background: #f4f3ee;
-        color: #1e1e1a;
-        font: 13px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        padding: 14px;
+        background: var(--bg);
+        color: var(--ink);
+        font: 12.5px/1.55 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+          'Noto Sans SC', 'Helvetica Neue', sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      h1 { margin: 0 0 3px; font-size: 16px; letter-spacing: 0.02em; }
-      .hint { margin: 0 0 12px; color: #6f6d62; font-size: 11px; }
-      .page { margin: 0 0 12px; padding: 9px 10px; border: 1px solid #d7d4c9; border-radius: 8px; background: #fbfaf5; }
-      .page strong { display: block; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
-      .page span { display: block; overflow: hidden; margin-top: 2px; color: #6f6d62; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
-      button {
-        width: 100%;
+
+      .head {
+        margin: 0 0 10px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 650;
+        letter-spacing: 0.01em;
+      }
+
+      .hint {
+        margin: 3px 0 0;
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+
+      .card {
+        margin: 0 0 10px;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--surface);
+        box-shadow: var(--shadow-sm);
+      }
+
+      /* 标题与 URL 都来自网页（不可信），统一 isolate + 省略，避免 RLO 控制字符反转显示。 */
+      .page-title {
+        display: block;
+        overflow: hidden;
+        font-size: 12.5px;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        unicode-bidi: isolate;
+      }
+
+      .url {
+        display: flex;
+        gap: 4px;
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .url-host {
+        flex: 0 0 auto;
+        max-width: 55%;
+        overflow: hidden;
+        color: var(--accent);
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        unicode-bidi: isolate;
+      }
+
+      .url-path {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        unicode-bidi: isolate;
+      }
+
+      .selection-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .selection-label {
+        color: var(--accent);
+        font-size: 11px;
+        font-weight: 650;
+        letter-spacing: 0.02em;
+      }
+
+      .selection-count {
+        color: var(--muted);
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .selection-preview {
+        display: -webkit-box;
         margin: 6px 0 0;
-        padding: 8px 10px;
-        border: 1px solid #2f4f9e;
-        border-radius: 7px;
-        background: #2f4f9e;
-        color: #fff;
-        font: inherit;
-        cursor: pointer;
+        overflow: hidden;
+        color: var(--ink);
+        font-size: 12px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+        word-break: break-word;
+        unicode-bidi: isolate;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
       }
-      button.secondary { border-color: #d7d4c9; background: #fbfaf5; color: #1e1e1a; }
-      button:disabled { cursor: default; opacity: 0.45; }
-      .status { min-height: 17px; margin: 10px 0 0; color: #6f6d62; font-size: 10.5px; }
-      .status.error { color: #a64232; }
+
+      .selection-warning {
+        margin: 6px 0 0;
+        padding: 5px 8px;
+        border-radius: var(--radius-sm);
+        background: var(--warn-soft);
+        color: var(--warn);
+        font-size: 11px;
+      }
+
+      .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      button {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 9px 12px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-sm);
+        background: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+        text-align: center;
+        cursor: pointer;
+        transition:
+          background-color var(--dur) ease,
+          border-color var(--dur) ease,
+          color var(--dur) ease,
+          transform 120ms ease;
+      }
+
+      button:hover:not(:disabled) {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
+
+      button:active:not(:disabled) {
+        transform: translateY(1px);
+      }
+
+      button:focus-visible,
+      .help summary:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      button.primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+
+      button.primary:hover:not(:disabled) {
+        border-color: var(--accent-dark);
+        background: var(--accent-dark);
+      }
+
+      button.secondary {
+        color: var(--accent);
+      }
+
+      button.ghost {
+        border-color: transparent;
+        background: transparent;
+        color: var(--accent);
+        font-weight: 500;
+      }
+
+      button.ghost:hover:not(:disabled) {
+        border-color: var(--line-strong);
+        background: var(--accent-soft);
+      }
+
+      button:disabled {
+        border-color: var(--line);
+        background: var(--surface);
+        color: var(--muted);
+        cursor: not-allowed;
+        opacity: 0.6;
+      }
+
+      .micro {
+        margin: -2px 0 0;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .status {
+        min-height: 17px;
+        margin: 10px 0 0;
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+
+      .status.error {
+        color: var(--danger);
+      }
+
+      .help {
+        margin: 10px 0 0;
+        padding-top: 8px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .help summary {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        border-radius: var(--radius-sm);
+        color: var(--accent);
+        cursor: pointer;
+        list-style: none;
+      }
+
+      .help summary::-webkit-details-marker {
+        display: none;
+      }
+
+      .help summary::before {
+        content: '›';
+        font-size: 13px;
+        line-height: 1;
+        transition: transform var(--dur) ease;
+      }
+
+      .help[open] summary::before {
+        transform: rotate(90deg);
+      }
+
+      .help-list {
+        margin: 6px 0 0;
+        padding-left: 16px;
+      }
+
+      .help-list li {
+        margin: 4px 0;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition-duration: 0.01ms !important;
+          animation-duration: 0.01ms !important;
+        }
+      }
     </style>
   </head>
   <body>
-    <h1>收录到 ThinRead</h1>
-    <p class="hint">整页会作为一本书导入；选中段落会同时存成高亮。</p>
-    <div class="page">
-      <strong id="page-title" dir="ltr">读取中…</strong>
-      <span id="page-url" dir="ltr"></span>
+    <header class="head">
+      <h1 id="app-title">收录到页边</h1>
+      <p id="app-hint" class="hint">整页会作为一本书导入；选中段落会同时存成高亮。</p>
+    </header>
+
+    <section class="card">
+      <strong id="page-title" class="page-title" dir="ltr">读取中…</strong>
+      <span id="page-url" class="url" dir="ltr">
+        <span id="page-host" class="url-host"></span>
+        <span id="page-path" class="url-path"></span>
+      </span>
+    </section>
+
+    <section id="selection-card" class="card" hidden>
+      <div class="selection-head">
+        <span id="selection-label" class="selection-label">已选中段落</span>
+        <span id="selection-count" class="selection-count"></span>
+      </div>
+      <p id="selection-preview" class="selection-preview" dir="auto"></p>
+      <p id="selection-warning" class="selection-warning" hidden></p>
+    </section>
+
+    <div class="actions">
+      <button id="capture-page" class="primary" type="button" disabled>收录整页</button>
+      <button id="capture-selection" type="button" aria-describedby="selection-hint" disabled>收录选中段落</button>
+      <p id="selection-hint" class="micro">先在网页上划选文字，这里就会出现段落预览。</p>
+      <button id="copy-link" class="secondary" type="button" disabled>复制收录链接</button>
+      <button id="retry-tab" class="ghost" type="button" hidden>改用新标签页打开</button>
     </div>
-    <button id="capture-page" type="button" disabled>收录整页</button>
-    <button id="capture-selection" type="button" disabled>收录选中段落</button>
-    <button id="copy-link" class="secondary" type="button" disabled>复制收录链接</button>
+
     <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <details id="help" class="help">
+      <summary id="help-summary">没有反应？查看排查指引</summary>
+      <ul class="help-list">
+        <li id="help-1">第一次点击时系统会问是否打开页边 ThinRead，请选择「允许」。</li>
+        <li id="help-2">如果始终没有任何提示，说明系统还没注册 thinread:// 协议：需要安装打包好的页边 ThinRead 桌面端（只跑开发版不会注册协议）。</li>
+        <li id="help-3">暂时装不了桌面端时，点「复制收录链接」，把 thinread://capture?… 粘贴到浏览器地址栏即可。</li>
+      </ul>
+    </details>
+
     <script src="popup.js"></script>
   </body>
 </html>

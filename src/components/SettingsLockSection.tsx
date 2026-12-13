@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { useState, type JSX } from 'react'
 
 import type { SettingsView, TestResult } from '../../shared/types.js'
@@ -51,7 +52,7 @@ export function SettingsLockSection({ settings, onSaved }: SettingsLockSectionPr
   return (
     <div className="form-row settings-advanced">
       <label>{t('应用锁')}</label>
-      <input
+      <Field
         type="password"
         value={lockPasscode}
         onChange={(event) => setLockPasscode(event.target.value)}
@@ -60,13 +61,13 @@ export function SettingsLockSection({ settings, onSaved }: SettingsLockSectionPr
         spellCheck={false}
       />
       <div className="backup-actions">
-        <button type="button" className="ghost-button small" onClick={() => void saveAppLock()}>
+        <Button type="button" className="ghost-button small" onClick={() => void saveAppLock()}>
           {settings.appLockEnabled ? t('修改应用锁') : t('开启应用锁')}
-        </button>
+        </Button>
         {settings.appLockEnabled ? (
-          <button type="button" className="ghost-button small" onClick={() => void disableAppLock()}>
+          <Button type="button" className="ghost-button small" onClick={() => void disableAppLock()}>
             {t('关闭应用锁')}
-          </button>
+          </Button>
         ) : null}
       </div>
       <p className="field-hint">

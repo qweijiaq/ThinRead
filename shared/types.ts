@@ -140,14 +140,14 @@ export interface ReaderStyle {
 
 export const DEFAULT_READER_STYLE: ReaderStyle = {
   fontFamily: 'serif',
-  fontSize: 17,
+  fontSize: 19,
   lineHeight: 1.86,
   paragraphSpacing: 0.7,
   letterSpacing: 0,
   fontWeight: 400,
   indent: false,
   theme: 'folio',
-  maxWidth: 720,
+  maxWidth: 700,
 }
 
 export interface RemovedPart {
@@ -1967,6 +1967,11 @@ export interface GenerateNotesOptions {
 export interface ReadingApi {
   listBooks(): Promise<BookSummary[]>
   importBook(options?: ImportBookOptions): Promise<BookSummary | null>
+  /**
+   * 拖进窗口的电子书：`file` 是 DataTransfer 里的 `File`，路径由 preload 用
+   * `webUtils.getPathForFile` 解析（Electron 32+ 已移除 `File.path`），渲染层拿不到路径。
+   */
+  importDroppedBook(file: File, options?: ImportBookOptions): Promise<BookSummary | null>
   listOpds(url: string, auth?: OpdsAuth): Promise<OpdsPage>
   importOpdsBook(entry: OpdsEntry, auth?: OpdsAuth): Promise<BookSummary>
   cancelBookImport(): Promise<void>

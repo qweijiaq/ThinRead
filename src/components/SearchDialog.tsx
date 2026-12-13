@@ -1,3 +1,4 @@
+import { Button, Field } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import type { SearchResult, SearchResultType } from '../../shared/types.js'
@@ -6,6 +7,7 @@ import { mergeSearchResults } from '../lib/search-merge.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { SkeletonRows } from './Skeleton.js'
+import { EmptyState } from './EmptyState.js'
 
 interface SearchDialogProps {
   open: boolean
@@ -254,7 +256,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
               <path d="M12.8 12.8l3.7 3.7" />
             </svg>
           </span>
-          <input
+          <Field
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -273,7 +275,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
             {FILTERS.map((item) => {
               const count = item.value === 'all' ? results.length : results.filter((result) => result.type === item.value).length
               return (
-                <button
+                <Button
                   key={item.value}
                   type="button"
                   className={`search-filter${filter === item.value ? ' is-active' : ''}`}
@@ -282,7 +284,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
                 >
                   {t(item.label)}
                   <span>{count}</span>
-                </button>
+                </Button>
               )
             })}
           </div>
@@ -301,7 +303,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
               <div className="search-commands">
                 <div className="search-commands-label">{t('快速操作')}</div>
                 {commandList.map((command, index) => (
-                  <button
+                  <Button
                     key={command.id}
                     type="button"
                     className={`search-command${index === active ? ' is-active' : ''}`}
@@ -310,7 +312,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
                   >
                     <span>{t(command.label)}</span>
                     <span className="search-command-key">↵</span>
-                  </button>
+                  </Button>
                 ))}
                 <p className="search-command-hint">{t('↑↓ 选择，回车执行；输入关键词继续搜索。')}</p>
               </div>
@@ -325,7 +327,16 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
               <SkeletonRows rows={5} className="sk-search-rows" />
             </div>
           ) : results.length === 0 ? (
-            <p className="search-empty">{t('没有找到')}「{trimmedQuery}」。</p>
+            <EmptyState
+              className="search-empty"
+              scene="search"
+              size={72}
+              hint={
+                <>
+                  {t('没有找到')}「{trimmedQuery}」。
+                </>
+              }
+            />
           ) : ordered.length === 0 ? (
             <p className="search-empty">{t('没有这一类型的结果。')}</p>
           ) : (
@@ -342,7 +353,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
                     {items.map((result) => {
                       const index = visible.indexOf(result)
                       return (
-                        <button
+                        <Button
                           key={`${result.type}-${result.id}`}
                           type="button"
                           className={`search-result${index === active ? ' is-active' : ''}`}
@@ -363,7 +374,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
                           {result.type !== 'book' && result.snippet ? (
                             <span className="search-result-snippet">{highlight(result.snippet, query)}</span>
                           ) : null}
-                        </button>
+                        </Button>
                       )
                     })}
                   </section>
@@ -371,7 +382,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
               })}
               {pageCount > 1 ? (
                 <div className="search-pager">
-                  <button
+                  <Button
                     type="button"
                     disabled={safePage === 0}
                     onClick={() => {
@@ -380,11 +391,11 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
                     }}
                   >
                     {t('上一页')}
-                  </button>
+                  </Button>
                   <span>
                     {t('第')} {safePage + 1} / {pageCount} · {t('共')} {ordered.length} {t('条')}
                   </span>
-                  <button
+                  <Button
                     type="button"
                     disabled={safePage >= pageCount - 1}
                     onClick={() => {
@@ -393,7 +404,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
                     }}
                   >
                     {t('下一页')}
-                  </button>
+                  </Button>
                 </div>
               ) : null}
             </>

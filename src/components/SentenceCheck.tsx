@@ -1,3 +1,4 @@
+import { Button } from './Controls.js'
 import { useMemo, type JSX } from 'react'
 
 import type { Note } from '../../shared/types.js'
@@ -258,7 +259,7 @@ export function SentenceCheck({ content, evidenceNotes, onJumpQuote }: SentenceC
               </span>
             </p>
             {match && quote ? (
-              <button
+              <Button
                 type="button"
                 className="sentence-check-evidence"
                 onClick={() => onJumpQuote(quote)}
@@ -266,7 +267,7 @@ export function SentenceCheck({ content, evidenceNotes, onJumpQuote }: SentenceC
               >
                 <span>{match.note.title}</span>
                 <em>“{quoteSnippet(quote)}”</em>
-              </button>
+              </Button>
             ) : match ? (
               <span className="sentence-check-evidence muted">{match.note.title}</span>
             ) : null}
