@@ -1,15 +1,19 @@
+import { LoadingStatus } from './Skeleton.js'
 import { Button, Field } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { NOTE_KIND_META, NOTE_KIND_ORDER, noteKindLabel } from '../../shared/notes.js'
 import type { BookSummary, LibraryNote, LibraryNoteAudit, NoteAuditFilter, NoteKind, TagCount } from '../../shared/types.js'
 import { countUnit, t, useLocale } from '../lib/i18n.js'
 import { snippet } from '../lib/links.js'
 import { noteDisplayTitle, titleRepeatsContent } from '../lib/note-display.js'
 import { NoteTrashDialog } from './NoteTrashDialog.js'
 import { ChevronIcon } from './Icon.js'
+import { Icon } from './icons.js'
 import { relativeDateTime } from './locale-date.js'
 import { Select } from './Select.js'
 import { TagList } from './TagList.js'
+import { useDailyReviewNote } from '../hooks/useDailyReviewNote.js'
 
 interface NotesLibraryProps {
   onExplore?(term: string): void
@@ -45,32 +49,16 @@ const FILTER_DEBOUNCE_MS = 180
  * 语言不会重算），而渲染处又做一次 `t(...)`，等于把英文串当中文 key 再查一遍必然 miss。
  * 这里只存中文原文，翻译统一发生在渲染处（`useLocale()` 已订阅，切语言会重渲染）。
  */
-const KIND_LABEL: Record<NoteKind, string> = {
-  condensed: '读薄稿',
-  summary: '摘要',
-  claim: '论点',
-  point: '知识点',
-  question: '问题',
-  thought: '想法',
-  highlight: '划线',
-}
-
 const KIND_OPTIONS: Array<{ value: NoteKind | ''; label: string }> = [
   { value: '', label: '全部类型' },
-  { value: 'point', label: '知识点' },
-  { value: 'claim', label: '论点' },
-  { value: 'summary', label: '摘要' },
-  { value: 'question', label: '问题' },
-  { value: 'thought', label: '想法' },
-  { value: 'highlight', label: '划线' },
-  { value: 'condensed', label: '读薄稿' },
+  ...NOTE_KIND_ORDER.map((kind) => ({ value: kind, label: NOTE_KIND_META[kind].label })),
 ]
 
+/** 渲染笔记书库组件。 */
 export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShareDeck }: NotesLibraryProps): JSX.Element {
   useLocale()
   const [layout, setLayout] = useState<'cards' | 'timeline' | 'books'>('cards')
   const [advanced, setAdvanced] = useState(false)
-  const [review, setReview] = useState<LibraryNote | null>(null)
   const [notes, setNotes] = useState<LibraryNote[]>([])
   const [tags, setTags] = useState<TagCount[]>([])
   const [audit, setAudit] = useState<LibraryNoteAudit | null>(null)
@@ -96,10 +84,18 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
   // 标签集合与计数同样跟着 `refreshTick` 走：回收站恢复/彻底删除后，笔记与审计数字会刷新，
   // 标签条若还停在旧值，用户能看到已失效的筛选项、计数也与「全部标签」下的结果不一致（#103）。
   useEffect(() => {
+    let cancelled = false
     void bridge
       .listLibraryTags(bookId || null)
-      .then(setTags)
-      .catch(() => setTags([]))
+      .then((next) => {
+        if (!cancelled) setTags(next)
+      })
+      .catch(() => {
+        if (!cancelled) setTags([])
+      })
+    return () => {
+      cancelled = true
+    }
   }, [bookId, refreshTick])
 
   useEffect(() => {
@@ -144,6 +140,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
       setTagScroll({ left: false, right: false })
       return
     }
+    /** 更新数据。 */
     const update = () => {
       setTagScroll({
         left: element.scrollLeft > 4,
@@ -206,6 +203,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
     setError(null)
   }, [auditFilter, bookId, kind, page, query, selectMode, sort, tag])
 
+  /** 切换选中。 */
   function toggleSelected(id: string): void {
     // 上限判断放在事件处理里，updater 保持纯函数：StrictMode/并发渲染会重放 updater，
     // 在里面调度 notice（还会漏 clearTimeout）会重复触发副作用（#105）。
@@ -224,6 +222,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
     setSelected((current) => new Set(current).add(id))
   }
 
+  /** 选择全部可见。 */
   function selectAllVisible(): void {
     const ids = notes.slice(0, MAX_SELECTION).map((note) => note.id)
     setSelected(new Set(ids))
@@ -234,21 +233,25 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
     }
   }
 
+  /** 滚动标签。 */
   function scrollTags(direction: 1 | -1): void {
     tagStripRef.current?.scrollBy({ left: direction * 260, behavior: 'smooth' })
   }
 
+  /** 退出选择模式。 */
   function exitSelectMode(): void {
     setSelectMode(false)
     setSelected(new Set())
   }
 
+  /** 将选中的多条笔记合并分享。 */
   function shareSelected(): void {
     const chosen = notes.filter((note) => selected.has(note.id))
     if (chosen.length < 2) return
     onShareDeck(chosen)
   }
 
+  /** 导出Markdown。 */
   async function exportMarkdown(): Promise<void> {
     if (exporting) return
     if (selectMode && selected.size === 0) {
@@ -282,6 +285,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
     }
   }
 
+  /** 清空筛选条件。 */
   function clearFilters(): void {
     setQuery('')
     setBookId('')
@@ -290,24 +294,12 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
     setAuditFilter('')
   }
 
+  /** 切换审计筛选器。 */
   function toggleAuditFilter(next: NoteAuditFilter): void {
     setAuditFilter((current) => (current === next ? '' : next))
   }
 
-  // Deterministic for the local calendar day, independent of filtering and pagination.
-  useEffect(() => {
-    let active = true
-    async function loadReview(): Promise<void> {
-      const {total: count} = await bridge.listLibraryNotesPage({sort:'created', limit:1, offset:0})
-      if (!count || !active) { if (active) setReview(null); return }
-      const now = new Date()
-      const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000
-      const result = await bridge.listLibraryNotesPage({sort:'created', limit:1, offset:day % count})
-      if (active) setReview(result.items[0] ?? null)
-    }
-    void loadReview().catch(() => { if (active) setReview(null) })
-    return () => { active = false }
-  }, [refreshTick])
+  const review = useDailyReviewNote(refreshTick)
   const hasFilters = Boolean(query.trim() || bookId || kind || tag || auditFilter)
 
   return (
@@ -518,15 +510,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
       </div>
 
       {loading && notes.length === 0 ? (
-        <div className="notes-library-list notes-skeleton" aria-hidden="true">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="skeleton-card">
-              <span />
-              <span />
-              <span />
-            </div>
-          ))}
-        </div>
+        <LoadingStatus />
       ) : notes.length === 0 ? (
         hasFilters ? (
           <p className="notes-library-empty">
@@ -576,6 +560,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
             const statement = titleRepeatsContent(note)
             const displayTitle = statement ? noteDisplayTitle(note) : note.title
             const updated = relativeDateTime(note.updatedAt)
+            /** 按当前布局计算笔记分组键（书名或日期）。 */
             const group = (n: LibraryNote) => layout === 'books' ? n.bookTitle : new Date(n.createdAt).toLocaleDateString()
             const previous = notes[index-1]
             const heading = layout !== 'cards' && (!previous || group(previous) !== group(note))
@@ -590,7 +575,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
               >
                 {selectMode ? (
                   <span className={`library-note-check${selected.has(note.id) ? ' is-on' : ''}`}>
-                    {selected.has(note.id) ? '✓' : ''}
+                    {selected.has(note.id) ? <Icon name="check" size={14} /> : null}
                   </span>
                 ) : null}
                 <Button
@@ -599,7 +584,7 @@ export function NotesLibrary({ onExplore, books, onBack, onOpen, onShare, onShar
                   onClick={() => (selectMode ? toggleSelected(note.id) : onOpen(note))}
                 >
                   <span className="library-note-top">
-                    <span className={`kind-badge kind-${note.kind}`}>{t(KIND_LABEL[note.kind])}</span>
+                    <span className={`kind-badge kind-${note.kind}`}>{t(noteKindLabel(note.kind))}</span>
                     <span className={`library-note-title${statement ? ' is-statement' : ''}`} data-tip={displayTitle}>
                       {displayTitle}
                     </span>

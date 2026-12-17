@@ -18,6 +18,7 @@ export interface DiffLine {
  */
 const MAX_LCS_CELLS = 4_000_000
 
+/** 拆分行。 */
 function splitLines(text: string): string[] {
   if (!text) return []
   return text.replace(/\r\n?/g, '\n').split('\n')
@@ -92,6 +93,7 @@ export function diffText(before: string, after: string): DiffLine[] {
   return result
 }
 
+/** 统计差异中的新增与删除行数。 */
 export function diffStats(lines: DiffLine[]): { added: number; removed: number; unchanged: number } {
   let added = 0
   let removed = 0

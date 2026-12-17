@@ -3,6 +3,7 @@ import { bridge } from '../lib/bridge.js'
 import { memo, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import type { Note, NoteKind, NotePatch } from '../../shared/types.js'
+import { NOTE_COLOR_META, NOTE_KIND_META, normalizeNoteKind, type NoteColorMeta } from '../../shared/notes.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { relativeDateTime } from './locale-date.js'
@@ -10,7 +11,6 @@ import { Select } from './Select.js'
 import { TagList } from './TagList.js'
 import { TextDiffDialog } from './TextDiffDialog.js'
 import { titleRepeatsContent } from '../lib/note-display.js'
-import { SparkleIcon } from './Icon.js'
 import { Icon, type IconName } from './icons.js'
 import { Markdown } from './Markdown.js'
 import { SentenceCheck } from './SentenceCheck.js'
@@ -20,15 +20,9 @@ import { SentenceCheck } from './SentenceCheck.js'
  * `setLocale()` 切换语言不会重算（英文启动后再切回中文，标签会一直停在英文）。
  * 这里只存中文原文，翻译统一发生在渲染处：`t(KIND_LABEL[note.kind])`。
  */
-export const KIND_LABEL: Record<NoteKind, string> = {
-  condensed: '读薄稿',
-  summary: '摘要',
-  claim: '论点',
-  point: '知识点',
-  question: '问题',
-  highlight: '高亮',
-  thought: '想法',
-}
+export const KIND_LABEL: Record<NoteKind, string> = Object.fromEntries(
+  (Object.keys(NOTE_KIND_META) as NoteKind[]).map((kind) => [kind, NOTE_KIND_META[kind].label]),
+) as Record<NoteKind, string>
 
 /** NoteKind → 图标名。与 KIND_LABEL 同源，翻译仍在渲染处做。 */
 const KIND_ICON: Record<NoteKind, IconName> = {
@@ -72,16 +66,9 @@ interface NoteCardProps {
  * 两张链子必须手动保持一致，加一种颜色/改一个色值要同时改两处。
  * `label` 存中文原文、渲染处 `t()`——模块顶层调 `t()` 会把译文固化在 import 时刻。
  */
-const NOTE_COLORS: Record<NonNullable<Note['color']>, { hex: string; label: string }> = {
-  red: { hex: 'var(--note-tag-red)', label: '红' },
-  yellow: { hex: 'var(--note-tag-yellow)', label: '黄' },
-  green: { hex: 'var(--note-tag-green)', label: '绿' },
-  blue: { hex: 'var(--note-tag-blue)', label: '蓝' },
-}
-
 /** 兜底到蓝色：`color` 的联合类型只是编译期承诺，库里可能存着别的值。 */
-function noteColor(color: NonNullable<Note['color']>): { hex: string; label: string } {
-  return NOTE_COLORS[color] ?? NOTE_COLORS.blue
+function noteColor(color: NonNullable<Note['color']>): NoteColorMeta {
+  return NOTE_COLOR_META[color] ?? NOTE_COLOR_META.blue
 }
 
 /**
@@ -91,14 +78,17 @@ function noteColor(color: NonNullable<Note['color']>): { hex: string; label: str
  */
 const COLOR_ORDER: NonNullable<Note['color']>[] = ['red', 'yellow', 'green', 'blue']
 
+/** 返回笔记颜色对应的十六进制色值。 */
 function colorHex(color: NonNullable<Note['color']>): string {
   return noteColor(color).hex
 }
 
+/** 返回笔记颜色对应的本地化名称。 */
 function colorLabel(color: NonNullable<Note['color']>): string {
   return t(noteColor(color).label)
 }
 
+/** 从正文首行提取笔记标题。 */
 function titleFromContent(content: string): string {
   const first = content
     .replace(/^[#>\-\s]+/, '')
@@ -107,6 +97,7 @@ function titleFromContent(content: string): string {
   return first ? first.slice(0, 26) : t('未命名笔记')
 }
 
+/** 解析标签。 */
 function parseTags(value: string): string[] {
   const seen = new Set<string>()
   for (const raw of value.split(/[,，]/)) {
@@ -116,6 +107,7 @@ function parseTags(value: string): string[] {
   return [...seen].slice(0, 8)
 }
 
+/** 渲染笔记卡片组件。 */
 function NoteCardImpl({
   note,
   backlinks,
@@ -201,6 +193,7 @@ function NoteCardImpl({
     if (note.author === 'user' && note.content.trim() === '') beginEdit()
   }, [focusKey, note.author, note.content])
 
+  /** 计算笔记保存时应使用的标题（区分用户是否改过）。 */
   function computedTitle(): string {
     // 读最新 note（ref），定时器回调里才不会拿调度那一刻的旧标题做「未改动」判断。
     const titleUnchanged = draftTitle.trim() === noteRef.current.title.trim()
@@ -211,6 +204,7 @@ function NoteCardImpl({
         : titleFromContent(draftContent)
   }
 
+  /** 汇总当前编辑内容生成待提交补丁。 */
   function currentPatch(): NotePatch {
     return {
       title: computedTitle(),
@@ -245,6 +239,7 @@ function NoteCardImpl({
     return run
   }
 
+  /** 开始编辑。 */
   function beginEdit(): void {
     const current = noteRef.current
     initialRef.current = { title: current.title, content: current.content, tags: current.tags, color: current.color }
@@ -258,6 +253,7 @@ function NoteCardImpl({
     setEditing(true)
   }
 
+  /** 持久化数据。 */
   async function persist(close: boolean): Promise<void> {
     if (busyRef.current) {
       // 忙时不能直接丢弃：记下 pending，这次保存结束后立刻把新输入再存一遍。
@@ -328,6 +324,7 @@ function NoteCardImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing, draftTitle, draftContent, draftTags, draftColor])
 
+  /** 退出编辑并丢弃未保存草稿。 */
   async function cancel(): Promise<void> {
     const initial = initialRef.current
     const startedEmpty = !initial.content.trim() && !initial.title.trim()
@@ -372,6 +369,7 @@ function NoteCardImpl({
     }
   }
 
+  /** 调用模型重写当前选中的文本。 */
   async function rewriteSelection(): Promise<void> {
     if (selection.text.trim().length < 20) {
       setSaveError(t('先选中一段文字再重写。'))
@@ -405,6 +403,7 @@ function NoteCardImpl({
     }
   }
 
+  /** 应用区块重写。 */
   function applySectionRewrite(): void {
     if (!sectionRewrite) return
     // 区间是发起改写那一刻的快照；对比对话框停留期间正文可能被继续输入/回写/二次改写过，
@@ -421,11 +420,13 @@ function NoteCardImpl({
     setSelection({ start: 0, end: 0, text: '' })
   }
 
+  /** 插入链接。 */
   function insertLink(title: string): void {
     if (!title) return
     setDraftContent((current) => `${current}${current && !current.endsWith('\n') ? '\n' : ''}[[${title}]]`)
   }
 
+  /** 插入Mermaid。 */
   function insertMermaid(): void {
     const template = '```mermaid\nflowchart LR\n  A[观点] --> B[依据]\n  B --> C[结论]\n```\n'
     setDraftContent((current) => `${current}${current && !current.endsWith('\n') ? '\n' : ''}${template}`)
@@ -460,8 +461,8 @@ function NoteCardImpl({
       >
       <div className="note-head">
         <span className={`kind-badge kind-${note.kind}`}>
-          <Icon name={KIND_ICON[note.kind] ?? 'kindPoint'} size={14} />
-          {t(KIND_LABEL[note.kind])}
+          <Icon name={KIND_ICON[normalizeNoteKind(note.kind)] ?? 'kindPoint'} size={14} />
+          {t(KIND_LABEL[normalizeNoteKind(note.kind)])}
         </span>
         {activeColor ? (
           <span
@@ -710,7 +711,7 @@ function NoteCardImpl({
           onClick={() => onExpand(note.id)}
           disabled={expanding}
         >
-          {expanding ? t('正在延伸…') : <><SparkleIcon /> {t('延伸此笔记')}</>}
+          {expanding ? t('正在延伸…') : t('延伸此笔记')}
         </Button>
       ) : null}
 

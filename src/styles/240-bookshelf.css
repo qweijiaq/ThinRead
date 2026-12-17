@@ -239,6 +239,14 @@
 .library-plan-list {
   gap: var(--space-2);
 }
+.library-review .library-plan-item span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.55;
+  white-space: normal;
+}
 
 /* 筛选后无结果：占满整行（grid-column 在 175），留白放大、与笔记库空态同构图。 */
 .library-filter-empty {

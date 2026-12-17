@@ -2,6 +2,7 @@ import type { SearchResult, SearchResultType } from '../shared/types.js'
 import { contentAsMarkdown, contentKindForTool } from './db.js'
 import { getDatabase } from './database.js'
 
+/** 解析标签。 */
 function parseTags(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw) as unknown
@@ -217,6 +218,7 @@ export function searchIndexSignature(): string {
   return cachedSignature
 }
 
+/** 搜索书库。 */
 export function searchLibrary(rawQuery: string, limit = 40): SearchResult[] {
   const query = rawQuery.replace(/\s+/g, ' ').trim()
   if (!query) return []
@@ -369,6 +371,7 @@ export function searchLibrary(rawQuery: string, limit = 40): SearchResult[] {
   return results.slice(0, limit)
 }
 
+/** 构造片段。 */
 function makeSnippet(text: string, query: string): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   const index = flat.toLowerCase().indexOf(query.toLowerCase())
@@ -378,6 +381,7 @@ function makeSnippet(text: string, query: string): string {
   return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }
 
+/** 将工具产物内容转换为可读 Markdown。 */
 function readableArtifactContent(tool: string, content: string): string {
   const kind = contentKindForTool(tool)
   return contentAsMarkdown({

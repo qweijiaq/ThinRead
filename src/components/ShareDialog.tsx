@@ -55,6 +55,7 @@ const TEMPLATE_HINT: Record<ShareTemplate, string> = {
   badge: '把连续阅读和 7/30/100 天徽章做成一张分享卡。',
 }
 
+/** 根据笔记内容选择默认分享模板。 */
 function preferredTemplate(note: ShareNote): ShareTemplate {
   if (note.quote?.trim()) return 'quote'
   if (note.kind === 'condensed') return 'condensed'
@@ -88,6 +89,7 @@ function defaultTitle(
   return (notes?.length ?? 0) > 0 ? t('读书摘录') : ''
 }
 
+/** 生成摘抄模板缺省引用文本。 */
 function quoteFallback(note: ShareNote): string {
   const text = note.quote?.trim() || note.content.trim()
   return text.length > 260 ? `${text.slice(0, 260).replace(/[，。；、,.;:]?$/, '')}…` : text
@@ -185,6 +187,7 @@ const THEME_KEY = 'reading-notes-share-theme'
 const RATIO_KEY = 'reading-notes-share-ratio'
 const BRAND_KEY = 'reading-notes-share-brand'
 
+/** 读取偏好。 */
 function readPreference<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
     const stored = localStorage.getItem(key)
@@ -195,6 +198,7 @@ function readPreference<T extends string>(key: string, allowed: readonly T[], fa
   return fallback
 }
 
+/** 渲染分享对话框组件。 */
 export function ShareDialog({ note, book, notes, initialTemplate, onClose }: ShareDialogProps): JSX.Element {
   useLocale()
   const [template, setTemplate] = useState<ShareTemplate>(() => defaultTemplate(note, notes, initialTemplate))
@@ -326,14 +330,6 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
   }, [settingsTick])
 
   useEffect(() => {
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  useEffect(() => {
     aliveRef.current = true
     return () => {
       aliveRef.current = false
@@ -439,6 +435,7 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     }
   }
 
+  /** 复制图片。 */
   async function copyImage(): Promise<void> {
     if (!preview || previewStale || busy) return
     const dataUrl = previewDataUrl()
@@ -458,6 +455,7 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     }
   }
 
+  /** 保存图片。 */
   async function saveImage(): Promise<void> {
     if (!preview || previewStale || busy) return
     const dataUrl = previewDataUrl()
@@ -540,6 +538,7 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
       .finally(() => setPreflightOpen(true))
   }
 
+  /** 撤销优化。 */
   function undoOptimize(): void {
     if (!optimizeUndo) return
     setTitle(optimizeUndo.title)
@@ -558,6 +557,7 @@ export function ShareDialog({ note, book, notes, initialTemplate, onClose }: Sha
     setPoints(null)
   }
 
+  /** 复制文本。 */
   async function copyText(): Promise<void> {
     if (busy) return
     setBusy('text')

@@ -5,7 +5,7 @@ import { zipSync } from 'fflate'
 import os from 'node:os'
 import path from 'node:path'
 
-import type { MergeSnapshotResult, SyncSnapshot, WebDavInspection } from '../shared/types.js'
+import type { MergeSnapshotResult, SyncMergePolicy, SyncSnapshot, WebDavInspection } from '../shared/types.js'
 import { backupDatabaseTo, getDb } from './db.js'
 import { createBackup, exportSelfContainedBackup, importBackupArchive, restoreBackup } from './backup.js'
 import { mergeSnapshotArchive } from './sync.js'
@@ -18,18 +18,21 @@ const PREFIX = 'thinread-sync-'
 const NOTES_PREFIX = 'thinread-notes-'
 const MAX_SNAPSHOTS = 10
 
+/** 读取并校验 WebDAV 配置。 */
 function config(): WebDavConfig {
   const view = getWebDavConfig()
   if (!view.url) throw new Error('还没有配置 WebDAV。')
   return view
 }
 
+/** 从快照文件名中解析创建时间。 */
 function createdAtFromName(name: string): string {
   const match = /^thinread-(?:sync|notes)-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})/.exec(name)
   if (!match) return new Date().toISOString()
   return `${match[1]}T${match[2]}:${match[3]}:${match[4]}.000Z`
 }
 
+/** 判断笔记快照。 */
 function isNotesSnapshot(name: string): boolean {
   return name.startsWith(NOTES_PREFIX)
 }
@@ -61,6 +64,7 @@ function compactNotesDatabase(file: string): void {
   }
 }
 
+/** 统计行。 */
 function countRows(db: DatabaseSync, table: string): number {
   try {
     const row = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get() as { count?: number } | undefined
@@ -70,6 +74,7 @@ function countRows(db: DatabaseSync, table: string): number {
   }
 }
 
+/** 测试 WebDAV 连接并转换错误提示。 */
 export async function testWebDavConnection(): Promise<{ ok: boolean; message: string }> {
   try {
     await testWebDav(config())
@@ -79,6 +84,7 @@ export async function testWebDavConnection(): Promise<{ ok: boolean; message: st
   }
 }
 
+/** 列出 WebDAV 上的同步快照。 */
 export async function listWebDavSnapshots(): Promise<SyncSnapshot[]> {
   const names = await listWebDav(config())
   return names.map((name) => ({
@@ -91,6 +97,7 @@ export async function listWebDavSnapshots(): Promise<SyncSnapshot[]> {
   }))
 }
 
+/** 将本地快照推送到 WebDAV。 */
 export async function pushWebDavSnapshot(dataDir: string, passphrase = ''): Promise<SyncSnapshot> {
   const cfg = config()
   await testWebDav(cfg)
@@ -153,6 +160,7 @@ export async function pushWebDavNotesSnapshot(_dataDir: string, passphrase = '')
   return { name, path: name, createdAt: createdAtFromName(name), size: 0, encrypted: Boolean(secret), notesOnly: true }
 }
 
+/** 拉取并恢复 WebDAV 上的指定快照。 */
 export async function pullWebDavSnapshot(dataDir: string, name: string, passphrase = ''): Promise<void> {
   const cfg = config()
   const safeName = path.basename(name)
@@ -175,10 +183,12 @@ export async function pullWebDavSnapshot(dataDir: string, name: string, passphra
   }
 }
 
+/** 合并 WebDAV 快照元数据。 */
 export async function mergeWebDavSnapshot(
   dataDir: string,
   name: string,
   passphrase = '',
+  policy: SyncMergePolicy = 'newest',
 ): Promise<MergeSnapshotResult> {
   const cfg = config()
   const safeName = path.basename(name)
@@ -192,7 +202,7 @@ export async function mergeWebDavSnapshot(
     fs.writeFileSync(archive, await getWebDav(cfg, safeName))
     const source = safeName.endsWith('.thinsync') ? decrypted : archive
     if (safeName.endsWith('.thinsync')) decryptSnapshot(archive, decrypted, passphrase)
-    const result = mergeSnapshotArchive(dataDir, source)
+    const result = mergeSnapshotArchive(dataDir, source, policy)
     setWebDavMeta({ lastPullAt: new Date().toISOString() })
     return result
   } finally {
@@ -201,6 +211,7 @@ export async function mergeWebDavSnapshot(
   }
 }
 
+/** 检查 WebDAV 快照内容。 */
 export async function inspectWebDavSnapshot(name: string, passphrase = ''): Promise<WebDavInspection> {
   const cfg = config()
   const safeName = path.basename(name)
@@ -242,6 +253,7 @@ export async function inspectWebDavSnapshot(name: string, passphrase = ''): Prom
   }
 }
 
+/** 删除 WebDAV 快照。 */
 export async function deleteWebDavSnapshot(name: string): Promise<void> {
   const safeName = path.basename(name)
   const valid = safeName.startsWith(PREFIX) || safeName.startsWith(NOTES_PREFIX)
@@ -250,12 +262,6 @@ export async function deleteWebDavSnapshot(name: string): Promise<void> {
   }
   await deleteWebDav(config(), safeName)
 }
-
-export function webDavSummary(): { configured: boolean; url: string } {
-  const view = getWebDavConfigView()
-  return { configured: Boolean(view.url && view.hasPassword), url: view.url }
-}
-
 
 /** 启动检查：提示远端有更新；按设置每天自动推送一次笔记库。 */
 export async function runWebDavStartupTasks(dataDir: string): Promise<void> {

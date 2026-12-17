@@ -25,10 +25,12 @@ interface PdfAnnotationRow {
   updated_at: string
 }
 
+/** 判断批注颜色。 */
 function isAnnotationColor(value: unknown): value is PdfAnnotationColor {
   return typeof value === 'string' && (PDF_ANNOTATION_COLORS as readonly string[]).includes(value)
 }
 
+/** 将数据库行转换为 PDF 批注对象。 */
 function mapPdfAnnotation(row: PdfAnnotationRow): PdfAnnotation {
   return {
     id: row.id,
@@ -47,6 +49,7 @@ function mapPdfAnnotation(row: PdfAnnotationRow): PdfAnnotation {
   }
 }
 
+/** 将数值限制在 0 到 1 之间。 */
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, Number(value) || 0))
 }
@@ -65,6 +68,7 @@ function normalizeAnnotationPage(value: unknown): number {
   return rounded
 }
 
+/** 读取PDF批注。 */
 function readPdfAnnotation(id: string, action: string): PdfAnnotation {
   const row = getDb().prepare(`SELECT ${ANNOTATION_COLUMNS} FROM pdf_annotations WHERE id = ?`).get(id) as unknown as
     | PdfAnnotationRow
@@ -75,6 +79,7 @@ function readPdfAnnotation(id: string, action: string): PdfAnnotation {
   return mapPdfAnnotation(row)
 }
 
+/** 列出PDF批注。 */
 export function listPdfAnnotations(bookId: string, page: number): PdfAnnotation[] {
   const rows = getDb()
     .prepare(`SELECT ${ANNOTATION_COLUMNS} FROM pdf_annotations WHERE book_id = ? AND page = ? ORDER BY created_at`)
@@ -82,6 +87,7 @@ export function listPdfAnnotations(bookId: string, page: number): PdfAnnotation[
   return rows.map(mapPdfAnnotation)
 }
 
+/** 保存PDF批注。 */
 export function savePdfAnnotation(input: {
   bookId: string
   page: number
@@ -131,6 +137,7 @@ export function savePdfAnnotation(input: {
   })
 }
 
+/** 更新PDF批注。 */
 export function updatePdfAnnotation(
   id: string,
   patch: { note?: string; color?: PdfAnnotationColor },
@@ -155,6 +162,7 @@ export function updatePdfAnnotation(
   return readPdfAnnotation(id, '更新标注')
 }
 
+/** 删除PDF批注。 */
 export function deletePdfAnnotation(id: string): void {
   const result = getDb().prepare('DELETE FROM pdf_annotations WHERE id = ?').run(id)
   // 静默成功会让 UI 无从提示：ID 已被删除、传错，或书被级联删除时都要说清，
@@ -163,6 +171,7 @@ export function deletePdfAnnotation(id: string): void {
 }
 
 
+/** 列出指定书籍的全部 PDF 批注。 */
 export function listPdfAnnotationsForBook(bookId: string): PdfAnnotation[] {
   const rows = getDb()
     .prepare(`SELECT ${ANNOTATION_COLUMNS} FROM pdf_annotations WHERE book_id = ? ORDER BY page, created_at`)

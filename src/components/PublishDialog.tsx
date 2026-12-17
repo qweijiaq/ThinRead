@@ -14,9 +14,11 @@ import {
 } from '../../shared/types.js'
 import { resolvePublicationAnchor } from '../hooks/usePublications.js'
 import { calendarStamp, platformLabelOf, platformShortOf } from '../lib/publish-tracking.js'
+import { bytesToBase64 } from '../lib/base64.js'
 import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 import type { PublishCoverStyle } from '../lib/publish-cover.js'
 import type { PublishIllustrationInput } from '../lib/publish-package.js'
@@ -94,9 +96,11 @@ export function PublicationRecordPanel({
     setUndoable(null)
   }, [contentId, preferredPlatforms])
 
+  /** 返回发表平台或自定义平台的展示名称。 */
   const labelOf = (value: PublishPlatform, custom: string): string =>
     value === 'other' ? custom.trim() || '其他' : platformLabelOf(value)
 
+  /** 撤销或替换待撤销的发表记录操作。 */
   async function undo(id: string): Promise<void> {
     // 先摘掉撤销入口再删：双击/重复点「撤销」时第二次点不该再发一次 DELETE
     // （那会删掉同一次会话里刚记下的另一条，或者把已删的当不存在报错）。
@@ -110,6 +114,7 @@ export function PublicationRecordPanel({
     }
   }
 
+  /** 保存当前数据。 */
   async function save(): Promise<void> {
     if (!contentId || busy) return
     if (platform === 'other' && !platformCustom.trim()) {
@@ -235,6 +240,7 @@ export function PublicationRecordPanel({
   )
 }
 
+/** 从 Markdown 中提取纯文本摘要。 */
 function summaryOf(markdown: string, length = 140): string {
   return markdown
     .replace(/```[\s\S]*?```/g, ' ')
@@ -245,15 +251,6 @@ function summaryOf(markdown: string, length = 140): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, length)
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const chunk = 0x8000
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
-  }
-  return btoa(binary)
 }
 
 /** 封面生成时的输入指纹：导出前用它判断预览图是否还属于当前内容。 */
@@ -267,6 +264,7 @@ function coverFingerprint(input: {
   return JSON.stringify(input)
 }
 
+/** 渲染发布对话框组件。 */
 export function PublishDialog({
   open,
   book,
@@ -413,6 +411,7 @@ export function PublishDialog({
   }, [open, includeCover, displayTitle, description, book.title, book.author, date, coverStyle])
 
   const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, 'button')
+  const overlayClose = useOverlayClose(() => { if (!busy) onClose() })
   if (!open) return null
 
   const illustrationBudgetBytes = illustrationBudgetMB * 1024 * 1024
@@ -422,6 +421,7 @@ export function PublishDialog({
   )
   const illustrationsOverBudget = illustrationTotal > illustrationBudgetBytes
 
+  /** 打开插图选择器。 */
   function openIllustrationPicker(): void {
     setPickerOpen(true)
     if (illustrationCandidates) return
@@ -433,6 +433,7 @@ export function PublishDialog({
       .finally(() => setIllustrationsLoading(false))
   }
 
+  /** 确认插图。 */
   function confirmIllustrations(
     selected: IllustrationCandidate[],
     fresh: CompressedIllustration[],
@@ -448,6 +449,7 @@ export function PublishDialog({
     setPickerOpen(false)
   }
 
+  /** 导出打包文件。 */
   async function exportPackage(): Promise<void> {
     if (!markdown.trim() || busy) return
     // 封面过期时不能导出：否则会把上一份（甚至上一本书）的封面打进发布包。
@@ -519,7 +521,7 @@ export function PublishDialog({
 
   return (
     <>
-      <div className="modal-backdrop" onMouseDown={() => !busy && onClose()}>
+      <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="publish-dialog"

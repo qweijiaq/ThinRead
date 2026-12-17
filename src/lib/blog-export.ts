@@ -68,6 +68,7 @@ function truncateDescription(text: string, length: number): string {
   return head.trimEnd()
 }
 
+/** 从 Markdown 中提取博客摘要。 */
 export function bookDescription(markdown: string, length = 150): string {
   const text = markdown
     .replace(/```[\s\S]*?```/g, ' ')
@@ -88,6 +89,7 @@ export function bookDescription(markdown: string, length = 150): string {
   return truncateDescription(text, length)
 }
 
+/** 为博客正文标题添加锚点并收集目录。 */
 function withAnchors(body: string): { article: string; toc: Array<{ id: string; text: string; level: number }> } {
   const $ = cheerio.load(body, null, false)
   const toc: Array<{ id: string; text: string; level: number }> = []
@@ -380,10 +382,12 @@ footer {
 `
 }
 
+/** 生成整本书 HTML 导出文件名。 */
 export function bookHtmlFilename(bookTitle: string): string {
   return `${safeFileBase(`${bookTitle} ${t('读书笔记')}`)}.html`
 }
 
+/** 生成整本书 PDF 导出文件名。 */
 export function bookPdfFilename(bookTitle: string): string {
   return bookHtmlFilename(bookTitle).replace(/\.html$/i, '.pdf')
 }

@@ -7,6 +7,7 @@ import { formatBytes } from './settingsFormat.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { Checkbox } from './Checkbox.js'
 import { CloseIcon } from './Icon.js'
 
@@ -74,6 +75,7 @@ export function ImagePickerDialog({
   }, [open, order.length, candidates])
 
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onClose, 'button')
+  const overlayClose = useOverlayClose(onClose)
   if (!open) return null
 
   const selectedList = order.filter((item) => selected.has(item.id))
@@ -81,6 +83,7 @@ export function ImagePickerDialog({
   const pendingCount = selectedList.filter((item) => sizes[item.id] === undefined).length
   const overBudget = total > budgetBytes
 
+  /** 切换状态。 */
   function toggle(item: IllustrationCandidate, checked: boolean): void {
     setError(null)
     setSelected((current) => {
@@ -113,6 +116,7 @@ export function ImagePickerDialog({
       )
   }
 
+  /** 调整选中图片的排序位置。 */
   function move(index: number, delta: number): void {
     setOrder((current) => {
       const target = index + delta
@@ -124,6 +128,7 @@ export function ImagePickerDialog({
     })
   }
 
+  /** 等待压缩结果后确认选中的图片。 */
   function confirm(): void {
     const fresh = selectedList
       .map((item) => compressedRef.current.get(item.id))
@@ -131,7 +136,7 @@ export function ImagePickerDialog({
     onConfirm(selectedList, fresh)
   }
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="image-picker-dialog"

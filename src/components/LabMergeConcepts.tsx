@@ -28,6 +28,7 @@ function migrateNames(raw: unknown, groups: LabMergeGroup[]): Record<string, str
   return next
 }
 
+/** 安全提取非字符串字段为空字符串。 */
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
@@ -72,6 +73,7 @@ function normalizeGroups(raw: unknown): LabMergeGroup[] {
   return groups
 }
 
+/** 渲染实验台合并概念组件。 */
 export function LabMergeConcepts(): JSX.Element {
   const [groups, setGroups] = useState<LabMergeGroup[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
@@ -168,6 +170,7 @@ export function LabMergeConcepts(): JSX.Element {
     return () => window.clearTimeout(timer)
   }, [hydrated, groups, names, done])
 
+  /** 加载相关数据。 */
   async function load(): Promise<void> {
     setLoading(true)
     setError(null)
@@ -206,6 +209,7 @@ export function LabMergeConcepts(): JSX.Element {
     void load()
   }, [hydrated])
 
+  /** 合并数据。 */
   async function merge(key: string): Promise<void> {
     // 全局串行：并发合并会基于同一份 groups 快照分别删除，导致删错分组。
     if (merging !== null || loading) return

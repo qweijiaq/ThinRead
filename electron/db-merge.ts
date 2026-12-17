@@ -2,26 +2,14 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
+import type { MergeSnapshotResult, MergeConflict, SyncMergePolicy } from '../shared/types.js'
 import { getDb, resetEmbeddingVectorCache } from './db.js'
 import { withTransaction } from './database.js'
 import { logWarn } from './logger.js'
 
-export interface MergeSnapshotResult {
-  books: number
-  chapters: number
-  newBooks: string[]
-  notes: number
-  annotations: number
-  bookmarks: number
-  positions: number
-  stats: number
-  plans: number
-  reviews: number
-  skipped: number
-  /** 分区级失败原因；某个分区失败不会中断其余分区，调用方可以据此提示用户。 */
-  errors: string[]
-}
+export type { MergeSnapshotResult }
 
+/** 读取数据库表的列名集合。 */
 function tableColumns(conn: DatabaseSync, table: string): Set<string> {
   try {
     return new Set(
@@ -34,6 +22,7 @@ function tableColumns(conn: DatabaseSync, table: string): Set<string> {
   }
 }
 
+/** 判断表格。 */
 function hasTable(conn: DatabaseSync, table: string): boolean {
   try {
     const row = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)
@@ -101,6 +90,28 @@ function isNewer(incoming: unknown, existing: unknown): boolean {
   return timeRank(incoming) > timeRank(existing)
 }
 
+const MAX_REPORTED_CONFLICTS = 20
+
+/**
+ * 决定一条两边都存在的记录怎么取舍。
+ * 时间不同即为冲突；`newest` 取较新一方，`local` 始终保留本地，`remote` 采用快照。
+ * 两边时间相同或都无法解析时不覆盖（保留本地），避免把时间不明的数据当新数据写回去。
+ */
+function resolveConflict(
+  localUpdated: unknown,
+  remoteUpdated: unknown,
+  policy: SyncMergePolicy,
+): { conflict: boolean; takeRemote: boolean } {
+  const localRank = timeRank(localUpdated)
+  const remoteRank = timeRank(remoteUpdated)
+  if (localRank === 0 && remoteRank === 0) return { conflict: false, takeRemote: false }
+  const conflict = localRank !== remoteRank
+  if (!conflict) return { conflict: false, takeRemote: policy === 'remote' && remoteRank > 0 }
+  if (policy === 'local') return { conflict, takeRemote: false }
+  if (policy === 'remote') return { conflict, takeRemote: true }
+  return { conflict, takeRemote: remoteRank > localRank }
+}
+
 /**
  * 按主键去重，同一 key 只保留时间最新的一行。
  * 快照可能来自别的版本/别的导出工具，同一 chapter_id 出现多行时会互相覆盖、让计数虚高；
@@ -139,6 +150,7 @@ function mergeSeconds(value: unknown): number | null {
   return Math.floor(seconds)
 }
 
+/** 将数据库单元格值转换为可比较的值。 */
 function cellValue(row: Record<string, unknown>, col: string): string | number | null {
   const value = sqlValue(row[col])
   if (value !== null) return value
@@ -159,10 +171,12 @@ function sqlValue(value: unknown): string | number | null {
   return String(value)
 }
 
+/** 合并快照数据库。 */
 export function mergeSnapshotDatabase(
   sourcePath: string,
-  options: { booksRoot?: string } = {},
+  options: { booksRoot?: string; conflictPolicy?: SyncMergePolicy } = {},
 ): MergeSnapshotResult {
+  const conflictPolicy = options.conflictPolicy ?? 'newest'
   const source = new DatabaseSync(sourcePath, { readOnly: true })
   const conn = getDb()
   const result: MergeSnapshotResult = {
@@ -177,7 +191,16 @@ export function mergeSnapshotDatabase(
     plans: 0,
     reviews: 0,
     skipped: 0,
+    conflictCount: 0,
+    conflicts: [],
     errors: [],
+  }
+  /** 记录合并冲突并累加冲突总数。 */
+  const recordConflict = (conflict: Omit<MergeConflict, 'resolution'>, takeRemote: boolean): void => {
+    result.conflictCount += 1
+    if (result.conflicts.length < MAX_REPORTED_CONFLICTS) {
+      result.conflicts.push({ ...conflict, resolution: takeRemote ? 'remote' : 'local' })
+    }
   }
   /** 单个分区失败只记录，不打断其他分区，也不丢掉已经合并的计数。 */
   const failPartition = (label: string, error: unknown): void => {
@@ -271,7 +294,7 @@ export function mergeSnapshotDatabase(
         const rows = source.prepare(`SELECT ${cols.join(', ')} FROM notes`).all() as unknown as Array<
           Record<string, unknown>
         >
-        const find = conn.prepare('SELECT updated_at FROM notes WHERE id = ?')
+        const find = conn.prepare('SELECT updated_at, title, book_id FROM notes WHERE id = ?')
         const insert = conn.prepare(`INSERT INTO notes (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
         const update = conn.prepare(
           `UPDATE notes SET ${cols.filter((col) => col !== 'id').map((col) => `${col} = ?`).join(', ')} WHERE id = ?`,
@@ -285,11 +308,29 @@ export function mergeSnapshotDatabase(
                 result.skipped += 1
                 continue
               }
-              const existing = find.get(String(row.id)) as unknown as { updated_at?: string } | undefined
+              const existing = find.get(String(row.id)) as unknown as
+                | { updated_at?: string; title?: string; book_id?: string }
+                | undefined
               if (!existing) {
                 insert.run(...cols.map((col) => sqlValue(row[col])))
                 result.notes += 1
-              } else if (isNewer(row.updated_at, existing.updated_at)) {
+                continue
+              }
+              const decision = resolveConflict(existing.updated_at, row.updated_at, conflictPolicy)
+              if (decision.conflict) {
+                recordConflict(
+                  {
+                    entity: 'note',
+                    id: String(row.id),
+                    title: String(existing.title || row.title || '未命名笔记'),
+                    bookId: String(existing.book_id || row.book_id || ''),
+                    localUpdatedAt: String(existing.updated_at ?? ''),
+                    remoteUpdatedAt: String(row.updated_at ?? ''),
+                  },
+                  decision.takeRemote,
+                )
+              }
+              if (decision.takeRemote) {
                 update.run(...cols.filter((col) => col !== 'id').map((col) => sqlValue(row[col])), String(row.id))
                 result.notes += 1
               }
@@ -313,7 +354,7 @@ export function mergeSnapshotDatabase(
         const rows = source.prepare(`SELECT ${cols.join(', ')} FROM pdf_annotations`).all() as unknown as Array<
           Record<string, unknown>
         >
-        const find = conn.prepare('SELECT updated_at FROM pdf_annotations WHERE id = ?')
+        const find = conn.prepare('SELECT updated_at, note, page, book_id FROM pdf_annotations WHERE id = ?')
         const insert = conn.prepare(
           `INSERT INTO pdf_annotations (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
         )
@@ -327,11 +368,30 @@ export function mergeSnapshotDatabase(
                 result.skipped += 1
                 continue
               }
-              const existing = find.get(String(row.id)) as unknown as { updated_at?: string } | undefined
+              const existing = find.get(String(row.id)) as unknown as
+                | { updated_at?: string; note?: string; page?: number; book_id?: string }
+                | undefined
               if (!existing) {
                 insert.run(...cols.map((col) => cellValue(row, col)))
                 result.annotations += 1
-              } else if (isNewer(row.updated_at, existing.updated_at)) {
+                continue
+              }
+              const decision = resolveConflict(existing.updated_at, row.updated_at, conflictPolicy)
+              if (decision.conflict) {
+                const snippet = String(existing.note || row.note || '').trim()
+                recordConflict(
+                  {
+                    entity: 'annotation',
+                    id: String(row.id),
+                    title: snippet ? snippet.slice(0, 40) : `第 ${String(existing.page ?? row.page ?? '?')} 页标注`,
+                    bookId: String(existing.book_id || row.book_id || ''),
+                    localUpdatedAt: String(existing.updated_at ?? ''),
+                    remoteUpdatedAt: String(row.updated_at ?? ''),
+                  },
+                  decision.takeRemote,
+                )
+              }
+              if (decision.takeRemote) {
                 update.run(...cols.filter((col) => col !== 'id').map((col) => cellValue(row, col)), String(row.id))
                 result.annotations += 1
               }

@@ -48,6 +48,7 @@ const SVG_STYLE_PROPERTIES = [
 function inlineSvgStyles(root: HTMLElement): () => void {
   const elements = root.querySelectorAll<SVGElement>('svg, svg *')
   const previous: Array<{ element: SVGElement; style: string | null }> = []
+  /** 恢复状态。 */
   const restore = (): void => {
     for (const item of previous) {
       if (item.style === null) item.element.removeAttribute('style')
@@ -82,17 +83,20 @@ function inlineSvgStyles(root: HTMLElement): () => void {
   return restore
 }
 
+/** 获取关系图导出所需的样式属性列表。 */
 function styleProperties(): string[] {
   if (typeof document === 'undefined') return SVG_STYLE_PROPERTIES
   const base = Array.from(getComputedStyle(document.documentElement))
   return [...new Set([...base, ...SVG_STYLE_PROPERTIES])]
 }
 
+/** 读取当前主题的纸面背景色。 */
 function paperBackground(): string {
   if (typeof document === 'undefined') return '#fbf8f1'
   return getComputedStyle(document.documentElement).getPropertyValue('--paper-2').trim() || '#fbf8f1'
 }
 
+/** 读取当前主题的连线颜色。 */
 function lineColor(): string {
   if (typeof document === 'undefined') return '#d2c5af'
   return getComputedStyle(document.documentElement).getPropertyValue('--line').trim() || '#d2c5af'
@@ -185,6 +189,7 @@ function drawDotPattern(
   context.restore()
 }
 
+/** 根据图形边界计算导出图片尺寸。 */
 function imageSize(bounds: { width: number; height: number }): { width: number; height: number } {
   const longSide = Math.max(bounds.width, bounds.height) + GRAPH_PADDING * 2
   const aspect = Math.max(0.5, Math.min(3, bounds.width / Math.max(1, bounds.height)))
@@ -214,6 +219,7 @@ export async function exportFlowImage(options: {
   // 内容完整），而不是输出一张残图；上界仍保留 2，避免小图被放到失真。
   const transform = getViewportForBounds(bounds, width, height, 0, MAX_FLOW_ZOOM, FLOW_PADDING)
   const { toPng } = await import('html-to-image')
+  /** 恢复SVG样式。 */
   let restoreSvgStyles: () => void = () => {}
   let dataUrl: string
   try {
@@ -244,8 +250,10 @@ export async function exportFlowImage(options: {
   return bridge.saveImage(image, options.filename)
 }
 
+/** 生成关系图图片文件名。 */
 export function graphImageFilename(prefix: string): string {
   const now = new Date()
+  /** 将数字补零为两位字符串。 */
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${prefix}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.png`
 }

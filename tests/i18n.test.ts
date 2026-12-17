@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { countUnit, getLocale, hasTranslation, setLocale } from '../src/lib/i18n.js'
+import { countUnit, getLocale, hasTranslation, loadEnglish, setLocale } from '../src/lib/i18n.js'
 import { messageOf } from '../src/lib/errors.js'
 
 function walk(dir: string, files: string[] = []): string[] {
@@ -15,7 +15,8 @@ function walk(dir: string, files: string[] = []): string[] {
   return files
 }
 
-test('every literal passed to t() has an English translation', () => {
+test('every literal passed to t() has an English translation', async () => {
+  await loadEnglish()
   const missing = new Set<string>()
   for (const file of walk(path.join(process.cwd(), 'src'))) {
     const source = fs.readFileSync(file, 'utf8')
@@ -27,10 +28,11 @@ test('every literal passed to t() has an English translation', () => {
   assert.deepEqual([...missing].sort(), [], `缺少英文翻译：\n${[...missing].sort().join('\n')}`)
 })
 
-test('countUnit uses singular forms in English and a single form in Chinese', () => {
+test('countUnit uses singular forms in English and a single form in Chinese', async () => {
   const previous = getLocale()
   try {
     setLocale('en')
+    await loadEnglish()
     assert.equal(countUnit(1, 'books', 'book'), 'book')
     assert.equal(countUnit(2, 'books', 'book'), 'books')
     setLocale('zh')
@@ -40,10 +42,11 @@ test('countUnit uses singular forms in English and a single form in Chinese', ()
   }
 })
 
-test('messageOf translates known main-process errors in English', () => {
+test('messageOf translates known main-process errors in English', async () => {
   const previous = getLocale()
   try {
     setLocale('en')
+    await loadEnglish()
     assert.equal(messageOf(new Error('找不到这本书。')), 'Book not found.')
     assert.equal(
       messageOf(new Error("Error invoking remote method 'notes:generate': Error: 生成已取消")),

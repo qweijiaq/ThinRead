@@ -40,10 +40,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     exportFailed: false,
   }
 
+  /** 获取派生状态从错误。 */
   static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { error }
   }
 
+  /** 捕获子组件渲染错误并记录组件栈。 */
   componentDidCatch(error: Error, info: ErrorInfo): void {
     this.setState({ componentStack: info.componentStack ?? null })
     reportRendererError(this.props.scope ?? 'app', error, { componentStack: info.componentStack })
@@ -52,6 +54,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   /** 「已复制」复位用的定时器；卸载时必须清掉，否则会对已卸载组件 setState。 */
   private copiedTimer: number | null = null
 
+  /** 卸载时清理复制结果提示定时器。 */
   componentWillUnmount(): void {
     if (this.copiedTimer !== null) {
       window.clearTimeout(this.copiedTimer)
@@ -83,9 +86,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   private copy = (): void => {
     const { error, componentStack } = this.state
     const text = [error?.name, error?.message, error?.stack, componentStack].filter(Boolean).join('\n\n')
+    /** 标记复制操作完成并启动重置计时。 */
     const done = (): void => this.setCopyResult(true, false)
     // 复制是本页唯一的诊断出口，静默失败等于诊断链断裂：失败要如实显示出来。
     const failed = (): void => this.setCopyResult(false, true)
+    /** 在剪贴板 API 不可用时回退为手动复制选中文本。 */
     const fallback = (): void => {
       try {
         const api = bridge as { copyText?: (value: string) => Promise<void> } | undefined
@@ -116,6 +121,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
    * 抛错），反复重载只会回到这一页，诊断路径成了死胡同。这里直接调 `bridge.exportDiagnostics()`。
    */
   private exportDiagnostics = (): void => {
+    /** 记录导出失败的界面状态与错误信息。 */
     const fail = (): void =>
       this.setState({ exportBusy: false, exportFailed: true, exportNotice: t('导出诊断包失败，请重试。') })
     try {
@@ -145,6 +151,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     }
   }
 
+  /** 渲染界面。 */
   render(): ReactNode {
     const { error, componentStack, copied, copyFailed, exportBusy, exportNotice, exportFailed } = this.state
     if (!error) return this.props.children

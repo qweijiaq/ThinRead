@@ -186,6 +186,7 @@ async function pruneVisionCache(cacheDir: string): Promise<void> {
   }
 }
 
+/** 解析页面选区。 */
 export function parsePageSelection(spec: string | undefined, total: number): number[] {
   const raw = (spec ?? '').trim()
   if (!raw || /^全部$|^all$/i.test(raw)) {
@@ -233,6 +234,7 @@ export function formatPageRanges(pages: number[]): string {
   return ranges.map(([start, end]) => (start === end ? `${start}` : `${start}–${end}`)).join('、')
 }
 
+/** 清理Markdown。 */
 function cleanMarkdown(text: string): string {
   return text
     .replace(/^```(?:markdown|md)?\s*/i, '')
@@ -241,10 +243,12 @@ function cleanMarkdown(text: string): string {
     .trim()
 }
 
+/** 将分页文本合并为整书页码记录。 */
 function joinPages(pages: PdfPageText[]): PdfPageText[] {
   return pages.map((page) => ({ page: page.page, text: page.text.trim() }))
 }
 
+/** 运行池。 */
 async function runPool<T>(count: number, concurrency: number, worker: (index: number) => Promise<T>): Promise<T[]> {
   const results = new Array<T>(count)
   let cursor = 0
@@ -272,6 +276,7 @@ async function runPool<T>(count: number, concurrency: number, worker: (index: nu
   return results
 }
 
+/** 获取单页 PDF 的兜底纯文本。 */
 async function pageFallbackText(doc: PdfDocument, pageNumber: number): Promise<string> {
   try {
     const page = await doc.getPage(pageNumber)
@@ -298,11 +303,13 @@ export interface StructuredBlock {
   text: string
 }
 
+/** 将分页文本解析为结构化内容块。 */
 function extractStructuredBlocks(pages: PdfPageText[]): StructuredBlock[] {
   const blocks: StructuredBlock[] = []
   for (const page of pages) {
     const lines = page.text.split('\n')
     let table: string[] = []
+    /** 立即刷新表格。 */
     const flushTable = (): void => {
       if (table.length >= 2 && table.some((line) => /^\s*\|?\s*:?-{3,}/.test(line))) {
         blocks.push({ page: page.page, kind: 'table', text: table.join('\n') })
@@ -326,6 +333,7 @@ function extractStructuredBlocks(pages: PdfPageText[]): StructuredBlock[] {
   return blocks.slice(0, 400)
 }
 
+/** 将结构化块组装为章节对象。 */
 function structuredChapter(blocks: StructuredBlock[]): NewChapter | null {
   if (blocks.length === 0) return null
   const tables = blocks.filter((block) => block.kind === 'table')
@@ -340,6 +348,7 @@ function structuredChapter(blocks: StructuredBlock[]): NewChapter | null {
   return { title: '表格与公式索引', text: parts.join('\n\n'), html: null }
 }
 
+/** 解析PDF带视觉。 */
 export async function parsePdfWithVision(options: VisionPdfOptions): Promise<VisionPdfResult> {
   if (!supportsVision(options.config)) {
     throw new Error('当前模型不支持视觉。请先在设置里选择一个支持图片的模型，再使用 PDF 视觉解析。')
@@ -375,6 +384,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
       let renderMissed = 0
       let renderedAny = false
 
+      /** 加载批次图片。 */
       const loadBatchImages = async (batch: number[]): Promise<Map<number, string>> => {
         let rendered = await renderPdfPages(options.sourcePath, imageDir, batch)
         // Swift 渲染可能只成功一部分（超时被 kill、个别页损坏）：只补齐缺失的页，
@@ -401,6 +411,7 @@ export async function parsePdfWithVision(options: VisionPdfOptions): Promise<Vis
         return readRenderedImages(imageDir, rendered)
       }
 
+      /** 对单页图片执行 OCR 并返回文本。 */
       const ocrPage = async (page: number, image: string | undefined, previous: string): Promise<PdfPageText> => {
         options.signal?.throwIfAborted()
         let text = ''

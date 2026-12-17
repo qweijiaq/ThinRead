@@ -6,6 +6,7 @@ export type JobSender = { isDestroyed(): boolean; send(channel: string, payload:
 /** 单章/整章 AI 任务快照。切章、切视图后渲染层可以重新接上进行中的任务。 */
 const aiJobs = new Map<string, AiJobSnapshot>()
 
+/** 清理AI作业。 */
 function pruneAiJobs(): void {
   if (aiJobs.size <= 40) return
   const finished = [...aiJobs.values()]
@@ -25,6 +26,7 @@ function savedProgress(job: AiJobSnapshot): { done: number; total: number } {
   return { done: Math.max(0, Math.min(done, total)), total }
 }
 
+/** 持久化AI作业状态。 */
 function persistAiJobState(job: AiJobSnapshot): void {
   if (!job.bookId) return
   const progress = savedProgress(job)
@@ -63,10 +65,12 @@ function persistAiJobState(job: AiJobSnapshot): void {
  */
 let broadcastJob: ((job: AiJobSnapshot) => void) | null = null
 
+/** 设置AI作业广播器。 */
 export function setAiJobBroadcaster(broadcast: ((job: AiJobSnapshot) => void) | null): void {
   broadcastJob = broadcast
 }
 
+/** 更新 AI 作业快照并广播给窗口。 */
 export function publishAiJob(sender: JobSender | null, job: AiJobSnapshot): void {
   const previous = aiJobs.get(job.id)
   aiJobs.set(job.id, job)
@@ -93,6 +97,7 @@ export function publishAiJob(sender: JobSender | null, job: AiJobSnapshot): void
   }
 }
 
+/** 修补AI作业。 */
 export function patchAiJob(
   sender: JobSender | null,
   id: string,
@@ -105,10 +110,12 @@ export function patchAiJob(
   publishAiJob(sender, { ...current, ...patch, id: current.id, updatedAt: new Date().toISOString() })
 }
 
+/** 获取AI作业。 */
 export function getAiJob(id: string): AiJobSnapshot | undefined {
   return aiJobs.get(id)
 }
 
+/** 列出AI作业。 */
 export function listAiJobs(): AiJobSnapshot[] {
   return [...aiJobs.values()]
 }

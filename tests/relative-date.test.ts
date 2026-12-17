@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { setLocale } from '../src/lib/i18n.js'
+import { loadEnglish, setLocale } from '../src/lib/i18n.js'
 import { relativeDateTime } from '../src/components/locale-date.js'
 
 const NOW = new Date('2026-12-12T12:00:00')
@@ -19,8 +19,9 @@ test('中文：刚刚 / 分钟 / 小时 / 昨天 / 天前', () => {
   assert.equal(relativeDateTime(at(3 * DAY), NOW).label, '3 天前')
 })
 
-test('英文：just now / min / h / yesterday / days', () => {
+test('英文：just now / min / h / yesterday / days', async () => {
   setLocale('en')
+  await loadEnglish()
   assert.equal(relativeDateTime(at(30_000), NOW).label, 'just now')
   assert.equal(relativeDateTime(at(5 * MINUTE), NOW).label, '5 min ago')
   assert.equal(relativeDateTime(at(2 * HOUR), NOW).label, '2 h ago')

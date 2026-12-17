@@ -1,10 +1,11 @@
 import { Button, Field } from './Controls.js'
 import { useEffect, useState, type JSX } from 'react'
 
-import type { SyncStatus } from '../../shared/types.js'
+import type { MergeSnapshotResult, SyncMergePolicy, SyncStatus } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
 import { t } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { MergeConflictReport, MergePolicySelect } from './MergeConflictReport.js'
 import { formatBackupTime, formatBytes } from './settingsFormat.js'
 
 interface SettingsSyncSectionProps {
@@ -12,17 +13,33 @@ interface SettingsSyncSectionProps {
   onOpenPath(run: () => Promise<unknown>): void
 }
 
+/** 渲染设置同步区块组件。 */
 export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): JSX.Element {
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null)
   const [syncBusy, setSyncBusy] = useState<string | null>(null)
   const [syncNotice, setSyncNotice] = useState<string | null>(null)
   const [syncPassphrase, setSyncPassphrase] = useState('')
+  const [mergePolicy, setMergePolicy] = useState<SyncMergePolicy>('newest')
+  const [mergeResult, setMergeResult] = useState<MergeSnapshotResult | null>(null)
+  const [pendingReload, setPendingReload] = useState(false)
 
   // 面板随设置对话框打开才挂载：这里的一次拉取即原来「打开设置时刷新同步状态」的效果。
   useEffect(() => {
-    void bridge.getSyncStatus().then(setSyncStatus).catch(() => setSyncStatus(null))
+    let cancelled = false
+    void bridge
+      .getSyncStatus()
+      .then((status) => {
+        if (!cancelled) setSyncStatus(status)
+      })
+      .catch(() => {
+        if (!cancelled) setSyncStatus(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
+  /** 刷新同步。 */
   async function refreshSync(): Promise<void> {
     try {
       setSyncStatus(await bridge.getSyncStatus())
@@ -31,6 +48,7 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
     }
   }
 
+  /** 选择同步文件夹。 */
   async function chooseSyncFolder(): Promise<void> {
     setSyncBusy('choose')
     setSyncNotice(null)
@@ -43,6 +61,7 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
     }
   }
 
+  /** 推送同步。 */
   async function pushSync(): Promise<void> {
     setSyncBusy('push')
     setSyncNotice(null)
@@ -57,6 +76,7 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
     }
   }
 
+  /** 删除同步。 */
   async function deleteSync(name: string): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('删除同步快照'),
@@ -76,6 +96,7 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
     }
   }
 
+  /** 合并同步。 */
   async function mergeSync(name: string): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('合并快照里的笔记'),
@@ -85,21 +106,30 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
     if (!confirmed) return
     setSyncBusy(name)
     setSyncNotice(null)
+    setMergeResult(null)
     try {
       // 走 `bridge`（渲染层访问主进程的唯一入口），不再直连 `window.api`：
       // 后者绕过了以后接 Web / 托管版时的替换点，也让 Storybook 的 api stub 覆盖不到这里（#240）。
-      const result = await bridge.mergeSyncSnapshot(name, syncPassphrase.trim() || undefined)
+      const result = await bridge.mergeSyncSnapshot(name, syncPassphrase.trim() || undefined, mergePolicy)
+      setMergeResult(result)
       const skipped = result.skipped > 0 ? ` · ${t('跳过')} ${result.skipped}` : ''
-      setSyncNotice(
-        `${t('已合并')} · ${t('书')} ${result.books} · ${t('章节')} ${result.chapters} · ${t('笔记')} ${result.notes} · ${t('标注')} ${result.annotations} · ${t('书签')} ${result.bookmarks} · ${t('位置')} ${result.positions} · ${t('统计')} ${result.stats} · ${t('计划')} ${result.plans} · ${t('复盘')} ${result.reviews}${skipped}。${t('正在重新加载…')}`,
-      )
-      window.setTimeout(() => window.location.reload(), 700)
+      const conflict = result.conflictCount > 0 ? ` · ${t('冲突')} ${result.conflictCount}` : ''
+      const counts = `${t('已合并')} · ${t('书')} ${result.books} · ${t('章节')} ${result.chapters} · ${t('笔记')} ${result.notes} · ${t('标注')} ${result.annotations} · ${t('书签')} ${result.bookmarks} · ${t('位置')} ${result.positions} · ${t('统计')} ${result.stats} · ${t('计划')} ${result.plans} · ${t('复盘')} ${result.reviews}${skipped}${conflict}`
+      if (result.conflictCount > 0) {
+        // 有冲突时先留在当前页展示明细，由用户确认后手动重载，避免 700ms 后刷新把报告冲掉。
+        setSyncNotice(`${counts}。${t('查看完冲突明细后重新加载应用。')}`)
+        setPendingReload(true)
+      } else {
+        setSyncNotice(`${counts}。${t('正在重新加载…')}`)
+        window.setTimeout(() => window.location.reload(), 700)
+      }
     } catch (error) {
       setSyncNotice(error instanceof Error ? error.message : String(error))
       setSyncBusy(null)
     }
   }
 
+  /** 拉取并应用指定同步快照。 */
   async function pullSync(name: string): Promise<void> {
     const snapshot = syncStatus?.snapshots.find((item) => item.name === name)
     const older = Boolean(snapshot && syncStatus?.lastPullAt && snapshot.createdAt < syncStatus.lastPullAt)
@@ -171,7 +201,16 @@ export function SettingsSyncSection({ onOpenPath }: SettingsSyncSectionProps): J
         {syncStatus?.lastPullAt ? ` · ${t('上次恢复')}：${formatBackupTime(syncStatus.lastPullAt)}` : ''}
         {syncStatus?.lastMergeAt ? ` · ${t('上次合并')}：${formatBackupTime(syncStatus.lastMergeAt)}` : ''}
       </p>
+      <MergePolicySelect value={mergePolicy} onChange={setMergePolicy} disabled={syncBusy !== null} />
       {syncNotice ? <div className="inline-notice" role="status" aria-live="polite">{syncNotice}</div> : null}
+      <MergeConflictReport result={mergeResult} />
+      {pendingReload ? (
+        <div className="backup-actions">
+          <Button type="button" className="primary-button small" onClick={() => window.location.reload()}>
+            {t('立即重新加载')}
+          </Button>
+        </div>
+      ) : null}
       {syncStatus && syncStatus.snapshots.length > 0 ? (
         <div className="backup-list">
           {syncStatus.snapshots.map((item) => (

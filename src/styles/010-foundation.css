@@ -74,7 +74,6 @@ html.theme-paper {
   --code-surface: #16181b;
   --code-ink: #e6e7e4;
   --code-edge: color-mix(in srgb, #fff 8%, transparent);
-  --primary-hover: #000;
   --danger-ink: #fff;
   /* PDF 标注三色（黄/绿/蓝）。同一套色相在三个地方各写了一遍字面量：
      230 的高亮框（`rgb(... / 28%)` 半透明底 + `-ink` 描边）、230 的色板圆点、
@@ -101,10 +100,9 @@ html.theme-paper {
      display 只用于结构标题层，不进入正文排版。 */
   --font-display: Georgia, 'Times New Roman', 'Songti SC', 'Noto Serif CJK SC', serif;
   --font-mono: 'SFMono-Regular', Menlo, Consolas, monospace;
-  /* 骨架尺寸：顶栏高度与侧栏宽度以前在 020/090/250/260 各写一遍（220/224/232/208…），
-     调一处不会生效，还会让人以为改错了文件。收敛成变量后由 260 的布局规则引用。 */
+  /* 骨架尺寸：顶栏高度以前在 020/090/250/260 各写一遍，调一处不会生效，
+     还会让人以为改错了文件。收敛成变量后由 260 的布局规则引用。 */
   --topbar-height: 56px;
-  --sidebar-width: 232px;
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-8: 8px;     /* 全库最大单簇（8px×58），与 --radius-md 9px 并存 */
@@ -120,11 +118,11 @@ html.theme-paper {
      12.5px×73、13px×34、body 13.5px、15px×20、18px×8、22px×7）。
      本轮只建阶梯并在 010/250 示范替换等值字面量，全量迁移后续按组件渐进。 */
   --text-2xs: 10px;    /* 纯数字角标、语言标记（对齐 10px×115 这一大簇） */
-  --text-xs: 10.5px;   /* 次要信息、角标、计数 */
-  --text-sm: 11.5px;   /* 辅助说明、chip、标签 */
-  --text-11: 11px;     /* 微型标签（对齐 11px×90 这一簇） */
-  --text-base: 12.5px; /* 控件文字（按钮、输入框） */
-  --text-md: 13.5px;   /* 正文默认，与 body 一致 */
+  --text-xs: 11px;     /* 次要信息、角标、计数 */
+  --text-sm: 12px;     /* 辅助说明、chip、标签 */
+  --text-11: 11.5px;   /* 微型标签（对齐 11px×90 这一簇） */
+  --text-base: 13px;   /* 控件文字（按钮、输入框） */
+  --text-md: 14px;     /* 正文默认，与 body 一致 */
   --text-lg: 15px;     /* 区块/弹窗标题 */
   --text-xl: 18px;     /* 大标题、统计数字 */
   --text-2xl: 22px;    /* 页面级大标题 */
@@ -176,13 +174,9 @@ html.theme-paper {
   --media-scrim-strong: rgba(24, 21, 17, 0.9);
   --media-scrim-ink: #f7f2e8;
   --media-scrim-edge: rgba(255, 255, 255, 0.18);
-  /* 主按钮渐变（砖红/主题 accent 底 + 1-2% 明度差）：color-mix 让四个浅色主题的
-     hover 自动落到 --accent-dark（更深），夜间落到更浅——方向随主题正确，无需逐主题覆盖。 */
-  --btn-primary-bg: linear-gradient(180deg,
-    color-mix(in srgb, var(--accent) 97%, #fff) 0%, var(--accent) 52%,
-    color-mix(in srgb, var(--accent) 98.5%, #000) 100%);
+  /* 主按钮走平涂强调色：不再叠纵向渐变与镜面高光，层级靠留白、字重与 hover 的 accent-dark 建立。 */
+  --btn-primary-bg: var(--accent);
   --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --ease-in: cubic-bezier(0.55, 0.06, 0.68, 0.19);
   /* 缓动与时长（微交互规范）：out-quart 用于状态反馈，out-expo 用于入场动效；
      时长统一为 120/200/320 三档。 */
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
@@ -335,11 +329,6 @@ html.theme-night {
      抽屉向上影同理（深色底上暖灰不可见）。 */
   --shadow-topbar: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-up: 0 -8px 24px rgba(0, 0, 0, 0.45);
-  /* 夜间的主按钮（250 起改为 accent 底 + --paper-2 深字）：accent 在夜间是浅钢蓝，
-     hover 落 --accent-dark（更浅）深字对比只升不降。--primary-hover 保留给仍按「墨底」
-     取色的旧引用方：若沿用 :root 的 #000，hover 时底变纯黑、字还是近黑，对比度 ≈1.1:1，
-     标签直接消失。浅色主题 hover 是「更深的墨」，夜间取反向的「更亮的墨」，此修复不得回退。 */
-  --primary-hover: #fff;
   /* 夜间 --danger 是浅珊瑚红（#e09188），:root 的白字在上面读不出来；
      深字即 --paper。以前只在 260-late-polish.css 打组件级补丁
      （`html.theme-night .primary-button.is-danger { color: var(--paper) }`），现在归位到主题变量。 */

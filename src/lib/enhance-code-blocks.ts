@@ -64,7 +64,7 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
     fix.className = 'code-block-action'
     fix.dataset.codeAction = 'fix'
     fix.textContent = t('修复')
-    fix.title = t('一键修复代码错误，混入的正文会用注释符注释掉')
+    fix.title = t('修复代码错误，混入的正文会用注释符注释掉')
     const copy = document.createElement('button')
     copy.type = 'button'
     copy.className = 'code-block-action'
@@ -126,11 +126,13 @@ export function handleCodeBlockClick(event: MouseEvent, root: HTMLElement): bool
 
   if (action.dataset.codeAction === 'copy') {
     const code = wrapper.querySelector('pre')?.textContent ?? ''
+    /** 重置状态。 */
     const reset = (): void => {
       window.setTimeout(() => {
         if (action.isConnected) action.textContent = t('复制')
       }, COPY_FEEDBACK_MS)
     }
+    /** 显示界面。 */
     const show = (text: string): void => {
       action.textContent = text
       reset()
@@ -173,6 +175,7 @@ const CODE_ASSIST_ACTIONS = { review: 'review', explain: 'explain', fix: 'fix' }
 
 const CODE_ASSIST_SELECTOR = `[data-code-action="${Object.keys(CODE_ASSIST_ACTIONS).join('"], [data-code-action="')}"]`
 
+/** 将按钮数据值解析为代码辅助动作。 */
 function codeAssistActionOf(value: string | undefined): CodeAssistClick['action'] | null {
   if (!value) return null
   return Object.prototype.hasOwnProperty.call(CODE_ASSIST_ACTIONS, value)

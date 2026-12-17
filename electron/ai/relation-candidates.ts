@@ -96,6 +96,7 @@ const BREAK_CHARS = new Set([
 
 const EXTEND_CHARS = new Set([...'剑帝皇王后妃仙神魔佛圣尊君公侯伯爷叔兄姐妹姑娘子女儿郎老少宗师尊主'])
 
+/** 判断候选字符串是否类似中文人名。 */
 function isChineseNameLike(value: string, place = false): boolean {
   const min = 2
   const max = place ? 5 : 4
@@ -110,6 +111,7 @@ function isChineseNameLike(value: string, place = false): boolean {
   return !NUISANCE_SUFFIX.test(value)
 }
 
+/** 判断候选实体是否属于可清理项。 */
 function isPrunableEntity(value: string): boolean {
   if (value.length < 3 || TECHNIQUE_SUFFIX.test(value)) return false
   if (
@@ -123,6 +125,7 @@ function isPrunableEntity(value: string): boolean {
   return isChineseNameLike(value)
 }
 
+/** 累加映射中的计数值。 */
 function bump(counts: Map<string, number>, key: string, weight = 1): void {
   counts.set(key, (counts.get(key) ?? 0) + weight)
 }
@@ -164,9 +167,11 @@ export function extractCharacterCandidates(
   const noteTexts = normalizeTextList(notes)
   const textLength = texts.reduce((sum, text) => sum + text.length, 0) + noteTexts.reduce((sum, text) => sum + text.length, 0)
 
+  /** 添加原始。 */
   const addRaw = (value: string): void => {
     if (value.length >= 2 && value.length <= 5) bump(rawCounts, value)
   }
+  /** 添加条目。 */
   const add = (value: string, weight = 1): void => {
     addRaw(value)
     if (isChineseNameLike(value)) bump(counts, value, weight)
@@ -177,9 +182,11 @@ export function extractCharacterCandidates(
   const normalizedTexts = [...texts, ...noteTexts].map((text) => text.replace(/\s+/g, ' '))
   // 整词统计直接复用 consume 已经展开的 parts，不再对正文跑第三遍 Segmenter（只有章节正文参与）。
   const segmentWords = new Map<string, number>()
+  /** 从规范化文本中提取连续的人名候选片段。 */
   const consume = (normalized: string, collectWords = false): void => {
     const parts = [...segmenter.segment(normalized)]
     let run = ''
+    /** 将连续区间内的候选内容两两组合加入结果。 */
     const flush = (): void => {
       if (run.length >= 2) {
         for (let start = 0; start < run.length; start++) {

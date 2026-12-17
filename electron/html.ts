@@ -53,6 +53,7 @@ function safeLinkTitle(href: string | undefined): string {
   return name === 'http' || name === 'https' || name === 'mailto' ? value : ''
 }
 
+/** 清理章节 HTML 并保留白名单结构与样式。 */
 export function sanitizeChapterHtml(html: string): string {
   return normalizePreCode(sanitizeHtml(convertAlignAttributes(html), {
     allowedTags: ALLOWED_TAGS,
@@ -89,6 +90,7 @@ export function sanitizeChapterHtml(html: string): string {
     },
     allowedSchemes: ['data', 'http', 'https', 'mailto'],
     transformTags: {
+      /** 清理章节链接属性并生成安全的外链标签。 */
       a: (_tagName, attribs) => {
         const title = safeLinkTitle(attribs.href)
         const out: Record<string, string> = { class: 'epub-inline-link' }
@@ -150,6 +152,7 @@ function convertAlignAttributes(html: string): string {
   return $('body').html() ?? $.html()
 }
 
+/** 将 HTML 转换为去除脚本样式的纯文本。 */
 export function htmlToText(html: string): string {
   const $ = cheerio.load(html)
   $('script, style, nav, svg').remove()
@@ -168,11 +171,12 @@ export function htmlToText(html: string): string {
     .trim()
 }
 
+/** 匹配前统一剔除的空白与标点（含全角括号、引号、书名号等）。 */
+const MATCH_NOISE = /[\s　“”"'‘’「」『』（）()【】\[\]…—–\-·、，,。.；;：:！!？?《》<>]/g
+
+/** 规范化用于匹配：小写并一次扫描剔除空白和标点，减少长段落多次正则遍历。 */
 export function normalizeForMatch(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[\s　]/g, '')
-    .replace(/[“”"'‘’「」『』（）()【】\[\]…—–\-·、，,。.；;：:！!？?《》<>]/g, '')
+  return value.toLowerCase().replace(MATCH_NOISE, '')
 }
 
 /**
@@ -224,10 +228,12 @@ const FORMAT_SYMBOL_PREFIX = /^[¡•■□◆◇●○▪▫·\-–—]+\s*/
 
 const FORMAT_INLINE_BULLET = /(^|[\n\r\t ])[¡•■□◆◇●○▪▫][ \t]+/g
 
+/** 去除格式列表符号。 */
 function stripFormatBullets(value: string): string {
   return value.replace(FORMAT_INLINE_BULLET, '$1').replace(/[ \t]{2,}/g, ' ')
 }
 
+/** 估算图片 data URL 的字节大小。 */
 function imageBytes(src: string): number {
   if (!src.startsWith('data:')) return Number.POSITIVE_INFINITY
   const comma = src.indexOf(',')
@@ -241,6 +247,7 @@ const ROMAN_PAGE_NUMBER = /^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3
 /** 页码量级的纯数字：`12`、`204` 是页码，`2024`、`15000` 更可能是年份/金额，不能当噪声删。 */
 const MAX_PAGE_NUMBER_VALUE = 999
 
+/** 判断格式噪声文本。 */
 function isFormatNoiseText(value: string): boolean {
   const text = value.replace(/\s+/g, ' ').trim()
   if (!text) return true

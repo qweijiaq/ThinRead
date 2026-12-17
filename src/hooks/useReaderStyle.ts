@@ -14,7 +14,14 @@ const LEGACY_DEFAULT_TYPOGRAPHY = {
   maxWidth: 760,
 }
 
+/** 把旧版排版设置迁移到新的字体与字号默认值。 */
 export function withMigratedTypography(style: ReaderStyle): ReaderStyle {
+  // Match the complete former preset only. Keep custom spacing, font and theme.
+  if (style.fontFamily === 'sans' && style.fontSize === 18 && style.lineHeight === 1.86 &&
+      style.paragraphSpacing === 0.7 && style.maxWidth === 700 && style.letterSpacing === 0 &&
+      style.fontWeight === 400 && !style.indent) {
+    return { ...DEFAULT_READER_STYLE, theme: style.theme }
+  }
   const isLegacyDefault =
     style.fontSize === LEGACY_DEFAULT_TYPOGRAPHY.fontSize &&
     style.lineHeight === LEGACY_DEFAULT_TYPOGRAPHY.lineHeight &&
@@ -37,6 +44,7 @@ export function withMigratedTypography(style: ReaderStyle): ReaderStyle {
  */
 const READER_THEME_SET: ReadonlySet<string> = new Set(READER_THEMES)
 
+/** 加载已保存主题。 */
 function loadStoredTheme(): ReaderStyle['theme'] {
   try {
     const stored = localStorage.getItem(THEME_KEY)
@@ -61,6 +69,7 @@ export interface ReaderStyleState {
   loadStyleForBook(style: ReaderStyle): void
 }
 
+/** 比较两份阅读样式是否完全一致。 */
 function sameStyle(left: ReaderStyle, right: ReaderStyle): boolean {
   return (
     left.fontFamily === right.fontFamily &&
@@ -150,7 +159,9 @@ export function useReaderStyle(bookId: string | null): ReaderStyleState {
   // 落在防抖窗口（250ms）里的最后一次排版改动就会丢。`pagehide` / `visibilitychange`
   // 是浏览器/Electron 在页面消失前一定会走的两条路径，作为兜底。
   useEffect(() => {
+    /** 响应页面隐藏回调。 */
     const onPageHide = (): void => flush()
+    /** 响应可见性变更回调。 */
     const onVisibilityChange = (): void => {
       if (document.visibilityState === 'hidden') flush()
     }

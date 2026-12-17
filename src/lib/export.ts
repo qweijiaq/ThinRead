@@ -94,6 +94,7 @@ export function safeFileBase(value: string, max = 80): string {
   return Array.from(cleaned).slice(0, max).join('').replace(/[.\s]+$/, '') || 'reading-note'
 }
 
+/** 生成章节 Markdown 导出文件名。 */
 export function markdownFilename(bookTitle: string, chapterTitle: string): string {
   return `${safeFileBase(`${bookTitle} ${chapterTitle}`)}.md`
 }

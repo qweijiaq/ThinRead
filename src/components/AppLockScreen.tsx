@@ -57,6 +57,7 @@ function attemptMessage(remaining: number): string {
   return template.replace('{count}', String(remaining))
 }
 
+/** 读取应用锁状态。 */
 function readLockState(): LockState {
   try {
     const raw = localStorage.getItem(LOCK_STATE_KEY)
@@ -70,6 +71,7 @@ function readLockState(): LockState {
   }
 }
 
+/** 保存应用锁状态。 */
 function writeLockState(state: LockState): void {
   try {
     localStorage.setItem(LOCK_STATE_KEY, JSON.stringify(state))
@@ -78,6 +80,7 @@ function writeLockState(state: LockState): void {
   }
 }
 
+/** 渲染应用锁屏幕组件。 */
 export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
   useLocale()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -104,6 +107,7 @@ export function AppLockScreen({ onUnlock }: AppLockScreenProps): JSX.Element {
     return () => window.clearInterval(timer)
   }, [cooldownUntil])
 
+  /** 校验并提交应用锁密码，处理冷却与错误提示。 */
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
     if (!passcode.trim() || busy || cooldown > 0) return

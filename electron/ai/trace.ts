@@ -33,6 +33,7 @@ export class AiBudgetExceededError extends Error {
 
 let budgetCache: { at: number; limit: number; spent: number } | null = null
 
+/** 统计最近 31 天的 AI 用量成本。 */
 function currentMonthCost(dataDir: string): number {
   const summary = readAiUsage(dataDir, 31, getAiPricing())
   const now = new Date()
@@ -182,6 +183,7 @@ function pruneOldTraces(dir: string): void {
   }
 }
 
+/** 生成当天 AI 追踪日志文件路径。 */
 function traceFile(): string {
   const now = new Date()
   const day = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
@@ -189,6 +191,7 @@ function traceFile(): string {
   return traceFileCache.file
 }
 
+/** 将 token 用量整理为追踪字段。 */
 function usageFields(usage: {
   inputTokens?: number | undefined
   outputTokens?: number | undefined
@@ -419,27 +422,3 @@ export async function tracedStreamText<R>(
   }
 }
 
-/** 流式调用结束后补一条 trace；供不走 tracedStreamText 的手动收尾使用，同样计入预算护栏。 */
-export function traceStreamUsage(
-  meta: TraceMeta,
-  startedAt: number,
-  usage:
-    | {
-        inputTokens?: number | undefined
-        outputTokens?: number | undefined
-        totalTokens?: number | undefined
-        inputTokenDetails?: { cacheReadTokens?: number | undefined; cacheWriteTokens?: number | undefined }
-      }
-    | null
-    | undefined,
-  error?: unknown,
-): void {
-  traceAiStep({
-    ...meta,
-    ...usageFields(usage),
-    durationMs: Date.now() - startedAt,
-    ok: !error,
-    ...(error ? { error: error instanceof Error ? error.message : String(error) } : {}),
-  })
-  if (!error) addSpent(meta, usage)
-}

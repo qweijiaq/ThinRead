@@ -11,8 +11,8 @@ export interface ToastState {
   action?: ToastAction
 }
 
-const PLAIN_MS = 5200
-const ACTION_MS = 9000
+export const TOAST_PLAIN_MS = 5200
+export const TOAST_ACTION_MS = 9000
 /** 排队上限：超出后丢弃最早排队的提示（而不是丢掉刚发生的那一条）。 */
 const PENDING_LIMIT = 4
 
@@ -78,7 +78,7 @@ export function useToast(): [ToastState | null, Dispatch<SetStateAction<ToastSta
   useEffect(() => {
     if (!current) return
     // 到点推进也交给同一个 state updater（`advanceQueue`），不再另写一遍弹出逻辑。
-    const timer = window.setTimeout(() => setQueue(advanceQueue), current.action ? ACTION_MS : PLAIN_MS)
+    const timer = window.setTimeout(() => setQueue(advanceQueue), current.action ? TOAST_ACTION_MS : TOAST_PLAIN_MS)
     return () => window.clearTimeout(timer)
   }, [current])
 

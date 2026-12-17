@@ -1,10 +1,12 @@
 import { t } from '../lib/i18n.js'
 import type { CitationMeta, CitationStyle } from '../../shared/types.js'
 
+/** 清理数据。 */
 function clean(value: string | null | undefined): string {
   return (value ?? '').replace(/\s+/g, ' ').trim()
 }
 
+/** 修剪末尾句点。 */
 function trimTrailingDot(value: string): string {
   return value.replace(/[.。]+$/, '')
 }
@@ -50,10 +52,12 @@ const BIBTEX_ESCAPES: Record<string, string> = {
   '_': '\\_',
 }
 
+/** 转义 BibTeX 字段中的特殊字符。 */
 function bibtexEscape(value: string): string {
   return value.replace(/[\\{}&%#_]/g, (char) => BIBTEX_ESCAPES[char] ?? char)
 }
 
+/** 根据引用元数据生成唯一引用键。 */
 function citationKey(meta: CitationMeta): string {
   const author = clean(meta.author)
     .split(/[\s,，、]+/)
@@ -66,6 +70,7 @@ function citationKey(meta: CitationMeta): string {
   return `${author || 'thinread'}${citationYear(meta.year) || 'nd'}${title || 'book'}`.slice(0, 64)
 }
 
+/** 格式化引用。 */
 export function formatCitation(style: CitationStyle, meta: CitationMeta): string {
   // 机器可读格式（BibTeX / RIS）保留原值：`Smith, J.` 这类姓名缩写、`U.S.` 结尾的句点
   // 都是元数据的一部分，无差别 trimTrailingDot 会把它们截成 `Smith, J` / `U.S`。
@@ -114,10 +119,12 @@ export function formatCitation(style: CitationStyle, meta: CitationMeta): string
   return `${parts.join(' ')}\n`
 }
 
+/** 返回引用格式对应的文件扩展名。 */
 export function citationExtension(style: CitationStyle): 'bib' | 'ris' | 'txt' {
   return style === 'bibtex' ? 'bib' : style === 'ris' ? 'ris' : 'txt'
 }
 
+/** 生成引用文件的下载文件名。 */
 export function citationFilename(style: CitationStyle, meta: CitationMeta): string {
   const base = clean(meta.title)
     .replace(/[\\/:*?"<>|#%{}]/g, ' ')

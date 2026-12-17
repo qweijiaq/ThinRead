@@ -1,3 +1,4 @@
+import { oneLine } from '../text.js'
 import type { Chunk, GenerateArgs } from './notes.js'
 import { genreRule } from './genre.js'
 import { imagePromptBlock } from './note-images.js'
@@ -59,6 +60,7 @@ export function detectSourceLanguage(text: string): SourceLanguage {
   return result
 }
 
+/** 检测来源语言未缓存。 */
 function detectSourceLanguageUncached(text: string): SourceLanguage {
   const sample = languageSample(text)
   const cjk = (sample.match(/[\u3400-\u9fff]/g) ?? []).length
@@ -75,7 +77,9 @@ function detectSourceLanguageUncached(text: string): SourceLanguage {
   const total = cjk + kana + hangul + cyrillic + latin + otherScript
   if (total < MIN_SAMPLE_CHARS) return { name: '中文', foreign: false }
 
+  /** 计算单一数值在总数中的占比。 */
   const ratio = (count: number): number => count / total
+  /** 判断字符计数是否达到显著占比阈值。 */
   const significant = (count: number): boolean => count >= MIN_SCRIPT_CHARS && ratio(count) >= 0.2
 
   if (significant(kana)) return { name: '日文', foreign: true }
@@ -87,6 +91,7 @@ function detectSourceLanguageUncached(text: string): SourceLanguage {
   return { name: '中文', foreign: false }
 }
 
+/** 根据输出语言设置生成提示词指令。 */
 export function languageDirective(args: GenerateArgs): string {
   if ((args.notesLanguage ?? 'zh') === 'source') return '输出语言：跟随原文语言。'
   const language = detectSourceLanguage(args.chapterText)
@@ -98,6 +103,7 @@ export function languageDirective(args: GenerateArgs): string {
   ].join('')
 }
 
+/** 判断内容是否类似列表。 */
 export function looksLikeList(text: string): boolean {
   const lines = text
     .split('\n')
@@ -115,10 +121,12 @@ export function looksLikeList(text: string): boolean {
   return listy >= Math.max(2, Math.ceil(lines.length * 0.35))
 }
 
+/** 为文本段落编号。 */
 function numberParagraphs(text: string): string {
   const groups: string[] = []
   let current: string[] = []
   let inFence = false
+  /** 将当前累积行收尾为一个编号段落。 */
   const flush = (): void => {
     const paragraph = current.join('\n').trim()
     if (paragraph) groups.push(paragraph)
@@ -131,12 +139,6 @@ function numberParagraphs(text: string): string {
   }
   flush()
   return groups.map((paragraph, index) => `[§${index + 1}] ${paragraph}`).join('\n\n')
-}
-
-/** 书名/章节名/小节名都来自导入文件：压成一行并截断，避免伪 JSON、伪系统提示打断结构。 */
-function oneLine(value: string, limit: number): string {
-  const flat = value.replace(/\s+/g, ' ').trim()
-  return flat.length > limit ? flat.slice(0, limit) : flat
 }
 
 /**

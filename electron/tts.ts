@@ -9,19 +9,71 @@ import { getQwenTtsConfig, getQwenTtsVoices, QWEN_TTS_DEFAULTS } from './setting
 
 const TTS_CACHE_TTL_MS = 60 * 24 * 60 * 60 * 1000
 const TTS_CACHE_MAX_FILES = 400
+/** 内存热缓存：听读/整章导出会反复请求相邻片段，命中时省掉 JSON 读盘与 base64 传递。 */
+const TTS_MEMORY_CACHE_MAX_ENTRIES = 32
+const TTS_MEMORY_CACHE_MAX_CHARS = 32 * 1024 * 1024
+/** 清理目录是 O(文件数) 的同步 stat：不必每次写缓存都扫一遍，定时/攒够写入再清。 */
+const TTS_PRUNE_INTERVAL_MS = 60_000
+const TTS_PRUNE_WRITE_THRESHOLD = 32
 let ttsCacheDir: string | null = null
+let lastTtsPruneAt = 0
+let ttsWritesSincePrune = 0
+const ttsMemoryCache = new Map<string, { audio: TtsAudio; chars: number }>()
+let ttsMemoryCacheChars = 0
+const ttsInflight = new Map<string, Promise<TtsAudio>>()
 
 /** 由主进程在确定用户数据目录后初始化；未初始化时不缓存（例如单元测试）。 */
 export function initTtsCache(dataDir: string): void {
   ttsCacheDir = path.join(dataDir, 'tts-cache')
-  pruneTtsCache()
+  ttsMemoryCache.clear()
+  ttsMemoryCacheChars = 0
+  ttsInflight.clear()
+  lastTtsPruneAt = 0
+  ttsWritesSincePrune = 0
+  pruneTtsCache(true)
 }
 
+/** 将 TTS 音频写入内存缓存并淘汰旧项。 */
+function rememberTtsAudio(key: string, audio: TtsAudio): void {
+  const chars = audio.base64.length
+  if (chars > TTS_MEMORY_CACHE_MAX_CHARS) return
+  const existing = ttsMemoryCache.get(key)
+  if (existing) {
+    ttsMemoryCacheChars -= existing.chars
+    ttsMemoryCache.delete(key)
+  }
+  ttsMemoryCache.set(key, { audio, chars })
+  ttsMemoryCacheChars += chars
+  while (
+    ttsMemoryCache.size > TTS_MEMORY_CACHE_MAX_ENTRIES ||
+    ttsMemoryCacheChars > TTS_MEMORY_CACHE_MAX_CHARS
+  ) {
+    const oldest = ttsMemoryCache.keys().next().value
+    if (oldest === undefined) break
+    const entry = ttsMemoryCache.get(oldest)
+    ttsMemoryCache.delete(oldest)
+    if (entry) ttsMemoryCacheChars -= entry.chars
+  }
+}
+
+/** 读取缓存中的 TTS 音频。 */
+function cachedTtsAudio(key: string): TtsAudio | null {
+  const entry = ttsMemoryCache.get(key)
+  if (!entry) return null
+  ttsMemoryCache.delete(key)
+  ttsMemoryCache.set(key, entry)
+  return entry.audio
+}
+
+/** 返回 TTS 缓存文件路径。 */
 function ttsCacheFile(key: string): string | null {
   return ttsCacheDir ? path.join(ttsCacheDir, `${key}.json`) : null
 }
 
+/** 读取TTS缓存。 */
 function readTtsCache(key: string): TtsAudio | null {
+  const memory = cachedTtsAudio(key)
+  if (memory) return memory
   const file = ttsCacheFile(key)
   if (!file) return null
   try {
@@ -32,13 +84,17 @@ function readTtsCache(key: string): TtsAudio | null {
     }
     if (!entry.createdAt || Date.now() - Date.parse(entry.createdAt) > TTS_CACHE_TTL_MS) return null
     if (!entry.base64 || !entry.mime) return null
-    return { mime: entry.mime, base64: entry.base64 }
+    const audio = { mime: entry.mime, base64: entry.base64 }
+    rememberTtsAudio(key, audio)
+    return audio
   } catch {
     return null
   }
 }
 
+/** 写入TTS缓存。 */
 function writeTtsCache(key: string, audio: TtsAudio): void {
+  rememberTtsAudio(key, audio)
   const file = ttsCacheFile(key)
   if (!file || !ttsCacheDir) return
   try {
@@ -46,17 +102,28 @@ function writeTtsCache(key: string, audio: TtsAudio): void {
     const temp = `${file}.${process.pid}.tmp`
     fs.writeFileSync(temp, JSON.stringify({ createdAt: new Date().toISOString(), ...audio }), 'utf8')
     fs.renameSync(temp, file)
-    pruneTtsCache()
+    ttsWritesSincePrune += 1
+    pruneTtsCache(false)
   } catch {
     // 缓存失败不影响播放。
   }
 }
 
-function pruneTtsCache(): void {
+/** 清理TTS缓存。 */
+function pruneTtsCache(force = false): void {
   if (!ttsCacheDir) return
+  const now = Date.now()
+  if (
+    !force &&
+    now - lastTtsPruneAt < TTS_PRUNE_INTERVAL_MS &&
+    ttsWritesSincePrune < TTS_PRUNE_WRITE_THRESHOLD
+  ) {
+    return
+  }
+  lastTtsPruneAt = now
+  ttsWritesSincePrune = 0
   try {
     const names = fs.readdirSync(ttsCacheDir).filter((name) => name.endsWith('.json'))
-    const now = Date.now()
     const rows = names
       .map((name) => {
         const file = path.join(ttsCacheDir!, name)
@@ -88,6 +155,7 @@ function pruneTtsCache(): void {
   }
 }
 
+/** 为 TTS 请求生成缓存键。 */
 function ttsCacheKey(model: string, voice: string, text: string): string {
   return createHash('sha256')
     .update(JSON.stringify({ model, voice, format: 'mp3', text }))
@@ -112,10 +180,12 @@ const QWEN_VOICES: TtsVoice[] = [
   { id: 'loongbella_v3.1', label: 'Bella · 中英女声', language: 'zh-CN', gender: 'female' },
 ]
 
+/** 将音色 ID 列表解析为完整音色信息。 */
 function voiceList(ids: string[]): TtsVoice[] {
   return ids.map((id) => QWEN_VOICES.find((voice) => voice.id === id) ?? { id, label: id, language: 'zh-CN' })
 }
 
+/** 拼接千问语音合成接口地址。 */
 function speechEndpoint(baseUrl: string): string {
   const base = (baseUrl.trim() || QWEN_TTS_DEFAULTS.baseUrl).replace(/\/+$/, '')
   if (base.endsWith('/services/audio/tts/SpeechSynthesizer')) return base
@@ -126,6 +196,7 @@ const SYSTEM_PREFIX = 'system:'
 let systemVoicesCache: TtsVoice[] | null = null
 let linuxTtsBinary: string | null | undefined
 
+/** 探测 Linux 系统可用的 TTS 可执行文件。 */
 function linuxBinary(): string | null {
   if (linuxTtsBinary !== undefined) return linuxTtsBinary
   for (const candidate of ['espeak-ng', 'espeak']) {
@@ -139,6 +210,7 @@ function linuxBinary(): string | null {
   return null
 }
 
+/** 判断当前系统是否提供可用的本地 TTS。 */
 export function systemTtsAvailable(): boolean {
   if (process.platform === 'darwin') return true
   if (process.platform === 'win32') return true
@@ -163,6 +235,7 @@ export function listSystemVoices(): TtsVoice[] {
   }
 }
 
+/** 列出 macOS 本地语音列表。 */
 function listMacVoices(): TtsVoice[] {
   const result = spawnSync('say', ['-v', '?'], { encoding: 'utf8', timeout: 5_000 })
   const rows = (result.stdout || '')
@@ -181,6 +254,7 @@ function listMacVoices(): TtsVoice[] {
   return voices
 }
 
+/** 执行 PowerShell 脚本并返回输出。 */
 function powershell(script: string): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
@@ -189,6 +263,7 @@ function powershell(script: string): { status: number | null; stdout: string; st
   return { status: result.status, stdout: result.stdout || '', stderr: (result.stderr || '').toString() }
 }
 
+/** 列出 Windows 本地语音列表。 */
 function listWindowsVoices(): TtsVoice[] {
   const result = powershell(
     "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name + '|' + $_.VoiceInfo.Culture.Name }; $s.Dispose()",
@@ -209,6 +284,7 @@ function listWindowsVoices(): TtsVoice[] {
     })
 }
 
+/** 列出Linux语音列表。 */
 function listLinuxVoices(): TtsVoice[] {
   const binary = linuxBinary()
   if (!binary) return []
@@ -231,11 +307,13 @@ function listLinuxVoices(): TtsVoice[] {
   return voices
 }
 
+/** 从系统音色 ID 中取出真实音色名称。 */
 function systemVoiceName(voice: string): string {
   const name = voice.startsWith(SYSTEM_PREFIX) ? voice.slice(SYSTEM_PREFIX.length) : voice
   return name.trim() || 'default'
 }
 
+/** 调用 macOS say 合成音频文件。 */
 function synthesizeMac(request: TtsSynthesisRequest, file: string): void {
   const result = spawnSync(
     'say',
@@ -248,6 +326,7 @@ function synthesizeMac(request: TtsSynthesisRequest, file: string): void {
   }
 }
 
+/** 调用 Windows 语音脚本合成音频文件。 */
 function synthesizeWindows(request: TtsSynthesisRequest, file: string, textFile: string): void {
   fs.writeFileSync(textFile, request.text, 'utf8')
   const voice = systemVoiceName(request.voice)
@@ -266,6 +345,7 @@ function synthesizeWindows(request: TtsSynthesisRequest, file: string, textFile:
   }
 }
 
+/** 调用 Linux TTS 程序合成音频文件。 */
 function synthesizeLinux(request: TtsSynthesisRequest, file: string): void {
   const binary = linuxBinary()
   if (!binary) throw new Error('没有找到 espeak-ng 或 espeak。')
@@ -304,6 +384,7 @@ export function synthesizeSystemTts(request: TtsSynthesisRequest): TtsAudio {
   }
 }
 
+/** 获取TTS状态。 */
 export function getTtsStatus(): TtsStatus {
   let config: ReturnType<typeof getQwenTtsConfig>
   let voices = QWEN_VOICES
@@ -331,6 +412,7 @@ export function getTtsStatus(): TtsStatus {
   }
 }
 
+/** 请求千问 TTS 接口生成音频。 */
 export async function synthesizeQwenTts(
   request: TtsSynthesisRequest,
   config: ReturnType<typeof getQwenTtsConfig>,
@@ -382,12 +464,34 @@ export async function synthesizeQwenTts(
   }
 }
 
+/** 按配置选择远程或本地引擎合成语音。 */
 export async function synthesizeTts(request: TtsSynthesisRequest): Promise<TtsAudio> {
   const text = request.text.replace(/\s+/g, ' ').trim()
   if (!text) throw new Error('没有可合成的文字。')
   if (text.length > 2_000) throw new Error('单段文字太长，请分段后再听。')
   const config = getQwenTtsConfig()
   const wantsSystem = request.voice.startsWith(SYSTEM_PREFIX)
+  // 同一段文字在播放在飞时又被导出请求：共享同一个在飞 Promise，既不重复计费也不并发合成两次。
+  const synthesizeCached = async (
+    key: string,
+    produce: () => Promise<TtsAudio> | TtsAudio,
+  ): Promise<TtsAudio> => {
+    const cached = readTtsCache(key)
+    if (cached) return cached
+    const pending = ttsInflight.get(key)
+    if (pending) return pending
+    const task = (async () => {
+      const audio = await produce()
+      writeTtsCache(key, audio)
+      return audio
+    })()
+    ttsInflight.set(key, task)
+    try {
+      return await task
+    } finally {
+      if (ttsInflight.get(key) === task) ttsInflight.delete(key)
+    }
+  }
   // 没配千问 Key 时自动退回 macOS 内置语音，听读不会因为缺一把 Key 完全不可用。
   if (wantsSystem || !config.apiKey) {
     if (!systemTtsAvailable()) {
@@ -395,18 +499,10 @@ export async function synthesizeTts(request: TtsSynthesisRequest): Promise<TtsAu
     }
     const voice = systemVoiceName(request.voice)
     const key = ttsCacheKey('system', voice, text)
-    const cached = readTtsCache(key)
-    if (cached) return cached
-    const audio = synthesizeSystemTts({ ...request, text, voice: `${SYSTEM_PREFIX}${voice}` })
-    writeTtsCache(key, audio)
-    return audio
+    return synthesizeCached(key, () => synthesizeSystemTts({ ...request, text, voice: `${SYSTEM_PREFIX}${voice}` }))
   }
   const voice = request.voice || config.voiceA
   // 播放、整章导出和重复打开同一章都复用同一份音频，避免重复计费。
   const key = ttsCacheKey(config.model, voice, text)
-  const cached = readTtsCache(key)
-  if (cached) return cached
-  const audio = await synthesizeQwenTts({ ...request, text, voice }, config)
-  writeTtsCache(key, audio)
-  return audio
+  return synthesizeCached(key, () => synthesizeQwenTts({ ...request, text, voice }, config))
 }

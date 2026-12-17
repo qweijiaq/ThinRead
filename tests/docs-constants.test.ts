@@ -56,10 +56,10 @@ function readmeNumber(needle: string, pattern: RegExp): number {
 const CODE = {
   formatMax: numericConstant('electron/ai/format.ts', 'MAX_CHAPTER_TEXT_CHARS'),
   formatSegment: numericConstant('electron/ai/format.ts', 'SEGMENT_CHARS'),
-  notesMax: numericConstant('electron/ai/notes.ts', 'MAX_CHAPTER_CHARS'),
-  auditPrefix: numericConstant('electron/ai/notes.ts', 'EVIDENCE_SOURCE_CHARS'),
-  auditTailWindows: numericConstant('electron/ai/notes.ts', 'AUDIT_TAIL_MAX_WINDOWS'),
-  composeBatch: numericConstant('electron/ai/book-compose.ts', 'BATCH_CHARS'),
+  notesMax: numericConstant('electron/ai/note-structure.ts', 'MAX_CHAPTER_CHARS'),
+  auditPrefix: numericConstant('electron/ai/note-structure.ts', 'EVIDENCE_SOURCE_CHARS'),
+  auditTailWindows: numericConstant('electron/ai/note-cards.ts', 'AUDIT_TAIL_MAX_WINDOWS'),
+  composeBatch: numericConstant('electron/ai/book-compose-utils.ts', 'BATCH_CHARS'),
   visionBatch: numericConstant('electron/parsers/pdf-vision.ts', 'VISION_BATCH_SIZE'),
   illustrationCap: numericConstant('electron/image-compress.ts', 'MAX_ILLUSTRATIONS'),
 }

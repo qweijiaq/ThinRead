@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { TASK_STATUSES as TASK_STATUS_VALUES } from '../../shared/types.js'
 import type { AiJobSnapshot, BackgroundTaskRecord, BookComposeOptions, FormatChapterOptions } from '../../shared/types.js'
 import { t } from '../lib/i18n.js'
+import { optionalCount } from '../lib/counts.js'
 import { requestOpenTaskCenter } from '../lib/app-events.js'
 import { reportRendererError } from '../lib/report-error.js'
 import { shouldRestoreTask } from '../lib/task-status.js'
@@ -19,6 +20,7 @@ const FAILURE_SUMMARY_LIMIT = 3
 /** 任务列表写 localStorage 的防抖时长。 */
 const PERSIST_DEBOUNCE_MS = 300
 
+/** 汇总失败任务标题并生成简短的失败说明。 */
 function failureSummary(failures: TaskFailure[]): string {
   const titles = failures.slice(0, FAILURE_SUMMARY_LIMIT).map((failure) => `「${failure.title}」`)
   return `${t('失败')} ${failures.length} ${t('节：')}${titles.join('、')}${failures.length > titles.length ? ` ${t('等')}` : ''}`
@@ -69,12 +71,14 @@ function normalizeLength(value: unknown): BookComposeOptions['length'] {
  */
 type BulkOutcome = 'cancelled' | 'failed' | 'done'
 
+/** 根据取消与失败情况判断批量任务结果。 */
 function bulkOutcome(cancelled: boolean, failedCount: number, error?: string | null): BulkOutcome {
   if (cancelled) return 'cancelled'
   if (failedCount > 0 || error) return 'failed'
   return 'done'
 }
 
+/** 将批量任务结果映射为界面状态。 */
 function bulkStatusOf(outcome: BulkOutcome): BackgroundTask['status'] {
   switch (outcome) {
     case 'cancelled':
@@ -179,10 +183,7 @@ const RETRY_KINDS = new Set<TaskRetry['kind']>(['notes', 'format', 'compose', 't
  */
 const TASK_STATUSES = new Set<BackgroundTask['status']>(TASK_STATUS_VALUES)
 
-function finiteCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null
-}
-
+/** 规范化失败。 */
 function normalizeFailure(value: unknown): TaskFailure | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const raw = value as Record<string, unknown>
@@ -192,17 +193,20 @@ function normalizeFailure(value: unknown): TaskFailure | null {
   return { chapterId: raw.chapterId, title: raw.title, message: raw.message }
 }
 
+/** 规范化成书选项。 */
 function normalizeComposeOptions(value: unknown): BookComposeOptions | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value as { length?: unknown; voice?: unknown }
   return { length: normalizeLength(raw.length), voice: normalizeVoice(raw.voice) }
 }
 
+/** 规范化格式选项。 */
 function normalizeFormatOptions(value: unknown): FormatChapterOptions | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   return { skipReferences: (value as { skipReferences?: unknown }).skipReferences === true }
 }
 
+/** 规范化重试。 */
 function normalizeRetry(value: unknown): TaskRetry | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const raw = value as Record<string, unknown>
@@ -239,8 +243,8 @@ function normalizeTask(value: unknown): BackgroundTask | null {
   if (typeof raw.kind !== 'string' || !TASK_KINDS.has(raw.kind as BackgroundTask['kind'])) return null
   if (typeof raw.status !== 'string' || !TASK_STATUSES.has(raw.status as BackgroundTask['status'])) return null
   if (typeof raw.title !== 'string' || typeof raw.detail !== 'string') return null
-  const done = finiteCount(raw.done)
-  const total = finiteCount(raw.total)
+  const done = optionalCount(raw.done)
+  const total = optionalCount(raw.total)
   if (done === null || total === null) return null
   const task: BackgroundTask = {
     id: raw.id,
@@ -264,6 +268,7 @@ function normalizeTask(value: unknown): BackgroundTask | null {
   return task
 }
 
+/** 加载后台任务。 */
 function loadBackgroundTasks(): BackgroundTask[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(TASKS_KEY) ?? '[]') as unknown
@@ -278,6 +283,7 @@ function loadBackgroundTasks(): BackgroundTask[] {
   }
 }
 
+/** 从后台任务元数据中解析成书选项。 */
 function composeOptionsOf(record: BackgroundTaskRecord): BookComposeOptions | undefined {
   const raw = record.meta?.composeOptions
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
@@ -285,6 +291,7 @@ function composeOptionsOf(record: BackgroundTaskRecord): BookComposeOptions | un
   return { length: normalizeLength(value.length), voice: normalizeVoice(value.voice) }
 }
 
+/** 格式化选项的。 */
 function formatOptionsOf(record: BackgroundTaskRecord): FormatChapterOptions | undefined {
   const raw = record.meta?.formatOptions
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
@@ -348,6 +355,7 @@ function retryOf(
   }
 }
 
+/** 将后台任务记录转换为任务中心展示项。 */
 function taskFromRecord(record: BackgroundTaskRecord): BackgroundTask {
   const chapterTarget = singleChapterTarget(record)
   return {
@@ -378,6 +386,7 @@ function retryFromAiJob(job: AiJobSnapshot): TaskRetry | undefined {
   }
 }
 
+/** 将 AI 作业快照转换为任务中心展示项。 */
 function taskFromAiJob(job: AiJobSnapshot): BackgroundTask {
   // 单章 AI 任务的标题前缀与恢复路径共用 `SINGLE_CHAPTER_PREFIX`（两份手写映射很容易漂移）。
   const title = `${t(SINGLE_CHAPTER_PREFIX[job.kind])} · ${job.title}`
@@ -456,6 +465,7 @@ export function useTasks(options: {
     return typeof document !== 'undefined' && document.hasFocus()
   }
 
+  /** 窗口未聚焦时发送桌面通知。 */
   function desktopNotify(title: string, body: string): void {
     if (isWindowFocused()) return
     void bridge.notifyDesktop(title, body).catch(() => undefined)
@@ -539,12 +549,14 @@ export function useTasks(options: {
   }, [refreshDurableTasks, refreshAiJobs])
 
   useEffect(() => {
+    /** 将任务插入或替换到当前任务列表。 */
     function upsert(task: BackgroundTask): void {
       setTasks((current) => {
         const exists = current.some((item) => item.id === task.id)
         return exists ? current.map((item) => (item.id === task.id ? task : item)) : [task, ...current].slice(0, TASK_LIMIT)
       })
     }
+    /** 按 ID 局部更新任务字段。 */
     function patch(id: string, update: Partial<BackgroundTask>): void {
       setTasks((current) => current.map((task) => (task.id === id ? { ...task, ...update } : task)))
     }

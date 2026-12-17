@@ -4,6 +4,7 @@ import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { t, useLocale } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 import type { BookSummary, ChapterMeta } from '../../shared/types.js'
 import { Select } from './Select.js'
@@ -16,6 +17,7 @@ interface SplitBookDialogProps {
   onSplit(book: BookSummary): void
 }
 
+/** 渲染拆分书籍对话框组件。 */
 export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: SplitBookDialogProps): JSX.Element | null {
   useLocale()
   const options = useMemo(() => {
@@ -71,8 +73,10 @@ export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: Spli
   // 原来的 `'select'` 永远命中不到，会退回到 `[data-autofocus]` → 头部的「关闭 ×」，
   // 键盘用户直接回车等于关掉对话框（#154）。
   const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, '.ui-select-trigger')
+  const overlayClose = useOverlayClose(() => { if (!busy) onClose() })
   if (!open || !book) return null
 
+  /** 拆分数据。 */
   async function split(): Promise<void> {
     if (!book || !fromChapterId || busy) return
     setBusy(true)
@@ -88,7 +92,7 @@ export function SplitBookDialog({ open, book, chapters, onClose, onSplit }: Spli
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={() => !busy && onClose()}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="split-dialog"

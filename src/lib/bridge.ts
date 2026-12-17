@@ -33,6 +33,7 @@ const boundCache = new WeakMap<object, Map<string | symbol, unknown>>()
  * 组件 import 之后再替换 window.api，桥仍然指向最新的实现。
  */
 export const bridge: ReadingApi = new Proxy({} as ReadingApi, {
+  /** 获取当前值。 */
   get(_target, property) {
     const api = currentApi()
     if (!api) {
@@ -53,6 +54,7 @@ export const bridge: ReadingApi = new Proxy({} as ReadingApi, {
     perApi.set(property, bound)
     return bound
   },
+  /** 判断预加载 API 是否提供指定属性。 */
   has(_target, property) {
     const api = currentApi()
     return Boolean(api) && property in (api as object)

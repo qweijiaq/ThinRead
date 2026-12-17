@@ -49,6 +49,7 @@ export function buildKnowledgeMap(): KnowledgeMapData {
   const untaggedByBook = new Map<string, number>()
   let untaggedNotes = 0
 
+  /** 添加边。 */
   function addEdge(source: string, target: string, kind: KnowledgeMapEdge['kind'], weight: number): void {
     // 节点 id 里带着用户自由输入的标签文本，标签本身可以含 `|`：
     // 用 `|` 拼 key 会让 `concept:a|b` + `concept:c` 与 `concept:a` + `concept:b|c` 撞成同一个 key，

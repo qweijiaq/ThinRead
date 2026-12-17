@@ -5,6 +5,7 @@ import type { ReaderStyle, RemovedPart } from '../../shared/types.js'
 import { cleanFormatHtml, htmlToText, normalizeForMatch, restoreDataImages, sanitizeChapterHtml, extractDataImages } from '../html.js'
 import { normalizeReaderStyle } from '../reader-style.js'
 import { stripReferenceSectionsFromHtml } from '../references.js'
+import { extractJson } from './json-parse.js'
 import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions } from './provider.js'
 import type { ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
@@ -13,7 +14,7 @@ import { FORMAT_SEGMENT_DIR, hashSegmentCacheKey, readSegmentCache, writeSegment
 const MAX_CHAPTER_TEXT_CHARS = 160_000
 const MAX_CONTEXT_CHARS = 4_000
 const SEGMENT_CHARS = 14_000
-const SEGMENT_CONCURRENCY = 2
+const SEGMENT_CONCURRENCY = 3
 const FORMAT_TIMEOUT_MS = 180_000
 
 /**
@@ -132,6 +133,7 @@ function finalizeSegmentPayload(
   }
 }
 
+/** 格式化章节。 */
 export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
   if (args.config.provider === 'demo') {
     throw new Error('演示模式不支持 AI 排版，请先在设置里配置真实模型。')
@@ -257,12 +259,14 @@ export async function formatChapter(args: FormatArgs): Promise<FormatOutput> {
   }
 }
 
+/** 格式化信号。 */
 function formatSignal(parent?: AbortSignal, timeoutMs: number = FORMAT_TIMEOUT_MS): AbortSignal {
   const timeout = AbortSignal.timeout(Math.max(1_000, Math.floor(timeoutMs)))
   const anySignal = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any
   return parent && anySignal ? anySignal([parent, timeout]) : timeout
 }
 
+/** 构造分段排版提示词并请求模型结果。 */
 async function requestSegmentPayload(
   model: ReturnType<typeof createLanguageModel>,
   args: FormatArgs,
@@ -275,6 +279,7 @@ async function requestSegmentPayload(
   // FORMAT_TIMEOUT_MS 是「这一段排版」的总预算，两次调用（首次 + JSON 解析重试）共用，
   // 否则实际耗时可以是它的两倍并且叠加 provider 重试。
   const deadline = Date.now() + FORMAT_TIMEOUT_MS
+  /** 计算分段请求剩余超时时间。 */
   const remaining = (): number => Math.max(1_000, deadline - Date.now())
   const meta = {
     step: 'format-chapter',
@@ -320,22 +325,7 @@ async function requestSegmentPayload(
   }
 }
 
-function parseJsonObject(text: string): unknown | null {
-  const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim()
-  const attempts = [trimmed]
-  const start = trimmed.indexOf('{')
-  const end = trimmed.lastIndexOf('}')
-  if (start >= 0 && end > start) attempts.push(trimmed.slice(start, end + 1))
-  for (const attempt of attempts) {
-    try {
-      return JSON.parse(attempt) as unknown
-    } catch {
-      // 继续尝试去掉代码块后的 JSON。
-    }
-  }
-  return null
-}
-
+/** 规范化格式负载。 */
 function normalizeFormatPayload(value: unknown): FormatPayload | null {
   if (!value || typeof value !== 'object') return null
   const object = value as Record<string, unknown>
@@ -375,10 +365,12 @@ function normalizeFormatPayload(value: unknown): FormatPayload | null {
   return { html, removed, style: Object.keys(normalizedStyle).length > 0 ? normalizedStyle : undefined, note }
 }
 
+/** 解析格式负载。 */
 export function parseFormatPayload(text: string): FormatPayload | null {
-  return normalizeFormatPayload(parseJsonObject(text))
+  return normalizeFormatPayload(extractJson(text))
 }
 
+/** 拆分格式HTML。 */
 function splitFormatHtml(html: string, maxChars: number, depth = 0): string[] {
   const $ = cheerio.load(`<div id="__format_root">${html}</div>`)
   const root = $('#__format_root')
@@ -394,6 +386,7 @@ function splitFormatHtml(html: string, maxChars: number, depth = 0): string[] {
   const chunks: string[] = []
   let current: string[] = []
   let size = 0
+  /** 将当前累积片段收尾为格式化分块。 */
   const flush = (): void => {
     if (current.length === 0) return
     chunks.push(current.join(''))
@@ -411,9 +404,11 @@ function splitFormatHtml(html: string, maxChars: number, depth = 0): string[] {
   return chunks.length > 0 ? chunks : [html]
 }
 
+/** 运行池。 */
 async function runPool<T>(total: number, concurrency: number, worker: (index: number) => Promise<T>): Promise<T[]> {
   const results = new Array<T>(total)
   let next = 0
+  /** 从共享队列取任务并执行。 */
   const run = async (): Promise<void> => {
     while (true) {
       const index = next++
@@ -425,6 +420,7 @@ async function runPool<T>(total: number, concurrency: number, worker: (index: nu
   return results
 }
 
+/** 构建提示词。 */
 function buildPrompt(args: FormatArgs, preparedHtml: string, includeContext: boolean): string {
   const parts: string[] = [
     `你在为读书笔记应用整理一本书的正文排版。本章「${args.chapterTitle}」。`,
@@ -477,6 +473,7 @@ function buildPrompt(args: FormatArgs, preparedHtml: string, includeContext: boo
  */
 const MIN_REMOVED_SNIPPET_CHARS = 12
 
+/** 校验移除。 */
 function verifyRemovals(
   removed: Array<{ reason: string; text: string }>,
   originalText: string,
@@ -557,6 +554,7 @@ export function integrityIssues(
   // 按任意换行切分：`htmlToText` 只在块级元素后 append 单个 `\n`，
   // 用 `\n{2,}` 会把整章切成一个巨型「段落」，段落级缺失检查就永远不会触发。
   const normalizedParagraphs = originalText.split(/\n+/).map((paragraph) => normalizeForMatch(paragraph))
+  /** 判断段落是否被任一完整性片段覆盖。 */
   const coveredBy = (paragraph: string, snippets: string[]): boolean =>
     snippets.some((snippet) => paragraph.includes(snippet) || snippet.includes(paragraph))
 

@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import type { Note } from '../shared/types.js'
 import { buildChapterMarkdown } from '../src/lib/export.js'
-import { setLocale } from '../src/lib/i18n.js'
+import { loadEnglish, setLocale } from '../src/lib/i18n.js'
 
 function note(partial: Partial<Note>): Note {
   return {
@@ -28,8 +28,9 @@ function note(partial: Partial<Note>): Note {
   }
 }
 
-test('localizes exported Markdown labels in English', () => {
+test('localizes exported Markdown labels in English', async () => {
   setLocale('en')
+  await loadEnglish()
   try {
     const markdown = buildChapterMarkdown({
       bookTitle: 'Attention',

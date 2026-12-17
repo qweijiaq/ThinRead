@@ -21,6 +21,7 @@ const LABEL_ESCAPES: Record<string, string> = {
 /** 标签被清空时的占位符：避免生成 `n0[""]:::book` 这种空标签节点。 */
 const EMPTY_LABEL = '·'
 
+/** 转义并截断 Mermaid 节点标签。 */
 function escapeLabel(value: string, max = 28): string {
   const text = value
     .replace(/["|`<>#]/g, (char) => LABEL_ESCAPES[char] ?? ' ')
@@ -33,10 +34,12 @@ function escapeLabel(value: string, max = 28): string {
   return `${chars.slice(0, max - 1).join('').trimEnd()}…`
 }
 
+/** 生成 Mermaid 节点 ID。 */
 function nodeId(index: number): string {
   return `n${index}`
 }
 
+/** 返回知识图谱边类型的展示标签。 */
 function edgeLabel(kind: KnowledgeMapEdge['kind']): string {
   if (kind === 'book') return t('书')
   if (kind === 'tag') return t('标签')
@@ -69,6 +72,7 @@ const CLASS_STROKE = {
 
 const CLASS_TEXT = '#1b1a15'
 
+/** 生成 Mermaid 类样式定义行。 */
 function classDefLines(classes: Array<keyof typeof CLASS_FILL>): string[] {
   return classes.map(
     (name) => `  classDef ${name} fill:${CLASS_FILL[name]},stroke:${CLASS_STROKE[name]},color:${CLASS_TEXT}`,
@@ -95,6 +99,7 @@ function nodeIdMap(nodes: ReadonlyArray<{ id: string }>): Map<string, string> {
   return ids
 }
 
+/** 将知识地图数据转换为 Mermaid 流程图代码。 */
 export function knowledgeMapToMermaid(data: KnowledgeMapData): string {
   const ids = nodeIdMap(data.nodes)
   const lines = ['flowchart LR']
@@ -145,18 +150,21 @@ const RELATION_KIND_LABEL: Record<RelationNodeKind, string> = {
   concept: '概念',
 }
 
+/** 返回关系类型的本地化标签。 */
 function relationKindLabel(kind: string): string {
   return Object.hasOwn(RELATION_KIND_LABEL, kind)
     ? t(RELATION_KIND_LABEL[kind as RelationNodeKind])
     : kind
 }
 
+/** 返回关系类型对应的样式类名。 */
 function relationClass(kind: string): keyof typeof CLASS_FILL {
   return Object.hasOwn(RELATION_CLASS, kind)
     ? RELATION_CLASS[kind as RelationNodeKind]
     : FALLBACK_RELATION_CLASS
 }
 
+/** 将关系图谱转换为 Mermaid 流程图代码。 */
 export function relationGraphToMermaid(graph: RelationGraph): string {
   const ids = nodeIdMap(graph.nodes)
   const lines = ['flowchart LR']
@@ -182,6 +190,7 @@ export function relationGraphToMermaid(graph: RelationGraph): string {
   return lines.join('\n')
 }
 
+/** 用 Markdown 代码围栏包裹 Mermaid 源码。 */
 export function mermaidFence(code: string): string {
   return `\`\`\`mermaid\n${code.trim()}\n\`\`\``
 }

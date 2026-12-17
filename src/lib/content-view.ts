@@ -168,6 +168,7 @@ interface SnippetCacheEntry {
  */
 const snippetCache = new WeakMap<ContentItem, SnippetCacheEntry>()
 
+/** 读取或计算内容条目的摘要字符缓存。 */
 function snippetChars(item: ContentItem): string[] {
   const cached = snippetCache.get(item)
   if (cached && cached.kind === item.kind && cached.content === item.content) return cached.chars
@@ -176,6 +177,7 @@ function snippetChars(item: ContentItem): string[] {
   return chars
 }
 
+/** 生成内容条目的纯文本摘要。 */
 export function contentSnippet(item: ContentItem, length = 140): string {
   const limit = Number.isFinite(length) ? Math.max(0, Math.floor(length)) : 140
   // 必须按码位截断：`slice` 按 UTF-16 码元切，第 140 位落在 emoji 等代理对中间时

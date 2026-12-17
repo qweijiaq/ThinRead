@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { LibraryFilter, LibraryNote, NotesExportResult } from '../shared/types.js'
 import { getBookSummary, listLibraryNotesPage } from './db.js'
 
+/** 将字符串安全编码为 YAML 标量。 */
 function yamlString(value: string): string {
   return JSON.stringify(value)
 }
@@ -11,6 +12,7 @@ function yamlString(value: string): string {
 /** Windows 保留设备名：即使带上 `.md` 后缀，`CON.md` 依然无法创建。 */
 const RESERVED_FILE_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
 
+/** 清理文件名中的非法字符与控制字符。 */
 function sanitizeFileName(value: string): string {
   const cleaned = value
     // 控制字符（含 \u0000）不可见、会让 writeFile 直接抛 EINVAL：先替换成空格再归一空白。
@@ -26,6 +28,7 @@ function sanitizeFileName(value: string): string {
   return RESERVED_FILE_NAME.test(trimmed.split('.')[0] ?? '') ? `_${trimmed}` : trimmed
 }
 
+/** 生成导出文件名使用的日期时间戳。 */
 function stamp(date = new Date()): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
@@ -35,11 +38,13 @@ function stamp(date = new Date()): string {
   return `${date.getFullYear()}${month}${day}-${hours}${minutes}${seconds}`
 }
 
+/** 生成指向笔记所在章节的深链路径。 */
 function deepLink(note: LibraryNote): string {
   const chapter = note.chapterId ? `/chapter/${note.chapterId}` : ''
   return `thinread://book/${note.bookId}${chapter}`
 }
 
+/** 将笔记转换为带 frontmatter 的 Markdown 导出文本。 */
 function noteMarkdown(note: LibraryNote, author: string): string {
   const frontmatter = [
     '---',

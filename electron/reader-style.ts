@@ -29,10 +29,11 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
   return Math.min(max, Math.max(min, parsed))
 }
 
+/** 规范化阅读器样式。 */
 export function normalizeReaderStyle(input: unknown): ReaderStyle {
   const raw = (input && typeof input === 'object' ? input : {}) as Partial<ReaderStyle>
   return {
-    fontFamily: raw.fontFamily === 'sans' ? 'sans' : 'serif',
+    fontFamily: raw.fontFamily === 'serif' || raw.fontFamily === 'sans' ? raw.fontFamily : DEFAULT_READER_STYLE.fontFamily,
     fontSize: clamp(raw.fontSize, 14, 24, DEFAULT_READER_STYLE.fontSize),
     lineHeight: clamp(raw.lineHeight, 1.4, 2.6, DEFAULT_READER_STYLE.lineHeight),
     paragraphSpacing: clamp(raw.paragraphSpacing, 0.2, 2, DEFAULT_READER_STYLE.paragraphSpacing),
@@ -49,6 +50,7 @@ export function normalizeReaderStyle(input: unknown): ReaderStyle {
   }
 }
 
+/** 解析样式JSON。 */
 export function parseStyleJson(raw: string | null): ReaderStyle {
   if (!raw) return { ...DEFAULT_READER_STYLE }
   try {

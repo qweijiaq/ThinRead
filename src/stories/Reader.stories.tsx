@@ -31,6 +31,7 @@ const meta = {
   args: {
     chapter: articleChapter,
     loading: false,
+    takeChapterPosition: () => 0,
     style: readerStyle,
     bookTitle: '页边样书',
     bookAuthor: '样书作者',
@@ -103,7 +104,7 @@ export const PlainSans: Story = {
 }
 
 export const Loading: Story = {
-  name: '加载中骨架',
+  name: '加载中',
   args: {
     chapter: null,
     loading: true,

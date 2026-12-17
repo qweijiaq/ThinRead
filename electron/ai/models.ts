@@ -3,6 +3,7 @@ import type { AiModelListInput, AiModelListResult, ProviderId } from '../../shar
 import { clientRequestHeaders } from './client-identity.js'
 import { isMissingApiKey } from './provider.js'
 
+/** 修剪基础。 */
 function trimBase(value: string): string {
   return value.trim().replace(/\/+$/, '')
 }
@@ -16,6 +17,7 @@ function trimBase(value: string): string {
  */
 const ANTHROPIC_DEFAULT_BASE_URL = 'https://api.anthropic.com'
 
+/** 根据服务商拼接模型 API 端点。 */
 function endpointFor(provider: ProviderId, baseUrl: string): string {
   const base = trimBase(baseUrl)
   if (provider === 'anthropic') {
@@ -91,6 +93,7 @@ const MAX_ERROR_DETAIL_BYTES = 4 * 1024
  */
 const MAX_MODELS_LISTED = 500
 
+/** 读取正文带上限。 */
 async function readBodyCapped(response: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
   const decoder = new TextDecoder()
   if (!response.body) {
@@ -124,6 +127,7 @@ async function readBodyCapped(response: Response, maxBytes: number): Promise<{ t
   return { text: chunks.join(''), truncated }
 }
 
+/** 从模型列表响应中提取可用模型 ID。 */
 function extractModels(payload: unknown): string[] {
   if (Array.isArray(payload)) {
     return payload

@@ -5,9 +5,11 @@ import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { Icon } from './icons.js'
 import { Button } from './Controls.js'
 
+/** 将日期格式化为 YYYY-MM-DD 本地日期字符串。 */
 function iso(day: Date): string {
   return [day.getFullYear(), day.getMonth()+1, day.getDate()].map(n => String(n).padStart(2,'0')).join('-')
 }
+/** 渲染日期字段组件。 */
 export function DateField({value, onChange, label, className = ''}: {
   value: string; onChange(value: string): void; label: string; className?: string
 }): JSX.Element {
@@ -18,7 +20,9 @@ export function DateField({value, onChange, label, className = ''}: {
   const month = cursor.getMonth()
   const start = new Date(year,month,1).getDay()
   const locale = getLocale() === 'en' ? 'en-US' : 'zh-CN'
+  /** 选择目标项。 */
   function choose(day: string): void { onChange(day); show(false) }
+  /** 将日期光标平移指定天数并通知父组件。 */
   function shift(days: number): void {
     move(new Date(year, month, cursor.getDate()+days))
     requestAnimationFrame(() => ref.current?.querySelector<HTMLButtonElement>('[tabindex="0"]')?.focus())

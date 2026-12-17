@@ -11,6 +11,7 @@ export const THINREAD_USER_AGENT = 'ThinRead/0.4.0 (+https://github.com/qweijiaq
  */
 const OPENCODE_SESSION_ID = randomUUID()
 
+/** 构造不同服务商请求所需的客户端标识头。 */
 export function clientRequestHeaders(provider: ProviderId): Record<string, string> {
   const headers: Record<string, string> = { 'User-Agent': THINREAD_USER_AGENT }
   if (provider === 'opencode' || provider === 'opencode-go') {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
+
 
 import type {
   DegradedStep,
@@ -14,20 +14,28 @@ import type {
   NoteDraft,
   NoteKind,
   NotePatch,
-  NoteQualitySummary,
   NoteReport,
   PageResult,
   RelatedNote,
   TagCount,
   TokenUsage,
-  TrashedNote,
-} from '../shared/types.js'
-import { generatedNoteListSchema, noteKindSchema, noteSchema, tagListSchema } from '../shared/schemas.js'
-import { getDatabase, withTransaction } from './database.js'
-import { markCorruptRow } from './db-health.js'
-import { logWarn } from './logger.js'
+  TrashedNote } from '../shared/types.js'
 
+
+
+import { generatedNoteListSchema, noteKindSchema, noteSchema, tagListSchema } from '../shared/schemas.js'
+import { deriveNoteTitle, normalizeNoteAuthor, normalizeNoteColor, normalizeNoteKind, parseNoteTags } from '../shared/notes.js'
+import { getDatabase, withTransaction } from './database.js'
+import { logWarn } from './logger.js'
+import { markCorruptRow } from './db-health.js'
+
+
+export * from './db-notes-semantic.js'
+export * from './db-notes-quality.js'
+
+import { verifiedQuoteSql } from './db-notes-quality.js'
 const database = getDatabase
+import { deleteNoteEmbeddingRow, ensureEmbeddingVectorCache, cachedVector, invalidateNoteEmbedding, parseTags } from './db-notes-semantic.js'
 
 interface NoteRow {
   id: string
@@ -50,46 +58,7 @@ interface NoteRow {
   updated_at: string
 }
 
-/**
- * 「已核对」的唯一口径：quote 非空且 quote_verified = 1。
- * 质量面板与审计面板原来各写一份，历史脏数据（quote 为空但 quote_verified = 1）会让两个面板
- * 给出互相矛盾的数字，所以抽成一处共用。prefix 用于 `n.` 这类带表别名的查询。
- */
-function verifiedQuoteSql(prefix = ''): string {
-  const quote = `${prefix}quote`
-  return `${quote} IS NOT NULL AND TRIM(${quote}) != '' AND ${prefix}quote_verified = 1`
-}
-
-export function getNoteQuality(): NoteQualitySummary {
-  const row = database()
-    .prepare(
-      `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN author = 'ai' THEN 1 ELSE 0 END) AS ai,
-              SUM(CASE WHEN edited = 1 THEN 1 ELSE 0 END) AS edited,
-              SUM(CASE WHEN quote IS NOT NULL AND TRIM(quote) != '' THEN 1 ELSE 0 END) AS quoted,
-              SUM(CASE WHEN ${verifiedQuoteSql()} THEN 1 ELSE 0 END) AS verified
-       FROM notes`,
-    )
-    .get() as unknown as {
-    total: number | null
-    ai: number | null
-    edited: number | null
-    quoted: number | null
-    verified: number | null
-  }
-  const total = Number(row.total ?? 0)
-  const quoted = Number(row.quoted ?? 0)
-  const verified = Number(row.verified ?? 0)
-  return {
-    total,
-    ai: Number(row.ai ?? 0),
-    edited: Number(row.edited ?? 0),
-    quoted,
-    verified,
-    verifiedRate: quoted === 0 ? 0 : verified / quoted,
-  }
-}
-
+/** 移入回收站笔记。 */
 export function trashNote(noteId: string): Note | null {
   // getNote() 在笔记不存在时抛错，所以必须先自己做存在性判断：
   // 重复删除（同步/回收站清理已处理过）应当安静返回 null，而不是把 promise 拒给渲染层。
@@ -106,6 +75,7 @@ export function trashNote(noteId: string): Note | null {
   })
 }
 
+/** 恢复回收站笔记。 */
 export function restoreTrashedNote(noteId: string): Note | null {
   const row = database().prepare('SELECT payload, book_id, chapter_id FROM note_trash WHERE id = ?').get(noteId) as
     | { payload: string; book_id: string | null; chapter_id: string | null }
@@ -176,6 +146,7 @@ export function pruneNoteTrash(days = NOTE_TRASH_RETENTION_DAYS): number {
   return Number(result.changes ?? 0)
 }
 
+/** 列出回收站笔记。 */
 export function listTrashedNotes(): TrashedNote[] {
   const rows = database()
     .prepare(
@@ -212,28 +183,34 @@ export function listTrashedNotes(): TrashedNote[] {
   })
 }
 
+/** 清除回收站笔记。 */
 export function purgeTrashedNote(noteId: string): void {
   database().prepare('DELETE FROM note_trash WHERE id = ?').run(noteId)
 }
 
+/** 清空笔记回收站。 */
 export function emptyNoteTrash(): number {
   const result = database().prepare('DELETE FROM note_trash').run()
   return Number(result.changes ?? 0)
 }
 
 /** 轻量维护：更新查询规划器统计并截断 WAL，不自动执行耗时的 VACUUM。 */
+
+
 export function saveNoteReport(chapterId: string, report: NoteReport): void {
   database()
     .prepare('UPDATE chapters SET note_report = ? WHERE id = ?')
     .run(JSON.stringify(report), chapterId)
 }
 
+/** 保存笔记分歧。 */
 export function saveNoteDivergences(noteId: string, divergences: NoteDivergence[]): void {
   database()
     .prepare('UPDATE notes SET expansion = ? WHERE id = ?')
     .run(JSON.stringify(divergences.slice(0, 3)), noteId)
 }
 
+/** 列出笔记。 */
 export function listNotes(bookId: string, chapterId?: string | null): Note[] {
   const conn = database()
   const rows = chapterId
@@ -258,6 +235,7 @@ export function listChapterNotes(chapterId: string): Note[] {
   return rows.map(mapNote)
 }
 
+/** 列出相关笔记。 */
 export function listRelatedNotes(bookId: string, tags: string[], limit = 6, options: { excludeKinds?: NoteKind[] } = {}): RelatedNote[] {
   const wanted = tags.map((tag) => tag.trim().toLowerCase()).filter((tag) => tag.length >= 2)
   if (wanted.length === 0) return []
@@ -327,6 +305,7 @@ interface LibraryRow extends NoteRow {
   chapter_title: string | null
 }
 
+/** 将数据库行转换为书库笔记对象。 */
 function mapLibraryNote(row: LibraryRow): LibraryNote {
   return {
     ...mapNote(row),
@@ -335,6 +314,7 @@ function mapLibraryNote(row: LibraryRow): LibraryNote {
   }
 }
 
+/** 根据筛选条件构造书库笔记查询子句与参数。 */
 function libraryNoteFilter(filter: LibraryFilter = {}): {
   from: string
   where: string
@@ -395,6 +375,7 @@ function libraryNoteFilter(filter: LibraryFilter = {}): {
 const LIBRARY_NOTES_PAGE_MAX = 200
 const LIBRARY_NOTES_DEFAULT_LIMIT = 300
 
+/** 列出书库笔记页面。 */
 export function listLibraryNotesPage(filter: LibraryFilter = {}): PageResult<LibraryNote> {
   const { from, params } = libraryNoteFilter(filter)
   const limit = Math.min(Math.max(filter.limit ?? 30, 1), LIBRARY_NOTES_PAGE_MAX)
@@ -495,6 +476,7 @@ export function listLibraryNotes(filter: LibraryFilter = {}): LibraryNote[] {
   return items
 }
 
+/** 列出书库标签。 */
 export function listLibraryTags(bookId?: string | null): TagCount[] {
   // 只读 tags 列：之前会把每条笔记的完整内容都读进内存再丢掉。
   const conn = database()
@@ -513,6 +495,7 @@ export function listLibraryTags(bookId?: string | null): TagCount[] {
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
 }
 
+/** 合并笔记标签。 */
 export function mergeNoteTags(tags: string[], canonical: string): number {
   const wanted = new Set(tags.map((tag) => tag.trim()).filter(Boolean))
   const target = canonical.trim()
@@ -534,6 +517,7 @@ export function mergeNoteTags(tags: string[], canonical: string): number {
   return changed
 }
 
+/** 合并笔记。 */
 export function mergeNotes(keepId: string, mergeId: string): Note {
   if (keepId === mergeId) throw new Error('不能合并同一张卡片。')
   const keep = getNote(keepId)
@@ -661,292 +645,34 @@ export function listMapNotes(limit = 300, offset = 0): { notes: MapNote[]; total
   }
 }
 
-export interface NoteForEmbedding {
-  id: string
-  title: string
-  content: string
-  tags: string[]
-}
-
-export interface SemanticNote {
-  id: string
-  bookId: string
-  bookTitle: string
-  chapterId: string | null
-  chapterTitle: string | null
-  title: string
-  content: string
-  tags: string[]
-  vector: Float32Array | null
-  model: string | null
-}
-
-export function listNotesForEmbedding(model: string): NoteForEmbedding[] {
-  const rows = database()
-    .prepare(
-      `SELECT n.id, n.title, n.content, n.tags
-       FROM notes n
-       LEFT JOIN note_embeddings e ON e.note_id = n.id
-       WHERE e.note_id IS NULL OR e.model != ?
-       ORDER BY n.updated_at`,
-    )
-    .all(model) as unknown as Array<{ id: string; title: string; content: string; tags: string }>
-  return rows.map((row) => ({
-    id: row.id,
-    title: row.title,
-    content: row.content,
-    tags: parseTags(row.tags),
-  }))
-}
-
-/**
- * 向量以 Float32Array 小端 BLOB 存进 note_embeddings.vector（user_version=11 迁移负责把旧的
- * TEXT JSON 行一次性转换；读侧两种形态都兼容）。检索前整表只解析一遍并常驻在这里，
- * 不再每次查询对全库逐行 JSON.parse。
- * 失效对账用 MAX(updated_at) 位点 + 行数：所有写入都经本模块（updated_at 为 UTC ISO，
- * 字典序即时序）；外部整批读写（书回收站恢复、快照合并）会改变行数或位点，
- * 行数对不上时退回全量重建。
- */
-interface CachedVector {
-  model: string
-  vector: Float32Array | null
-}
-const embeddingVectorCache = new Map<string, CachedVector>()
-let embeddingCacheWatermark = ''
-let embeddingCacheLoaded = false
-let embeddingRevision = 0
-
-/** 每次 embedding 行新增/更新/删除都自增：semantic.ts 用它判断 warm 期间是否需要重读候选。 */
-export function getEmbeddingRevision(): number {
-  return embeddingRevision
-}
-
-/** 换库（initDatabase）时必须清空：缓存绑定的是上一个数据库世代。 */
-export function resetEmbeddingVectorCache(): void {
-  embeddingVectorCache.clear()
-  embeddingCacheWatermark = ''
-  embeddingCacheLoaded = false
-  embeddingRevision += 1
-}
-
-/** 删除 note_embeddings 行的统一入口：写库 + 同步缓存/修订号，避免缓存里留下孤儿向量。 */
-function deleteNoteEmbeddingRow(conn: DatabaseSync, noteId: string): void {
-  conn.prepare('DELETE FROM note_embeddings WHERE note_id = ?').run(noteId)
-  if (embeddingVectorCache.delete(noteId)) embeddingRevision += 1
-}
-
-/** number[] → Float32Array 小端字节（Buffer，可直接绑定为 SQLite BLOB）。逐元素 setFloat32，不依赖宿主字节序。 */
-export function encodeNoteVector(values: readonly number[]): Buffer {
-  const out = Buffer.alloc(values.length * 4)
-  const view = new DataView(out.buffer, out.byteOffset, out.byteLength)
-  for (let index = 0; index < values.length; index++) view.setFloat32(index * 4, values[index] ?? 0, true)
-  return out
-}
-
-/** BLOB → Float32Array。先整体拷贝再读：sqlite 返回的 Buffer 不保证 4 字节对齐，不能直接换视图。 */
-export function decodeNoteVector(raw: Uint8Array): Float32Array | null {
-  if (raw.byteLength === 0 || raw.byteLength % 4 !== 0) return null
-  const bytes = new Uint8Array(raw.byteLength)
-  bytes.set(raw)
-  const view = new DataView(bytes.buffer)
-  const out = new Float32Array(bytes.byteLength / 4)
-  for (let index = 0; index < out.length; index++) out[index] = view.getFloat32(index * 4, true)
-  return out
-}
-
-/** 迁移与读路径共用：非法输入返回 null，并保持既有的 note.embedding 损坏上报口径。 */
-function textJsonToFloat32(raw: string | null): Float32Array | null {
-  const parsed = parseVector(raw)
-  return parsed ? Float32Array.from(parsed) : null
-}
-
-function toCachedVector(row: { note_id: string; model: string; vector: unknown }): CachedVector {
-  const raw = row.vector
-  if (raw instanceof Uint8Array) {
-    const vector = decodeNoteVector(raw)
-    if (!vector) markCorruptRow('note.embedding')
-    return { model: row.model, vector }
-  }
-  // 迁移未跑到的旧行仍是 TEXT JSON。
-  return { model: row.model, vector: textJsonToFloat32(typeof raw === 'string' ? raw : null) }
-}
-
-function ensureEmbeddingVectorCache(): void {
-  const conn = database()
-  const head = conn
-    .prepare('SELECT MAX(updated_at) AS watermark, COUNT(*) AS total FROM note_embeddings')
-    .get() as unknown as { watermark: string | null; total: number } | undefined
-  const watermark = String(head?.watermark ?? '')
-  const total = Number(head?.total ?? 0)
-  if (embeddingCacheLoaded && watermark === embeddingCacheWatermark && embeddingVectorCache.size === total) return
-  const select = 'SELECT note_id, model, vector FROM note_embeddings'
-  // 增量只在「位点确实前移」时可信：新增/更新行必然带更大的 updated_at。
-  // 位点没动却行数对不上（写事务回滚把提前删除的缓存条目又还给库了、外部整批写入等）
-  // 或行数多于库（外部删了行）时，一律全量重建，避免把不一致永久固化。
-  const incremental =
-    embeddingCacheLoaded && watermark !== embeddingCacheWatermark && embeddingVectorCache.size <= total
-  if (incremental) {
-    const rows = conn
-      .prepare(`${select} WHERE updated_at > ?`)
-      .all(watermark) as unknown as Array<{ note_id: string; model: string; vector: unknown }>
-    for (const row of rows) embeddingVectorCache.set(row.note_id, toCachedVector(row))
-  } else {
-    const rows = conn.prepare(select).all() as unknown as Array<{ note_id: string; model: string; vector: unknown }>
-    embeddingVectorCache.clear()
-    for (const row of rows) embeddingVectorCache.set(row.note_id, toCachedVector(row))
-    embeddingCacheLoaded = true
-  }
-  embeddingCacheWatermark = watermark
-}
-
-function cachedVector(noteId: string): Float32Array | null {
-  return embeddingVectorCache.get(noteId)?.vector ?? null
-}
-
-function mapSemanticRows(
-  rows: Array<{
-    id: string
-    book_id: string
-    book_title: string
-    chapter_id: string | null
-    chapter_title: string | null
-    title: string
-    content: string
-    tags: string
-    model: string | null
-  }>,
-): SemanticNote[] {
-  ensureEmbeddingVectorCache()
-  return rows.map((row) => ({
-    id: row.id,
-    bookId: row.book_id,
-    bookTitle: row.book_title,
-    chapterId: row.chapter_id,
-    chapterTitle: row.chapter_title,
-    title: row.title,
-    content: row.content,
-    tags: parseTags(row.tags),
-    vector: cachedVector(row.id),
-    model: row.model,
-  }))
-}
-
-export function listSemanticCandidates(
-  bookId: string,
-  options: { excludeKinds?: NoteKind[] } = {},
-): SemanticNote[] {
-  const excluded = [...new Set(options.excludeKinds ?? [])]
-  const kindFilter = excluded.length > 0 ? `AND n.kind NOT IN (${excluded.map(() => '?').join(', ')})` : ''
-  const rows = database()
-    .prepare(
-      `SELECT n.id, n.book_id, b.title AS book_title, n.chapter_id, c.title AS chapter_title,
-              n.title, n.content, n.tags, e.model
-       FROM notes n
-       JOIN books b ON b.id = n.book_id
-       LEFT JOIN chapters c ON c.id = n.chapter_id
-       LEFT JOIN note_embeddings e ON e.note_id = n.id
-       WHERE n.book_id != ?
-         ${kindFilter}
-         AND TRIM(n.content) != ''`,
-    )
-    .all(bookId, ...excluded) as unknown as Parameters<typeof mapSemanticRows>[0]
-  return mapSemanticRows(rows)
-}
-
-/** 全局语义搜索用：不排除当前书，检索所有带向量的笔记。 */
-export function listSemanticCandidatesAll(options: { excludeKinds?: NoteKind[] } = {}): SemanticNote[] {
-  const excluded = [...new Set(options.excludeKinds ?? [])]
-  const kindFilter = excluded.length > 0 ? `AND n.kind NOT IN (${excluded.map(() => '?').join(', ')})` : ''
-  const rows = database()
-    .prepare(
-      `SELECT n.id, n.book_id, b.title AS book_title, n.chapter_id, c.title AS chapter_title,
-              n.title, n.content, n.tags, e.model
-       FROM notes n
-       JOIN books b ON b.id = n.book_id
-       LEFT JOIN chapters c ON c.id = n.chapter_id
-       LEFT JOIN note_embeddings e ON e.note_id = n.id
-       WHERE TRIM(n.content) != ''
-         ${kindFilter}`,
-    )
-    .all(...excluded) as unknown as Parameters<typeof mapSemanticRows>[0]
-  return mapSemanticRows(rows)
-}
-
-export function saveNoteEmbedding(noteId: string, model: string, vector: number[]): void {
-  const blob = encodeNoteVector(vector)
-  database()
-    .prepare(
-      `INSERT INTO note_embeddings (note_id, model, dim, vector, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(note_id) DO UPDATE SET
-         model = excluded.model,
-         dim = excluded.dim,
-         vector = excluded.vector,
-         updated_at = excluded.updated_at`,
-    )
-    .run(noteId, model, vector.length, blob, new Date().toISOString())
-  // 写穿透缓存：warm() 一批接一批地补建索引时，检索不必再回表整批重读。
-  embeddingVectorCache.set(noteId, { model, vector: decodeNoteVector(blob) })
-  embeddingRevision += 1
-}
-
-function parseTags(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (Array.isArray(parsed)) return parsed.filter((tag): tag is string => typeof tag === 'string')
-    markCorruptRow('note.tags')
-  } catch {
-    markCorruptRow('note.tags')
-  }
-  return []
-}
-
-function parseVector(raw: string | null): number[] | null {
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    if (Array.isArray(parsed) && parsed.every((value) => typeof value === 'number')) {
-      return parsed as number[]
-    }
-    markCorruptRow('note.embedding')
-  } catch {
-    markCorruptRow('note.embedding')
-  }
-  return null
-}
-
+/** 获取笔记。 */
 export function getNote(noteId: string): Note {
   const row = database().prepare('SELECT * FROM notes WHERE id = ?').get(noteId) as unknown as NoteRow | undefined
   if (!row) throw new Error('笔记不存在')
   return mapNote(row)
 }
 
+/** 将数据库行转换为完整笔记对象。 */
 function mapNote(row: NoteRow): Note {
-  let tags: string[] = []
-  try {
-    const parsed = JSON.parse(row.tags) as unknown
-    if (Array.isArray(parsed)) tags = parsed.filter((tag): tag is string => typeof tag === 'string')
-    else markCorruptRow('note.tags')
-  } catch {
-    markCorruptRow('note.tags')
-    tags = []
-  }
+  const parsedTags = parseNoteTags(row.tags)
+  const tags = parsedTags.tags
+  if (parsedTags.corrupt) markCorruptRow('note.tags')
   const note: Note = {
     id: row.id,
     bookId: row.book_id,
     chapterId: row.chapter_id,
-    kind: row.kind as NoteKind,
+    kind: normalizeNoteKind(row.kind),
     title: row.title,
     content: row.content,
     quote: row.quote,
     quoteVerified: Number(row.quote_verified) === 1,
-    author: row.author as Note['author'],
+    author: normalizeNoteAuthor(row.author),
     edited: Number(row.edited) === 1,
     tags,
     section: row.section,
     importance: row.importance == null ? null : Number(row.importance),
     role: row.role,
-    color: row.color === 'red' || row.color === 'yellow' || row.color === 'green' || row.color === 'blue' ? row.color : null,
+    color: normalizeNoteColor(row.color),
     divergences: parseDivergences(row.expansion),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -959,13 +685,14 @@ function mapNote(row: NoteRow): Note {
   const importance = Number.isFinite(note.importance) ? Math.min(5, Math.max(1, Math.round(note.importance!))) : null
   return {
     ...note,
-    kind: kind.success ? kind.data : 'point',
-    author: note.author === 'user' ? 'user' : 'ai',
+    kind: kind.success ? kind.data : normalizeNoteKind(note.kind),
+    author: normalizeNoteAuthor(note.author),
     tags: tagListSchema.safeParse(note.tags).success ? note.tags : [],
     importance,
   }
 }
 
+/** 解析分歧。 */
 function parseDivergences(raw: string | null): NoteDivergence[] {
   if (!raw) return []
   try {
@@ -983,6 +710,7 @@ function parseDivergences(raw: string | null): NoteDivergence[] {
     }
     if (parsed && typeof parsed === 'object') {
       const record = parsed as Record<string, unknown>
+      /** 从对象字段安全提取字符串。 */
       const text = (key: string): string => (typeof record[key] === 'string' ? String(record[key]).trim() : '')
       const legacy: NoteDivergence[] = []
       if (text('counterpoint')) legacy.push({ type: 'boundary', text: text('counterpoint') })
@@ -998,16 +726,19 @@ function parseDivergences(raw: string | null): NoteDivergence[] {
   return []
 }
 
+/** 规范化分歧类型。 */
 function normalizeDivergenceType(value: unknown): NoteDivergence['type'] {
   return value === 'crossbook' || value === 'transfer' || value === 'boundary' ? value : 'boundary'
 }
 
+/** 解析笔记报告。 */
 export function parseNoteReport(raw: string | null): NoteReport | null {
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     const record = parsed as Record<string, unknown>
+    /** 从对象字段安全提取数字。 */
     const num = (key: string): number => (typeof record[key] === 'number' ? Number(record[key]) : 0)
     const omittedItems = Array.isArray(record.omittedItems)
       ? record.omittedItems
@@ -1127,6 +858,7 @@ const INSERT_NOTE_SQL = `INSERT INTO notes (id, book_id, chapter_id, kind, title
 
 type NoteStatement = ReturnType<ReturnType<typeof getDatabase>['prepare']>
 
+/** 运行笔记插入。 */
 function runNoteInsert(statement: NoteStatement, draft: NoteDraft): string {
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -1152,6 +884,7 @@ function runNoteInsert(statement: NoteStatement, draft: NoteDraft): string {
   return id
 }
 
+/** 创建笔记。 */
 export function createNote(draft: NoteDraft): Note {
   const id = runNoteInsert(database().prepare(INSERT_NOTE_SQL), draft)
   return getNote(id)
@@ -1189,6 +922,7 @@ function getNotesByIds(ids: string[]): Note[] {
   })
 }
 
+/** 更新笔记。 */
 export function updateNote(noteId: string, patch: NotePatch): Note {
   const current = getNote(noteId)
   const now = new Date().toISOString()
@@ -1222,10 +956,11 @@ export function updateNote(noteId: string, patch: NotePatch): Note {
   return getNote(noteId)
 }
 
+/** 删除笔记。 */
 export function deleteNote(noteId: string): void {
   database().prepare('DELETE FROM notes WHERE id = ?').run(noteId)
   // notes 的外键级联会带走 note_embeddings 行，缓存必须同步失效，否则检索还能命中已删卡片。
-  if (embeddingVectorCache.delete(noteId)) embeddingRevision += 1
+  invalidateNoteEmbedding(noteId)
 }
 
 /** 用新生成的 AI 笔记替换同一章节的旧 AI 笔记，用户编辑过的笔记永远保留。 */
@@ -1267,6 +1002,7 @@ export function replaceAiNotes(chapterId: string, generated: GeneratedNote[]): N
   })
 }
 
+/** 查询章节所属的书籍 ID。 */
 function chapterBookId(chapterId: string): string {
   const row = database().prepare('SELECT book_id FROM chapters WHERE id = ?').get(chapterId) as
     | { book_id: string }
@@ -1275,13 +1011,7 @@ function chapterBookId(chapterId: string): string {
   return row.book_id
 }
 
+/** 派生标题。 */
 export function deriveTitle(kind: NoteKind, content: string): string {
-  const firstLine = content
-    .replace(/^[#>\-\s]+/, '')
-    .split('\n')[0]
-    ?.trim()
-  const head = (firstLine || content.trim()).slice(0, kind === 'point' || kind === 'claim' ? 60 : 26)
-  if (kind === 'summary') return '本章摘要'
-  if (kind === 'question') return head ? `问题 · ${head}` : '阅读问题'
-  return head || '未命名笔记'
+  return deriveNoteTitle(kind, content)
 }

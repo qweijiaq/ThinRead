@@ -1,22 +1,11 @@
 import { Button, Field } from './Controls.js'
 import { t } from '../lib/i18n.js'
 import { bridge } from '../lib/bridge.js'
-import { messageOf } from '../lib/errors.js'
+import { isCancellationError, messageOf } from '../lib/errors.js'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { BookSummary, LabReport } from '../../shared/types.js'
 import { Markdown } from './Markdown.js'
 import { Select } from './Select.js'
-
-/**
- * 「用户取消」与「真失败」要分开：点「取消」后 `analyzePdfPage` 会以 abort/cancel 异常 reject，
- * 把它当普通错误用 `role="alert"` 展示原文，用户看到的是「失败了」而不是「已取消」。
- * 与 BookCompose / ReadingSummaryDialog 同一套判据（主进程用文案表示取消，boundary 外）。
- */
-function isCancellation(err: unknown): boolean {
-  if (err instanceof Error && err.name === 'AbortError') return true
-  const message = (err instanceof Error ? err.message : String(err)).toLowerCase()
-  return message.includes('取消') || message.includes('cancel') || message.includes('abort')
-}
 
 /** 按页缓存的作用域；读写必须用同一个构造，否则「保存了但读不到」。 */
 function pageScope(bookId: string, page: number): string {
@@ -51,6 +40,7 @@ interface LabPdfPageProps {
   books: BookSummary[]
 }
 
+/** 渲染实验台PDF页面组件。 */
 export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
   // `filter` 每次渲染都给新数组：它既是下面 effect 的依赖，也被 effect 闭包捕获。
   // memo 之后引用只随 `books` 变，下面用 `pdfIdsKey` 做「PDF 集合是否真的变了」的判据。
@@ -162,6 +152,7 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
     }
   }, [bookId, pageNumber])
 
+  /** 解析并请求分析指定 PDF 页面。 */
   async function analyze(): Promise<void> {
     const pageNumber = parsePageNumber(page)
     if (!bookId || pageNumber === null || busy) return
@@ -194,7 +185,7 @@ export function LabPdfPage({ books }: LabPdfPageProps): JSX.Element {
       if (!stillCurrent) setNotice(t('识别完成的是原先选择的那一页；当前页未更新，请重新识别。'))
     } catch (err) {
       // 取消要走中性提示，不能把 abort 文案当错误甩给用户。
-      if (isCancellation(err)) {
+      if (isCancellationError(err)) {
         setNotice(t('已取消识别。'))
         return
       }

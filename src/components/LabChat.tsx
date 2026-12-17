@@ -39,6 +39,7 @@ interface Turn {
 
 let turnSeq = 0
 
+/** 生成当前会话内唯一的一轮对话 ID。 */
 function newTurnId(): string {
   turnSeq += 1
   return `turn-${Date.now().toString(36)}-${turnSeq}`
@@ -77,6 +78,7 @@ const SUGGESTIONS: Partial<Record<LabToolId, string[]>> = {
   'book-club': ['请三位读者聊聊这一章最值得实践的一点。', '怀疑者会质疑什么？'],
 }
 
+/** 去掉 Markdown 标记，返回纯文本内容。 */
 function plain(value: string): string {
   return value
     .replace(/[#>*_`~]/g, '')
@@ -85,6 +87,7 @@ function plain(value: string): string {
     .trim()
 }
 
+/** 渲染实验台对话组件。 */
 export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element {
   const [turns, setTurns] = useState<Turn[]>([])
   const [input, setInput] = useState('')
@@ -197,6 +200,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     [tool, scope],
   )
 
+  /** 清空对话。 */
   function clearChat(): void {
     // 让在途请求失效并取消它，否则答案返回时会把刚清空的对话整段写回来。
     sessionRef.current += 1
@@ -245,6 +249,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     if (node) node.scrollTop = node.scrollHeight
   }, [turns, busy, streamingAnswer])
 
+  /** 为指定实验工具构造上下文并发起流式对话请求。 */
   function request(question: string) {
     const usesChapter = tool === 'devils-advocate' || tool === 'book-club'
     const usesBooks = tool === 'author-roundtable'
@@ -300,6 +305,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     }
   }
 
+  /** 校验问题后向实验台助手提问。 */
   async function ask(question: string): Promise<void> {
     const text = question.trim()
     if (!text || busy) return
@@ -333,6 +339,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     }
   }
 
+  /** 重新请求最后一轮实验台回答。 */
   async function regenerateLast(): Promise<void> {
     if (busy) return
     let lastUser = -1
@@ -375,6 +382,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
     }
   }
 
+  /** 使用浏览器语音合成朗读指定轮次的回答。 */
   function speak(turnId: string, text: string): void {
     if (!('speechSynthesis' in window)) return
     if (speaking === turnId) {
@@ -450,7 +458,7 @@ export function LabChat({ tool, bookIds, chapterId }: LabChatProps): JSX.Element
         {busy ? (
           <div className="lab-chat-turn assistant">
             <span className="lab-chat-role">{t('页边')}</span>
-            <div className={`lab-chat-bubble${streamingAnswer ? '' : ' lab-chat-thinking'}`}>
+            <div className={`lab-chat-bubble${streamingAnswer ? ' is-streaming' : ' lab-chat-thinking'}`}>
               {streamingAnswer ? <Markdown text={streamingAnswer} /> : <span className="spinner" />}
               {streamingAnswer ? null : t('正在整理…')}
               <Button type="button" className="text-button lab-chat-cancel" onClick={() => void bridge.cancelLab()}>

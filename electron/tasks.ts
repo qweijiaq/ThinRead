@@ -14,6 +14,7 @@ interface DurableTaskRow {
   updated_at: string
 }
 
+/** 将持久化任务行转换为后台任务对象。 */
 function mapDurableTask(row: DurableTaskRow): BackgroundTaskRecord {
   let targets: BackgroundTaskTarget[] = []
   let failures: BackgroundTaskRecord['failures'] = []
@@ -62,6 +63,7 @@ function mapDurableTask(row: DurableTaskRow): BackgroundTaskRecord {
   }
 }
 
+/** 插入或更新后台任务记录。 */
 export function upsertBackgroundTask(input: {
   id: string
   kind: 'notes' | 'format' | 'compose' | 'translate'
@@ -104,6 +106,7 @@ export function upsertBackgroundTask(input: {
     )
 }
 
+/** 更新后台任务。 */
 export function updateBackgroundTask(
   id: string,
   patch: { status?: BackgroundTaskRecord['status']; done?: number; failures?: BackgroundTaskRecord['failures'] },
@@ -132,6 +135,7 @@ export function updateBackgroundTask(
     )
 }
 
+/** 列出后台任务。 */
 export function listBackgroundTasks(): BackgroundTaskRecord[] {
   const rows = getDatabase()
     .prepare('SELECT * FROM background_tasks ORDER BY updated_at DESC LIMIT 20')
@@ -144,6 +148,7 @@ export function markInterruptedBackgroundTasksPaused(): void {
   getDatabase().prepare("UPDATE background_tasks SET status = 'paused' WHERE status = 'running'").run()
 }
 
+/** 清理后台任务。 */
 export function pruneBackgroundTasks(days = 7): void {
   const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
   getDatabase()
@@ -151,6 +156,7 @@ export function pruneBackgroundTasks(days = 7): void {
     .run(cutoff)
 }
 
+/** 删除后台任务。 */
 export function deleteBackgroundTask(id: string): void {
   getDatabase().prepare('DELETE FROM background_tasks WHERE id = ?').run(id)
 }

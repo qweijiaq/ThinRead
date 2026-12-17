@@ -29,6 +29,7 @@ let showOptionConfirm:
   | ((request: ConfirmRequest, resolve: (value: { confirmed: boolean; checked: boolean; secondChecked: boolean }) => void) => void)
   | null = null
 
+/** 确认对话框。 */
 export function confirmDialog(request: ConfirmRequest): Promise<boolean> {
   return new Promise((resolve) => {
     if (!showConfirm) {
@@ -54,6 +55,7 @@ export function confirmOptionDialog(
   })
 }
 
+/** 渲染确认容器组件。 */
 export function ConfirmHost(): JSX.Element | null {
   useLocale()
   const [pending, setPending] = useState<PendingConfirm | null>(null)
@@ -70,11 +72,13 @@ export function ConfirmHost(): JSX.Element | null {
   const pendingRef = useRef<PendingConfirm | null>(null)
   const dialogRef = useDialogFocus<HTMLDivElement>(Boolean(pending), () => finish(false), 'button.primary-button')
 
+  /** 设置勾选值。 */
   function setCheckedValue(next: boolean): void {
     checkedRef.current = next
     setChecked(next)
   }
 
+  /** 设置第二勾选值。 */
   function setSecondCheckedValue(next: boolean): void {
     secondCheckedRef.current = next
     setSecondChecked(next)
@@ -123,6 +127,7 @@ export function ConfirmHost(): JSX.Element | null {
     return () => window.cancelAnimationFrame(frame)
   }, [pending])
 
+  /** 结束确认框并回传用户选择。 */
   function finish(value: boolean): void {
     const current = pendingRef.current
     pendingRef.current = null

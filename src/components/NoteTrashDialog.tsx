@@ -2,10 +2,11 @@ import { Button } from './Controls.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useState, type JSX } from 'react'
 
+import { noteKindLabel } from '../../shared/notes.js'
 import type { TrashedNote } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { shortDateTime } from './locale-date.js'
-import { SkeletonRows } from './Skeleton.js'
+import { LoadingStatus } from './Skeleton.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { EmptyState } from './EmptyState.js'
 import { DialogShell } from './DialogShell.js'
@@ -16,17 +17,8 @@ interface NoteTrashDialogProps {
   onChanged(): void
 }
 
-/** 只存中文原文：模块级 `t()` 会把译文固化在 import 时刻，渲染处 `t(KIND_LABEL[...])` 翻一次即可。 */
-const KIND_LABEL: Record<TrashedNote['kind'], string> = {
-  condensed: '读薄稿',
-  summary: '摘要',
-  claim: '论点',
-  point: '知识点',
-  question: '问题',
-  thought: '想法',
-  highlight: '划线',
-}
 
+/** 渲染笔记回收站对话框组件。 */
 export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogProps): JSX.Element | null {
   useLocale()
   const [notes, setNotes] = useState<TrashedNote[]>([])
@@ -67,6 +59,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
 
   if (!open) return null
 
+  /** 还原已删除的笔记。 */
   async function restore(item: TrashedNote): Promise<void> {
     if (busy) return
     setBusy(item.id)
@@ -83,6 +76,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
     }
   }
 
+  /** 彻底删除选中的已删除笔记。 */
   async function purge(item: TrashedNote): Promise<void> {
     if (busy) return
     // 先占住 busy 再等确认：`ConfirmHost` 只用单一 `pending` 存请求，确认框开着的时候
@@ -108,6 +102,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
     }
   }
 
+  /** 清空回收站中的全部笔记。 */
   async function empty(): Promise<void> {
     if (busy || notes.length === 0) return
     setBusy('empty')
@@ -151,10 +146,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
       }
       skeleton={
         loading ? (
-          <div className="trash-loading" role="status" aria-busy="true">
-            <span className="sr-only">{t('正在加载…')}</span>
-            <SkeletonRows rows={3} />
-          </div>
+          <LoadingStatus label={t('正在加载…')} />
         ) : null
       }
       closeDisabled={Boolean(busy)}
@@ -162,7 +154,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
     >
       {/* 空态必须同时排除 error：拉取失败时 `notes` 也是空数组，两个提示同屏会让人
           以为回收站真的被清空了（数据可能还在）。失败时只留错误 + 重试。 */}
-      {!loading && !error && notes.length === 0 ? <EmptyState className="trash-empty" scene="trash" size={64} hint={t('回收站是空的。')} /> : null}
+      {!loading && !error && notes.length === 0 ? <EmptyState className="trash-empty" hint={t('回收站是空的。')} /> : null}
 
       {/* loading 期间只留骨架屏：即便有残留数据也不渲染旧行。 */}
       {!loading && notes.length > 0 ? (
@@ -171,7 +163,7 @@ export function NoteTrashDialog({ open, onClose, onChanged }: NoteTrashDialogPro
             <article key={item.id} className="trash-row">
               <div className="trash-row-main">
                 <div className="trash-row-head">
-                  <span className="kind-badge">{t(KIND_LABEL[item.kind])}</span>
+                  <span className="kind-badge">{t(noteKindLabel(item.kind))}</span>
                   <strong>{item.title}</strong>
                 </div>
                 <p className="trash-row-meta">

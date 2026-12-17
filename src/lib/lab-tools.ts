@@ -226,6 +226,7 @@ const LAB_TOOL_BY_ID = Object.fromEntries(
 
 export const LAB_TOOLS: LabTool[] = Object.values(LAB_TOOL_BY_ID)
 
+/** 按 ID 查找实验工具定义。 */
 export function labTool(id: LabToolId): LabTool {
   return LAB_TOOL_BY_ID[id]
 }

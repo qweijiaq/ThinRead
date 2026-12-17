@@ -2,7 +2,7 @@
 .has-rail {
   --rail: 202px;
   padding-left: var(--rail);
-  transition: padding-left var(--dur) var(--ease-out-quart);
+
 }
 .has-rail.rail-collapsed { --rail: 72px; }
 .topbar.rail-bar {
@@ -58,6 +58,17 @@
 .rail-search kbd { margin-left: auto; font: 12px var(--font-sans); }
 .rail-links,.rail-bottom { display: grid; gap: 4px; }
 .rail-links hr { margin: 12px 10px; border: none; border-top: 1px solid var(--line-strong); }
+.rail-group-label {
+  margin: 14px 11px 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  user-select: none;
+}
+.rail-group-label:first-child { margin-top: 2px; }
+.rail-collapsed .rail-group-label { display: none; }
 .rail-bottom { margin-top: auto; padding-top: 28px; }
 .rail-link:hover,.rail-search:hover { color: var(--accent-dark); background: var(--hover); }
 .rail-link[aria-current] { color: var(--accent-dark); background: var(--white); box-shadow: var(--shadow-sm); font-weight: 600; }
@@ -74,10 +85,6 @@
 .rail-bar .topbar-nav { flex: 0 0 auto; margin: 0; }
 .app.is-focus .side-resizer { display: none; }
 .app.is-focus .reader { padding-top: 9vh; }
-.app.is-focus .chapter-head-actions { opacity: .25; transition: opacity var(--dur); }
-.app.is-focus .chapter-head:is(:hover,:focus-within) .chapter-head-actions { opacity: 1; }
-.reader .chapter-head h1 { font-weight: 600; }
-.reader .chapter-html :is(h2,h3) { text-wrap: balance; margin-top: 1.9em; }
 .reader .chapter-html img { max-width: 100%; border-radius: var(--radius-sm); }
 .reader .chapter-html pre { max-width: 100%; overflow-x: auto; }
 .reader .chapter-html blockquote { margin-inline: 0; padding: 1em 1.4em; }
@@ -92,8 +99,10 @@
   overflow: hidden;
   padding: 24px 36px;
   gap: 30px;
-  border-radius: 16px;
-  background: color-mix(in srgb,var(--accent-soft) 85%,var(--paper-2));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--white);
+  box-shadow: none;
   margin-bottom: 32px;
 }
 .resume-book .page-landscape { z-index: -1; width: 53%; }
@@ -317,8 +326,7 @@ input.field-control[type=range]::-webkit-slider-thumb {
 }
 @media (prefers-reduced-motion: no-preference) {
   .review-strip,.notes-layout,.book-grid.is-compact,.calendar-sheet,.favorite[aria-pressed=true] svg { animation: view-fade var(--dur) var(--ease-out-quart); }
-  .side-panel,.lab-main,.compose-article { animation: panel-in var(--dur) var(--ease-out-quart); }
-  @keyframes panel-in { from { opacity: .4; transform: translateX(10px); } }
+
 }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-delay: 0s !important; transition-delay: 0s !important; }
@@ -349,3 +357,191 @@ input.field-control[type=range]::-webkit-slider-thumb {
 .model-field .ui-select { flex: 0 0 34px; min-width: 0; }
 .model-field .ui-select-trigger { padding: 0; justify-content: center; min-width: 0; }
 .model-field .ui-select-value { display: none; }
+
+/* Reading window: only the book and model names can shrink. */
+.topbar.reading-bar {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  gap: clamp(14px,2vw,36px);
+  padding-right: 20px;
+}
+.reading-bar .topbar-left { min-width: 0; max-width: none; gap: 12px; overflow: visible; }
+.reading-bar .wordmark { background: none; border: none; padding: 0; line-height: 1.4; letter-spacing: .035em; }
+.reading-bar .topbar-left > :not(.topbar-book),
+.reading-bar .topbar-nav > *, .reading-bar .topbar-right > :not(.model-pill) {
+  flex: none;
+  white-space: nowrap;
+}
+.reading-bar .topbar-book {
+  display: block;
+  min-width: 0;
+  max-width: 24em;
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.reading-bar :is(.topbar-nav,.topbar-right) {
+  width: max-content;
+  min-width: max-content;
+  margin: 0;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.reading-bar .topbar-right .topbar-divider { display: none; }
+.reading-bar .model-pill {
+  max-width: clamp(120px,14vw,228px);
+  padding-inline: 6px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.reading-bar .model-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.reading-bar .topbar-right .ghost-button { background: transparent; border: none; box-shadow: none; }
+.reading-bar .topbar-right :is(.ghost-button,.model-pill):hover { background: var(--paper-3); }
+@media (max-width: 1210px) {
+  .topbar.reading-bar { gap: 12px; padding-right: 12px; }
+  .reading-bar :is(.topbar-nav,.topbar-right) { gap: 3px; }
+}
+
+.reader .chapter-head { margin-bottom: 28px; padding: 0; border: none; }
+.reader .chapter-kicker { font-size: 12px; letter-spacing: .01em; margin-bottom: 10px; }
+.reader .chapter-head h1 {
+  font: 600 clamp(22px,1.85vw,28px)/1.45 var(--font-sans);
+  letter-spacing: -.015em;
+  text-wrap: balance;
+  margin: 0;
+}
+.reader .chapter-head-actions { margin-top: 16px; }
+.app button[data-control]:disabled {
+  background: var(--paper-3);
+  color: var(--muted);
+  opacity: 1;
+  border-color: transparent;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.reader .chapter-html :is(h1,h2,h3,h4) {
+  font: 600 1.12em/1.6 var(--font-sans);
+  letter-spacing: 0;
+  text-wrap: balance;
+  margin: 1.65em 0 .75em;
+}
+.reader .chapter-html :is(h1,h2,h3,h4):first-child { margin-top: 0; }
+.sidebar .chapter-item { height: auto; min-height: 40px; }
+.sidebar .part-header { min-width: 0; padding-inline: 5px; gap: 5px; }
+.sidebar .part-title { font-size: 12px; }
+.sidebar .chapter-row > .chapter-rename { right: 30px; }
+.sidebar .chapter-row:is(:hover,:focus-within) .chapter-item { padding-right: 58px; }
+.sidebar .chapter-row:is(:hover,:focus-within) .chapter-count { display: none; }
+.sidebar .part-title, .sidebar .chapter-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.55;
+}
+.sidebar .chapter-title { font-size: 13px; }
+.sidebar .part-chapters { border: none; padding-left: 0; margin-left: 4px; }
+@media (max-width: 1210px) {
+  .sidebar .chapter-row .chapter-item { padding-inline: 7px; gap: 6px; }
+  .sidebar .part-chapters { margin-left: 0; }
+}
+@media (hover: none) {
+  .sidebar .chapter-list .chapter-row .chapter-item { padding-right: 58px; }
+}
+.sidebar :is(.chapter-count,.hidden-chapters) { background: none; border: none; color: var(--muted); }
+.sidebar .chapter-count { padding: 0; font-variant-numeric: tabular-nums; }
+
+.side-panel .notes-panel { padding: 20px 24px 56px; }
+.notes-navigation {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--paper-2);
+  padding-block: 6px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.notes-navigation:not(:empty) { margin-bottom: 18px; }
+.notes-navigation .notes-compare-line { margin: 0 0 0 auto; padding: 0; }
+.notes-navigation .notes-jump { position: static; border: none; margin: 0; padding: 0; background: none; gap: 4px; }
+.notes-navigation .notes-jump button { border-radius: 6px; box-shadow: none; }
+.notes-navigation .notes-jump button.is-active { background: var(--accent-soft); color: var(--accent-dark); }
+.side-panel .notes-panel :is(.condense-card,.condensed-section .note-card,.condensed-tools) {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  padding-inline: 0;
+}
+.side-panel .condensed-section .note-card { padding-block: 8px; }
+.side-panel .condensed-section :is(.kind-badge,.author-badge,.condensed-ratio) {
+  border: none;
+  background: none;
+  color: var(--muted);
+  padding: 0;
+}
+.side-panel .condensed-section .kind-badge { display: none; }
+.side-panel .condensed-section .markdown { font: 400 15px/1.85 var(--font-sans); }
+.side-panel .condensed-section .markdown :is(h1,h2,h3,h4) {
+  font: 600 1.09em/1.55 var(--font-sans);
+  margin-block: 1.3em .55em;
+  text-wrap: balance;
+}
+.side-panel .condensed-section .markdown :is(h1,h2,h3,h4):first-child { margin-top: .5em; }
+.side-panel .condensed-more > .ghost-button { border: none; background: var(--paper-3); box-shadow: none; }
+
+/* Keep the text grid steady across short chapters and long illustrated pages. */
+.reader, .side-panel > :is(.notes-panel,.format-panel), .app > :is(.library,.notes-library) {
+  scrollbar-gutter: stable;
+}
+.reader :is(.chapter-html,.chapter-plain) {
+  color: color-mix(in srgb, var(--ink) 60%, var(--ink-soft));
+  overflow-wrap: anywhere;
+  font-kerning: normal;
+  text-autospace: normal;
+}
+.reader :is(.chapter-html,.chapter-plain) > p:not(.center,.right,.text-center,.text-right,.caption,.image-caption,[align]) {
+  text-align: justify;
+  text-align-last: start;
+  text-justify: inter-ideograph;
+  line-break: strict;
+  text-wrap: pretty;
+}
+.reader .chapter-html :is(h3,h4) { font-size: 1.04em; }
+.reader .chapter-html :is(h1,h2,h3,h4) + p { margin-top: 0; }
+.reader .chapter-head-actions { gap: 8px; }
+.reader .chapter-head { margin-bottom: 2rem; }
+.format-panel .style-label { flex: 0 0 4.5em; white-space: nowrap; }
+
+/* No placeholder cards for an unknown layout. Defer the status, never the data. */
+.page-loading { flex: 1; min-height: 0; }
+.loading-status {
+  text-align: center;
+  padding: 24px;
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+  animation: loading-reveal 100ms linear 160ms backwards;
+}
+.reader-wrap > .loading-status {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  background: var(--paper);
+}
+@keyframes loading-reveal { from { opacity: 0; } to { opacity: 1; } }
+.app :is(.library,.notes-library,.compose-view,.stats-view,.weekly-view,.lab-view,.content-view) .fade-up {
+  animation: none;
+}
+
+/* Keep dialog controls fixed while counts and result sets change. */
+.modal-backdrop:has(> .search-modal) { align-items: flex-start; padding-top: 10vh; }
+.search-modal { height: min(600px,76vh); }
+.search-modal .search-results { flex: 1; min-height: 0; scrollbar-gutter: stable; }
+.modal.reading-plan-modal { height: min(680px,82vh); }
+.modal.trash-modal { height: min(480px,76vh); }
+:is(.reading-plan-modal,.trash-modal) .modal-footer { margin-top: auto; }
+:is(.reading-plan-days,.trash-list) { scrollbar-gutter: stable; }

@@ -13,6 +13,7 @@ const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 /** 每个按钮当前挂着的复位定时器，连续点击/重建按钮时用它取消上一次，避免状态被提前冲掉。 */
 const statusTimers = new WeakMap<HTMLButtonElement, number>()
 
+/** 设置按钮状态。 */
 function setButtonStatus(button: HTMLButtonElement, text: string, fallback: string): void {
   const pending = statusTimers.get(button)
   if (pending !== undefined) window.clearTimeout(pending)
@@ -28,6 +29,7 @@ function setButtonStatus(button: HTMLButtonElement, text: string, fallback: stri
   statusTimers.set(button, timer)
 }
 
+/** 将图片地址转换为 data URL。 */
 async function imageToDataUrl(src: string): Promise<string> {
   // 只放行 base64 的 data URL：主进程的兜底正则只接受 `;base64,`，把
   // `data:image/svg+xml;utf8,...` 原样传过去只会以不可读的「复制失败」告终。

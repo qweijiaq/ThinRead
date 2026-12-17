@@ -20,10 +20,12 @@ let dir: string | null = null
 
 type Level = 'info' | 'warn' | 'error'
 
+/** 生成日志文件名使用的日期戳。 */
 function dateStamp(date: Date): string {
   return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
 }
 
+/** 返回当前日志文件路径。 */
 function currentFile(): string | null {
   if (!dir) return null
   return path.join(dir, `app-${dateStamp(new Date())}.log`)
@@ -47,6 +49,7 @@ const SENSITIVE_KEY = /(api[-_]?key|access[-_]?key|token|secret|password|passphr
 const MAX_EXTRA_CHARS = MAX_STACK_CHARS
 const MAX_EXTRA_DEPTH = 3
 
+/** 递归脱敏敏感字段数据。 */
 function redactValue(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value
   if (typeof value === 'string') return clip(value, MAX_EXTRA_CHARS)
@@ -143,6 +146,7 @@ const LOG_FILE_PATTERN = /^app-\d{8}\.log(\.\d+)?$/
  */
 let sizeCache: { file: string; bytes: number } | null = null
 
+/** 确保大小。 */
 function ensureSize(file: string): number {
   if (sizeCache && sizeCache.file === file) return sizeCache.bytes
   const stat = fs.statSync(file, { throwIfNoEntry: false })
@@ -168,6 +172,7 @@ function roll(file: string): void {
   fs.utimesSync(`${file}.1`, now, now)
 }
 
+/** 写入数据。 */
 function write(level: Level, scope: string, message: string, extra?: Record<string, unknown>): void {
   const file = currentFile()
   if (!dir || !file) return
@@ -219,14 +224,17 @@ export function initLogger(dataDir: string): void {
   logInfo('app', '日志已初始化', { dir })
 }
 
+/** 返回当前日志目录。 */
 export function logDir(): string | null {
   return dir
 }
 
+/** 写入信息级别日志。 */
 export function logInfo(scope: string, message: string, extra?: Record<string, unknown>): void {
   write('info', scope, message, extra)
 }
 
+/** 写入警告级别日志。 */
 export function logWarn(scope: string, message: string, extra?: Record<string, unknown>): void {
   write('warn', scope, message, extra)
 }
@@ -278,6 +286,7 @@ function describeError(error: unknown): ErrorShape {
   return { message: safeText(error) }
 }
 
+/** 记录错误日志并附带上下文。 */
 export function logError(scope: string, error: unknown, extra?: Record<string, unknown>): void {
   const info = describeError(error)
   write('error', scope, info.message, {
@@ -295,6 +304,7 @@ export function logErrorEvent(scope: string, message: string, extra?: Record<str
   })
 }
 
+/** 清理旧日志。 */
 function pruneOldLogs(): void {
   if (!dir) return
   const cutoff = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000

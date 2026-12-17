@@ -1,5 +1,6 @@
 import type { ShareCopyResult } from '../../shared/types.js'
 
+import { extractJson } from './json-parse.js'
 import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
@@ -11,6 +12,7 @@ interface OptimizeArgs {
   kind?: string
 }
 
+/** 将 Markdown 转为适合分享的纯文本。 */
 function plainText(markdown: string): string {
   return markdown
     .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/g, ''))
@@ -49,18 +51,6 @@ function fallback(title: string, source: string): ShareCopyResult {
   }
 }
 
-function cleanJson(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] ?? text
-  const start = fenced.indexOf('{')
-  const end = fenced.lastIndexOf('}')
-  if (start < 0 || end <= start) return null
-  try {
-    return JSON.parse(fenced.slice(start, end + 1)) as unknown
-  } catch {
-    return null
-  }
-}
-
 /** 把一条笔记改写成适合分享的标题和 3 条要点。 */
 export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyResult> {
   const source = plainText(args.body).slice(0, 12_000)
@@ -73,6 +63,7 @@ export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyRe
 
   const xhs = args.kind === 'xhs'
   const providerOptions = nonThinkingProviderOptions(args.config)
+  /** 调用模型优化分享文案。 */
   const run = (): Promise<{ text: string }> =>
     tracedGenerateText(
       {
@@ -121,7 +112,7 @@ export async function optimizeShareCopy(args: OptimizeArgs): Promise<ShareCopyRe
     return { ...fallback(args.title, source), note: `模型调用失败，已使用本地提炼：${reason.slice(0, 120)}` }
   }
 
-  const parsed = cleanJson(text) as { title?: unknown; points?: unknown } | null
+  const parsed = extractJson(text) as { title?: unknown; points?: unknown } | null
   const points = Array.isArray(parsed?.points)
     ? parsed!.points
         .filter((point): point is string => typeof point === 'string' && point.trim().length > 0)

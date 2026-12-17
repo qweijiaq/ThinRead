@@ -6,7 +6,7 @@ import { t, useLocale } from '../lib/i18n.js'
 import { mergeSearchResults } from '../lib/search-merge.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { useOverlayClose } from '../hooks/useOverlayClose.js'
-import { SkeletonRows } from './Skeleton.js'
+import { LoadingStatus } from './Skeleton.js'
 import { EmptyState } from './EmptyState.js'
 
 interface SearchDialogProps {
@@ -70,10 +70,12 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
   ...GROUPS.map((group) => ({ value: group.type as Filter, label: group.label })),
 ]
 
+/** 合并结果。 */
 function mergeResults(base: SearchResult[], extra: SearchResult[]): SearchResult[] {
   return mergeSearchResults(base, extra)
 }
 
+/** 高亮搜索结果中匹配查询词的文本。 */
 function highlight(text: string, query: string): JSX.Element {
   const term = query.trim()
   if (!term) return <>{text}</>
@@ -88,6 +90,7 @@ function highlight(text: string, query: string): JSX.Element {
   )
 }
 
+/** 渲染搜索对话框组件。 */
 export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand }: SearchDialogProps): JSX.Element | null {
   useLocale()
   const [query, setQuery] = useState('')
@@ -198,11 +201,13 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
   const visible = ordered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
   const visibleCount = visible.length
 
+  /** 运行命令。 */
   function runCommand(id: SearchCommandId): void {
     onCommand(id)
     onClose()
   }
 
+  /** 处理键值。 */
   function handleKey(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -322,10 +327,7 @@ export function SearchDialog({ open, hasBook = false, onClose, onOpen, onCommand
           ) : !trimmedQuery ? (
             <p className="search-empty">{t('输入关键词，跨所有书搜索书名、章节正文、笔记和生成内容。')}</p>
           ) : loading && results.length === 0 ? (
-            <div className="search-loading" role="status" aria-busy="true">
-              <span className="sr-only">{t('正在搜索…')}</span>
-              <SkeletonRows rows={5} className="sk-search-rows" />
-            </div>
+            <LoadingStatus label={t('正在搜索…')} />
           ) : results.length === 0 ? (
             <EmptyState
               className="search-empty"

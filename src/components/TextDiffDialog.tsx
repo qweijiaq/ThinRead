@@ -28,6 +28,7 @@ type DiffBlock =
   | { type: 'line'; key: string; line: DiffLine }
   | { type: 'gap'; key: string; start: number; count: number; expanded: boolean }
 
+/** 构建块。 */
 function buildBlocks(lines: DiffLine[], expanded: ReadonlySet<number>): DiffBlock[] {
   const blocks: DiffBlock[] = []
   let index = 0
@@ -86,6 +87,7 @@ export const TextDiffDialog = memo(function TextDiffDialog({
   }, [lines])
   const blocks = useMemo(() => buildBlocks(lines, expandedGaps), [lines, expandedGaps])
 
+  /** 切换间隔。 */
   function toggleGap(start: number): void {
     setExpandedGaps((current) => {
       const next = new Set(current)

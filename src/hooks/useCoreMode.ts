@@ -28,6 +28,7 @@ function parseStored(stored: string | null): boolean {
   return !(value === 'false' || value === '0')
 }
 
+/** 读取数据。 */
 function read(): boolean {
   try {
     return parseStored(localStorage.getItem(KEY))
@@ -36,10 +37,12 @@ function read(): boolean {
   }
 }
 
+/** 通知所有核心模式订阅者。 */
 function emit(): void {
   for (const listener of listeners) listener()
 }
 
+/** 订阅核心模式变化并监听跨标签页存储事件。 */
 function subscribe(listener: () => void): () => void {
   listeners.add(listener)
   // 另一个窗口（含 PDF 阅读窗）改了同一个 key 时，`storage` 事件不会在本窗口触发。
@@ -53,11 +56,7 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** 供非组件代码读取当前值。 */
-export function getCoreMode(): boolean {
-  return read()
-}
-
+/** 设置核心模式。 */
 export function setCoreMode(value: boolean): void {
   try {
     // 等于默认值时删 key（与 `preferences.ts` 的 `setDailyGoal` 一致）：保留

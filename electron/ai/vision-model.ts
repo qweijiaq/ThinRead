@@ -50,6 +50,7 @@ export interface ResolvedVisionModel {
   fallback: boolean
 }
 
+/** 获取服务商预设的 API 基础地址。 */
 function presetBaseUrl(provider: ProviderId): string {
   return PROVIDER_PRESETS.find((item) => item.id === provider)?.baseUrl ?? ''
 }

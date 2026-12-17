@@ -7,6 +7,7 @@ import type { ModelConfig } from './provider.js'
 import { createLanguageModel } from './provider.js'
 import { queryTerms, retrievePassages, scoreText } from './context.js'
 import { tracedGenerateText, tracedStreamText } from './trace.js'
+import { parseJsonObject } from './json-parse.js'
 
 const TUTOR_PROMPT_VERSION = 'tutor-v2'
 const MAX_ANSWER_TOKENS = 1_200
@@ -48,12 +49,14 @@ export function createRequestSlot(): {
 } {
   const active = new Map<string, AbortController>()
   return {
+    /** 中止同键旧请求并注册新的请求控制器。 */
     begin: (key: string): AbortSignal => {
       active.get(key)?.abort()
       const controller = new AbortController()
       active.set(key, controller)
       return controller.signal
     },
+    /** 释放该请求槽位并清理自身记录。 */
     finish: (key: string, signal: AbortSignal): void => {
       // 只清理自己那一条：后来者可能已经用新 controller 覆盖了同一个 key。
       if (active.get(key)?.signal === signal) active.delete(key)
@@ -93,6 +96,7 @@ const FEYNMAN_SYSTEM = [
   '不要输出 Markdown 代码块或额外解释。',
 ].join('\n')
 
+/** 请求章节。 */
 export async function askChapter(
   args: {
     config: ModelConfig
@@ -201,6 +205,7 @@ export async function askChapter(
   return { answer, citations }
 }
 
+/** 请求模型评估用户解释并返回理解度结果。 */
 export async function evaluateExplanation(
   args: {
     config: ModelConfig
@@ -299,6 +304,7 @@ function normalizeFeynman(raw: unknown): FeynmanResult {
   }
 }
 
+/** 构造导师问答所需的上下文文本块。 */
 function contextBlock(context: TutorContext, query: string): string {
   // 卡片和原文都按问题检索，避免多轮对话每次都重送整章。
   const cards = relevantCards(context.cards, query, 12)
@@ -350,6 +356,7 @@ function conversationDigest(history: ChatTurn[]): string[] {
   return lines
 }
 
+/** 按问题关键词筛选最相关的笔记卡片。 */
 function relevantCards(
   cards: TutorContext['cards'],
   query: string,
@@ -366,6 +373,7 @@ function relevantCards(
     .map((row) => row.card)
 }
 
+/** 规范化引用。 */
 function normalizeCitations(raw: unknown, chapterText: string): ChatCitation[] {
   if (!Array.isArray(raw)) return []
   const chapter = normalizeForMatch(chapterText)
@@ -386,6 +394,7 @@ function normalizeCitations(raw: unknown, chapterText: string): ChatCitation[] {
   return citations
 }
 
+/** 将任意值安全转换为字符串数组。 */
 function stringList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   return raw
@@ -395,32 +404,7 @@ function stringList(raw: unknown): string[] {
     .slice(0, 8)
 }
 
-function parseJsonObject(text: string): Record<string, unknown> | null {
-  const trimmed = text
-    .trim()
-    .replace(/^```(?:json)?/i, '')
-    .replace(/```$/, '')
-    .trim()
-  try {
-    const parsed = JSON.parse(trimmed) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    const start = trimmed.indexOf('{')
-    const end = trimmed.lastIndexOf('}')
-    if (start < 0 || end <= start) return null
-    try {
-      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as unknown
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : null
-    } catch {
-      return null
-    }
-  }
-}
-
+/** 生成演示模式的导师回答。 */
 function demoAnswer(context: TutorContext, question: string, mode: ChatMode): ChatAnswer {
   const sentence =
     context.chapterText
@@ -447,6 +431,7 @@ function demoAnswer(context: TutorContext, question: string, mode: ChatMode): Ch
   }
 }
 
+/** 生成演示模式的费曼解释评估。 */
 function demoFeynman(context: TutorContext, explanation: string): FeynmanResult {
   const covered = context.cards.slice(0, 2).map((card) => card.title)
   return {

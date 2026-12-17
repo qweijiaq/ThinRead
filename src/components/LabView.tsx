@@ -54,6 +54,7 @@ interface LabViewProps {
   demo?: boolean
 }
 
+/** 渲染实验台视图组件。 */
 export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, demo = false }: LabViewProps): JSX.Element {
   useLocale()
   const [toolId, setToolId] = useState<LabToolId>(initialToolId ?? 'library-research')
@@ -70,6 +71,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
   const [railCollapsed, setRailCollapsed] = useState(false)
   const tool = labTool(toolId) ?? LAB_TOOLS[0]!
   const question = questions[toolId] ?? ''
+  /** 设置问题。 */
   function setQuestion(value: string): void {
     setQuestions((current) => ({ ...current, [toolId]: value }))
   }
@@ -124,6 +126,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
   )
   const selectedBook = books.find((book) => book.id === bookId) ?? null
 
+  /** 切换书籍。 */
   function toggleBook(id: string): void {
     setBookIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))
   }
@@ -138,6 +141,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
         ? selectedBook?.title ?? t('还没有书')
         : null
 
+  /** 渲染工具按钮。 */
   function renderToolButton(item: LabTool): JSX.Element {
     return (
       <Button
@@ -335,7 +339,7 @@ export function LabView({ books, onBack, onSaveReport, initialToolId, onListen, 
                         chapterTitle={chapters.find((chapter) => chapter.id === chapterId)?.title ?? ''}
                       />
                     ) : (
-                      <EmptyState className="lab-empty" scene="lab" size={72} hint={t('先选择一章，才能出题。')} />
+                      <EmptyState className="lab-empty" hint={t('先选择一章，才能出题。')} />
                     )
                   ) : item.kind === 'merge' ? (
                     <LabMergeConcepts />

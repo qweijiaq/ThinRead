@@ -49,6 +49,7 @@ export function ReaderSelectionToolbar({
 
   useEffect(() => {
     if (!moreOpen) return
+    /** 处理指针按下事件。 */
     function onPointerDown(event: PointerEvent): void {
       if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false)
     }
@@ -130,6 +131,7 @@ export function ReaderSelectionToolbar({
   const primary = actions.filter((action) => action.primary).slice(0, PRIMARY_LIMIT)
   const overflow = actions.filter((action) => !primary.includes(action))
 
+  /** 执行选中的操作并关闭工具栏。 */
   function run(action: (typeof actions)[number]): void {
     setMoreOpen(false)
     action.run()

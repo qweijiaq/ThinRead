@@ -68,6 +68,7 @@ function adTermThreshold(length: number): number {
   return 3
 }
 
+/** 判断OCR噪声页面。 */
 export function isOcrNoisePage(text: string): boolean {
   const compact = text.replace(/\s+/g, '')
   if (compact.length === 0) return true
@@ -102,6 +103,7 @@ interface OutlineEntry {
 const PART_TITLE_PATTERN =
   /^(?:第\s*[0-9一二三四五六七八九十百零]+\s*[部篇卷]|(?:part|book|volume)\s+[0-9ivxlcdm]+\b)/i
 
+/** 构建大纲章节。 */
 export function buildOutlineChapters(
   pages: Array<{ page: number; text: string }>,
   outline: OutlineEntry[],
@@ -161,6 +163,7 @@ export function buildOutlineChapters(
   return chapters
 }
 
+/** 查找 PDF 渲染脚本路径。 */
 export function findPdfScript(): string {
   const resources = (process as unknown as { resourcesPath?: string }).resourcesPath
   const candidates = [
@@ -236,6 +239,7 @@ export async function parseScannedPdf(
   )
   let stderr = ''
   let aborted = false
+  /** 处理中断事件。 */
   const onAbort = (): void => {
     aborted = true
     killScriptTree(child)

@@ -18,6 +18,7 @@ interface CompareModelDialogProps {
   onClose(): void
 }
 
+/** 渲染比较模型对话框组件。 */
 export function CompareModelDialog({
   suggestions,
   busy,
@@ -83,6 +84,7 @@ export function CompareModelDialog({
   /** 调用方的错误（生成/对比失败）优先：它会中断操作，而候选列表读取失败只是候选变少。 */
   const shownError = error ?? modelsError
 
+  /** 校验并提交模型对比请求。 */
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault()
     const value = model.trim()

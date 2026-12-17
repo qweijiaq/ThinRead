@@ -110,10 +110,12 @@ const TITLE_SIZE_STEP = 4
 const TITLE_LINE_RATIO = 1.32
 const TITLE_MAX_LINES = 3
 
+/** 计算封面标题行高。 */
 function titleLineHeight(size: number): number {
   return Math.round(size * TITLE_LINE_RATIO)
 }
 
+/** 适配标题。 */
 function fitTitle(
   ctx: CanvasRenderingContext2D,
   title: string,
@@ -231,9 +233,4 @@ export function renderPublishCover(input: PublishCoverInput): string {
   ctx.textAlign = 'left'
 
   return canvas.toDataURL('image/png')
-}
-
-export function coverBase64(dataUrl: string): string {
-  const index = dataUrl.indexOf(',')
-  return index >= 0 ? dataUrl.slice(index + 1) : dataUrl
 }

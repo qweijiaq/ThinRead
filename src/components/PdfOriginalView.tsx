@@ -23,10 +23,12 @@ interface PdfOriginalViewProps {
 const MIN_ZOOM = 0.4
 const MAX_ZOOM = 3
 
+/** 限制页面。 */
 function clampPage(value: number, total: number): number {
   return Math.min(Math.max(1, Math.round(value) || 1), Math.max(1, total))
 }
 
+/** 将数值限制在 0 到 1 之间。 */
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
@@ -45,7 +47,6 @@ const NOTICE_HIDE_MS = 4000
 
 /** 用 PDF.js 显示原始版式；文字重排和 AI 功能仍走原来的章节视图。 */
 export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose }: PdfOriginalViewProps): JSX.Element {
-  const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
   // 遮罩误关统一走 useOverlayClose：只认主按钮、按下与松开都在遮罩自身的点击（#7 收尾）。
   const overlayClose = useOverlayClose(onClose)
   const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -78,6 +79,18 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
   const [showList, setShowList] = useState(false)
   const [allAnnotations, setAllAnnotations] = useState<PdfAnnotation[]>([])
   const [notice, setNotice] = useState<string | null>(null)
+  /**
+   * Esc 的层级与阅读器一致：先取消选中的标注，再关闭查看器。
+   * useDialogFocus 在捕获阶段处理 Esc 并阻止冒泡，因此必须在它的 onClose 回调里判断，
+   * 不能指望下面 onKeyDown 的冒泡分支。
+   */
+  const dialogRef = useDialogFocus<HTMLDivElement>(true, () => {
+    if (selectedId) {
+      setSelectedId(null)
+      return
+    }
+    onClose()
+  }, 'button')
 
   useEffect(() => {
     let cancelled = false
@@ -215,6 +228,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     allAnnotations.find((item) => item.id === selectedId) ??
     null
 
+  /** 将鼠标事件坐标转换为归一化页面位置。 */
   function pointOf(event: ReactMouseEvent): { x: number; y: number } | null {
     const stage = stageRef.current
     if (!stage) return null
@@ -226,6 +240,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     }
   }
 
+  /** 跳转到指定 PDF 页码并更新页码输入。 */
   function goToPage(next: number): void {
     setPageInput(null)
     setPage(clampPage(next, total))
@@ -245,6 +260,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     setPage(clampPage(parsed, total))
   }
 
+  /** 刷新全部。 */
   function refreshAll(): void {
     void bridge
       .listPdfAnnotationsForBook(bookId)
@@ -252,6 +268,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
       .catch(() => setAllAnnotations([]))
   }
 
+  /** 处理指针按下事件。 */
   function onPointerDown(event: ReactMouseEvent): void {
     if (!annotating || event.button !== 0) return
     const point = pointOf(event)
@@ -261,6 +278,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     event.preventDefault()
   }
 
+  /** 处理指针移动事件。 */
   function onPointerMove(event: ReactMouseEvent): void {
     const start = dragRef.current
     if (!start) return
@@ -281,6 +299,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     })
   }
 
+  /** 处理指针抬起事件。 */
   function onPointerUp(): void {
     const start = dragRef.current
     const rect = draft
@@ -333,12 +352,14 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
     setNotice(null)
   }, [selectedId])
 
+  /** 选择批注。 */
   function selectAnnotation(item: PdfAnnotation): void {
     setSelectedId(item.id)
     setNoteDraft(item.note)
     setColor(item.color)
   }
 
+  /** 保存笔记。 */
   function saveNote(): void {
     if (!selected) return
     setSavingNote(true)
@@ -352,6 +373,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
       .finally(() => setSavingNote(false))
   }
 
+  /** 保存作为笔记。 */
   function saveAsNote(): void {
     // 每次调用都会 `createNote` 建一条新笔记：没有在途标记时连点两下会存出两条重复笔记。
     if (!selected || savingAsNote) return
@@ -376,6 +398,7 @@ export function PdfOriginalView({ bookId, chapterId, title, initialPage, onClose
       .finally(() => setSavingAsNote(false))
   }
 
+  /** 移除批注。 */
   function removeAnnotation(): void {
     if (!selected) return
     void bridge

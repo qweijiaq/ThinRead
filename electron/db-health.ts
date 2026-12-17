@@ -61,6 +61,7 @@ function ensureLoaded(): void {
   }
 }
 
+/** 持久化数据。 */
 function persist(): void {
   try {
     getDatabase()
@@ -88,6 +89,7 @@ export function markCorruptRow(scope: CorruptScope): void {
   }
 }
 
+/** 汇总数据库健康检查信息。 */
 export function getDataHealth(): { corruptRows: number; corruptSamples: Record<string, number> } {
   ensureLoaded()
   return {

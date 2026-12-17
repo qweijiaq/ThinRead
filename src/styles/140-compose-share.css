@@ -10,10 +10,8 @@
   overflow: hidden;
   flex-direction: column;
   padding: 26px 30px 28px;
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 42%),
-    var(--paper-2);
+  border-radius: var(--radius-lg);
+  background: var(--paper-2);
   /* 阴影回到 --shadow-lg 族：夜间自带 inset 微亮边，弹窗在深色底上是「浮起」而不是糊上去。 */
   box-shadow: var(--shadow-lg);
 }
@@ -51,9 +49,8 @@
   overflow-y: auto;
   padding: 16px 16px 18px;
   border: 1px solid var(--line);
-  border-radius: 20px;
-  background:
-    linear-gradient(165deg, color-mix(in srgb, var(--paper-3) 84%, var(--ink) 4%), var(--paper-3));
+  border-radius: var(--radius-lg);
+  background: var(--paper-3);
 }
 .share-preview-label {
   color: var(--muted);
@@ -279,6 +276,9 @@
 .library-note-check.is-on {
   border-color: var(--accent);
   background: var(--accent);
+}
+.library-note-check .od-icon {
+  display: block;
 }
 .library-note.is-selected {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
@@ -513,6 +513,14 @@
 }
 .content-favorite.is-on {
   color: var(--accent);
+}
+.content-favorite.is-on svg,
+.content-star svg {
+  fill: currentColor;
+}
+.content-star {
+  display: inline-flex;
+  align-items: center;
 }
 .content-actions {
   display: flex;

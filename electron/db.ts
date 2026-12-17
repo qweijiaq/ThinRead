@@ -23,6 +23,7 @@ import type { ContentApplyAction, ContentApplyResult, GeneratedNote } from '../s
 import { formatArtifactSchema, notesArtifactSchema } from '../shared/schemas.js'
 
 
+/** 初始化数据库连接与表结构并执行迁移。 */
 export function initDatabase(dataDir: string): void {
   fs.mkdirSync(dataDir, { recursive: true })
   // 先关旧连接再开新的：否则切换数据目录 / 恢复备份时会同时持有两个 DatabaseSync
@@ -35,6 +36,9 @@ export function initDatabase(dataDir: string): void {
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
     PRAGMA busy_timeout = 5000;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -16000;
 
     CREATE TABLE IF NOT EXISTS books (
       id TEXT PRIMARY KEY,
@@ -286,6 +290,7 @@ interface SchemaMigration {
 const MIGRATIONS: SchemaMigration[] = [
   {
     version: 1,
+    /** 执行第 1 版数据库结构迁移。 */
     run(conn) {
       migrateBooks(conn)
       migrateChapters(conn)
@@ -297,6 +302,7 @@ const MIGRATIONS: SchemaMigration[] = [
   },
   {
     version: 2,
+    /** 执行第 2 版数据库结构迁移。 */
     run(conn) {
       conn.exec(`
         CREATE TABLE IF NOT EXISTS chapter_trash (
@@ -311,6 +317,7 @@ const MIGRATIONS: SchemaMigration[] = [
   },
   {
     version: 3,
+    /** 执行第 3 版数据库结构迁移。 */
     run(conn) {
       conn.exec(`
         CREATE TABLE IF NOT EXISTS background_tasks (
@@ -488,15 +495,18 @@ const MIGRATIONS: SchemaMigration[] = [
   },
 ]
 
+/** 读取结构版本。 */
 function readSchemaVersion(conn: DatabaseSync): number {
   const row = conn.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined
   return Number(row?.user_version ?? 0)
 }
 
+/** 获取结构版本。 */
 export function getSchemaVersion(): number {
   return readSchemaVersion(database())
 }
 
+/** 运行迁移。 */
 function runMigrations(conn: DatabaseSync): void {
   let current = readSchemaVersion(conn)
   for (const migration of [...MIGRATIONS].sort((a, b) => a.version - b.version)) {
@@ -509,6 +519,7 @@ function runMigrations(conn: DatabaseSync): void {
   }
 }
 
+/** 迁移笔记。 */
 function migrateNotes(conn: DatabaseSync): void {
   const columns = new Set(
     (conn.prepare('PRAGMA table_info(notes)').all() as unknown as Array<{ name: string }>).map((row) => row.name),
@@ -525,6 +536,7 @@ function migrateNotes(conn: DatabaseSync): void {
   }
 }
 
+/** 迁移实验台产物。 */
 function migrateLabArtifacts(conn: DatabaseSync): void {
   conn
     .prepare(
@@ -535,6 +547,7 @@ function migrateLabArtifacts(conn: DatabaseSync): void {
     .run()
 }
 
+/** 迁移实验台产物元数据。 */
 function migrateLabArtifactMetadata(conn: DatabaseSync): void {
   const columns = new Set(
     (conn.prepare('PRAGMA table_info(lab_artifact_versions)').all() as unknown as Array<{ name: string }>).map(
@@ -580,6 +593,7 @@ function migrateLabArtifactMetadata(conn: DatabaseSync): void {
   backfillArtifactSources(conn)
 }
 
+/** 为缺少笔记快照的章节回填快照数据。 */
 function backfillChapterNoteSnapshots(conn: DatabaseSync): void {
   const chapters = conn
     .prepare(
@@ -625,6 +639,7 @@ function backfillChapterNoteSnapshots(conn: DatabaseSync): void {
   }
 }
 
+/** 为缺少来源信息的产物回填书籍与章节来源。 */
 function backfillArtifactSources(conn: DatabaseSync): void {
   const rows = conn
     .prepare(
@@ -641,6 +656,7 @@ function backfillArtifactSources(conn: DatabaseSync): void {
   }
 }
 
+/** 迁移书籍。 */
 function migrateBooks(conn: DatabaseSync): void {
   const columns = new Set(
     (conn.prepare('PRAGMA table_info(books)').all() as unknown as Array<{ name: string }>).map((row) => row.name),
@@ -714,6 +730,7 @@ export function backupDatabaseTo(filePath: string): void {
 
 const contentUndoStack = new Map<string, { kind: 'format' | 'notes'; chapterId: string; bookId: string | null; content: string }>()
 
+/** 记录一次可撤销的内容操作并限制历史长度。 */
 function rememberContentUndo(entry: { kind: 'format' | 'notes'; chapterId: string; bookId: string | null; content: string }): string {
   const token = crypto.randomUUID()
   contentUndoStack.set(token, entry)
@@ -786,6 +803,7 @@ export function undoContentApply(token: string): ContentApplyResult {
   return { appliedTo: 'chapter', chapterId: entry.chapterId, message: '已撤销上次笔记恢复。' }
 }
 
+/** 应用内容。 */
 export function applyContent(id: string, action: ContentApplyAction): ContentApplyResult {
   const item = getContent(id)
   if (!item || item.status === 'deleted') throw new Error('这份生成内容已经删除。')

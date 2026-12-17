@@ -21,6 +21,7 @@ export interface HighlightGroup {
   entries: HighlightEntry[]
 }
 
+/** 解析CSV。 */
 function parseCsv(text: string): string[][] {
   const rows: string[][] = []
   let row: string[] = []
@@ -66,22 +67,27 @@ function parseCsv(text: string): string[][] {
   return rows
 }
 
+/** 规范化头部。 */
 function normalizeHeader(value: string): string {
   return value.trim().toLowerCase().replace(/^﻿/, '').replace(/\s+/g, ' ')
 }
 
+/** 安全读取 CSV 行中指定列的值。 */
 function valueAt(row: string[], index: number): string {
   return index >= 0 ? (row[index] ?? '').trim() : ''
 }
 
+/** 拆分标签。 */
 function splitTags(value: string): string[] {
   return [...new Set(value.split(/[,;，；]/).map((tag) => tag.trim()).filter(Boolean))]
 }
 
+/** 解析ReadwiseCSV。 */
 function parseReadwiseCsv(text: string): HighlightEntry[] {
   const rows = parseCsv(text)
   if (rows.length < 2) return []
   const headers = rows[0]!.map(normalizeHeader)
+  /** 查找 CSV 表头中首个匹配列名的索引。 */
   const indexOf = (...names: string[]): number => headers.findIndex((header) => names.includes(header))
   // 别名覆盖 Readwise 网页端导出的 "Highlighted text (original)" 与 "Start Location" 一类新表头。
   const titleIndex = indexOf('title', 'book title', 'book', '书名', '标题')
@@ -118,6 +124,7 @@ function parseReadwiseCsv(text: string): HighlightEntry[] {
   return entries
 }
 
+/** 解析 Kindle 高亮摘录文件。 */
 function parseKindle(text: string, fallbackTitle: string): HighlightEntry[] {
   const normalized = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n')
   const blocks = normalized.split(/\n={5,}\n/).map((block) => block.trim()).filter(Boolean)
@@ -227,6 +234,7 @@ function dedupeKey(entry: HighlightEntry): string {
   return [entry.title, entry.author, body, entry.location, extra].join('\u0000')
 }
 
+/** 分组高亮。 */
 export function groupHighlights(entries: HighlightEntry[]): HighlightGroup[] {
   const groups = new Map<string, HighlightGroup>()
   for (const entry of entries) {

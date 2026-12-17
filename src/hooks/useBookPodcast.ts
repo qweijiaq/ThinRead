@@ -60,6 +60,7 @@ export interface BookPodcastEstimate {
   cost: number | null
 }
 
+/** 估算整本书播客化的请求数量与成本。 */
 export function bookPodcastEstimate(input: {
   chapterCount: number
   totalChars: number
@@ -105,7 +106,7 @@ export function useBookPodcast(options: {
   notify?(toast: { kind: 'info' | 'error'; text: string }): void
   onDone?(event: PodcastBookDoneEvent): void
 }): BookPodcastRunState & {
-  start(bookId: string, mode: 'script' | 'script-audio', refresh?: boolean): Promise<void>
+  start(bookId: string, mode: 'script' | 'script-audio', refresh?: boolean): Promise<boolean>
   cancel(): Promise<void>
 } {
   const [state, setState] = useState<BookPodcastRunState>({
@@ -155,11 +156,13 @@ export function useBookPodcast(options: {
       try {
         const started = await bridge.startBookPodcast({ bookId, mode, refresh })
         setState((current) => ({ ...current, runId: started.runId, total: started.total }))
+        return true
       } catch (err) {
         reportRendererError('podcast-book-start', err)
         const message = err instanceof Error ? err.message : String(err)
         setState((current) => ({ ...current, running: false, error: message }))
         options.notify?.({ kind: 'error', text: message })
+        return false
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps

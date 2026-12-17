@@ -29,6 +29,7 @@ export function requestOpenSettings(detail: OpenSettingsDetail = { focus: 'model
 /** 订阅「请求打开设置」。返回退订函数，与其它 `on*` 工具的用法一致。 */
 export function onOpenSettings(cb: (detail: OpenSettingsDetail) => void): () => void {
   if (typeof window === 'undefined') return () => undefined
+  /** 响应设置页打开请求并通知宿主。 */
   const handler = (event: Event): void => {
     if (!(event instanceof CustomEvent)) return
     cb((event.detail as OpenSettingsDetail | undefined) ?? {})
@@ -40,6 +41,7 @@ export function onOpenSettings(cb: (detail: OpenSettingsDetail) => void): () => 
 /** 请求打开任务中心（失败 toast 的「查看任务」用它，不必知道面板挂在哪一层）。 */
 export const OPEN_TASK_CENTER_EVENT = 'reading-notes:open-task-center'
 
+/** 向应用派发打开任务中心事件。 */
 export function requestOpenTaskCenter(): void {
   if (typeof window === 'undefined') return
   try {
@@ -49,8 +51,10 @@ export function requestOpenTaskCenter(): void {
   }
 }
 
+/** 处理任务中心事件。 */
 export function onOpenTaskCenter(cb: () => void): () => void {
   if (typeof window === 'undefined') return () => undefined
+  /** 响应任务中心打开请求并通知宿主。 */
   const handler = (): void => cb()
   window.addEventListener(OPEN_TASK_CENTER_EVENT, handler)
   return () => window.removeEventListener(OPEN_TASK_CENTER_EVENT, handler)

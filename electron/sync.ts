@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { unzipSync } from 'fflate'
 
-import type { SyncSnapshot, SyncStatus } from '../shared/types.js'
+import type { SyncMergePolicy, SyncSnapshot, SyncStatus } from '../shared/types.js'
 import { createBackup, exportSelfContainedBackup, importBackupArchive, restoreBackup } from './backup.js'
 import { mergeSnapshotDatabase, type MergeSnapshotResult } from './db-merge.js'
 import { getSettingsView, setSyncFolder, setSyncMeta } from './settings.js'
@@ -48,6 +48,7 @@ export function listSyncSnapshots(folder: string): SyncSnapshot[] {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
+/** 获取同步状态。 */
 export function getSyncStatus(): SyncStatus {
   const view = getSettingsView()
   return {
@@ -59,11 +60,13 @@ export function getSyncStatus(): SyncStatus {
   }
 }
 
+/** 选择同步文件夹。 */
 export function chooseSyncFolder(folder: string): SyncStatus {
   setSyncFolder(folder)
   return getSyncStatus()
 }
 
+/** 推送同步快照。 */
 export function pushSyncSnapshot(dataDir: string, passphrase = ''): SyncSnapshot {
   const folder = getSettingsView().syncFolder
   if (!folder) throw new Error('还没有选择同步文件夹。')
@@ -104,6 +107,7 @@ export function pushSyncSnapshot(dataDir: string, passphrase = ''): SyncSnapshot
   }
 }
 
+/** 拉取并恢复指定名称的同步快照。 */
 export function pullSyncSnapshot(dataDir: string, name: string, passphrase = ''): void {
   const folder = getSettingsView().syncFolder
   if (!folder) throw new Error('还没有选择同步文件夹。')
@@ -136,7 +140,12 @@ export function pullSyncSnapshot(dataDir: string, name: string, passphrase = '')
  * 合并快照里的笔记、PDF 标注和书签，而不是整库替换。
  * 适合两台设备各自记了笔记、想保留双方新增内容的场景；删除不会同步。
  */
-export function mergeSyncSnapshot(dataDir: string, name: string, passphrase = ''): MergeSnapshotResult {
+export function mergeSyncSnapshot(
+  dataDir: string,
+  name: string,
+  passphrase = '',
+  policy: SyncMergePolicy = 'newest',
+): MergeSnapshotResult {
   const folder = getSettingsView().syncFolder
   if (!folder) throw new Error('还没有选择同步文件夹。')
   const safeName = path.basename(name)
@@ -154,7 +163,7 @@ export function mergeSyncSnapshot(dataDir: string, name: string, passphrase = ''
       decryptSnapshot(source, tempArchive, passphrase)
       archive = tempArchive
     }
-    const result = mergeSnapshotArchive(dataDir, archive)
+    const result = mergeSnapshotArchive(dataDir, archive, policy)
     setSyncMeta({ lastMergeAt: new Date().toISOString() })
     return result
   } finally {
@@ -163,7 +172,11 @@ export function mergeSyncSnapshot(dataDir: string, name: string, passphrase = ''
 }
 
 /** 合并一个已经解密/解压好的快照归档；本地文件夹和 WebDAV 共用。 */
-export function mergeSnapshotArchive(dataDir: string, archive: string): MergeSnapshotResult {
+export function mergeSnapshotArchive(
+  dataDir: string,
+  archive: string,
+  policy: SyncMergePolicy = 'newest',
+): MergeSnapshotResult {
   let tempDb: string | null = null
   try {
     const files = unzipSync(new Uint8Array(fs.readFileSync(archive)))
@@ -172,7 +185,7 @@ export function mergeSnapshotArchive(dataDir: string, archive: string): MergeSna
     tempDb = path.join(os.tmpdir(), `${PREFIX}merge-${Date.now()}.db`)
     fs.writeFileSync(tempDb, db)
     const booksRoot = path.join(dataDir, 'books')
-    const result = mergeSnapshotDatabase(tempDb, { booksRoot })
+    const result = mergeSnapshotDatabase(tempDb, { booksRoot, conflictPolicy: policy })
     if (result.newBooks.length > 0) {
       copySnapshotBookFiles(files, result.newBooks, booksRoot)
     }
@@ -183,6 +196,7 @@ export function mergeSnapshotArchive(dataDir: string, archive: string): MergeSna
 }
 
 
+/** 删除同步快照。 */
 export function deleteSyncSnapshot(name: string): void {
   const folder = getSettingsView().syncFolder
   if (!folder) throw new Error('还没有选择同步文件夹。')

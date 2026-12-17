@@ -11,6 +11,7 @@ const BLOCK_SELECTOR = [
   '.chapter-plain dd',
 ].join(',')
 
+/** 判断包裹。 */
 function canWrap(block: Element): boolean {
   if (block.querySelector('.reader-sentence')) return false
   if (block.querySelector('code, pre, img, svg, table, figure, button, a, .code-block')) return false
@@ -63,6 +64,7 @@ function splitSentences(text: string): { chunks: SentenceChunk[]; trailing: stri
   let cursor = 0
   let start = 0
 
+  /** 将当前区间的文本切分为句子并记录前导空白。 */
   const flush = (end: number): void => {
     const raw = text.slice(start, end)
     const trimmed = raw.trim()
@@ -102,6 +104,7 @@ function buildFragment(block: Element): DocumentFragment | null {
   let count = 0
   let buffer = ''
 
+  /** 将缓冲区切句并渲染为逐句可交互节点。 */
   function flush(): void {
     const { chunks, trailing } = splitSentences(buffer)
     for (const chunk of chunks) {
@@ -181,6 +184,7 @@ export function unwrapSentences(root: HTMLElement): void {
   }
 }
 
+/** 激活并聚焦阅读器中的指定句子。 */
 function activateSentence(sentence: HTMLElement, root: HTMLElement): void {
   for (const item of root.querySelectorAll('.reader-sentence.is-active')) {
     item.classList.remove('is-active')
@@ -196,8 +200,10 @@ function activateSentence(sentence: HTMLElement, root: HTMLElement): void {
  */
 const keyHandlers = new WeakMap<HTMLElement, (event: KeyboardEvent) => void>()
 
+/** 为句子聚焦区域绑定键盘激活处理。 */
 function attachKeyActivation(root: HTMLElement): void {
   if (keyHandlers.has(root)) return
+  /** 处理键盘按下事件。 */
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key !== 'Enter' && event.key !== ' ') return
     const target = event.target
@@ -212,6 +218,7 @@ function attachKeyActivation(root: HTMLElement): void {
   keyHandlers.set(root, onKeyDown)
 }
 
+/** 解绑句子聚焦区域的键盘处理。 */
 function detachKeyActivation(root: HTMLElement): void {
   const handler = keyHandlers.get(root)
   if (!handler) return
@@ -219,6 +226,7 @@ function detachKeyActivation(root: HTMLElement): void {
   keyHandlers.delete(root)
 }
 
+/** 聚焦句子在。 */
 export function focusSentenceAt(event: Event, root: HTMLElement): boolean {
   const target = event.target
   if (!(target instanceof HTMLElement)) return false
@@ -226,10 +234,4 @@ export function focusSentenceAt(event: Event, root: HTMLElement): boolean {
   if (!sentence || !root.contains(sentence)) return false
   activateSentence(sentence, root)
   return true
-}
-
-export function clearSentenceFocus(root: HTMLElement): void {
-  for (const item of root.querySelectorAll('.reader-sentence.is-active')) {
-    item.classList.remove('is-active')
-  }
 }

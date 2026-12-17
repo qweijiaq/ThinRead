@@ -27,6 +27,7 @@ interface CheckboxProps {
   stopPropagation?: boolean
 }
 
+/** 渲染复选框组件。 */
 export function Checkbox({
   checked,
   onChange,

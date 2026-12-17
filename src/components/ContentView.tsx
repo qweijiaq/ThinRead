@@ -21,7 +21,8 @@ import { GlossaryTip } from './GlossaryTip.js'
 import { relativeDateTime } from './locale-date.js'
 import { PublicationRecordPanel } from './PublishDialog.js'
 import { Select } from './Select.js'
-import { SkeletonBlock } from './Skeleton.js'
+import { LoadingStatus } from './Skeleton.js'
+import { Icon } from './icons.js'
 import { CONTENT_KIND_LABELS, contentSnippet, contentToMarkdown } from '../lib/content-view.js'
 import { Markdown } from './Markdown.js'
 import { VersionDiffDialog } from './VersionDiffDialog.js'
@@ -79,6 +80,7 @@ const STATUS_LABEL: Record<ContentStatus, string> = {
   deleted: '已删除',
 }
 
+/** 格式化日期。 */
 function formatDate(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value.slice(0, 16).replace('T', ' ')
@@ -113,6 +115,7 @@ function matchesFilters(item: ContentItem, filters: ListFilters): boolean {
   return true
 }
 
+/** 拼合内容条目的来源（书名与章节名）。 */
 function sourceLabel(item: ContentItem): string {
   if (item.bookTitle) {
     return `${item.bookTitle}${item.chapterTitle ? ` · ${item.chapterTitle}` : ''}`
@@ -165,6 +168,7 @@ export function PublicationBadges({
   )
 }
 
+/** 渲染内容视图组件。 */
 export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppliedSource }: ContentViewProps): JSX.Element {
   useLocale()
   const [items, setItems] = useState<ContentItem[]>([])
@@ -305,6 +309,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     setSeriesFormFor(id)
   }, [selected?.id, seriesFormFor, ledger.loading, ledger.seriesByContent])
 
+  /** 保存系列。 */
   async function saveSeries(): Promise<void> {
     if (!selected || seriesBusy) return
     const rawNo = seriesNoInput.trim()
@@ -325,6 +330,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 移除发表。 */
   async function removePublication(record: Publication): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('删除发表记录'),
@@ -338,10 +344,12 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     else setError(ledger.error)
   }
 
+  /** 替换项目。 */
   function replaceItem(next: ContentItem): void {
     setItems((current) => current.map((item) => (item.id === next.id ? next : item)))
   }
 
+  /** 切换收藏。 */
   async function toggleFavorite(item: ContentItem): Promise<void> {
     setBusy(`favorite:${item.id}`)
     setError(null)
@@ -355,6 +363,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 变更状态。 */
   async function changeStatus(item: ContentItem, nextStatus: ContentStatus): Promise<void> {
     setBusy(`status:${item.id}`)
     setError(null)
@@ -376,6 +385,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 移除条目。 */
   async function remove(item: ContentItem): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('删除生成内容'),
@@ -387,6 +397,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     await changeStatus(item, 'deleted')
   }
 
+  /** 彻底删除选中的内容条目。 */
   async function purge(item: ContentItem): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('彻底删除'),
@@ -410,6 +421,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 清除全部。 */
   async function purgeAll(): Promise<void> {
     setBusy('purge-all')
     setError(null)
@@ -441,6 +453,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 应用所选内容变更。 */
   async function apply(item: ContentItem, action: ContentApplyAction): Promise<void> {
     if (action === 'source') {
       const label = item.kind === 'format' ? t('应用这次排版会覆盖当前章节的排版') : t('恢复这组笔记会替换本章未人工修改的 AI 笔记')
@@ -470,6 +483,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 撤销应用。 */
   async function undoApply(): Promise<void> {
     if (!undoToken) return
     setBusy('undo')
@@ -502,6 +516,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 导出项目。 */
   async function exportItem(item: ContentItem): Promise<void> {
     // 系统保存面板是模态但非阻塞渲染进程的：连点会串行弹出多个面板、重复覆盖同一个文件。
     if (busy !== null) return
@@ -518,6 +533,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
     }
   }
 
+  /** 打开版本差异。 */
   async function openVersionDiff(item: ContentItem): Promise<void> {
     if (busy !== null) return
     const request = ++diffRequestRef.current
@@ -585,9 +601,10 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
         <Button
           type="button"
           className={`ghost-button small${favoriteOnly ? ' is-active' : ''}`}
+          aria-pressed={favoriteOnly}
           onClick={() => setFavoriteOnly((value) => !value)}
         >
-          ★ {t('收藏')}
+          <Icon name="heart" size={14} /> {t('收藏')}
         </Button>
         <Button
           type="button"
@@ -615,18 +632,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
 
       <div className={`content-layout${listCollapsed ? ' is-list-collapsed' : ''}`}>
         <div className="content-list">
-          {loading && items.length === 0 ? (
-            <div className="content-loading" role="status" aria-busy="true">
-              <span className="sr-only">{t('正在加载…')}</span>
-              {Array.from({ length: 6 }).map((_, index) => (
-                <div key={index} className="content-row sk-content-row" aria-hidden="true">
-                  <SkeletonBlock className="sk-w-25" />
-                  <SkeletonBlock className="sk-w-70" />
-                  <SkeletonBlock className="sk-w-90" />
-                </div>
-              ))}
-            </div>
-          ) : null}
+          {loading && items.length === 0 && <LoadingStatus />}
           {!loading && items.length === 0 ? (
             <p className="content-empty">{t('还没有符合条件的生成内容。')}</p>
           ) : null}
@@ -646,7 +652,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                 <span className="content-row-top">
                   <span className={`content-kind kind-${item.kind}`}>{t(CONTENT_KIND_LABELS[item.kind])}</span>
                   <span className="content-row-title">{item.title}</span>
-                  {item.favorite ? <span className="content-star">★</span> : null}
+                  {item.favorite ? <span className="content-star"><Icon name="heart" size={14} label={t('收藏')} /></span> : null}
                   <PublicationBadges
                     publications={ledger.byContent.get(item.id) ?? []}
                     series={ledger.seriesByContent.get(item.id)}
@@ -702,7 +708,7 @@ export function ContentView({ books, initialItemId, onBack, onOpenSource, onAppl
                   title={selected.favorite ? t('取消收藏') : t('收藏')}
                   aria-label={selected.favorite ? t('取消收藏') : t('收藏')}
                 >
-                  {selected.favorite ? '★' : '☆'}
+                  <Icon name="heart" size={18} />
                 </Button>
               </div>
 

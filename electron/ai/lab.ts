@@ -3,39 +3,107 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
-import type {
-  BookSummary,
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+export {
+  DUPLICATE_CARD_KINDS,
+  DUPLICATE_SCAN_MAX,
+  DUPLICATE_SCAN_PAGE,
+  MIN_DUPLICATE_LEXICAL,
+  MIN_DUPLICATE_SEMANTIC,
+  STRONG_DUPLICATE_LEXICAL,
+  bigramCounts,
+  findDuplicateNotes,
+  groupDuplicateCandidates,
+  lexicalOverlap,
+  normalizeComparable,
+  prepareCard,
+} from './lab-duplicates.js'
+export type {
+  PreparedCard,
+} from './lab-duplicates.js'
+import {
+  mergeRelationAliases,
+  normalizeRelationGraph } from './lab-relation.js'
+
+
+export {
+  mergeRelationAliases,
+  normalizeRelationGraph,
+  normalizeStringList,
+} from './lab-relation.js'
+import { 
+  buildChapterContext,
+  buildContext,
+  chatHistoryDigest,
+  demoReport,
+  notesDigest,
+  reportTitle } from './lab-context.js'
+
+
+export {
+  bookDigest,
+  buildChapterContext,
+  buildContext,
+  chatHistoryDigest,
+  demoReport,
+  notesDigest,
+  reportTitle,
+} from './lab-context.js'
+import type { 
   ChatTurn,
   LabAnswerCheck,
   LabChatAnswer,
-  LabDuplicatePair,
   LabMergeGroup,
   LabQuiz,
   LabQuizQuestion,
   LabReport,
   LabRequest,
-  Note,
-  RelationEdge,
-  RelationGraph,
-  RelationNode,
-  RelationNodeKind,
-} from '../../shared/types.js'
+  RelationGraph } from '../../shared/types.js'
+
+
+
+
+
+
+
 import {
   getBookRecord,
   getBookSummary,
-  getChapter,
+  getChapterTexts,
   getChapters,
-  listBooks,
-  listLibraryNotes,
   listLibraryTags,
-  listMapNotes,
-  listNotes,
-} from '../db.js'
+  listNotes } from '../db.js'
+
+
+
+
+
 import { labQuizSchema, relationGraphSchema } from '../../shared/schemas.js'
-import { buildKnowledgeMap } from '../knowledge-map.js'
+import { PODCAST_SPEAKER_LINE } from './lab-podcast.js'
+export { runBookPodcastQueue, podcastSegments } from './lab-podcast.js'
+export type { PodcastQueueDeps, PodcastQueueEpisodeInput, PodcastQueueEpisodeResult, PodcastQueueEvent, PodcastQueueOutcome, PodcastSegment } from './lab-podcast.js'
+
+
 import { candidateSnippets, extractCharacterCandidates } from './relation-candidates.js'
-import { retrievePassages } from './context.js'
+
 import { genreRule } from './genre.js'
+import { parseJsonObject } from './json-parse.js'
 import type { ModelConfig } from './provider.js'
 import { createLanguageModel } from './provider.js'
 import { tracedGenerateText, tracedStreamText } from './trace.js'
@@ -44,16 +112,6 @@ const LAB_PROMPT_VERSION = 'lab-v2'
 
 const execFileAsync = promisify(execFile)
 
-interface LabContext {
-  label: string
-  text: string
-  bookTitle: string
-  chapterTitle: string
-  /** 上下文是否被 24k 预算截断；随结果返回，消费方不必反推实现细节。 */
-  truncated?: boolean
-  /** 实际进入模型的字符数。 */
-  auditedChars?: number
-}
 
 const REPORT_SYSTEM = [
   '你是「页边」的 AI 阅读研究员。',
@@ -120,11 +178,13 @@ const CHAT_SYSTEMS: Partial<Record<LabRequest['tool'], string>> = {
 const RELATION_NODE_TIMEOUT_MS = 5 * 60_000
 const RELATION_EDGE_TIMEOUT_MS = 5 * 60_000
 
+/** 为实验请求组合超时与外部中断信号。 */
 function labTimeout(parent: AbortSignal | undefined, ms: number): AbortSignal {
   const timeout = AbortSignal.timeout(ms)
   return parent ? AbortSignal.any([parent, timeout]) : timeout
 }
 
+/** 运行实验台。 */
 export async function runLab(args: {
   signal?: AbortSignal
   config: ModelConfig
@@ -173,6 +233,7 @@ export async function runLab(args: {
   return { title: reportTitle(request.tool), markdown, ...audit }
 }
 
+/** 发起实验台对话请求并返回回复。 */
 export async function labChat(
   args: {
     signal?: AbortSignal
@@ -250,6 +311,7 @@ export async function labChat(
   return { answer }
 }
 
+/** 针对指定引用生成边注。 */
 export async function marginNote(args: {
   signal?: AbortSignal
   config: ModelConfig
@@ -289,11 +351,13 @@ export async function marginNote(args: {
   return { title: 'AI 边注', markdown }
 }
 
+/** 在文本中补全章节名称的锚点标注。 */
 function anchorChapterName(text: string, chapterName: string): string {
   if (!text || !chapterName) return text
   return text.replace(/本章节?|这一章|该章/g, `「${chapterName}」`)
 }
 
+/** 生成测验。 */
 export async function generateQuiz(args: {
   signal?: AbortSignal
   config: ModelConfig
@@ -357,6 +421,7 @@ export async function generateQuiz(args: {
   return labQuizSchema.parse({ questions })
 }
 
+/** 校验测验答案。 */
 export async function checkQuizAnswer(args: {
   signal?: AbortSignal
   config: ModelConfig
@@ -415,6 +480,7 @@ export async function checkQuizAnswer(args: {
   }
 }
 
+/** 请求模型建议合并相似概念标签。 */
 export async function suggestConceptMerges(args: {
   signal?: AbortSignal
   config: ModelConfig
@@ -471,351 +537,7 @@ export async function suggestConceptMerges(args: {
     .slice(0, 8)
 }
 
-const DUPLICATE_CARD_KINDS = new Set(['point', 'claim'])
-const MIN_DUPLICATE_SEMANTIC = 0.9
-const MIN_DUPLICATE_LEXICAL = 0.45
-const STRONG_DUPLICATE_LEXICAL = 0.82
-
-function normalizeComparable(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[\s\p{P}\p{S}]+/gu, '')
-}
-
-function bigramCounts(text: string): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (let index = 0; index < text.length - 1; index++) {
-    const gram = text.slice(index, index + 2)
-    counts.set(gram, (counts.get(gram) ?? 0) + 1)
-  }
-  return counts
-}
-
-interface PreparedCard {
-  note: ReturnType<typeof listMapNotes>['notes'][number]
-  text: string
-  grams: Map<string, number>
-}
-
-function prepareCard(note: PreparedCard['note']): PreparedCard {
-  const text = normalizeComparable(note.content || note.title)
-  return { note, text, grams: bigramCounts(text) }
-}
-
-/** 语义只负责召回；真正是否重复要正文有足够重合，避免同主题卡片被误删。 */
-function lexicalOverlap(left: PreparedCard, right: PreparedCard): number {
-  if (!left.text || !right.text) return 0
-  if (left.text === right.text) return 1
-  const shorter = left.text.length <= right.text.length ? left.text : right.text
-  const longer = left.text.length <= right.text.length ? right.text : left.text
-  // 包含度按长度比例算：固定 0.9 会让「15 字相同前缀」和「整段重复」拿到同一个分数，
-  // 却又在 Dice 上被长卡拖低，最终分数没有区分力。
-  const containment = shorter.length >= 12 && longer.includes(shorter) ? shorter.length / longer.length : 0
-  const leftGrams = left.text.length <= right.text.length ? left.grams : right.grams
-  const rightGrams = left.text.length <= right.text.length ? right.grams : left.grams
-  let overlap = 0
-  for (const [gram, count] of leftGrams) {
-    const other = rightGrams.get(gram)
-    if (other) overlap += Math.min(count, other)
-  }
-  const total = Math.max(0, left.text.length - 1) + Math.max(0, right.text.length - 1)
-  const dice = total > 0 ? (2 * overlap) / total : 0
-  return Math.max(containment, dice)
-}
-
-/** 重复检测是两两比较，必须给扫描量一个上限；超限时在日志里明确说明只扫了一部分。 */
-const DUPLICATE_SCAN_PAGE = 500
-const DUPLICATE_SCAN_MAX = 5_000
-
-/** 按「书 + 章节」分组：去重只在同一章节内发生，分组后不必再跨全库两两比较。 */
-function groupDuplicateCandidates(): PreparedCard[][] {
-  const groups = new Map<string, PreparedCard[]>()
-  let offset = 0
-  let scanned = 0
-  let total = 0
-  while (offset < DUPLICATE_SCAN_MAX) {
-    const page = listMapNotes(DUPLICATE_SCAN_PAGE, offset)
-    total = page.total
-    if (page.notes.length === 0) break
-    for (const note of page.notes) {
-      if (!DUPLICATE_CARD_KINDS.has(note.kind) || !note.chapterId) continue
-      const key = `${note.bookId}\u0000${note.chapterId}`
-      const bucket = groups.get(key)
-      if (bucket) bucket.push(prepareCard(note))
-      else groups.set(key, [prepareCard(note)])
-    }
-    scanned += page.notes.length
-    offset += page.notes.length
-    if (offset >= total) break
-  }
-  if (scanned < total) {
-    console.warn(`[lab] 重复卡片检测只扫描了前 ${scanned}/${total} 条卡片，更早的卡片没有参与比较。`)
-  }
-  return [...groups.values()]
-}
-
-export function findDuplicateNotes(): LabDuplicatePair[] {
-  const pairs: Array<{ keep: PreparedCard; merge: PreparedCard; score: number }> = []
-  for (const candidates of groupDuplicateCandidates()) {
-    for (let index = 0; index < candidates.length; index++) {
-      const left = candidates[index]!
-      for (let other = index + 1; other < candidates.length; other++) {
-        const right = candidates[other]!
-        const lexical = lexicalOverlap(left, right)
-        const semantic =
-          left.note.vector && right.note.vector && left.note.vector.length === right.note.vector.length
-            ? cosine(left.note.vector, right.note.vector)
-            : 0
-        if (
-          lexical < STRONG_DUPLICATE_LEXICAL &&
-          (semantic < MIN_DUPLICATE_SEMANTIC || lexical < MIN_DUPLICATE_LEXICAL)
-        ) {
-          continue
-        }
-        const score = Math.round((semantic > 0 ? (semantic + lexical) / 2 : lexical) * 100) / 100
-        pairs.push({ keep: left, merge: right, score })
-      }
-    }
-  }
-  return pairs
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12)
-    .map(({ keep, merge, score }) => ({
-      keepId: keep.note.id,
-      keepTitle: keep.note.title,
-      keepBookTitle: keep.note.bookTitle,
-      keepChapterId: keep.note.chapterId,
-      keepChapterTitle: keep.note.chapterTitle,
-      keepPreview: keep.note.preview,
-      mergeId: merge.note.id,
-      mergeTitle: merge.note.title,
-      mergeBookTitle: merge.note.bookTitle,
-      mergeChapterId: merge.note.chapterId,
-      mergeChapterTitle: merge.note.chapterTitle,
-      mergePreview: merge.note.preview,
-      score,
-    }))
-}
-
-/** 对话只保留最近 6 轮原文，更早的压成摘要，避免每轮重发整段历史。 */
-function chatHistoryDigest(history: ChatTurn[]): string[] {
-  if (history.length === 0) return []
-  // `slice(0, -6)` 是「除最后 6 条外的全部」，正好 6 轮时会让同一批对话既进摘要又原文发送。
-  const recent = history.slice(-6)
-  const older = history.slice(0, Math.max(0, history.length - recent.length))
-  const lines: string[] = []
-  if (older.length > 0) {
-    lines.push(
-      `更早对话摘要：${older
-        .map((turn) => `${turn.role === 'user' ? '读者' : '助手'}：${turn.content.replace(/\s+/g, ' ').slice(0, 90)}`)
-        .join(' | ')}`,
-    )
-  }
-  for (const turn of recent) {
-    lines.push(`${turn.role === 'user' ? '读者' : '助手'}：${turn.content.slice(0, 800)}`)
-  }
-  return lines
-}
-
-function buildContext(request: LabRequest): LabContext {
-  if (request.chapterId) return buildChapterContext(request.chapterId, request.question)
-  if (request.bookIds && request.bookIds.length > 0) {
-    const books = request.bookIds
-      .map((id) => getBookSummary(id))
-      .filter((book): book is BookSummary => Boolean(book))
-    const digest = books.map((book) => bookDigest(book)).join('\n\n---\n\n')
-    const text = digest.slice(0, 24_000)
-    return {
-      label: books.map((book) => `《${book.title}》`).join('、'),
-      text,
-      bookTitle: '',
-      chapterTitle: '',
-      truncated: digest.length > text.length,
-      auditedChars: text.length,
-    }
-  }
-  if (request.tool === 'knowledge-gaps') {
-    const map = buildKnowledgeMap()
-    const concepts = map.nodes.filter((node) => node.type === 'concept')
-    const books = map.nodes.filter((node) => node.type === 'book')
-    const edges = map.edges.filter((edge) => edge.kind === 'tag')
-    return {
-      label: '全库概念图',
-      bookTitle: '',
-      chapterTitle: '',
-      text: [
-        `概念：${concepts.map((node) => `${node.label}(${node.noteCount})`).join('、')}`,
-        `书：${books.map((node) => node.label).join('、')}`,
-        `关系：${edges.map((edge) => `${edge.source}↔${edge.target}`).join('、')}`,
-      ].join('\n'),
-    }
-  }
-  if (request.tool === 'weekly-review') {
-    const notes = listLibraryNotes({ limit: 120 })
-    const recent = notes.filter((note) => Date.now() - new Date(note.updatedAt).getTime() <= 7 * 24 * 60 * 60 * 1000).slice(0, 40)
-    const chosen = recent.length > 0 ? recent : notes.slice(0, 40)
-    const activeBooks = new Set(chosen.map((note) => note.bookTitle))
-    return {
-      label: '最近一周',
-      bookTitle: '',
-      chapterTitle: '',
-      text: `最近一周：${chosen.length} 条笔记，来自 ${activeBooks.size} 本书。\n\n${notesDigest(chosen)}`,
-    }
-  }
-  if (request.tool === 'annual-report') {
-    const notes = listLibraryNotes({ limit: 300 })
-    const books = listBooks()
-    const tags = [...new Set(notes.flatMap((note) => note.tags))].slice(0, 40)
-    return {
-      label: '年度阅读',
-      bookTitle: '',
-      chapterTitle: '',
-      text: `书：${books.map((book) => `《${book.title}》`).join('、')}\n笔记：${notes.length} 条；反复出现的概念：${tags.join('、') || '暂无'}。\n\n${notesDigest(notes)}`,
-    }
-  }
-  let notes = request.question?.trim()
-    ? listLibraryNotes({ query: request.question.trim(), limit: 50 })
-    : listLibraryNotes({ limit: 120 })
-  if (notes.length === 0) notes = listLibraryNotes({ limit: 120 })
-  return {
-    label: '全库笔记',
-    bookTitle: '',
-    chapterTitle: '',
-    text: `${listBooks().map((book) => `《${book.title}》`).join('、')}\n\n${notesDigest(notes)}`,
-  }
-}
-
-function buildChapterContext(chapterId: string, query?: string): LabContext {
-  const chapter = getChapter(chapterId)
-  const book = getBookSummary(chapter.bookId)
-  const notes = listNotes(chapter.bookId, chapterId)
-  const condensed = notes.find((note) => note.kind === 'condensed')?.content ?? ''
-  const cards = notes
-    .filter((note) => note.kind === 'point' || note.kind === 'claim')
-    .map((note) => `- [${note.kind}] ${note.title}：${note.content}${note.role ? `（作用：${note.role}）` : ''}`)
-    .join('\n')
-  const rawBudget = condensed ? 4_000 : 10_000
-  const excerpt = query?.trim()
-    ? retrievePassages(chapter.text, query, rawBudget)
-    : chapter.text.slice(0, rawBudget)
-  return {
-    label: `《${book?.title ?? ''}》· ${chapter.title}`,
-    bookTitle: book?.title ?? '',
-    chapterTitle: chapter.title,
-    text: [
-      `书名《${book?.title ?? ''}》，章节「${chapter.title}」。`,
-      // 读薄稿和卡片已经覆盖章节要点时，原文只留作引文定位。
-      `章节原文（相关节选）：\n${excerpt}`,
-      condensed ? `读薄稿：\n${condensed.slice(0, 5_000)}` : '',
-      cards ? `核心卡片：\n${cards.slice(0, 6_000)}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-      .slice(0, 20_000),
-  }
-}
-
-/** 调用方通常刚查过书目信息：复用传入的 summary，避免对同一 id 再查一次。 */
-function bookDigest(book: BookSummary): string {
-  const bookId = book.id
-  // 隐藏章节（封面、目录、版权页、广告）不参与综述：与 relationContext 等其它上下文的过滤口径一致，
-  // 否则模型会把「目录」「版权页」当成正文结构来引用。
-  const chapters = getChapters(bookId).filter((chapter) => !chapter.hidden)
-  const notes = listNotes(bookId)
-  return [
-    `书名《${book.title}》，作者 ${book.author || '未知'}。`,
-    `章节：${chapters.map((chapter) => chapter.title).join('；')}`,
-    notesDigest(notes).slice(0, 16_000),
-  ].join('\n\n')
-}
-
-function notesDigest(notes: Note[]): string {
-  return notes
-    .slice(0, 100)
-    .map((note) => {
-      const content = note.kind === 'condensed' ? note.content.slice(0, 2_000) : note.content.slice(0, 700)
-      return `[${note.kind}] ${note.title}（${note.tags.join('/') || '无标签'}）\n${content}`
-    })
-    .join('\n\n')
-    .slice(0, 24_000)
-}
-
-function reportTitle(tool: LabRequest['tool']): string {
-  const titles: Partial<Record<LabRequest['tool'], string>> = {
-    'cross-book-synthesis': '跨书综述',
-    'argument-map': '论证地图',
-    'weekly-review': '本周阅读复盘',
-    'reading-path': '阅读路径',
-    'view-timeline': '观点演变',
-    'knowledge-gaps': '知识缺口',
-    podcast: '双人播客脚本',
-    'chapter-annotations': '章节边注',
-    'fact-check': '事实核查',
-    'annual-report': '年度阅读报告',
-  }
-  return titles[tool] ?? 'AI 工作台'
-}
-
-function demoReport(request: LabRequest, context: LabContext): string {
-  const q = request.question?.trim() || '这次阅读'
-  if (request.tool === 'podcast') {
-    return [
-      'A：欢迎来到页边。今天我们不背结论，只把这一章里最难的一点聊清楚。',
-      'B：好。我先给判断：真正稀缺的不是意志力，而是及时发现注意力已经漂走的那个动作。',
-      'A：这句话听起来和常见的自律叙事不太一样。为什么环境比决心更重要？',
-      'B：因为每一次抵抗诱惑都要消耗注意力。把手机移出视线，等于把一次选择提前做完了。',
-      `A：那它的边界在哪里？是不是所有问题都能靠环境设计解决？`,
-      'B：不是。环境能减少摩擦，但不能替你决定要做什么。方向仍然要由人自己选。',
-      `A：所以读者今天能带走的一句话是什么？`,
-      'B：先把环境改到不需要反复下决心，再把决心留给真正重要的选择。',
-    ].join('\n\n')
-  }
-  return [
-    `## ${reportTitle(request.tool)}`,
-    `演示模式生成，基于 ${context.label}。`,
-    '',
-    `### 核心结论`,
-    `围绕「${q}」，正式模型会综合读薄稿、卡片和原文，给出带引用的判断。`,
-    '',
-    '### 可以继续追问',
-    '- 哪些观点互相支持？',
-    '- 哪些地方存在冲突或边界？',
-    '- 下一步最值得读什么？',
-  ].join('\n')
-}
-
-function parseJsonObject(text: string): Record<string, unknown> | null {
-  const trimmed = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()
-  try {
-    const parsed = JSON.parse(trimmed) as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
-  } catch {
-    const start = trimmed.indexOf('{')
-    const end = trimmed.lastIndexOf('}')
-    if (start < 0 || end <= start) return null
-    try {
-      const parsed = JSON.parse(trimmed.slice(start, end + 1)) as unknown
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
-    } catch {
-      return null
-    }
-  }
-}
-
-function cosine(a: number[], b: number[]): number {
-  if (a.length === 0 || a.length !== b.length) return 0
-  let dot = 0
-  let na = 0
-  let nb = 0
-  for (let index = 0; index < a.length; index++) {
-    dot += a[index]! * b[index]!
-    na += a[index]! * a[index]!
-    nb += b[index]! * b[index]!
-  }
-  return na === 0 || nb === 0 ? 0 : dot / Math.sqrt(na * nb)
-}
-
-
+/** 汇总关系图谱生成所需的书籍上下文。 */
 function relationContext(bookId: string): {
   bookTitle: string
   author: string
@@ -827,7 +549,8 @@ function relationContext(bookId: string): {
   if (!book) throw new Error('找不到这本书')
   const chapters = getChapters(bookId).filter((chapter) => !chapter.hidden)
   const notes = listNotes(bookId)
-  const chapterTexts = chapters.map((chapter) => getChapter(chapter.id).text)
+  const chapterTextById = new Map(getChapterTexts(bookId).map((chapter) => [chapter.id, chapter.text]))
+  const chapterTexts = chapters.map((chapter) => chapterTextById.get(chapter.id) ?? '')
   const notesText = notesDigest(notes).slice(0, 14_000)
   const allSnippets = chapters
     .map((chapter, index) => {
@@ -865,173 +588,7 @@ function relationContext(bookId: string): {
   return { bookTitle: book.title, author: book.author, text, chapterTexts, notesText }
 }
 
-function normalizeStringList(value: unknown, max = 8): string[] {
-  if (Array.isArray(value)) {
-    return [...new Set(value.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean))].slice(0, max)
-  }
-  if (typeof value === 'string') {
-    return [...new Set(value.split(/[、,，;；]/).map((item) => item.trim()).filter(Boolean))].slice(0, max)
-  }
-  return []
-}
-
-function relationKey(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[\s　]/g, '')
-    .replace(/[“”"'‘’「」『』（）()【】\[\]…—–\-·、，,。.；;：:！!？?《》<>]/g, '')
-}
-
-/** 合并模型把同一个人/地点写成多个节点的情况；只合并同类型节点。 */
-export function mergeRelationAliases(graph: RelationGraph): RelationGraph {
-  const parent = new Map<string, string>()
-  const find = (id: string): string => {
-    let current = id
-    while (parent.get(current) && parent.get(current) !== current) current = parent.get(current)!
-    parent.set(id, current)
-    return current
-  }
-  const union = (a: string, b: string): void => {
-    const rootA = find(a)
-    const rootB = find(b)
-    if (rootA !== rootB) parent.set(rootB, rootA)
-  }
-  for (const node of graph.nodes) parent.set(node.id, node.id)
-  const owners = new Map<string, string>()
-  for (const node of graph.nodes) {
-    for (const value of [node.label, ...node.aliases]) {
-      const key = relationKey(value)
-      if (!key) continue
-      const scoped = `${node.kind}:${key}`
-      const existing = owners.get(scoped)
-      if (existing && existing !== node.id) union(existing, node.id)
-      else owners.set(scoped, node.id)
-    }
-  }
-  const groups = new Map<string, RelationNode[]>()
-  for (const node of graph.nodes) {
-    const root = find(node.id)
-    const list = groups.get(root) ?? []
-    list.push(node)
-    groups.set(root, list)
-  }
-  const remap = new Map<string, string>()
-  const nodes: RelationNode[] = []
-  for (const list of groups.values()) {
-    const primary = [...list].sort(
-      (a, b) => b.importance - a.importance || a.label.length - b.label.length,
-    )[0]!
-    const aliases = new Set<string>()
-    const chapters = new Set<string>()
-    for (const node of list) {
-      remap.set(node.id, primary.id)
-      aliases.add(node.label)
-      node.aliases.forEach((alias) => aliases.add(alias))
-      node.chapters?.forEach((chapter) => chapters.add(chapter))
-    }
-    aliases.delete(primary.label)
-    nodes.push({
-      ...primary,
-      aliases: [...aliases].filter(Boolean).slice(0, 16),
-      chapters: [...chapters].slice(0, 16),
-      importance: Math.max(...list.map((node) => node.importance)),
-      identity: list.map((node) => node.identity).find(Boolean) ?? '',
-      rank: list.map((node) => node.rank).find(Boolean) ?? '',
-      affiliation: list.map((node) => node.affiliation).find(Boolean) ?? '',
-      encyclopedia: [...list].sort((a, b) => b.encyclopedia.length - a.encyclopedia.length)[0]?.encyclopedia ?? '',
-      description: [...list].sort((a, b) => b.description.length - a.description.length)[0]?.description ?? '',
-      realWorld: list.some((node) => node.realWorld),
-    })
-  }
-  const edges: RelationEdge[] = []
-  const seen = new Set<string>()
-  for (const edge of graph.edges) {
-    const source = remap.get(edge.source) ?? edge.source
-    const target = remap.get(edge.target) ?? edge.target
-    if (source === target) continue
-    const key = `${source}\u0000${target}\u0000${edge.label}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    edges.push({ ...edge, source, target })
-  }
-  return { ...graph, nodes, edges }
-}
-
-function normalizeRelationGraph(raw: unknown, bookTitle: string): RelationGraph {
-  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
-  const rawNodes = Array.isArray(obj.nodes) ? obj.nodes : []
-  const rawEdges = Array.isArray(obj.edges) ? obj.edges : []
-  const nodes: RelationNode[] = []
-  const byLabel = new Map<string, string>()
-  const validNodeKinds: RelationNodeKind[] = ['person', 'organization', 'place', 'event', 'concept']
-  const validRoles = new Set(['detective', 'killer', 'victim', 'witness', 'suspect', 'protagonist', 'supporting', 'other'])
-  for (const value of rawNodes.slice(0, 100)) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue
-    const item = value as Record<string, unknown>
-    const label = typeof item.label === 'string' ? item.label.trim() : ''
-    if (!label) continue
-    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `n${nodes.length + 1}`
-    if (nodes.some((node) => node.id === id)) continue
-    const kind = validNodeKinds.includes(item.kind as RelationNodeKind) ? (item.kind as RelationNodeKind) : 'concept'
-    // 地点、事件和概念不承担「凶手/被害人」这类叙事角色；角色只属于人物。
-    const role: RelationNode['role'] =
-      kind === 'person' && validRoles.has(String(item.role)) ? (item.role as RelationNode['role']) : 'other'
-    const importanceValue = Number(item.importance ?? 3)
-    nodes.push({
-      id,
-      label: label.slice(0, 120),
-      kind,
-      role,
-      importance: Number.isFinite(importanceValue) ? Math.min(5, Math.max(1, Math.round(importanceValue))) : 3,
-      identity: typeof item.identity === 'string' ? item.identity.trim().slice(0, 80) : '',
-      rank: typeof item.rank === 'string' ? item.rank.trim().slice(0, 80) : '',
-      affiliation: typeof item.affiliation === 'string' ? item.affiliation.trim().slice(0, 100) : '',
-      aliases: Array.isArray(item.aliases)
-        ? item.aliases.filter((alias): alias is string => typeof alias === 'string').map((alias) => alias.trim()).filter(Boolean).slice(0, 12)
-        : [],
-      realWorld: item.realWorld === true,
-      encyclopedia: typeof item.encyclopedia === 'string' ? item.encyclopedia.trim().slice(0, 600) : '',
-      description: typeof item.description === 'string' ? item.description.trim().slice(0, 300) : '',
-      chapters: normalizeStringList(item.chapters ?? item.chapterRefs ?? item.sources, 16),
-    })
-    byLabel.set(label, id)
-  }
-  const ids = new Set(nodes.map((node) => node.id))
-  const validEdgeKinds = new Set(['family', 'ally', 'rival', 'suspect', 'motive', 'clue', 'event', 'other'])
-  const edges: RelationEdge[] = []
-  for (const value of rawEdges.slice(0, 240)) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) continue
-    const item = value as Record<string, unknown>
-    const rawSource = typeof item.source === 'string' ? item.source.trim() : ''
-    const rawTarget = typeof item.target === 'string' ? item.target.trim() : ''
-    const source = ids.has(rawSource) ? rawSource : byLabel.get(rawSource)
-    const target = ids.has(rawTarget) ? rawTarget : byLabel.get(rawTarget)
-    if (!source || !target || source === target) continue
-    const label = typeof item.label === 'string' ? item.label.trim().slice(0, 30) : '关系'
-    const reverseLabel =
-      typeof item.reverseLabel === 'string' && item.reverseLabel.trim()
-        ? item.reverseLabel.trim().slice(0, 30)
-        : label
-    edges.push({
-      source,
-      target,
-      label,
-      reverseLabel,
-      kind: validEdgeKinds.has(String(item.kind)) ? (item.kind as RelationEdge['kind']) : 'other',
-      description: typeof item.description === 'string' ? item.description.trim().slice(0, 240) : '',
-      chapters: normalizeStringList(item.chapters ?? item.chapterRefs ?? item.sources, 16),
-    })
-  }
-  return {
-    title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : `${bookTitle} · 人物关系图`,
-    genre: typeof obj.genre === 'string' ? obj.genre.trim().slice(0, 30) : '未判断',
-    summary: typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 600) : '',
-    plot: typeof obj.plot === 'string' ? obj.plot.trim().slice(0, 1600) : '',
-    nodes,
-    edges,
-  }
-}
-
+/** 生成关系图谱。 */
 export async function generateRelationGraph(args: {
   signal?: AbortSignal
   config: ModelConfig
@@ -1154,6 +711,7 @@ export async function generateRelationGraph(args: {
   return relationGraphSchema.parse(graph)
 }
 
+/** 分析PDF页面。 */
 export async function analyzePdfPage(args: {
   signal?: AbortSignal
   config: ModelConfig
@@ -1219,155 +777,6 @@ export async function analyzePdfPage(args: {
  * - `done`：本次生成成功；
  * - `failed`：这一章失败（记录后队列继续跑后面的章节）。
  */
-export interface PodcastQueueEpisodeResult {
-  chapterId: string
-  title: string
-  status: 'cached' | 'done' | 'failed'
-  artifactId?: string
-  audioPath?: string
-  error?: string
-}
-
-export interface PodcastQueueEpisodeInput {
-  chapterId: string
-  title: string
-}
-
-export type PodcastQueueEvent =
-  | { phase: 'episode-start'; chapterId: string; title: string; done: number; total: number }
-  | { phase: PodcastQueueEpisodeResult['status']; chapterId: string; title: string; done: number; total: number; error?: string }
-
-export interface PodcastQueueDeps {
-  /** 这一章是否已有可复用的播客脚本（Lab artifact 缓存）；`refresh` 时由调用方返回 false。 */
-  hasExisting(chapterId: string): boolean | Promise<boolean>
-  /** 生成这一章的脚本（并合成音频，若开启）；抛错按单集失败处理，不中断队列。 */
-  generate(chapterId: string, title: string): Promise<{ artifactId: string; audioPath?: string }>
-  /** 每集开始前检查一次；true 表示用户已取消，剩余章节不再执行。 */
-  isCancelled(): boolean
-  onEvent?(event: PodcastQueueEvent): void
-}
-
-export interface PodcastQueueOutcome {
-  cancelled: boolean
-  results: PodcastQueueEpisodeResult[]
-  failures: Array<{ chapterId: string; title: string; message: string }>
-}
-
-/**
- * 整本书播客化的任务队列状态机（纯编排，依赖全部注入，可脱离 IPC/DB 单测）。
- *
- * 语义约束（与产品口径一致）：
- * - 按章**串行**排队（复用 Lab 缓存与限流，不并发轰炸模型）；
- * - 逐章失败记录并续跑，不让一章错误废掉整本书；
- * - 取消 = 停止后续章节，已完成集保留（产物在 `generate` 里已落库，这里不回滚）。
- */
-export async function runBookPodcastQueue(
-  deps: PodcastQueueDeps,
-  episodes: PodcastQueueEpisodeInput[],
-): Promise<PodcastQueueOutcome> {
-  const results: PodcastQueueEpisodeResult[] = []
-  const failures: PodcastQueueOutcome['failures'] = []
-  let cancelled = false
-  let done = 0
-  for (const episode of episodes) {
-    if (deps.isCancelled()) {
-      cancelled = true
-      break
-    }
-    deps.onEvent?.({ phase: 'episode-start', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length })
-    try {
-      if (await deps.hasExisting(episode.chapterId)) {
-        done += 1
-        results.push({ chapterId: episode.chapterId, title: episode.title, status: 'cached' })
-        deps.onEvent?.({ phase: 'cached', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length })
-        continue
-      }
-      const out = await deps.generate(episode.chapterId, episode.title)
-      done += 1
-      results.push({ chapterId: episode.chapterId, title: episode.title, status: 'done', artifactId: out.artifactId, ...(out.audioPath ? { audioPath: out.audioPath } : {}) })
-      deps.onEvent?.({ phase: 'done', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length })
-    } catch (error) {
-      // 取消时抛出的中止不是「这一章失败」：停止队列，别把它记成 failure。
-      if (deps.isCancelled()) {
-        cancelled = true
-        break
-      }
-      const message = error instanceof Error ? error.message : String(error)
-      done += 1
-      failures.push({ chapterId: episode.chapterId, title: episode.title, message })
-      results.push({ chapterId: episode.chapterId, title: episode.title, status: 'failed', error: message })
-      deps.onEvent?.({ phase: 'failed', chapterId: episode.chapterId, title: episode.title, done, total: episodes.length, error: message })
-    }
-  }
-  return { cancelled, results, failures }
-}
-
-/** 主进程侧的对白分段：只服务音频合成与段级重做，口径与渲染层 `parseListenScript` 保持「A/B 行 + 折行拼接」。 */
-export interface PodcastSegment {
-  speaker: 'A' | 'B' | null
-  text: string
-}
-
-const PODCAST_SPEAKER_LINE = /^\s*(?:[-*]\s*)?(?:主持人\s*)?([AB])\s*(?:[（(][^）)]{0,20}[）)])?\s*[：:]\s*(.*)$/
-const PODCAST_SENTENCE_SPLIT = /(?<=[。！？!?；;])/
-
-/**
- * 把播客稿切成可合成的分段。模型输出的折行按续行并入上一段；
- * 非对白行（标题、shownotes、分隔线）不朗读——与渲染层解析的行为一致，
- * 但这里是主进程（音频合成发生在主进程），不能 import 渲染层的 `listen-script`（边界检查会拦）。
- */
-export function podcastSegments(script: string): PodcastSegment[] {
-  const turns: PodcastSegment[] = []
-  let current: PodcastSegment | null = null
-  for (const rawLine of script.replace(/\r\n?/g, '\n').split('\n')) {
-    const line = rawLine.trim().replace(/^[*_`#>]+/, '').replace(/[*_`]+$/, '').trim()
-    // 非对白行：标题、分隔线、shownotes，以及 `（笑）`「[音乐]」这类整行舞台指示——
-    // 与渲染层 `parseListenScript` 的 NON_DIALOGUE_LINE 同口径，不能当折行续句拼进台词。
-    if (
-      !line ||
-      /^[-*_]{3,}$/.test(line) ||
-      /^[#>|（(【\[]/.test(line) ||
-      /^\d+[.、]\s/.test(line) ||
-      /^(本期|参考|嘉宾|时间轴|制作|剪辑|音乐|BGM|片头|片尾|开场|结束|完$|THE END|Shownotes|简介|标题|封面)/i.test(line)
-    ) {
-      continue
-    }
-    const match = PODCAST_SPEAKER_LINE.exec(line)
-    if (match) {
-      current = { speaker: match[1] === 'A' ? 'A' : 'B', text: (match[2] ?? '').trim() }
-      turns.push(current)
-      continue
-    }
-    if (!current) continue
-    const joiner = /[A-Za-z0-9]$/.test(current.text) && /^[A-Za-z0-9]/.test(line) ? ' ' : ''
-    current.text = current.text ? `${current.text}${joiner}${line}` : line
-  }
-  const segments: PodcastSegment[] = []
-  for (const turn of turns) {
-    if (!turn.text) continue
-    for (const sentence of splitForSpeech(turn.text)) {
-      segments.push({ speaker: turn.speaker, text: sentence })
-    }
-  }
-  return segments
-}
-
-/** 句级切分 + 超长硬切：`synthesizeTts` 单段上限 2000 字，超了要切开而不是整段抛错。 */
-function splitForSpeech(text: string): string[] {
-  const cleaned = text.replace(/^[#>\s*\-+]+/g, '').replace(/\s+/g, ' ').trim()
-  if (!cleaned) return []
-  const parts = cleaned.split(PODCAST_SENTENCE_SPLIT).map((item) => item.trim()).filter(Boolean)
-  const out: string[] = []
-  for (const part of parts) {
-    if (part.length <= 1_800) {
-      out.push(part)
-      continue
-    }
-    for (let offset = 0; offset < part.length; offset += 1_800) out.push(part.slice(offset, offset + 1_800))
-  }
-  return out
-}
-
 /**
  * 段级重做：只重写对白稿中的**一个说话轮次**，上下文带上相邻轮次以保持衔接，
  * 并带上本章读薄稿/卡片作为事实来源（复用章节上下文，不重发全书）。
@@ -1428,6 +837,7 @@ export async function regeneratePodcastSegment(args: {
   return `${match[1] === 'A' ? 'A' : 'B'}：${text}`
 }
 
+/** 查找 PDF 页面渲染脚本路径。 */
 function findPdfPageScript(): string {
   const resources = (process as unknown as { resourcesPath?: string }).resourcesPath
   const candidates = [

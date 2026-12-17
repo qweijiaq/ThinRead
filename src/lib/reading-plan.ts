@@ -3,6 +3,7 @@ import type { ChapterMeta, ReadingPlanDay } from '../../shared/types.js'
 /** 中文深读大致按每分钟 400 字估算，只用于排计划，不做精确阅读速度承诺。 */
 export const CHARS_PER_MINUTE = 400
 
+/** 生成阅读计划的本地日期键。 */
 export function readingPlanDateKey(date = new Date()): string {
   const safe = Number.isNaN(date.getTime()) ? new Date() : date
   return `${safe.getFullYear()}-${String(safe.getMonth() + 1).padStart(2, '0')}-${String(safe.getDate()).padStart(2, '0')}`
@@ -34,6 +35,7 @@ export function addReadingPlanDays(dateKey: string, offset: number): string {
   return readingPlanDateKey(new Date(base.getFullYear(), base.getMonth(), base.getDate() + delta))
 }
 
+/** 根据字符数估算阅读分钟数。 */
 export function readingPlanMinutes(chars: number): number {
   // `chars` 来自 IPC / 导入器的章节统计，运行时可能是 `undefined` / `NaN`。
   // `Math.max(1, NaN)` 仍是 NaN（max 不会把 NaN 当 0），返回值被
@@ -60,6 +62,7 @@ export function buildReadingPlan(
   let chapterIds: string[] = []
   let chars = 0
 
+  /** 将当前累积的章节收尾为一天阅读计划。 */
   function flush(): void {
     if (chapterIds.length === 0) return
     days.push({ date: addReadingPlanDays(startDate, days.length), chapterIds, chars })
@@ -79,6 +82,7 @@ export function buildReadingPlan(
   return days
 }
 
+/** 统计阅读计划中已完成的日期集合。 */
 export function readingPlanDoneDays(days: ReadingPlanDay[], done: string[]): number {
   const finished = new Set(done)
   return days.filter((day) => day.chapterIds.length > 0 && day.chapterIds.every((id) => finished.has(id))).length

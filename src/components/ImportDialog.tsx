@@ -7,6 +7,7 @@ import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
 import { middleTruncate } from '../lib/text-format.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 import type { BookSummary, DoclingProgressEvent, DoclingStatus, HighlightImportResult, OcrJob } from '../../shared/types.js'
 import { Checkbox } from './Checkbox.js'
@@ -51,6 +52,7 @@ function parsePageInput(value: string): number | null | undefined {
   return Number.isInteger(page) && page >= 1 ? page : undefined
 }
 
+/** 渲染导入对话框组件。 */
 export function ImportDialog({
   initialMode = 'file',
   open,
@@ -156,6 +158,7 @@ export function ImportDialog({
   // 旧实现在 document 冒泡阶段另注册了一份，绕过了那些保护：下拉展开时按 Esc 会把整个
   // 导入对话框关掉、已填表单被丢弃；它依赖 busy，还会在每次 busy 变化时重挂监听。
   const dialogRef = useDialogFocus<HTMLDivElement>(open, () => { if (!busy) onClose() }, 'button')
+  const overlayClose = useOverlayClose(() => { if (!busy) onClose() })
   /**
    * 所有互斥入口共用一个「有导入在进行」判定。
    * `busy`（文件/文本/网页/划线/OCR）与 `opdsBusy`（OPDS 浏览/搜索/导入）原本互不感知，
@@ -165,6 +168,7 @@ export function ImportDialog({
   const importing = busy || opdsBusy !== null
   if (!open) return null
 
+  /** 选择文件。 */
   async function chooseFile(): Promise<void> {
     if (importing) return
     setBusy(true)
@@ -212,6 +216,7 @@ export function ImportDialog({
     }
   }
 
+  /** 选择扫描PDF。 */
   async function chooseScannedPdf(): Promise<void> {
     if (importing) return
     // null = 留空，undefined = 非法输入；不能用 `startPage && ...` 判断，0/NaN 都是 falsy。
@@ -247,6 +252,7 @@ export function ImportDialog({
     }
   }
 
+  /** 同步Readwise。 */
   async function syncReadwise(): Promise<void> {
     if (importing) return
     setBusy(true)
@@ -261,6 +267,7 @@ export function ImportDialog({
     }
   }
 
+  /** 恢复OCR。 */
   async function resumeOcr(job: OcrJob): Promise<void> {
     if (importing) return
     setBusy(true)
@@ -278,6 +285,7 @@ export function ImportDialog({
     }
   }
 
+  /** 选择高亮。 */
   async function chooseHighlights(): Promise<void> {
     if (importing) return
     setBusy(true)
@@ -292,6 +300,7 @@ export function ImportDialog({
     }
   }
 
+  /** 选择微信高亮。 */
   async function chooseWechatHighlights(): Promise<void> {
     if (importing) return
     setBusy(true)
@@ -306,6 +315,7 @@ export function ImportDialog({
     }
   }
 
+  /** 查询 OPDS 目录并处理浏览状态与错误。 */
   async function browseOpds(): Promise<void> {
     if (!opdsUrl.trim() || importing) return
     setOpdsBusy('list')
@@ -322,6 +332,7 @@ export function ImportDialog({
     }
   }
 
+  /** 搜索OPDS。 */
   async function searchOpds(): Promise<void> {
     if (!opdsSearchTemplate || !opdsQuery.trim() || importing) return
     setOpdsBusy('search')
@@ -371,6 +382,7 @@ export function ImportDialog({
     }
   }
 
+  /** 加载更多OPDS。 */
   async function loadMoreOpds(): Promise<void> {
     if (!opdsNext || importing) return
     setOpdsBusy('more')
@@ -390,6 +402,7 @@ export function ImportDialog({
     }
   }
 
+  /** 导入OPDS。 */
   async function importOpds(entry: InputOpdsEntry): Promise<void> {
     if (importing) return
     setOpdsBusy(entry.url)
@@ -404,6 +417,7 @@ export function ImportDialog({
     }
   }
 
+  /** 导入文本。 */
   async function importText(): Promise<void> {
     if (!text.trim() || importing) return
     setBusy(true)
@@ -423,6 +437,7 @@ export function ImportDialog({
     }
   }
 
+  /** 导入URL。 */
   async function importUrl(): Promise<void> {
     if (!url.trim() || importing) return
     setBusy(true)
@@ -463,7 +478,7 @@ export function ImportDialog({
   )
 
   return (
-    <div className="modal-backdrop import-backdrop" onMouseDown={() => !busy && onClose()}>
+    <div className="modal-backdrop import-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="import-modal"

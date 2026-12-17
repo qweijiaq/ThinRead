@@ -37,6 +37,7 @@ function newSyntheticNoteId(): string {
   return uuid ? `quote:${uuid}` : `quote:${Date.now().toString(36)}-${syntheticNoteSeq}`
 }
 
+/** 压缩空白并裁剪文本用于分享展示。 */
 function flatten(value: string): string {
   return value.replace(/\s+/g, ' ').trim()
 }
@@ -115,6 +116,7 @@ function toShareNote(
   }
 }
 
+/** 将书库笔记转换为分享卡片所需的笔记结构。 */
 function libraryNoteToShareNote(note: LibraryNote): ShareNote {
   return toShareNote(note, note.bookTitle, note.chapterTitle)
 }

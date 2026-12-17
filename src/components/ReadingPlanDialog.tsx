@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { BookSummary, ChapterMeta, ReadingPlanRecord } from '../../shared/types.js'
 import { t, getLocale, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
+import { formatCharCount } from '../lib/format-count.js'
 import { getDailyGoal } from '../lib/preferences.js'
 import {
   buildReadingPlan,
@@ -18,7 +19,7 @@ import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { Checkbox } from './Checkbox.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Select } from './Select.js'
-import { SkeletonBlock } from './Skeleton.js'
+import { LoadingStatus } from './Skeleton.js'
 
 interface ReadingPlanDialogProps {
   book: BookSummary
@@ -28,35 +29,28 @@ interface ReadingPlanDialogProps {
 
 const MINUTE_OPTIONS = [15, 20, 30, 45, 60, 90]
 
-function formatChars(value: number): string {
-  if (getLocale() === 'en') {
-    return value >= 10000 ? `${(value / 1000).toFixed(1)}k chars` : `${value.toLocaleString()} chars`
-  }
-  if (value >= 10000) {
-    const wan = value / 10000
-    return `${wan >= 100 ? Math.round(wan) : wan.toFixed(1)}${t(' 万字')}`
-  }
-  return `${value.toLocaleString()}${t(' 字')}`
-}
-
+/** 生成阅读计划每日的展示标题。 */
 function planDayLabel(index: number, date: string): string {
   const day = getLocale() === 'en' ? `Day ${index + 1}` : `${t('第 ')}${index + 1}${t(' 天')}`
   return date === readingPlanDateKey() ? `${day} · ${t('今天')}` : `${day} · ${date.slice(5).replace('-', '/')}`
 }
 
+/** 生成每日阅读量与时长的摘要文案。 */
 function planDayMeta(count: number, chars: number): string {
   const minutes = readingPlanMinutes(chars)
   if (getLocale() === 'en') return `${count} ${count === 1 ? 'chapter' : 'chapters'} · ${minutes} min`
   return `${count} ${t('节')} · ${t('约')} ${minutes} ${t('分钟')}`
 }
 
+/** 生成阅读计划的整体摘要文案。 */
 function planSummary(chars: number, days: number, doneDays: number): string {
   if (getLocale() === 'en') {
-    return `${formatChars(chars)} · about ${days} ${days === 1 ? 'day' : 'days'} · ${doneDays} done`
+    return `${formatCharCount(chars)} · about ${days} ${days === 1 ? 'day' : 'days'} · ${doneDays} done`
   }
-  return `${t('共')} ${formatChars(chars)} · ${t('约')} ${days} ${t('天')} · ${t('已完成')} ${doneDays} ${t('天')}`
+  return `${t('共')} ${formatCharCount(chars)} · ${t('约')} ${days} ${t('天')} · ${t('已完成')} ${doneDays} ${t('天')}`
 }
 
+/** 从计划记录中提取提交用的输入字段。 */
 function planInput(plan: ReadingPlanRecord): ReadingPlanRecord {
   return {
     bookId: plan.bookId,
@@ -69,6 +63,7 @@ function planInput(plan: ReadingPlanRecord): ReadingPlanRecord {
   }
 }
 
+/** 渲染阅读计划对话框组件。 */
 export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanDialogProps): JSX.Element {
   useLocale()
   const [chapters, setChapters] = useState<ChapterMeta[] | null>(null)
@@ -157,6 +152,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     .sort((a, b) => a - b)
     .map((minutes) => ({ value: String(minutes), label: `${minutes} ${t('分钟')}` }))
 
+  /** 持久化数据。 */
   async function persist(next: ReadingPlanRecord): Promise<boolean> {
     const seq = ++writeSeqRef.current
     setSaving(true)
@@ -175,6 +171,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     }
   }
 
+  /** 变更分钟。 */
   function changeMinutes(value: string): void {
     const minutes = Number(value)
     if (!chapters || !plan || !Number.isFinite(minutes) || minutes <= 0 || minutes === dailyMinutes) return
@@ -201,6 +198,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     })
   }
 
+  /** 切换章节。 */
   function toggleChapter(chapterId: string): void {
     if (!plan) return
     const wasDone = done.has(chapterId)
@@ -219,6 +217,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
     })
   }
 
+  /** 清空计划。 */
   async function clearPlan(): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('清除阅读计划'),
@@ -258,17 +257,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
         </div>
 
         {loading ? (
-          <div className="dialog-skeleton" role="status" aria-busy="true">
-            <span className="sr-only">{t('正在生成计划…')}</span>
-            <div className="dialog-skeleton-row" aria-hidden="true">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <SkeletonBlock key={index} className="sk-plan-stat" />
-              ))}
-            </div>
-            {Array.from({ length: 3 }).map((_, index) => (
-              <SkeletonBlock key={index} className="sk-plan-day" />
-            ))}
-          </div>
+          <LoadingStatus label={t('正在生成计划…')} />
         ) : error ? (
           <div className="inline-error" role="alert">
             <span>{error}</span>
@@ -350,7 +339,7 @@ export function ReadingPlanDialog({ book, onOpenChapter, onClose }: ReadingPlanD
                             <Button type="button" className="text-button" onClick={() => onOpenChapter(chapterId)}>
                               {chapter.title}
                             </Button>
-                            <span className="muted">{formatChars(chapter.chars)}</span>
+                            <span className="muted">{formatCharCount(chapter.chars)}</span>
                           </li>
                         )
                       })}

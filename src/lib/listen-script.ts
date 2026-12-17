@@ -23,10 +23,12 @@ const STAGE_DIRECTION = /(?:[（(]\s*(?:笑|笑声|停顿|掌声|音乐|镜头|�
 /** `（A）`/`[B]` 这种音色标记同样要求括号内只有标记本身。 */
 const SPEAKER_ASIDE = /(?:[（(]\s*[ABＡＢ]\s*[）)]|[\[【]\s*[ABＡＢ]\s*[\]】])/gi
 
+/** 规范化说话人。 */
 function normalizeSpeaker(value: string): 'A' | 'B' {
   return value.toUpperCase() === 'Ａ' || value.toUpperCase() === 'A' ? 'A' : 'B'
 }
 
+/** 清理口语文本。 */
 function cleanSpokenText(value: string): string {
   return value
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -55,6 +57,7 @@ function cleanSpokenText(value: string): string {
 const NON_DIALOGUE_LINE =
   /^(?:#{1,6}\s|[-*_]{3,}$|\||>|[-*+]\s|\d+\.\s|[（(【\[]|本期|参考|嘉宾|时间轴|制作|剪辑|音乐|BGM|片头|片尾|开场|结束|完$|THE END|Shownotes|简介|标题|封面)/i
 
+/** 判断续段。 */
 function isContinuation(line: string): boolean {
   if (NON_DIALOGUE_LINE.test(line)) return false
   if (SPEAKER_LINE.test(line)) return false
@@ -91,6 +94,7 @@ function isRoleDescriptionCandidate(line: string): boolean {
 function roleDescriptionLines(lines: string[]): Set<number> {
   const result = new Set<number>()
   let run: number[] = []
+  /** 将连续的角色行区间标记为角色描述。 */
   const flush = (): void => {
     if (run.length >= 2) for (const index of run) result.add(index)
     run = []
@@ -153,6 +157,7 @@ function detectNamedSpeakers(lines: string[]): string[] {
   return names.length >= 2 ? names.slice(0, 6) : []
 }
 
+/** 清理说话人行。 */
 function cleanSpeakerLine(value: string): string {
   return value.trim().replace(/^[*_`]+/, '').replace(/[*_`]+$/, '').trim()
 }
@@ -168,6 +173,7 @@ function joinContinuation(previous: string, next: string): string {
     : `${previous}${next}`
 }
 
+/** 拆分句子。 */
 function splitSentences(value: string): string[] {
   const parts = value
     .split(/(?<=[。！？!?；;])/)

@@ -154,3 +154,14 @@ export function messageOf(error: unknown): string {
   }
   return getLocale() === 'zh' ? message : t(message)
 }
+
+/**
+ * 「用户取消」与「真失败」必须分开：取消走中性提示，失败才是红色错误。
+ * 主进程用文案表示取消（AbortError、limiter/retry 的「请求已取消」、book-compose 的「合并已取消」），
+ * 经 IPC 转上来还会带 `Error invoking remote method ...` 前缀，所以同时看 name 与 message。
+ */
+export function isCancellationError(err: unknown): boolean {
+  if (err instanceof Error && err.name === 'AbortError') return true
+  const message = (err instanceof Error ? err.message : String(err)).toLowerCase()
+  return message.includes('取消') || message.includes('cancel') || message.includes('abort')
+}

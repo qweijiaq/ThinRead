@@ -12,6 +12,7 @@ const MAX_BYTES = 250 * 1024 * 1024
 /** 目录 XML 的上限：只有条目清单，正常远小于 1MB，留 8MB 足够宽松。 */
 const MAX_CATALOG_BYTES = 8 * 1024 * 1024
 
+/** 校验 OPDS 地址为合法的 HTTP(S) URL。 */
 function assertHttp(url: string): URL {
   const parsed = new URL(url)
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -20,6 +21,7 @@ function assertHttp(url: string): URL {
   return parsed
 }
 
+/** 格式化的。 */
 function formatOf(type: string, href: string): 'EPUB' | 'PDF' | '其他' {
   const value = `${type} ${href}`.toLowerCase()
   if (value.includes('epub')) return 'EPUB'
@@ -56,6 +58,7 @@ const EBOOK_MIME_TO_EXTENSION: Record<string, '.epub' | '.pdf'> = {
 /** 明确不是电子书的类型：登录页/错误页/CAPTCHA 返回 200 + text/html 时不能硬当 EPUB 解析。 */
 const NON_EBOOK_MIME = /^(?:text\/|image\/|audio\/|video\/|application\/(?:json|javascript|xhtml\+xml|xml)\b)/
 
+/** 根据 MIME 与目录链接推断下载文件扩展名。 */
 function extensionFor(type: string, target: URL, catalogFormat?: OpdsEntry['format']): '.epub' | '.pdf' {
   const mime = (type.split(';')[0] ?? '').trim().toLowerCase()
   const known = EBOOK_MIME_TO_EXTENSION[mime]
@@ -87,6 +90,7 @@ function allowsCredentialInClear(target: URL): boolean {
   return false
 }
 
+/** 根据 OPDS 认证配置生成请求头。 */
 function authHeader(target: URL, auth?: OpdsAuth): Record<string, string> {
   if (!auth?.username && !auth?.password) return {}
   if (!allowsCredentialInClear(target)) {
@@ -97,6 +101,7 @@ function authHeader(target: URL, auth?: OpdsAuth): Record<string, string> {
   return { Authorization: `Basic ${Buffer.from(`${auth.username ?? ''}:${auth.password ?? ''}`).toString('base64')}` }
 }
 
+/** 生成 OPDS 文件过大提示文案。 */
 function oversizeMessage(): string {
   return `这个文件超过 ${Math.floor(MAX_BYTES / (1024 * 1024))}MB，暂不导入。`
 }

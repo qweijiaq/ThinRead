@@ -92,6 +92,7 @@ export function listBooksMissingOriginalFile(
 /** 文本类格式在导入时保留的原始文件（与 `source.txt` 同目录）。老数据没有，返回 null。 */
 const TEXT_DOCUMENT_ORIGINAL_EXTENSIONS = ['.docx', '.html', '.htm', '.md', '.markdown'] as const
 
+/** 查找已保存文本类文档的原始文件。 */
 async function findTextDocumentOriginal(
   storedPath: string,
 ): Promise<{ path: string; extension: (typeof TEXT_DOCUMENT_ORIGINAL_EXTENSIONS)[number] } | null> {
@@ -109,10 +110,12 @@ async function findTextDocumentOriginal(
   return null
 }
 
+/** 将解析后的章节拼接为完整文本文档。 */
 function parsedDocumentText(parsed: { chapters: NewChapter[] }): string {
   return parsed.chapters.map((chapter) => `# ${chapter.title}\n\n${chapter.text}`).join('\n\n')
 }
 
+/** 根据导入选项过滤参考文献章节。 */
 function withoutReferenceChapters(
   chapters: NewChapter[],
   options: ImportBookOptions,
@@ -122,6 +125,7 @@ function withoutReferenceChapters(
   return filtered.length > 0 ? filtered : chapters
 }
 
+/** 导入书籍文件。 */
 export async function importBookFile(
   sourcePath: string,
   dataDir: string,
@@ -297,6 +301,7 @@ async function persistParsedBook(
   )
 }
 
+/** 重新解析书籍文件并更新章节数据。 */
 export async function reparseBookFile(
   record: {
     format: BookFormat
@@ -309,6 +314,7 @@ export async function reparseBookFile(
   onDoclingProgress?: (progress: DoclingProgress) => void,
   signal?: AbortSignal,
 ): Promise<{ title: string; author: string; chapters: NewChapter[] }> {
+  /** 对解析结果做参考文献剥离等收尾处理。 */
   const finish = (parsed: { title: string; author: string; chapters: NewChapter[] }) => ({
     ...parsed,
     chapters: options.skipReferences
@@ -397,6 +403,7 @@ export async function reparseBookFile(
   })
 }
 
+/** 导入高亮条目。 */
 export async function importHighlightEntries(
   entries: HighlightEntry[],
   dataDir: string,
@@ -407,8 +414,10 @@ export async function importHighlightEntries(
   const books: BookSummary[] = []
   let highlights = 0
   const existingBooks = options.mergeExisting ? listBooks() : []
+  /** 生成书名与作者匹配用的规范化键。 */
   const titleKey = (value: string): string =>
     value.toLowerCase().replace(/\s+/g, '').replace(/[“”"'‘’「」『』（）()【】\[\]…—–\-·、，,。.；;：:！!？?《》<>]/g, '')
+  /** 在已有书籍中查找与标题作者匹配的记录。 */
   const findExisting = (title: string, author: string): BookSummary | null => {
     const wanted = titleKey(title)
     const candidates = existingBooks.filter((book) => titleKey(book.title) === wanted)
@@ -423,6 +432,7 @@ export async function importHighlightEntries(
     return candidates.find((book) => titleKey(book.author) === wantedAuthor) ?? null
   }
 
+  /** 添加笔记。 */
   const addNotes = (bookId: string, chapterId: string | null, groupEntries: typeof entries): number => {
     const drafts: NoteDraft[] = []
     for (const entry of groupEntries) {
@@ -447,6 +457,7 @@ export async function importHighlightEntries(
     return drafts.length
   }
 
+  /** 将一组高亮摘录组装为笔记正文。 */
   const bodyFor = (group: (typeof groups)[number]): string =>
     group.entries
       .map((entry, index) => {
@@ -506,6 +517,7 @@ export async function importHighlightEntries(
   return { books, highlights }
 }
 
+/** 导入高亮文件。 */
 export async function importHighlightsFile(
   sourcePath: string,
   dataDir: string,
@@ -520,6 +532,7 @@ export async function importHighlightsFile(
   return importHighlightEntries(entries, dataDir, options)
 }
 
+/** 导入扫描PDF。 */
 export async function importScannedPdf(
   sourcePath: string,
   dataDir: string,
@@ -544,6 +557,7 @@ export async function importScannedPdf(
   }
 }
 
+/** 导入文本书籍。 */
 export async function importTextBook(input: TextImportInput, dataDir: string): Promise<BookSummary> {
   const text = input.text.replace(/\r\n?/g, '\n').trim()
   if (text.length < 20) throw new Error('至少输入一段可阅读的正文。')
@@ -584,6 +598,7 @@ function sanitizeImportedChapters(chapters: NewChapter[]): NewChapter[] {
   )
 }
 
+/** 导入URL书籍。 */
 export async function importUrlBook(
   rawUrl: string,
   dataDir: string,

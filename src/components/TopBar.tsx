@@ -44,6 +44,7 @@ interface TopBarProps {
 /** 精简模式轻提示只出现一次：写过这个键之后不再提示（与 `reading-notes-*` 其它偏好同前缀）。 */
 const CORE_HINT_KEY = 'reading-notes-core-hint-done'
 
+/** 渲染顶部栏组件。 */
 export function TopBar({
   section, activeView, onSection, onStats, onTrash, onCollapse, collapsed, onDeepRead,
   book,
@@ -69,7 +70,9 @@ export function TopBar({
   onRenameBook,
   onboardingOpen = false,
 }: TopBarProps): JSX.Element {
-  useLocale()
+  const locale = useLocale()
+  const query = locale === 'en' ? '(min-width: 1920px)' : '(min-width: 1680px)'
+  const [wide, setWide] = useState(() => window.matchMedia(query).matches)
   const [moreOpen, setMoreOpen] = useState(false)
   const moreRef = useRef<HTMLDivElement | null>(null)
   /**
@@ -90,9 +93,11 @@ export function TopBar({
 
   useEffect(() => {
     if (!moreOpen) return
+    /** 处理指针按下事件。 */
     function onPointerDown(event: PointerEvent): void {
       if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false)
     }
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       if (event.key === 'Escape') {
         setMoreOpen(false)
@@ -128,6 +133,18 @@ export function TopBar({
    */
   const otherViewActive = notesActive || mapActive || labActive || composeActive || contentActive
   const fullNav = !coreMode
+  const inlineTools = fullNav && wide
+  useEffect(() => {
+    const media = window.matchMedia(query)
+    /** 更新数据。 */
+    const update = () => {
+      setWide(media.matches)
+      setMoreOpen(false)
+    }
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [query])
   /**
    * 精简模式提示只在书架页给，且要等引导弹窗关掉：阅读器里正文才是主角，
    * 同一屏再叠一条「入口去哪了」的气泡只会分散注意力（首次打开示例书时三条系统提示同屏）。
@@ -147,6 +164,7 @@ export function TopBar({
   }, [showCoreHint])
 
   const rail = Boolean(onSection && (activeView !== 'reader' || !book))
+  /** 渲染顶部导航栏的单个图标按钮项。 */
   function item(icon: IconName, label: string, action: () => void, active = false): JSX.Element {
     return <Button type="button" className="rail-link" aria-current={active ? 'page' : undefined}
       aria-label={label} title={label} onClick={action}>
@@ -168,16 +186,20 @@ export function TopBar({
             <Icon name="search" /><span>{t('搜索')}</span><kbd aria-hidden="true" />
           </Button>
           <nav aria-label={t('主要导航')} className="rail-links">
+            <span className="rail-group-label">{t('阅读')}</span>
             {item('home', t('首页'), () => onSection?.('home'), activeView === 'reader' && section === 'home')}
             {item('shelf', t('书架'), onLibrary, activeView === 'reader' && section === 'books')}
-            {item('notes', t('笔记库'), onNotes, notesActive)}
             {item('heart', t('收藏'), () => onSection?.('favorites'), activeView === 'reader' && section === 'favorites')}
-            <hr />
-            {fullNav && item('map', t('知识地图'), onMap, mapActive)}
-            {fullNav && item('lab', t('AI 工作台'), onLab, labActive)}
-            {fullNav && item('content', t('AI 内容库'), onContent, contentActive)}
+            <span className="rail-group-label">{t('记录')}</span>
+            {item('notes', t('笔记库'), onNotes, notesActive)}
             {book && item('compose', t('成书'), onCompose, composeActive)}
             {onStats && item('stats', t('阅读统计'), onStats, activeView === 'stats' || activeView === 'weekly')}
+            {fullNav && <>
+              <span className="rail-group-label">{t('工具')}</span>
+              {item('map', t('知识地图'), onMap, mapActive)}
+              {item('lab', t('AI 工作台'), onLab, labActive)}
+              {item('content', t('AI 内容库'), onContent, contentActive)}
+            </>}
           </nav>
           <div className="rail-bottom">
             {onTrash && item('trash', t('最近删除'), onTrash)}
@@ -187,21 +209,10 @@ export function TopBar({
         </aside>
       )}
       {!rail && <div className="topbar-left">
-        <span
-          className="wordmark"
-          onClick={onLibrary}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              onLibrary()
-            }
-          }}
-        >
+        <Button type="button" className="wordmark" onClick={onLibrary}>
           <Icon name="formatEpub" size={20} />
           {t('页边')}
-        </span>
+        </Button>
         {book || otherViewActive ? (
           <>
             <span className="topbar-divider" />
@@ -213,7 +224,7 @@ export function TopBar({
                   type="button"
                   className="topbar-book topbar-book-button"
                   onClick={onRenameBook}
-                  title={t('重命名书名')}
+                  title={book.title + ' · ' + t('重命名书名')}
                 >
                   {book.title}
                 </Button>
@@ -235,7 +246,7 @@ export function TopBar({
         {book && onDeepRead && <Button type="button" className="ghost-button small" onClick={onDeepRead}>
           <Icon name="formatEpub" size={14} />{t('深度阅读')}
         </Button>}
-        {fullNav ? (
+        {inlineTools ? (
           <Button
             type="button"
             className={`ghost-button small${contentActive ? ' is-active' : ''}`}
@@ -266,7 +277,7 @@ export function TopBar({
           <Icon name="notes" size={14} />
           {t('笔记库')}
         </Button>
-        {fullNav ? (
+        {inlineTools ? (
           <Button
             type="button"
             className={`ghost-button small${mapActive ? ' is-active' : ''}`}
@@ -277,7 +288,7 @@ export function TopBar({
             {t('知识地图')}
           </Button>
         ) : null}
-        {fullNav ? (
+        {inlineTools ? (
           <Button
             type="button"
             className={`ghost-button small${labActive ? ' is-active' : ''}`}
@@ -289,7 +300,7 @@ export function TopBar({
           </Button>
         ) : null}
         </>}
-        {coreMode ? (
+        {coreMode || (!rail && !inlineTools) ? (
           <div className="topbar-more" ref={moreRef}>
             <Button
               type="button"
@@ -348,17 +359,19 @@ export function TopBar({
                 >
                   {t('AI 工作台')}
                 </Button>
-                <span className="topbar-more-sep" aria-hidden="true" />
-                <Button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMoreOpen(false)
-                    onToggleCoreMode(false)
-                  }}
-                >
-                  {t('显示全部功能')}
-                </Button>
+                {coreMode && <>
+                  <span className="topbar-more-sep" aria-hidden="true" />
+                  <Button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      onToggleCoreMode(false)
+                    }}
+                  >
+                    {t('显示全部功能')}
+                  </Button>
+                </>}
               </div>
             ) : null}
           </div>
@@ -373,7 +386,7 @@ export function TopBar({
         <Button
           type="button"
           className={`model-pill${settings?.demo ? ' demo' : ''}`}
-          title={settings?.demo ? t('当前是演示模式，点击配置真实模型') : t('当前模型，点击配置')}
+          title={modelLabel + ' · ' + (settings?.demo ? t('当前是演示模式，点击配置真实模型') : t('当前模型，点击配置'))}
           onClick={onSettings}
         >
           <span className="model-dot" />

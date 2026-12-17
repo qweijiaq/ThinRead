@@ -79,6 +79,7 @@ function count(text: string): {
   return { cjk, kana, hangul, cyrillic, latin, other: Math.max(0, letters - cjk - kana - hangul - cyrillic - latin) }
 }
 
+/** 检测书籍语言。 */
 export function detectBookLanguage(texts: string[]): BookLanguageInfo {
   let cjk = 0
   let kana = 0

@@ -30,6 +30,7 @@ export interface PublicationsState {
   setSeries(contentId: string, seriesNo: number | null, seriesDate: string | null): Promise<ContentSeries | null>
 }
 
+/** 封装发表相关的状态与副作用。 */
 export function usePublications(enabled = true): PublicationsState {
   const [loading, setLoading] = useState(enabled)
   const [error, setError] = useState<string | null>(null)

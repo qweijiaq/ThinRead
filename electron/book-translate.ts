@@ -48,6 +48,7 @@ export interface BookTranslationRunResult {
   cancelled: boolean
 }
 
+/** 判断翻译。 */
 function hasTranslation(chapter: ReturnType<typeof getChapter>): boolean {
   // 旧版纯文本译文没有结构；全书翻译时顺手升级成保留标题/表格的 HTML。
   if (!chapter.translatedHtml?.trim()) return false
@@ -108,6 +109,7 @@ export async function runBookTranslation(args: {
   const failed: BookTranslationRunResult['failed'] = []
   const partial: BookTranslationRunResult['partial'] = []
 
+  /** 上报整本翻译的单章进度。 */
   const emit = (chapterId: string, title: string, message?: string): void => {
     args.onProgress?.({
       chapterId,
@@ -129,6 +131,7 @@ export async function runBookTranslation(args: {
     }
   }
 
+  /** 并发工作循环：逐章执行整本翻译。 */
   const worker = async (): Promise<void> => {
     while (!args.signal.aborted) {
       const index = cursor++

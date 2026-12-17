@@ -5,6 +5,9 @@ import {
   type Publication,
   type PublishPlatform,
 } from '../../shared/types.js'
+import { calendarStamp } from '../../shared/calendar-date.js'
+
+export { calendarStamp }
 
 /**
  * 发表台账的纯逻辑：徽标内容、逾期判定、平台分布。
@@ -17,19 +20,13 @@ import {
 /** 内容库徽标最多列几个平台缩写，超出用计数收尾（一行里挤 5 个以上缩写读不出东西）。 */
 export const PLATFORM_BADGE_LIMIT = 3
 
+/** 解析日历日期。 */
 function parseCalendarDate(value: string | null | undefined): number | null {
   if (typeof value !== 'string') return null
   const text = value.trim()
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null
   const time = new Date(`${text}T00:00:00`).getTime()
   return Number.isNaN(time) ? null : time
-}
-
-/** 本地日历日 `YYYY-MM-DD`（与 `src/lib/export.ts` 的 `todayStamp()` 同形，这里接受任意 Date）。 */
-export function calendarStamp(date: Date = new Date()): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${date.getFullYear()}-${month}-${day}`
 }
 
 /**
@@ -141,18 +138,3 @@ export function platformDistribution(publications: readonly Publication[]): Plat
   )
 }
 
-/** 台账行的悬停/朗读说明：`2026-11-03 · 公众号 · 备注`（平台名由调用方翻译后传入）。 */
-export function publicationDetailLine(item: Publication, translatedLabel: string): string {
-  const parts = [item.publishedAt, translatedLabel]
-  if (item.url) parts.push(item.url)
-  if (item.note) parts.push(item.note)
-  return parts.filter(Boolean).join(' · ')
-}
-
-/** 日期字符串是否可展示（坏值直接显示原文，不渲染成 `Invalid Date`）。 */
-export function displayableDate(value: string | null | undefined): string {
-  if (typeof value !== 'string') return ''
-  const text = value.trim()
-  if (!text) return ''
-  return parseCalendarDate(text) !== null ? text : text.slice(0, 10)
-}

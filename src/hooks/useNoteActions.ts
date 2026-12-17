@@ -225,6 +225,7 @@ export function useNoteActions(options: NoteActionsOptions): NoteActions {
         text: t('笔记已删除，可撤销。'),
         action: {
           label: t('撤销'),
+          /** 处理点击事件。 */
           onClick: () => {
             void bridge
               .restoreNote(noteId)

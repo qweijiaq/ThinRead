@@ -1,12 +1,11 @@
-import type { CSSProperties, JSX } from 'react'
+import type { JSX } from 'react'
 
 import { EMPTY_ILLUSTRATIONS, type Scene, type Shape } from './empty-illustrations.js'
 
-const ACCENT_STYLE: CSSProperties = { stroke: 'var(--accent)' }
-
+/** 渲染形状。 */
 function renderShape(shape: Shape, index: number): JSX.Element {
   const Tag = shape.tag
-  return <Tag key={index} {...shape.attrs} style={shape.accent ? ACCENT_STYLE : undefined} />
+  return <Tag key={index} {...shape.attrs} />
 }
 
 export interface EmptyIllustrationProps {
@@ -14,6 +13,7 @@ export interface EmptyIllustrationProps {
   size?: number
 }
 
+/** 渲染空插图组件。 */
 export function EmptyIllustration({ scene, size = 96 }: EmptyIllustrationProps): JSX.Element {
   return (
     <svg

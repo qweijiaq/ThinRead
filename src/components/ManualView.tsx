@@ -18,6 +18,7 @@ interface ManualViewProps {
   onBack(): void
 }
 
+/** 从手册 Markdown 中提取二级标题作为目录。 */
 function tocFrom(markdown: string): string[] {
   return [...markdown.matchAll(/^##\s+(.+)$/gm)]
     .map((match) => match[1]!.trim())
@@ -49,6 +50,7 @@ function sectionsFrom(markdown: string): Array<{ heading: string; body: string }
   })
 }
 
+/** 渲染手册视图组件。 */
 export function ManualView({ onBack }: ManualViewProps): JSX.Element {
   useLocale()
   const contentRef = useRef<HTMLDivElement>(null)
@@ -71,6 +73,7 @@ export function ManualView({ onBack }: ManualViewProps): JSX.Element {
     return headings.filter((heading) => matched.has(heading) || normalizeKeyword(heading).includes(keyword))
   }, [headings, sections, keyword])
 
+  /** 滚动到手册中指定标题对应的锚点。 */
   function jump(heading: string): void {
     const target = headingSlug(heading)
     const nodes = contentRef.current?.querySelectorAll('h2')

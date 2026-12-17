@@ -402,52 +402,6 @@
   cursor: default;
 }
 
-.notes-skeleton {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-6);
-}
-.skeleton-card {
-  display: grid;
-  gap: 10px;
-  min-height: 110px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--white);
-}
-.skeleton-card span {
-  display: block;
-  height: 10px;
-  border-radius: 6px;
-  background: linear-gradient(90deg, var(--paper-3) 0%, var(--paper-2) 45%, var(--paper-3) 90%);
-  background-size: 220% 100%;
-  animation: skeleton-sweep 1.5s var(--ease-out) infinite;
-}
-.skeleton-card span:first-child {
-  width: 40%;
-  height: 12px;
-}
-.skeleton-card span:nth-child(2) {
-  width: 84%;
-}
-.skeleton-card span:nth-child(3) {
-  width: 62%;
-}
-@keyframes skeleton-sweep {
-  from {
-    background-position: 120% 0;
-  }
-  to {
-    background-position: -120% 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .skeleton-card span {
-    animation: none;
-  }
-}
-
 /* ─── 笔记编辑：标签与自动保存提示 ──────────────────────── */
 
 .note-tags-input {

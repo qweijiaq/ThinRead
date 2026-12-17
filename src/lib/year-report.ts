@@ -107,6 +107,7 @@ function dayYear(key: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key.slice(0, 4) : null
 }
 
+/** 将阅读秒数格式化为年度报告时长文案。 */
 function duration(seconds: number): string {
   const minutes = Math.round(seconds / 60)
   if (minutes < 1) return `${minutes} ${t('分钟')}`
@@ -141,6 +142,7 @@ function sampleDeterministic<T>(items: T[], count: number, idOf: (item: T) => st
   return sorted.slice(0, count)
 }
 
+/** 过滤空行并截断为指定行数。 */
 function clipLines(lines: string[]): string[] {
   return lines.filter((line) => line.trim()).slice(0, MAX_SLIDE_LINES)
 }
@@ -204,7 +206,9 @@ export function buildYearReport(input: YearReportInput, year: number): YearRepor
   if (!validYear) warnings.push(t('年份无效，年度报告没有内容。'))
   const yearStr = validYear ? String(year) : ''
 
+  /** 判断日期字符串是否属于目标年份。 */
   const inYear = (value: string | null | undefined): boolean => Boolean(value) && (value as string).startsWith(`${yearStr}-`)
+  /** 判断 ISO 日期字符串是否属于目标年份。 */
   const yearOfIso = (value: string | null | undefined): boolean => isoYear(value) === yearStr && yearStr !== ''
 
   // —— 书：读完 / 今年翻过 ——

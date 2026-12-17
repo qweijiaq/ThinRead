@@ -31,6 +31,7 @@ export function createLimiter(limit: number): AiLimiter {
   let activeCount = 0
   const waiters: Array<() => void> = []
 
+  /** 构造释放。 */
   function makeRelease(): () => void {
     let released = false
     return () => {
@@ -44,6 +45,7 @@ export function createLimiter(limit: number): AiLimiter {
 
   return {
     active: () => activeCount,
+    /** 按并发限制排队获取执行许可。 */
     acquire(signal?: AbortSignal) {
       if (signal?.aborted) return Promise.reject(new Error('请求已取消'))
       if (activeCount < max) {
@@ -51,11 +53,13 @@ export function createLimiter(limit: number): AiLimiter {
         return Promise.resolve(makeRelease())
       }
       return new Promise<() => void>((resolve, reject) => {
+        /** 处理中断事件。 */
         const onAbort = (): void => {
           const index = waiters.indexOf(waiter)
           if (index >= 0) waiters.splice(index, 1)
           reject(new Error('请求已取消'))
         }
+        /** 执行等待队列中的下一个请求。 */
         const waiter = (): void => {
           signal?.removeEventListener('abort', onAbort)
           activeCount += 1
@@ -91,6 +95,7 @@ const configuredConcurrency = concurrencyFromEnv()
  * 申请并发位时再写，且只写一次。
  */
 let concurrencyNoted = false
+/** 首次动态调整并发数时输出调试提示。 */
 function noteConcurrencyAdjustment(): void {
   if (concurrencyNoted) return
   concurrencyNoted = true
@@ -107,6 +112,7 @@ const innerLimiter = createLimiter(configuredConcurrency.limit)
 
 export const aiLimiter: AiLimiter = {
   active: innerLimiter.active,
+  /** 使用限流器获取执行许可。 */
   acquire(signal?: AbortSignal) {
     noteConcurrencyAdjustment()
     return innerLimiter.acquire(signal)

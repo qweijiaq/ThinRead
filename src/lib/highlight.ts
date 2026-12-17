@@ -72,6 +72,7 @@ function languageIdOf(label: string): string | null {
 
 let hljsPromise: Promise<HLJSApi> | null = null
 
+/** 加载高亮器。 */
 function loadHighlighter(): Promise<HLJSApi> {
   if (!hljsPromise) {
     hljsPromise = Promise.all([

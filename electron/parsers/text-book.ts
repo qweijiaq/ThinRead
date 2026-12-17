@@ -37,15 +37,18 @@ export interface ChapterSplitOptions {
   skipReferences?: boolean
 }
 
+/** 判断参考文献标题。 */
 export function isReferenceHeading(text: string): boolean {
   return REFERENCE_HEADING_PATTERN.test(text.replace(/^#{1,4}\s+/, '').replace(/\s+/g, ' ').trim())
 }
 
+/** 判断标题。 */
 export function isHeading(line: string): boolean {
   const text = line.trim()
   return text.length >= 2 && text.length <= 90 && HEADING_PATTERN.test(text)
 }
 
+/** 清理标题。 */
 export function cleanHeading(line: string): string {
   return line.trim().replace(/^#{1,4}\s+/, '').trim()
 }
@@ -63,6 +66,7 @@ export function splitTextIntoChapters(
   let skippingReferences = false
   let skippedChars = 0
 
+  /** 将当前行收尾为一个章节并校验长度。 */
   const flush = (): void => {
     const content = body.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
     if (content.length < 20) return
@@ -113,6 +117,7 @@ export function splitTextIntoChapters(
   return chapters
 }
 
+/** 渲染文本节点集合为章节 HTML。 */
 function sectionHtml($: cheerio.CheerioAPI, nodes: unknown[]): { html: string; text: string } {
   const container = $('<div></div>')
   for (const node of nodes) container.append($(node as never).clone())
@@ -120,11 +125,13 @@ function sectionHtml($: cheerio.CheerioAPI, nodes: unknown[]): { html: string; t
   return { html: sanitizeChapterHtml(html), text: htmlToText(html) }
 }
 
+/** 从 HTML 标签名解析标题级别。 */
 function headingLevel(tag: string): number | null {
   const match = /^h([1-6])$/.exec(tag)
   return match ? Number(match[1]) : null
 }
 
+/** 规范化标题。 */
 function normalizeTitle(value: string): string {
   return value.replace(/\s+/g, ' ').trim().toLowerCase()
 }
@@ -197,6 +204,7 @@ export function chaptersFromHtml(
   let skippingUntil: number | null = null
   let skippedChars = 0
 
+  /** 将当前节点收尾为一个 HTML 章节。 */
   const flush = (): void => {
     if (nodes.length === 0) return
     const section = sectionHtml($, nodes)
@@ -207,6 +215,7 @@ export function chaptersFromHtml(
     nodes = []
   }
 
+  /** 遍历 HTML 节点树并拆分为独立章节。 */
   const walk = (node: unknown): void => {
     const tag = String((node as { tagName?: string }).tagName ?? '').toLowerCase()
     const level = headingLevel(tag)

@@ -1,9 +1,22 @@
-import { Button, TextArea } from './Controls.js'
+import { BookComposeView } from './BookComposeView.js'
+import {
+  composeDegradedNotice,
+  COMPOSE_HISTORY_LIMIT,
+  estimateComposeRequests,
+  readComposeDegradation,
+  selectComposeHistory } from '../lib/compose-estimate.js'
+
+
+export { composeDegradedNotice, readComposeDegradation, selectComposeHistory } from '../lib/compose-estimate.js'
+export type { ComposeDegradation } from '../lib/compose-estimate.js'
+
+
 import { isFreshJobError } from '../lib/task-status.js'
 import { bridge } from '../lib/bridge.js'
+import { isCancellationError } from '../lib/errors.js'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
-import { countUnit, t, useLocale } from '../lib/i18n.js'
+import {  t, useLocale } from '../lib/i18n.js'
 import type {
   AiJobSnapshot,
   BookComposeOptions,
@@ -20,19 +33,19 @@ import type {
 } from '../../shared/types.js'
 import { onContentCurrent } from '../lib/content-events.js'
 import { confirmDialog, confirmOptionDialog } from './ConfirmDialog.js'
-import { CompareModelDialog } from './CompareModelDialog.js'
-import { PublishDialog } from './PublishDialog.js'
-import { Select } from './Select.js'
-import { TextDiffDialog } from './TextDiffDialog.js'
+
+
+
+
 import { contentToMarkdown } from '../lib/content-view.js'
-import { EMPTY_GENERATION, parseComposeArtifact, versionLabel, type GenerationView } from '../lib/book-compose.js'
+import { EMPTY_GENERATION, parseComposeArtifact, type GenerationView } from '../lib/book-compose.js'
 import { costAmountText, costRangeLabel, estimateRequestCostRange, usageCost } from '../lib/ai-cost.js'
 import type { SettingsView } from '../../shared/types.js'
 import { todayStamp } from '../lib/export.js'
-import { BOOK_GENRE_OPTIONS, bookGenreLabel } from '../lib/genres.js'
-import { GlossaryTip } from './GlossaryTip.js'
-import { NextStepBar } from './NextStepBar.js'
-import { Markdown } from './Markdown.js'
+import {  bookGenreLabel } from '../lib/genres.js'
+
+
+
 
 /**
  * 成书合并的展示常量（#224）。
@@ -43,99 +56,6 @@ import { Markdown } from './Markdown.js'
  * 界面把请求数高报了近一倍，用户按这个数字判断要不要合并，估多少都会白担心。
  * 理想做法是由主进程通过 shared 暴露这些参数，`shared/` 不在本轮改动边界内。
  */
-const COMPOSE_BATCH_CHARS = 12_000
-/** 输出目标比例：`tight` = 精炼版（55%），`full` = 完整版（82%）。 */
-const COMPOSE_OUTPUT_RATIO: Record<BookComposeOptions['length'], number> = { tight: 0.55, full: 0.82 }
-/** 与主进程 `outputTarget()` 的下限对齐：极短的书也至少给到 1500 字。 */
-const COMPOSE_MIN_OUTPUT_CHARS = 1_500
-/** 历史版本下拉一次取多少条（与 `listContent` 调用处一致，提出来免得两处漂移）。 */
-const COMPOSE_HISTORY_LIMIT = 40
-
-/**
- * 成稿降级信息（`electron/ai/book-compose.ts` 的 `ComposeQuality`）。
- *
- * `BookComposeResult` 定义在 `shared/types.ts`（本轮改动边界之外），字段没有随主进程一起加，
- * 所以这里按结构从 IPC 返回值 / 落库 JSON 里读，而不是依赖类型。`src/lib/book-compose.ts`
- * 的 `parseComposeArtifact` 会把未知字段丢掉，因此历史版本要直接读 artifact 原文。
- */
-export interface ComposeDegradation {
-  degraded: boolean
-  reason: string
-}
-
-function parseJsonRecord(raw: string): unknown {
-  try {
-    return JSON.parse(raw) as unknown
-  } catch {
-    // 旧版本存的是纯 Markdown，不是 JSON：按「没有降级信息」处理。
-    return null
-  }
-}
-
-export function readComposeDegradation(source: unknown): ComposeDegradation {
-  const record = typeof source === 'string' ? parseJsonRecord(source) : source
-  if (!record || typeof record !== 'object' || Array.isArray(record)) return { degraded: false, reason: '' }
-  const row = record as { degraded?: unknown; degradedReason?: unknown }
-  if (row.degraded !== true) return { degraded: false, reason: '' }
-  const reason = typeof row.degradedReason === 'string' ? row.degradedReason.trim() : ''
-  return { degraded: true, reason }
-}
-
-/**
- * 历史版本下拉的取数：只认成稿 scope（`book:<id>`）。
- * 模型对比稿写在 `compare:book:<id>`，既不能当当前稿覆盖编辑器，也不该混进版本列表。
- */
-export function selectComposeHistory(items: LabArtifact[], scope: string): LabArtifact[] {
-  return items.filter((artifact) => artifact.scope === scope)
-}
-
-/** 降级提示文案：主进程没给出原因时也要说清楚「这份成稿有内容没被整理过」。 */
-export function composeDegradedNotice(degradation: ComposeDegradation): string {
-  if (!degradation.degraded) return ''
-  return degradation.reason || '部分章节内容是原样回退的，没有经过改写'
-}
-
-/**
- * 合并请求次数估算。
- *
- * 口径对齐主进程 `splitBatches()`：章节按顺序装进上限为 `COMPOSE_BATCH_CHARS` 的批次，
- * 装不下就另起一批；单章本身超限时主进程会切段，这里按长度同样切分。最后再加一次
- * 汇总精修的请求。只是估算，不参与真正的请求构造。
- */
-function estimateComposeRequests(chapterChars: number[]): number {
-  let batches = 0
-  let size = 0
-  for (const chars of chapterChars) {
-    let remaining = Math.max(0, chars)
-    do {
-      const part = Math.min(remaining, COMPOSE_BATCH_CHARS)
-      if (batches === 0 || size + part > COMPOSE_BATCH_CHARS) {
-        batches += 1
-        size = 0
-      }
-      size += part
-      remaining -= part
-    } while (remaining > 0)
-  }
-  return Math.max(1, batches + 1)
-}
-
-/** 输出字数目标（与主进程 `outputTarget()` 同一算法：比例 + 1_500 字下限）。 */
-function composeOutputTarget(sourceChars: number, length: BookComposeOptions['length']): number {
-  return Math.max(COMPOSE_MIN_OUTPUT_CHARS, Math.round(sourceChars * COMPOSE_OUTPUT_RATIO[length]))
-}
-
-/**
- * 「用户取消」与「真失败」必须分开：取消要走中性提示，失败才是红色错误。
- * 主进程目前用文案表示取消（electron/ai/book-compose.ts 的「合并已取消」、limiter/retry 的「请求已取消」），
- * 这里按已知形态归类，不再只匹配单一字面量；彻底的做法是让主进程返回结构化错误码（boundary 外，另行处理）。
- */
-function isCancellationError(err: unknown): boolean {
-  if (err instanceof Error && err.name === 'AbortError') return true
-  const message = (err instanceof Error ? err.message : String(err)).toLowerCase()
-  return message.includes('取消') || message.includes('cancel') || message.includes('abort')
-}
-
 interface BookComposeProps {
   book: BookSummary
   chapters: ChapterMeta[]
@@ -145,8 +65,10 @@ interface BookComposeProps {
   onOpenXhsBook(): void
   onSplitBook(): void
   compareModels?: string[]
+  onDirtyChange?(dirty: boolean): void
 }
 
+/** 渲染书籍成书组件。 */
 export function BookCompose({
   book,
   chapters,
@@ -156,6 +78,7 @@ export function BookCompose({
   onOpenXhsBook,
   onSplitBook,
   compareModels = [],
+  onDirtyChange,
 }: BookComposeProps): JSX.Element {
   useLocale()
   const visible = useMemo(() => chapters.filter((chapter) => !chapter.hidden), [chapters])
@@ -231,15 +154,43 @@ export function BookCompose({
   const composeRef = useRef<(force?: boolean) => Promise<void>>(async () => {})
   /** 自动合并的延时任务：卸载或换书时要在 cleanup 里清掉。 */
   const autoComposeTimerRef = useRef<number | null>(null)
+  /** Cmd/Ctrl+S：保存当前修改为新版本，走最近一次渲染的闭包。 */
+  const saveShortcutRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     composeOptionsRef.current = composeOptions
   }, [composeOptions])
 
   useEffect(() => {
+    saveShortcutRef.current = () => {
+      if (dirty && busyAction === null) void saveArticle()
+    }
+  })
+
+  useEffect(() => {
+    /** 处理键盘快捷键事件。 */
+    function onKey(event: KeyboardEvent): void {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        saveShortcutRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
     dirtyRef.current = dirty
     editingRef.current = editing
   }, [dirty, editing])
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+
+  useEffect(() => {
+    return () => onDirtyChange?.(false)
+  }, [onDirtyChange])
 
   useEffect(() => {
     setSelection({ start: 0, end: 0, text: '' })
@@ -378,6 +329,7 @@ export function BookCompose({
   // 成书合并任务保存在主进程：切走再回来时重新接上进度或结果。
   useEffect(() => {
     let cancelled = false
+    /** 将成书任务快照同步为界面状态。 */
     const apply = (job: AiJobSnapshot | null, announce: boolean): void => {
       if (!job) return
       if (job.status === 'running') {
@@ -546,6 +498,7 @@ export function BookCompose({
     composeRef.current = compose
   })
 
+  /** 触发整本书 AI 排版。 */
   async function formatBook(): Promise<void> {
     const result = await confirmOptionDialog({
       title: t('整本 AI 排版'),
@@ -594,6 +547,7 @@ export function BookCompose({
     setFormatProgress(null)
   }
 
+  /** 切换书籍题材并同步更新。 */
   async function changeGenre(next: BookGenre): Promise<void> {
     const previous = genre
     setGenre(next)
@@ -606,6 +560,7 @@ export function BookCompose({
     }
   }
 
+  /** 逐章生成整本书的笔记内容。 */
   async function generateBook(
     onlyMissing: boolean,
     options?: { skipConfirm?: boolean },
@@ -620,6 +575,7 @@ export function BookCompose({
     }
   }
 
+  /** 确认后启动整本书生成任务。 */
   async function runGenerateBook(
     onlyMissing: boolean,
     options?: { skipConfirm?: boolean },
@@ -658,6 +614,7 @@ export function BookCompose({
     return true
   }
 
+  /** 取消整本书生成任务。 */
   async function cancelGeneration(): Promise<void> {
     autoComposeRef.current = false
     try {
@@ -670,8 +627,9 @@ export function BookCompose({
     setGeneration((current) => ({ ...current, running: false }))
   }
 
+  /** 将已生成的章节合成为整本书稿。 */
   async function compose(force = false): Promise<void> {
-    // 双击「一键成稿」「重新合并全文」时，同一帧里 `composing` 读到的还是旧值 false，
+    // 双击「生成整本书稿」「重新合并全文」时，同一帧里 `composing` 读到的还是旧值 false，
     // 单靠 state 挡不住，会并发发起两次合并、token 费用直接翻倍。
     if (composeLockRef.current || (!force && generatedChapters === 0)) return
     composeLockRef.current = true
@@ -710,6 +668,7 @@ export function BookCompose({
     }
   }
 
+  /** 取消整本成书任务。 */
   async function cancelCompose(): Promise<void> {
     try {
       await bridge.cancelBookCompose({ bookId: book.id })
@@ -723,6 +682,7 @@ export function BookCompose({
     setComposeProgress(null)
   }
 
+  /** 切换到指定版本的成书稿。 */
   async function selectVersion(id: string): Promise<void> {
     if (id === selectedVersion) return
     if (dirty) {
@@ -780,10 +740,12 @@ export function BookCompose({
     }
   }
 
+  /** 保存文章。 */
   async function saveArticle(): Promise<void> {
     await persistArticleVersion(t('修改已保存为新版本。'))
   }
 
+  /** 调用模型重写当前选中的文本。 */
   async function rewriteSelection(): Promise<void> {
     const text = selection.text.trim()
     if (text.length < 20) {
@@ -817,6 +779,7 @@ export function BookCompose({
     }
   }
 
+  /** 应用区块重写。 */
   function applySectionRewrite(): void {
     if (!sectionRewrite) return
     const next = `${article.slice(0, sectionRewrite.start)}${sectionRewrite.after}${article.slice(sectionRewrite.end)}`
@@ -827,6 +790,7 @@ export function BookCompose({
     setNotice(t('已应用按段改写；保存后会成为新版本。'))
   }
 
+  /** 调用指定模型进行结果比较。 */
   async function compareWithModel(model: string): Promise<void> {
     setCompareBusy(true)
     setCompareError(null)
@@ -848,11 +812,13 @@ export function BookCompose({
     }
   }
 
+  /** 恢复选中版本。 */
   async function restoreSelectedVersion(): Promise<void> {
     if (!selectedIsHistorical) return
     await persistArticleVersion(t('已恢复为当前版本。'))
   }
 
+  /** 复制文章。 */
   async function copyArticle(): Promise<void> {
     if (!article.trim()) return
     setBusyAction('copy')
@@ -867,6 +833,7 @@ export function BookCompose({
     }
   }
 
+  /** 导出Markdown。 */
   async function exportMarkdown(): Promise<void> {
     if (!article.trim()) return
     setBusyAction('markdown')
@@ -884,6 +851,7 @@ export function BookCompose({
     }
   }
 
+  /** 构建分享HTML。 */
   async function buildShareHtml(): Promise<string> {
     const { bookDescription, buildBookBlogHtml } = await import('../lib/blog-export.js')
     const { renderPublishCover } = await import('../lib/publish-cover.js')
@@ -902,6 +870,7 @@ export function BookCompose({
     })
   }
 
+  /** 导出HTML。 */
   async function exportHtml(): Promise<void> {
     if (!article.trim()) return
     setBusyAction('html')
@@ -918,6 +887,7 @@ export function BookCompose({
     }
   }
 
+  /** 导出PDF。 */
   async function exportPdf(): Promise<void> {
     if (!article.trim()) return
     setBusyAction('pdf')
@@ -934,6 +904,7 @@ export function BookCompose({
     }
   }
 
+  /** 一键依次生成缺失章节并完成成书。 */
   async function oneClick(): Promise<void> {
     if (composeLockRef.current || generateLockRef.current || composing || generation.running || loadingNotes) return
     if (missing > 0) {
@@ -942,7 +913,7 @@ export function BookCompose({
       oneClickLockRef.current = true
       try {
         const confirmed = await confirmDialog({
-          title: t('一键成稿'),
+          title: t('生成整本书稿'),
           message: `${t('本次会先补')} ${missing} ${t('节读薄稿，然后自动合并全文；章节生成和合并都会消耗 token，长书可能持续十几分钟。建议先跑一章确认质量。')}`,
           confirmLabel: t('继续生成'),
         })
@@ -968,6 +939,7 @@ export function BookCompose({
 
   useEffect(() => {
     if (!shareMenuOpen) return
+    /** 处理指针按下事件。 */
     function onPointerDown(event: PointerEvent): void {
       const node = shareMenuRef.current
       if (!node) return
@@ -980,591 +952,7 @@ export function BookCompose({
 
   const progressPercent = generation.total > 0 ? Math.round((generation.done / generation.total) * 100) : 0
 
-  return (
-    <main className="compose-view">
-      <div className="compose-head fade-up">
-        <div>
-          <Button type="button" className="text-button muted" onClick={onBack}>
-            {t('← 回到阅读')}
-          </Button>
-          <h1>{book.title}</h1>
-          <p>
-            {t(bookGenreLabel(genre))} · {visible.length} {countUnit(visible.length, t('节'), t('节一'))} · {t('已生成')} {generatedChapters} {countUnit(generatedChapters, t('节'), t('节一'))} · {totalCards} {countUnit(totalCards, t('张卡片'), t('张卡片一'))}
-            {sourceChars > 0 ? ` · ${t('读薄稿')} ${sourceChars.toLocaleString()} ${t('字')}` : ''}
-          </p>
-        </div>
-        <div className="compose-head-actions">
-          <Button className="ghost-button small" aria-pressed={sourceMode} disabled={!source}
-            onClick={() => {
-              setChaptersCollapsed(false)
-              if (!sourceMode && result) setEditing(true)
-              setSourceMode(value => !value)
-            }}>{sourceMode ? t('章节管理') : t('对照写作')}</Button>
-          <Button
-            type="button"
-            className="ghost-button small"
-            onClick={() => setChaptersCollapsed((value) => !value)}
-            aria-pressed={chaptersCollapsed}
-          >
-            {chaptersCollapsed ? t('展开章节') : t('收起章节')}
-          </Button>
-          <Button type="button" className="ghost-button small" onClick={onSplitBook}>
-            {t('拆分本书')}
-          </Button>
-          {/*
-            「分享与导出」收拢入口：原来头部（分享这本书 / 小红书图文）与成稿结果区
-            （发布包 / 分享卡 / 小红书图文）各有一套同义按钮，同一个动作能在两处点到、
-            名字还不一样。现在只剩这一个 primary 入口，菜单里按动作列出四项；
-            没有成稿时「发布包」置灰（它导出的就是右栏那份 markdown）。
-          */}
-          <div className="reader-more" ref={shareMenuRef}>
-            <Button
-              type="button"
-              className="primary-button small"
-              aria-haspopup="menu"
-              aria-expanded={shareMenuOpen}
-              onClick={() => setShareMenuOpen((value) => !value)}
-            >
-              {t('分享与导出')}
-            </Button>
-            {shareMenuOpen ? (
-              <div className="reader-more-menu" role="menu" aria-label={t('分享与导出')}>
-                <Button
-                  type="button"
-                  role="menuitem"
-                  title={t('把书名和关键卡片做成一张图')}
-                  onClick={() => {
-                    closeShareMenu()
-                    onShareBook()
-                  }}
-                >
-                  <span className="reader-more-icon">〰</span>
-                  <span>{t('分享卡')}</span>
-                </Button>
-                <Button
-                  type="button"
-                  role="menuitem"
-                  title={t('整本书的多张竖版图文')}
-                  onClick={() => {
-                    closeShareMenu()
-                    onOpenXhsBook()
-                  }}
-                >
-                  <span className="reader-more-icon">▤</span>
-                  <span>{t('小红书图文')}</span>
-                </Button>
-                <Button
-                  type="button"
-                  role="menuitem"
-                  disabled={!result}
-                  title={result ? t('index.html、封面与上传说明') : t('先合并出成稿，才能导出发布包')}
-                  onClick={() => {
-                    closeShareMenu()
-                    setPublishOpen(true)
-                  }}
-                >
-                  <span className="reader-more-icon">⤓</span>
-                  <span>{t('发布包')}</span>
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </div>
+  const viewProps = { applySectionRewrite, article, book, busyAction, cancelCompose, cancelFormat, cancelGeneration, cardsByChapter, changeGenre, chaptersCollapsed, closeShareMenu, compareBusy, compareDiff, compareError, compareModels, compareOpen, compareWithModel, compose, composeCostText, composeOptions, composeProgress, composeSpentText, composing, condensedByChapter, copyArticle, degradedNotice, dirty, editing, editor, error, exportHtml, exportMarkdown, exportPdf, formatBook, formatProgress, formatResult, formatting, generateBook, generateCostText, generatedChapters, generation, generationResult, genre, history, loadingNotes, mergeRequests, missing, notes, notice, onBack, onOpenChapter, onOpenXhsBook, onShareBook, onSplitBook, oneClick, original, pendingChars, progressPercent, publishOpen, restoreSelectedVersion, result, rewriteSelection, rewriting, saveArticle, sectionRewrite, selectVersion, selectedIsHistorical, selectedVersion, selection, setArticle, setChaptersCollapsed, setCompareDiff, setCompareOpen, setComposeOptions, setDirty, setEditing, setPublishOpen, setSectionRewrite, setSelection, setShareMenuOpen, setSourceId, setSourceMode, shareMenuOpen, shareMenuRef, source, sourceChars, sourceMode, totalCards, visible }
+  return <BookComposeView vm={viewProps} />
 
-      {error ? <div className="inline-error" role="alert">{error}</div> : null}
-      {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
-
-      <div className={`compose-grid${chaptersCollapsed ? ' is-chapters-collapsed' : ''}`}>
-        <section className="compose-chapters fade-up" style={{ animationDelay: '50ms' }}>
-          {sourceMode && source ? <div className="compose-sources">
-            <Select value={source.id} ariaLabel={t('章节')} options={visible.map(item => ({ value: item.id, label: item.title }))}
-              searchable={visible.length > 8} onChange={setSourceId} />
-            <div key={source.id} className="source-text" tabIndex={0}>{original}</div>
-            <h3>{t('本章笔记')}</h3>
-            <div className="source-notes">
-              {!notes.some(note => note.chapterId === source.id) && <p>{t('本章暂无笔记')}</p>}
-              {notes.filter(note => note.chapterId === source.id).map(note => {
-                const text = note.content || note.quote || note.title
-                return <div key={note.id}>
-                  <p>{text.replace(/^#{1,6}\s+/, '')}</p>
-                  {result && <Button className="text-button" disabled={!editing || composing || !!sectionRewrite}
-                    onClick={() => {
-                      const pos = editor.current?.selectionEnd ?? article.length
-                      const quote = '\n\n' + text + '\n\n'
-                      setArticle(article.slice(0, pos) + quote + article.slice(pos))
-                      setDirty(true)
-                      requestAnimationFrame(() => {
-                        editor.current?.focus()
-                        editor.current?.setSelectionRange(pos + quote.length, pos + quote.length)
-                      })
-                    }}>{t('插入文稿')}</Button>}
-                </div>
-              })}
-            </div>
-          </div> : <>
-          <div className="compose-section-head">
-            <div>
-              <h2>{t('整本生成')}</h2>
-              <p>{t('逐章读薄，保留人工修改；已有读薄稿的章节默认跳过。')}</p>
-            </div>
-            <span className="compose-stat">{generatedChapters}/{visible.length}</span>
-          </div>
-
-          <div className="compose-generate-actions">
-            <Button
-              type="button"
-              className="primary-button"
-              onClick={() => void generateBook(true)}
-              disabled={generation.running || loadingNotes || missing === 0}
-            >
-              {generation.running ? t('生成中…') : missing > 0 ? `${t('生成未完成章节')} · ${missing}` : t('全部章节已生成')}
-            </Button>
-            <Button
-              type="button"
-              className="ghost-button"
-              onClick={() => void generateBook(false)}
-              disabled={generation.running || visible.length === 0}
-            >
-              {t('整本重新生成')}
-            </Button>
-            <Button
-              type="button"
-              className="ghost-button"
-              onClick={() => void formatBook()}
-              disabled={formatting || generation.running || visible.length === 0}
-            >
-              {formatting ? t('整本排版中…') : t('整本 AI 排版')}
-            </Button>
-          </div>
-
-          {generation.running || generation.status ? (
-            <div className="compose-progress-card">
-              <div className="compose-progress-head">
-                <span>
-                  {generation.running ? t('正在生成') : t('上次生成')}
-                  {generation.total > 0 ? ` · ${generation.done}/${generation.total}` : ''}
-                </span>
-                {generation.running ? (
-                  <Button type="button" className="text-button muted" onClick={() => void cancelGeneration()}>
-                    {t('取消')}
-                  </Button>
-                ) : null}
-              </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
-              </div>
-              <p className="compose-progress-line">
-                {generation.title ? `${generation.title}${generation.message ? ` · ${generation.message}` : ''}` : generation.message}
-              </p>
-              {generationResult && !generationResult.cancelled ? (
-                <p className="compose-progress-line">
-                  {t('新生成')} {generationResult.generated} {t('节')}
-                  {generationResult.existing > 0 ? `${t('，已有读薄稿')} ${generationResult.existing} ${t('节')}` : ''}
-                  {generationResult.skipped > 0 ? `${t('，跳过')} ${generationResult.skipped} ${t('节')}` : ''}
-                  {generationResult.failed.length > 0 ? `${t('，失败')} ${generationResult.failed.length} ${t('节')}` : ''}
-                </p>
-              ) : null}
-              {generationResult?.failed.length ? (
-                <details className="compose-failures">
-                  <summary>{t('查看失败章节')}</summary>
-                  <ul>
-                    {generationResult.failed.map((item) => (
-                      <li key={item.chapterId}>
-                        <strong>{item.title}</strong>
-                        <span>{item.message}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-            </div>
-          ) : null}
-
-          {formatting || formatProgress || formatResult ? (
-            <div className="compose-progress-card">
-              <div className="compose-progress-head">
-                <span>
-                  {t('整本 AI 排版')}
-                  {formatProgress && formatProgress.total > 0 ? ` · ${formatProgress.done}/${formatProgress.total}` : ''}
-                </span>
-                {formatting ? (
-                  <Button type="button" className="text-button muted" onClick={() => void cancelFormat()}>
-                    {t('取消')}
-                  </Button>
-                ) : null}
-              </div>
-              {formatProgress && formatProgress.total > 0 ? (
-                <div className="progress-track">
-                  <div
-                    className="progress-fill"
-                    style={{ width: `${Math.round((formatProgress.done / formatProgress.total) * 100)}%` }}
-                  />
-                </div>
-              ) : null}
-              <p className="compose-progress-line">
-                {formatProgress?.title
-                  ? `${formatProgress.title}${formatProgress.message ? ` · ${formatProgress.message}` : ''}`
-                  : formatProgress?.message || t('正在排版章节')}
-              </p>
-              {formatResult && !formatResult.cancelled ? (
-                <p className="compose-progress-line">
-                  {t('完成')} {formatResult.formatted} {t('节，跳过')} {formatResult.skipped} {t('节')}
-                  {formatResult.failed.length > 0 ? `${t('，失败')} ${formatResult.failed.length} ${t('节')}` : ''}
-                </p>
-              ) : null}
-              {formatResult?.failed.length ? (
-                <details className="compose-failures">
-                  <summary>{t('查看排版失败章节')}</summary>
-                  <ul>
-                    {formatResult.failed.map((item) => (
-                      <li key={item.chapterId}>
-                        <strong>{item.title}</strong>
-                        <span>{item.message}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-            </div>
-          ) : null}
-
-          <div className="compose-chapter-list">
-            {loadingNotes ? <p className="muted">{t('正在读取笔记…')}</p> : null}
-            {visible.map((chapter, index) => {
-              const condensed = condensedByChapter.get(chapter.id)
-              const cards = cardsByChapter.get(chapter.id)?.length ?? 0
-              return (
-                <Button
-                  key={chapter.id}
-                  type="button"
-                  className={`compose-chapter-row${condensed ? ' is-ready' : ''}`}
-                  onClick={() => onOpenChapter(chapter.id)}
-                  title={condensed ? t('打开这一章') : t('打开这一章并生成笔记')}
-                >
-                  <span className="compose-chapter-index">{String(index + 1).padStart(2, '0')}</span>
-                  <span className="compose-chapter-main">
-                    <span className="compose-chapter-title">{chapter.isPart ? `${chapter.title}${t('（篇首页）')}` : chapter.title}</span>
-                    <span className="compose-chapter-meta">
-                      {chapter.partTitle && !chapter.isPart ? `${chapter.partTitle} · ` : ''}
-                      {chapter.chars.toLocaleString()} {t('字')}
-                      {cards > 0 ? ` · ${cards} ${countUnit(cards, t('张卡片'), t('张卡片一'))}` : ''}
-                      {condensed ? ` · ${t('读薄稿')} ${condensed.content.length.toLocaleString()} ${t('字')}` : ''}
-                    </span>
-                  </span>
-                  <span className={`compose-chapter-state${condensed ? ' ready' : ''}`}>
-                    {condensed ? t('已读薄') : t('待生成')}
-                  </span>
-                </Button>
-              )
-            })}
-          </div>
-          </>}
-        </section>
-
-        <section className="compose-article fade-up" style={{ animationDelay: '100ms' }}>
-          <div className="compose-section-head">
-            <div>
-              <h2>{t('整本成稿')}<GlossaryTip term="成书" /></h2>
-              <p>{t('把所有读薄稿合成一篇完整文章，统一语气、补过渡、去掉 AI 味。')}</p>
-            </div>
-            {history.length > 1 ? (
-              <Select
-                className="compose-history"
-                value={selectedVersion}
-                onChange={(value) => void selectVersion(value)}
-                ariaLabel={t('成稿历史')}
-                options={history.map((artifact) => ({ value: artifact.id, label: versionLabel(artifact) }))}
-              />
-            ) : null}
-          </div>
-
-          <div className="compose-options">
-            <label>
-              {t('书籍类型')}
-              <Select
-                value={genre}
-                onChange={(value) => void changeGenre(value as BookGenre)}
-                disabled={composing}
-                ariaLabel={t('书籍类型')}
-                options={BOOK_GENRE_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))}
-              />
-            </label>
-            <label>
-              {t('篇幅')}
-              <Select
-                value={composeOptions.length}
-                onChange={(value) =>
-                  setComposeOptions((current) => ({ ...current, length: value as BookComposeOptions['length'] }))
-                }
-                disabled={composing}
-                ariaLabel={t('篇幅')}
-                options={[
-                  { value: 'tight', label: t('精炼版') },
-                  { value: 'full', label: t('完整版') },
-                ]}
-              />
-            </label>
-            <label>
-              {t('语气')}
-              <Select
-                value={composeOptions.voice}
-                onChange={(value) =>
-                  setComposeOptions((current) => ({ ...current, voice: value as BookComposeOptions['voice'] }))
-                }
-                disabled={composing}
-                ariaLabel={t('语气')}
-                options={[
-                  { value: 'calm', label: t('克制准确') },
-                  { value: 'personal', label: t('读者视角') },
-                  { value: 'sharp', label: t('有判断') },
-                ]}
-              />
-            </label>
-            <Button
-              type="button"
-              className="primary-button"
-              onClick={() => void oneClick()}
-              disabled={composing || generation.running || loadingNotes || generatedChapters + missing === 0}
-              title={t('先补全未生成的章节，再自动合并成一篇')}
-            >
-              {t('一键成稿')}
-            </Button>
-            <Button
-              type="button"
-              className="ghost-button"
-              onClick={() => void compose()}
-              disabled={composing || generatedChapters === 0 || generation.running}
-            >
-              {composing ? t('正在合并…') : result ? t('重新合并全文') : t('只合并已有稿')}
-            </Button>
-          </div>
-
-          {missing > 0 ? (
-            <p className="compose-warning">
-              {t('还有')} {missing} {t('节没有读薄稿；现在合并只会使用已生成的')} {generatedChapters} {t('节。')}
-            </p>
-          ) : null}
-          {missing > 0 && generatedChapters > 0 ? (
-            <p className="compose-resume">
-              {t('已完成')} {generatedChapters} {t('节，还有')} {missing} {t('节未完成。已生成的笔记已经保存在本地，点「生成未完成章节」会从缺口继续，不会重跑已完成章节。')}
-            </p>
-          ) : null}
-          <p className="compose-estimate">
-            {t('预计')} {missing} {t('次章节生成')}
-            {pendingChars > 0 ? ` ${t('（约')} ${pendingChars.toLocaleString()} ${t('字原文）')}` : ''}
-            {generateCostText ? ` · ${t('章节生成预估')} ${generateCostText}` : ''} · {t('合并约')} {mergeRequests} {t('次请求')}
-            {composeCostText ? ` · ${t('合并预估')} ${composeCostText}` : ''}。 {t('实际 token 和费用取决于模型；长书会按章节串行执行，期间可以取消。')}
-          </p>
-          {sourceChars > 0 ? (
-            <p className="compose-target-hint">
-              {t('当前读薄稿')} {sourceChars.toLocaleString()} {t('字')} ·{' '}
-              {composeOptions.length === 'tight'
-                ? `${t('精炼版目标约')} ${composeOutputTarget(sourceChars, 'tight').toLocaleString()} ${t('字')}`
-                : `${t('完整版目标约')} ${composeOutputTarget(sourceChars, 'full').toLocaleString()} ${t('字')}`}
-            </p>
-          ) : null}
-
-          {composing ? (
-            <div className="compose-progress-card">
-              <div className="compose-progress-head">
-                <span>{composeProgress?.message ?? t('正在合并整本书')}</span>
-                <Button type="button" className="text-button muted" onClick={() => void cancelCompose()}>
-                  {t('取消')}
-                </Button>
-              </div>
-              <div className="progress-track">
-                <div
-                  className="progress-fill"
-                  style={{
-                    width: `${
-                      composeProgress && composeProgress.total > 0
-                        ? Math.round((composeProgress.done / composeProgress.total) * 100)
-                        : 12
-                    }%`,
-                  }}
-                />
-              </div>
-            </div>
-          ) : null}
-
-          {result ? (
-            <div className="compose-result">
-              {/* 成书完成后在这里接下一步：下一步该发出去还是再磨一版。 */}
-              <NextStepBar
-                bookId={book.id}
-                input={{
-                  chapterCount: visible.length,
-                  hasCondensed: generatedChapters > 0,
-                  hasCards: totalCards > 0,
-                  hasCompose: true,
-                  hasPublication: false,
-                }}
-                allow={['publish', 'compose', 'open-reader']}
-                onAction={(action) => {
-                  // 全部走本页现有路径：发布台账是既有弹窗，重合并是既有 compose()，
-                  // 「回原文」就是本页左上角那条既有的「回到阅读」。
-                  if (action === 'publish') setPublishOpen(true)
-                  else if (action === 'compose') void compose(true)
-                  else if (action === 'open-reader') onBack()
-                }}
-              />
-              <div className="compose-result-head">
-                <div>
-                  <strong>{result.title}</strong>
-                  <span>
-                    {result.sourceChapters} {t('章 ·')} {result.sourceChars.toLocaleString()} → {result.outputChars.toLocaleString()} {t('字')}
-                    {result.durationMs > 0 ? ` · ${Math.round(result.durationMs / 1000)}s` : ''}
-                    {result.usage?.totalTokens ? ` · ${result.usage.totalTokens.toLocaleString()} tokens` : ''}
-                    {/* 成稿的 token 已在 `result.usage` 里：顺手按同一单价表折成金额，不再只给 token 数。 */}
-                    {composeSpentText ? ` · ${composeSpentText}` : ''}
-                  </span>
-                </div>
-                <div className="compose-result-actions">
-                  <Button
-                    type="button"
-                    className="text-button"
-                    onClick={() => setEditing((value) => !value)}
-                  >
-                    {editing ? t('预览') : t('编辑')}
-                  </Button>
-                  {dirty ? (
-                    <Button
-                      type="button"
-                      className="text-button"
-                      onClick={() => void saveArticle()}
-                      disabled={busyAction === 'save'}
-                    >
-                      {busyAction === 'save' ? t('保存中…') : t('保存修改')}
-                    </Button>
-                  ) : null}
-                  {selectedIsHistorical ? (
-                    <Button
-                      type="button"
-                      className="text-button"
-                      onClick={() => void restoreSelectedVersion()}
-                      disabled={busyAction === 'save'}
-                    >
-                      {busyAction === 'save' ? t('恢复中…') : t('恢复为当前')}
-                    </Button>
-                  ) : null}
-                  {editing && selection.text.trim().length >= 20 ? (
-                    <Button type="button" className="text-button" onClick={() => void rewriteSelection()} disabled={rewriting}>
-                      {rewriting ? t('正在重写…') : t('重写选中')}
-                    </Button>
-                  ) : null}
-                  {compareModels.length > 0 ? (
-                    <Button type="button" className="text-button" onClick={() => setCompareOpen(true)}>
-                      {t('模型对比')}
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-
-              {degradedNotice ? (
-                <p className="compose-warning" role="status">
-                  {degradedNotice}
-                </p>
-              ) : null}
-
-              {editing ? (
-                <>
-                  <TextArea
-                    ref={editor}
-                    className="compose-editor"
-                    value={article}
-                    onChange={(event) => {
-                      setArticle(event.target.value)
-                      setDirty(true)
-                    }}
-                    onSelect={(event) => {
-                      const target = event.currentTarget
-                      const start = target.selectionStart ?? 0
-                      const end = target.selectionEnd ?? 0
-                      setSelection({ start, end, text: target.value.slice(start, end) })
-                    }}
-                    spellCheck={false}
-                  />
-                  <p className="field-hint">
-                    {t('选中一段文字后可以只重写这一段；确认前会先显示差异。')}
-                  </p>
-                </>
-              ) : (
-                <div className="compose-preview">
-                  <Markdown text={article} />
-                </div>
-              )}
-
-              <div className="compose-export-actions">
-                <Button type="button" className="ghost-button small" onClick={() => void copyArticle()} disabled={busyAction === 'copy'}>
-                  {busyAction === 'copy' ? t('已复制') : t('复制全文')}
-                </Button>
-                <Button
-                  type="button"
-                  className="ghost-button small"
-                  onClick={() => void exportMarkdown()}
-                  disabled={busyAction === 'markdown'}
-                >
-                  {busyAction === 'markdown' ? t('导出中…') : t('导出 .md')}
-                </Button>
-                <Button type="button" className="ghost-button small" onClick={() => void exportHtml()} disabled={busyAction === 'html'}>
-                  {busyAction === 'html' ? t('导出中…') : t('导出博客分享页')}
-                </Button>
-                <Button type="button" className="ghost-button small" onClick={() => void exportPdf()} disabled={busyAction === 'pdf'}>
-                  {busyAction === 'pdf' ? t('排版中…') : t('导出排版 PDF')}
-                </Button>
-                {/* 分享类入口统一收进头部那个「分享与导出」菜单，这里只留文件导出动作。 */}
-              </div>
-            </div>
-          ) : (
-            <div className="compose-empty">
-              <p className="compose-empty-title">{t('还没有整本成稿')}</p>
-              <p>
-                {t('先把章节读薄，再合并。合并会把所有读薄稿按主题重排，补上导语和过渡，做一次去 AI 味的润色，输出一篇可以直接发博客的长文。')}
-              </p>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {sectionRewrite ? (
-        <TextDiffDialog
-          title={t('按段重写对比')}
-          before={sectionRewrite.before}
-          after={sectionRewrite.after}
-          applyLabel={t('应用改写')}
-          onApply={applySectionRewrite}
-          onClose={() => setSectionRewrite(null)}
-        />
-      ) : null}
-
-      {compareOpen ? (
-        <CompareModelDialog
-          suggestions={compareModels}
-          busy={compareBusy}
-          error={compareError}
-          onCompare={(model) => void compareWithModel(model)}
-          onClose={() => {
-            if (!compareBusy) setCompareOpen(false)
-          }}
-        />
-      ) : null}
-      {compareDiff ? (
-        <TextDiffDialog
-          title={t('模型对比')}
-          before={compareDiff.before}
-          after={compareDiff.after}
-          onClose={() => setCompareDiff(null)}
-        />
-      ) : null}
-
-      <PublishDialog
-        open={publishOpen}
-        book={book}
-        title={result?.title ?? book.title}
-        markdown={article}
-        onClose={() => setPublishOpen(false)}
-      />
-    </main>
-  )
 }

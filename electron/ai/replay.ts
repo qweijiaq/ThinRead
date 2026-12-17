@@ -19,10 +19,12 @@ interface RecordedResponse {
 
 let originalFetch: typeof globalThis.fetch | null = null
 
+/** 生成回放请求的唯一哈希键。 */
 function requestKey(url: string, method: string, body: string): string {
   return crypto.createHash('sha256').update(`${method}\n${url}\n${body}`).digest('hex')
 }
 
+/** 读取正文。 */
 function readBody(init: Parameters<typeof fetch>[1]): string {
   const body = init?.body
   if (body === undefined || body === null) return ''
@@ -36,6 +38,7 @@ function readBody(init: Parameters<typeof fetch>[1]): string {
   throw new Error(`AI 录制/回放无法读取这种请求体（${kind}），请改用字符串或 Buffer 形式的 body。`)
 }
 
+/** 解析录制数据。 */
 function parseRecorded(raw: string, file: string): RecordedResponse {
   let parsed: unknown
   try {
@@ -54,6 +57,7 @@ function parseRecorded(raw: string, file: string): RecordedResponse {
   return { url: typeof row.url === 'string' ? row.url : '', status: row.status, headers, body: row.body }
 }
 
+/** 构造缺少回放记录的错误。 */
 function missingRecordError(key: string, method: string, url: string): Error {
   return new Error(`没有找到 AI 回放记录：${key}（${method} ${url}）`)
 }
@@ -66,6 +70,7 @@ const UNSAFE_REPLAY_HEADER = /^(content-length|content-encoding|transfer-encodin
 /** `new Response` 不接受这些状态码（null body 状态 / 越界）。 */
 const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304])
 
+/** 解析回放配置中的 HTTP 状态码。 */
 function replayStatus(status: number, file: string): number {
   const value = Math.floor(Number(status))
   if (!Number.isFinite(value) || value < 200 || value > 599 || NULL_BODY_STATUS.has(value)) {
@@ -79,12 +84,14 @@ function isStreamingResponse(response: Response): boolean {
   return (response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')
 }
 
+/** 安装用于录制或回放的 fetch 包装。 */
 export function installFetchReplay(options: { recordDir?: string; replayDir?: string }): void {
   if (!originalFetch) originalFetch = globalThis.fetch
   const base = originalFetch
   const replayDir = options.replayDir ? path.resolve(options.replayDir) : null
   const recordDir = options.recordDir ? path.resolve(options.recordDir) : null
 
+  /** 拦截 fetch 请求并返回录制响应。 */
   const patched = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     // SDK 传入的 method 大小写不固定；统一成大写再参与哈希，否则录制/回放对不上同一个 key。

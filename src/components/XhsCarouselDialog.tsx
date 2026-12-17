@@ -1,3 +1,4 @@
+import { LoadingStatus } from './Skeleton.js'
 import { Button, Field } from './Controls.js'
 import { CloseIcon } from './Icon.js'
 import { bridge } from '../lib/bridge.js'
@@ -76,6 +77,7 @@ interface XhsCarouselDialogProps {
   exportFolderName?: string
 }
 
+/** 渲染小红书轮播对话框组件。 */
 export function XhsCarouselDialog({
   bookId = '',
   bookTitle = '',
@@ -321,6 +323,7 @@ export function XhsCarouselDialog({
     return { total: plan.totalCards, covered: plan.coveredCards, pages: plan.pages.length }
   }, [plan])
 
+  /** 切换作用域。 */
   function switchScope(next: XhsScope): void {
     if (next === scope) return
     setScope(next)
@@ -328,6 +331,7 @@ export function XhsCarouselDialog({
     setTitleTouched(false)
   }
 
+  /** 请求模型为当前内容生成小红书标题建议。 */
   async function suggestTitle(): Promise<void> {
     if (titleBusy || loading) return
     setTitleBusy(true)
@@ -359,6 +363,7 @@ export function XhsCarouselDialog({
     }
   }
 
+  /** 运行覆盖率审计。 */
   async function runCoverageAudit(): Promise<void> {
     if (!plan || plan.cards.length === 0 || auditBusy) return
     const scopeChapters =
@@ -433,6 +438,7 @@ export function XhsCarouselDialog({
     }
   }
 
+  /** 添加缺失项到计划。 */
   function addMissingToPlan(): void {
     if (!audit) return
     const now = new Date().toISOString()
@@ -462,6 +468,7 @@ export function XhsCarouselDialog({
     setNotice(`${t('已把')} ${additions.length} ${t('条补漏加入图文，重新生成预览即可看到。')}`)
   }
 
+  /** 保存全部。 */
   async function saveAll(): Promise<void> {
     if (!plan || plan.totalCards === 0 || previews.length === 0 || busy) return
     setBusy('save-all')
@@ -496,6 +503,7 @@ export function XhsCarouselDialog({
     }
   }
 
+  /** 保存当前。 */
   async function saveCurrent(): Promise<void> {
     const blob = pageBlobsRef.current[index]
     if (!plan || !blob || busy) return
@@ -505,6 +513,7 @@ export function XhsCarouselDialog({
     try {
       const result = await bridge.saveImage(await blobToDataUrl(blob), xhsPageFilename(plan, index, filePrefix))
       if (result.saved) setNotice(`${t('已保存到')} ${result.path}`)
+      else setNotice(t('已取消保存。'))
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -512,6 +521,7 @@ export function XhsCarouselDialog({
     }
   }
 
+  /** 复制当前。 */
   async function copyCurrent(): Promise<void> {
     const blob = pageBlobsRef.current[index]
     if (!blob || busy) return
@@ -570,11 +580,8 @@ export function XhsCarouselDialog({
         <div className="xhs-layout">
           <div className="xhs-preview-pane">
             {loading ? (
-              <div className="xhs-skeleton" role="status" aria-busy="true">
-                <span className="sr-only">{t('正在整理知识点…')}</span>
-                <span className="sk-xhs-frame" aria-hidden="true" />
-                <span className="sk-xhs-line" aria-hidden="true" />
-                <span className="sk-xhs-line short" aria-hidden="true" />
+              <div className="xhs-preview-frame" aria-busy="true">
+                <LoadingStatus label={t('正在整理知识点…')} />
               </div>
             ) : error ? (
               <div className="xhs-empty error-text">{error}</div>
@@ -594,7 +601,7 @@ export function XhsCarouselDialog({
                     type="button"
                     className="ghost-button small"
                     onClick={() => setIndex((current) => Math.max(0, current - 1))}
-                    disabled={index === 0}
+                    disabled={busy !== null || index === 0}
                   >
                     {t('上一张')}
                   </Button>
@@ -605,7 +612,7 @@ export function XhsCarouselDialog({
                     type="button"
                     className="ghost-button small"
                     onClick={() => setIndex((current) => Math.min(previews.length - 1, current + 1))}
-                    disabled={index >= previews.length - 1}
+                    disabled={busy !== null || index >= previews.length - 1}
                   >
                     {t('下一张')}
                   </Button>

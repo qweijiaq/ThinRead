@@ -22,6 +22,7 @@ interface MergeBooksDialogProps {
   onMerged(book: BookSummary): void
 }
 
+/** 渲染合并书籍对话框组件。 */
 export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksDialogProps): JSX.Element | null {
   useLocale()
   // 用数组而不是 Set 记录勾选：界面文案承诺「并入第一本选中的书」，目标书必须按**勾选顺序**决定，
@@ -86,11 +87,13 @@ export function MergeBooksDialog({ open, books, onClose, onMerged }: MergeBooksD
   // 平时合并中不给关（避免「以为取消了、其实还在跑」），但跑超时后必须放行：
   // 结果由 onMerged 异步回传，父组件照样会刷新书架。
   const canClose = !busy || longRunning
+  /** 在允许关闭时触发关闭回调。 */
   function requestClose(): void {
     if (canClose) onClose()
   }
   if (!open) return null
 
+  /** 合并数据。 */
   async function merge(): Promise<void> {
     if (chosen.length < 2 || busy || mergeLockRef.current) return
     // 同步锁：`setBusy(true)` 要等下一次渲染才生效，同帧连点两次会发出两次合并。

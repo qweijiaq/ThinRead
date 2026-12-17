@@ -19,6 +19,7 @@ const MAX_HTML_BYTES = 32 * 1024 * 1024
 const LOAD_TIMEOUT_MS = 30_000
 const PRINT_TIMEOUT_MS = 60_000
 
+/** 为 Promise 增加超时保护。 */
 async function withTimeout<T>(task: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null
   try {

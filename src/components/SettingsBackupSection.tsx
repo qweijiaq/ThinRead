@@ -12,6 +12,7 @@ interface SettingsBackupSectionProps {
   onOpenPath(run: () => Promise<unknown>): void
 }
 
+/** 渲染设置备份区块组件。 */
 export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps): JSX.Element {
   const [backups, setBackups] = useState<BackupInfo[]>([])
   const [backupBusy, setBackupBusy] = useState<string | null>(null)
@@ -20,14 +21,21 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
 
   // 面板随设置对话框打开才挂载：这里的一次拉取即原来「打开设置时刷新备份列表」的效果。
   useEffect(() => {
+    let cancelled = false
     void bridge
       .listBackups()
-      .then(setBackups)
-      .catch((error: unknown) => {
-        setBackupError(error instanceof Error ? error.message : String(error))
+      .then((items) => {
+        if (!cancelled) setBackups(items)
       })
+      .catch((error: unknown) => {
+        if (!cancelled) setBackupError(error instanceof Error ? error.message : String(error))
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
+  /** 构造备份。 */
   async function makeBackup(): Promise<void> {
     if (backupBusy) return
     setBackupBusy('create')
@@ -44,6 +52,7 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
     }
   }
 
+  /** 导出最新备份。 */
   async function exportLatestBackup(): Promise<void> {
     const latest = backups[0]
     if (!latest || backupBusy) return
@@ -60,6 +69,7 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
     }
   }
 
+  /** 导出书库。 */
   async function exportLibrary(): Promise<void> {
     if (backupBusy) return
     setBackupBusy('library-export')
@@ -75,6 +85,7 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
     }
   }
 
+  /** 导入书库。 */
   async function importLibrary(): Promise<void> {
     if (backupBusy) return
     const confirmed = await confirmDialog({
@@ -97,6 +108,7 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
     }
   }
 
+  /** 导出诊断信息。 */
   async function exportDiagnostics(): Promise<void> {
     if (backupBusy) return
     setBackupBusy('diagnostics')
@@ -112,6 +124,7 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
     }
   }
 
+  /** 恢复备份。 */
   async function restoreBackup(item: BackupInfo): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('恢复这个备份'),
@@ -131,6 +144,7 @@ export function SettingsBackupSection({ onOpenPath }: SettingsBackupSectionProps
     }
   }
 
+  /** 移除备份。 */
   async function removeBackup(item: BackupInfo): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('删除备份'),

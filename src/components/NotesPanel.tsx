@@ -13,10 +13,9 @@ import { CompareModelDialog } from './CompareModelDialog.js'
 import { EmptyState } from './EmptyState.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { GlossaryTip } from './GlossaryTip.js'
-import { SparkleIcon } from './Icon.js'
 import { NextStepBar } from './NextStepBar.js'
 import { NoteCard } from './NoteCard.js'
-import { SkeletonBlock } from './Skeleton.js'
+import { LoadingStatus } from './Skeleton.js'
 import { TextDiffDialog } from './TextDiffDialog.js'
 
 interface NotesPanelProps {
@@ -72,6 +71,7 @@ const STAGE_LABEL: Record<string, string> = {
   'expand-cards': '卡片延伸',
 }
 
+/** 汇总笔记生成报告中的降级步骤说明。 */
 function degradedSummary(report: NoteReport): string {
   return (report.degraded ?? [])
     .map((step) => {
@@ -86,6 +86,7 @@ function degradedSummary(report: NoteReport): string {
     .join(' · ')
 }
 
+/** 渲染流式卡片组件。 */
 function StreamingCard({ partial, onCancel }: { partial: GeneratePartial | null; onCancel(): void }): JSX.Element {
   useLocale()
   const progress = partial?.progress
@@ -159,6 +160,7 @@ function StreamingCard({ partial, onCancel }: { partial: GeneratePartial | null;
   )
 }
 
+/** 渲染笔记面板组件。 */
 function NotesPanelImpl({
   chapter,
   bookTitle,
@@ -226,8 +228,10 @@ function NotesPanelImpl({
   const [colorStatus, setColorStatus] = useState<string | null>(null)
   /** 批量配色的 run 令牌：切章/卸载时自增，让在途循环失效（#109）。 */
   const colorRunRef = useRef(0)
+  /** 按颜色筛选笔记列表。 */
   const byColor = (list: Note[]): Note[] =>
     colorFilter === 'all' ? list : list.filter((note) => note.color === colorFilter)
+  /** 返回笔记颜色的本地化标签。 */
   const colorLabel = (color: NoteColor): string =>
     color === 'red' ? t('红') : color === 'yellow' ? t('黄') : color === 'green' ? t('绿') : t('蓝')
   const colorForKind: Record<Note['kind'], NoteColor> = {
@@ -239,6 +243,7 @@ function NotesPanelImpl({
     thought: 'green',
     condensed: 'red',
   }
+  /** 调用模型按笔记类型批量重设颜色。 */
   async function colorByKind(): Promise<void> {
     if (colorBusy) return
     const pending = notes.filter((note) => !note.color)
@@ -250,6 +255,7 @@ function NotesPanelImpl({
     // 笔记，也不会把「配色中 x/y」的进度显示到新章节上（#109）。
     const runId = colorRunRef.current + 1
     colorRunRef.current = runId
+    /** 判断颜色重排请求是否已过期。 */
     const stale = (): boolean => colorRunRef.current !== runId
     setColorBusy(true)
     setColorStatus(null)
@@ -358,9 +364,11 @@ function NotesPanelImpl({
   // 「更多操作」菜单：点外面或按 Esc 收起（与顶栏「更多」同一套做法）。
   useEffect(() => {
     if (!toolsOpen) return
+    /** 处理指针按下事件。 */
     function onPointerDown(event: PointerEvent): void {
       if (!toolsRef.current?.contains(event.target as Node)) setToolsOpen(false)
     }
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       if (event.key === 'Escape') setToolsOpen(false)
     }
@@ -372,6 +380,7 @@ function NotesPanelImpl({
     }
   }, [toolsOpen])
 
+  /** 将压缩稿组装成章节 Markdown。 */
   function markdown(): string {
     if (!condensedNote) return ''
     return buildChapterMarkdown({
@@ -398,6 +407,7 @@ function NotesPanelImpl({
     }, EXPORT_FLASH_MS)
   }
 
+  /** 复制草稿。 */
   async function copyDraft(): Promise<void> {
     if (!condensedNote) return
     setExportError(null)
@@ -409,6 +419,7 @@ function NotesPanelImpl({
     }
   }
 
+  /** 导出草稿。 */
   async function exportDraft(): Promise<void> {
     if (!condensedNote) return
     setExportError(null)
@@ -423,6 +434,7 @@ function NotesPanelImpl({
     }
   }
 
+  /** 渲染卡片。 */
   function renderCard(note: Note, hideTitle = false): JSX.Element {
     return (
       <NoteCard
@@ -447,6 +459,7 @@ function NotesPanelImpl({
     )
   }
 
+  /** 渲染组。 */
   function renderGroup(label: string, group: Note[]): JSX.Element | null {
     if (group.length === 0) return null
     return (
@@ -460,6 +473,7 @@ function NotesPanelImpl({
     )
   }
 
+  /** 调用指定模型进行结果比较。 */
   async function compareWithModel(model: string): Promise<void> {
     if (!chapter) return
     setCompareBusy(true)
@@ -478,6 +492,7 @@ function NotesPanelImpl({
     }
   }
 
+  /** 添加笔记。 */
   async function addNote(): Promise<void> {
     if (!chapter) return
     setAddError(null)
@@ -511,23 +526,18 @@ function NotesPanelImpl({
     if (ok) onGenerate(true)
   }
 
+  if (loading && !generating && (!chapter || notes[0]?.chapterId !== chapter.id)) {
+    return <div className="notes-panel" aria-busy="true"><LoadingStatus /></div>
+  }
+
   return (
-    <div className="notes-panel" data-active-tab={panelTab}>
-      <div className="notes-head">
-        <div>
-          <h2>
-            {t('本章笔记')}
-            {/* 已有笔记时两段机制说明都收起来，只留这个术语解释入口（#5）。 */}
-            {notes.length > 0 ? <GlossaryTip term="读薄" /> : null}
-          </h2>
-          <p>{chapter ? chapter.title : t('选择一章开始')}</p>
-        </div>
-        {generating ? (
-          <Button type="button" className="ghost-button small" onClick={onCancel}>
-            {t('取消生成')}
-          </Button>
-        ) : null}
-      </div>
+    <div className="notes-panel" inert={loading && !generating} aria-busy={loading} role="region" aria-label={chapter?.title ?? t('本章笔记')} data-active-tab={panelTab}>
+      {!chapter && <p>{t('选择一章开始')}</p>}
+      {generating ? (
+        <Button type="button" className="ghost-button small" onClick={onCancel}>
+          {t('取消生成')}
+        </Button>
+      ) : null}
 
       {/* 机制说明只在空态给：读完一章后每次打开都再读一遍「AI 会把这一章重写成…」，
           换来的是读薄稿被挤出首屏（#5）。 */}
@@ -581,63 +591,50 @@ function NotesPanelImpl({
         />
       ) : null}
 
-      {notes.length > 0 ? (
-        <nav className="notes-jump" aria-label={t('跳到')}>
-          <Button
-            type="button"
-            className={panelTab === 'draft' ? 'is-active' : ''}
-            aria-pressed={panelTab === 'draft'}
-            onClick={() => setPanelTab('draft')}
-          >
-            {t('草稿')}
-          </Button>
-          <Button
-            type="button"
-            className={panelTab === 'cards' ? 'is-active' : ''}
-            aria-pressed={panelTab === 'cards'}
-            onClick={() => setPanelTab('cards')}
-          >
-            {t('卡片')}
-          </Button>
-          <Button
-            type="button"
-            className={panelTab === 'audit' ? 'is-active' : ''}
-            aria-pressed={panelTab === 'audit'}
-            onClick={() => setPanelTab('audit')}
-          >
-            {t('核对')}
-          </Button>
-        </nav>
-      ) : null}
+      <div className="notes-navigation">
+        {notes.length > 0 ? (
+          <nav className="notes-jump" aria-label={t('跳到')}>
+            <Button
+              type="button"
+              className={panelTab === 'draft' ? 'is-active' : ''}
+              aria-pressed={panelTab === 'draft'}
+              onClick={() => setPanelTab('draft')}
+            >
+              {t('草稿')}
+            </Button>
+            <Button
+              type="button"
+              className={panelTab === 'cards' ? 'is-active' : ''}
+              aria-pressed={panelTab === 'cards'}
+              onClick={() => setPanelTab('cards')}
+            >
+              {t('卡片')}
+            </Button>
+            <Button
+              type="button"
+              className={panelTab === 'audit' ? 'is-active' : ''}
+              aria-pressed={panelTab === 'audit'}
+              onClick={() => setPanelTab('audit')}
+            >
+              {t('核对')}
+            </Button>
+            <GlossaryTip term="读薄" />
+          </nav>
+        ) : null}
 
-      {chapter && compareModels.length > 0 ? (
-        <div className="notes-compare-line">
-          <Button type="button" className="text-button" onClick={() => setCompareOpen(true)}>
-            {t('模型对比')}
-          </Button>
-          <span>{t('用另一个模型重跑本章，先不覆盖当前笔记。')}</span>
-        </div>
-      ) : null}
+        {chapter && compareModels.length > 0 ? (
+          <div className="notes-compare-line">
+            <Button type="button" className="text-button" title={t('用另一个模型重跑本章，先不覆盖当前笔记。')} onClick={() => setCompareOpen(true)}>
+              {t('模型对比')}
+            </Button>
+          </div>
+        ) : null}
+      </div>
 
       {error ? <div className="inline-error" role="alert">{error}</div> : null}
       {addError ? <div className="inline-error" role="alert">{addError}</div> : null}
 
       {generating ? <StreamingCard partial={partial} onCancel={onCancel} /> : null}
-
-      {loading && !generating && notes.length === 0 ? (
-        <div className="notes-loading" role="status" aria-busy="true">
-          <span className="sr-only">{t('正在加载…')}</span>
-          {Array.from({ length: 5 }).map((_, index) => (
-            <div key={index} className="sk-note-card" aria-hidden="true">
-              <SkeletonBlock className="sk-w-30" />
-              <SkeletonBlock className="sk-w-80 sk-note-title" />
-              <SkeletonBlock className="sk-w-100" />
-              <SkeletonBlock className="sk-w-85" />
-              <SkeletonBlock className="sk-w-55" />
-            </div>
-          ))}
-        </div>
-      ) : null}
 
       {report && report.originalChars > 0 && report.degraded && report.degraded.length > 0 ? (
         <div className="degraded-banner" role="alert">
@@ -723,7 +720,7 @@ function NotesPanelImpl({
           </p>
           <div className="notes-empty-actions">
             <Button type="button" className="primary-button" onClick={() => onGenerate()}>
-              <><SparkleIcon /> {t('读薄这一章')}</>
+              <>{t('读薄这一章')}</>
             </Button>
             <Button type="button" className="ghost-button" onClick={() => void addNote()}>
               {t('自己写一条')}

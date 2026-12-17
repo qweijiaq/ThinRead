@@ -51,6 +51,7 @@ const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024
 const MAX_INLINE_IMAGE_TOTAL = 12 * 1024 * 1024
 const MAX_INLINE_IMAGES = 30
 
+/** 将 MOBI 章节图片替换为内联资源。 */
 async function inlineChapterImages(
   $: cheerio.CheerioAPI,
   resourceDir: string,
@@ -125,6 +126,7 @@ async function inlineChapterImages(
   }
 }
 
+/** 修补KF8加载器。 */
 function patchKf8Loader(book: MobiBookLike): void {
   const target = book as unknown as {
     replace?: (html: string) => { html: string; css: unknown[] }
@@ -141,6 +143,7 @@ function patchKf8Loader(book: MobiBookLike): void {
   }
 }
 
+/** 从章节 HTML 或正文中推断标题。 */
 function chapterTitle(html: string, text: string, fallback: string): string {
   const $ = cheerio.load(html)
   const heading = $('h1, h2, h3').first().text().replace(/\s+/g, ' ').trim()
@@ -152,6 +155,7 @@ function chapterTitle(html: string, text: string, fallback: string): string {
   return firstLine || fallback
 }
 
+/** 解析带。 */
 async function parseWith(
   buffer: Buffer,
   attempt: Attempt,
@@ -163,6 +167,7 @@ async function parseWith(
     book = await attempt.init(new Uint8Array(buffer), resourceDir)
     if (attempt.format === 'azw3') patchKf8Loader(book)
     const tocTitles = new Map<string, string>()
+    /** 遍历目录。 */
     const visitToc = (items: MobiTocItemLike[] | undefined): void => {
       for (const item of items ?? []) {
         try {
@@ -241,6 +246,7 @@ async function parseWith(
   }
 }
 
+/** 解析MOBI。 */
 export async function parseMobi(
   buffer: Buffer,
   sourceName: string,

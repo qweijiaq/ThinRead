@@ -21,6 +21,7 @@ export interface ModelConfig {
  */
 const LOCAL_PROVIDERS = new Set<string>(['ollama', 'lmstudio'])
 
+/** 判断本地服务商。 */
 export function isLocalProvider(provider: string): boolean {
   return LOCAL_PROVIDERS.has(provider)
 }
@@ -46,11 +47,20 @@ export function nonThinkingProviderOptions(
   return { [config.provider]: { thinking: { type: 'disabled' } } }
 }
 
+const MODEL_CACHE_MAX = 32
+const modelCache = new Map<string, LanguageModel>()
+
+/** 创建语言模型。 */
 export function createLanguageModel(config: ModelConfig): LanguageModel {
   if (!config.model.trim()) throw new Error('还没有填写模型名称。')
   if (config.provider === 'demo') throw new Error('演示模式不调用真实模型。')
 
+  const cacheKey = `${config.provider}\u0000${config.baseUrl.trim()}\u0000${config.apiKey ?? ''}\u0000${config.model}`
+  const cached = modelCache.get(cacheKey)
+  if (cached) return cached
+
   const headers = clientRequestHeaders(config.provider)
+  let model: LanguageModel
 
   if (config.provider === 'anthropic') {
     // Anthropic 没有本地部署，Key 必填：留空时 SDK 会在请求阶段抛英文技术错误。
@@ -60,21 +70,25 @@ export function createLanguageModel(config: ModelConfig): LanguageModel {
       headers,
       ...(config.baseUrl.trim() ? { baseURL: config.baseUrl.trim() } : {}),
     })
-    return provider(config.model)
+    model = provider(config.model)
+  } else {
+    if (!config.baseUrl.trim()) throw new Error('还没有填写 Base URL。')
+    if (isMissingApiKey(config)) throw new Error('还没有配置 API Key。')
+
+    const provider = createOpenAICompatible({
+      name: config.provider,
+      baseURL: config.baseUrl.trim(),
+      // `?? 'local'` 只挡 null/undefined：本地服务商（ollama/lmstudio）允许不填 Key，
+      // 用户在设置里清空输入框后 apiKey 是空串，会透传成 `Authorization: Bearer ` 这种畸形头，
+      // 开了鉴权的本地网关会直接 401。空串一律走兜底值。
+      apiKey: config.apiKey || 'local',
+      headers,
+      includeUsage: true,
+    })
+    model = provider(config.model)
   }
 
-  if (!config.baseUrl.trim()) throw new Error('还没有填写 Base URL。')
-  if (isMissingApiKey(config)) throw new Error('还没有配置 API Key。')
-
-  const provider = createOpenAICompatible({
-    name: config.provider,
-    baseURL: config.baseUrl.trim(),
-    // `?? 'local'` 只挡 null/undefined：本地服务商（ollama/lmstudio）允许不填 Key，
-    // 用户在设置里清空输入框后 apiKey 是空串，会透传成 `Authorization: Bearer ` 这种畸形头，
-    // 开了鉴权的本地网关会直接 401。空串一律走兜底值。
-    apiKey: config.apiKey || 'local',
-    headers,
-    includeUsage: true,
-  })
-  return provider(config.model)
+  if (modelCache.size >= MODEL_CACHE_MAX) modelCache.clear()
+  modelCache.set(cacheKey, model)
+  return model
 }

@@ -15,6 +15,7 @@ interface ChapterTrashDialogProps {
   onChanged(): void
 }
 
+/** 渲染章节回收站对话框组件。 */
 export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDialogProps): JSX.Element | null {
   // t() 与日期格式都不订阅语言变化：不调 useLocale() 的话，对话框开着切语言不会重渲染。
   useLocale()
@@ -33,6 +34,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
     if (!busy) onClose()
   }
 
+  /** 防止重复提交的互斥锁，成功占用返回 true。 */
   function lock(id: string): boolean {
     if (busyRef.current) return false
     busyRef.current = id
@@ -70,6 +72,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
 
   if (!open) return null
 
+  /** 还原已删除的章节。 */
   async function restore(item: TrashedChapter): Promise<void> {
     if (!lock(item.id)) return
     setError(null)
@@ -85,6 +88,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
     }
   }
 
+  /** 彻底删除选中的已删除章节。 */
   async function purge(item: TrashedChapter): Promise<void> {
     // 确认框出现前就上锁：否则等待确认期间其它行仍然可点，能并发发起第二个操作。
     if (!lock(item.id)) return
@@ -109,6 +113,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
     }
   }
 
+  /** 清空回收站中的全部章节。 */
   async function empty(): Promise<void> {
     if (chapters.length === 0) return
     const snapshot = chapters.map((item) => item.id).sort().join(',')
@@ -153,7 +158,7 @@ export function ChapterTrashDialog({ open, onClose, onChanged }: ChapterTrashDia
       closeDisabled={Boolean(busy)}
       initialFocusSelector="button"
     >
-      {!loading && chapters.length === 0 ? <EmptyState className="trash-empty" scene="trash" size={64} hint={t('回收站是空的。')} /> : null}
+      {!loading && chapters.length === 0 ? <EmptyState className="trash-empty" hint={t('回收站是空的。')} /> : null}
 
       {/* 列表只在加载完成后渲染：重新打开对话框时 `chapters` 里还是上一轮的数据，
           不过滤的话「正在加载…」/错误提示会和过期章节行同屏，点这些行会对已被别处

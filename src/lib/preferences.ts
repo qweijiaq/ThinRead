@@ -13,6 +13,7 @@ const DAILY_GOAL_MAX = 240
  */
 let localRevision = 0
 
+/** 通知偏好设置已发生变更。 */
 function notify(): void {
   try {
     window.dispatchEvent(new Event(PREFERENCE_EVENT))
@@ -30,6 +31,7 @@ function apiAvailable(): boolean {
   return typeof window !== 'undefined' && Boolean((window as { api?: unknown }).api)
 }
 
+/** 读取自动下一个原始。 */
 function readAutoNextRaw(): string | null {
   try {
     return localStorage.getItem(AUTO_NEXT_KEY)
@@ -38,6 +40,7 @@ function readAutoNextRaw(): string | null {
   }
 }
 
+/** 读取每日目标原始。 */
 function readDailyGoalRaw(): string | null {
   try {
     return localStorage.getItem(DAILY_GOAL_KEY)
@@ -59,6 +62,7 @@ function saveRemote(patch: { autoNext?: boolean; dailyGoal?: number }): void {
   }
 }
 
+/** 规范化目标。 */
 function normalizeGoal(value: number): number {
   return Number.isFinite(value) && value > 0 ? Math.min(DAILY_GOAL_MAX, Math.round(value)) : 0
 }
@@ -127,10 +131,12 @@ export async function hydratePreferences(): Promise<void> {
   }
 }
 
+/** 获取自动下一个。 */
 export function getAutoNext(): boolean {
   return readAutoNextRaw() === '1'
 }
 
+/** 设置自动下一个。 */
 export function setAutoNext(enabled: boolean): void {
   localRevision += 1
   try {
@@ -147,6 +153,7 @@ export function getDailyGoal(): number {
   return normalizeGoal(Number(readDailyGoalRaw()))
 }
 
+/** 设置每日目标。 */
 export function setDailyGoal(minutes: number): void {
   localRevision += 1
   const next = normalizeGoal(minutes)
@@ -160,6 +167,7 @@ export function setDailyGoal(minutes: number): void {
   saveRemote({ dailyGoal: next })
 }
 
+/** 订阅偏好。 */
 export function subscribePreferences(listener: () => void): () => void {
   if (typeof window === 'undefined') return () => undefined
   window.addEventListener(PREFERENCE_EVENT, listener)

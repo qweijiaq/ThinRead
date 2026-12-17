@@ -59,6 +59,7 @@ function derive(passcode: string, salt: string, params: AppLockScryptParams): Bu
   return crypto.scryptSync(passcode, salt, params.keyLength, { N: params.n, r: params.r, p: params.p })
 }
 
+/** 派生异步。 */
 function deriveAsync(passcode: string, salt: string, params: AppLockScryptParams): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     crypto.scrypt(passcode, salt, params.keyLength, { N: params.n, r: params.r, p: params.p }, (error, key) => {
@@ -77,6 +78,7 @@ export function normalizePasscode(passcode: unknown): string {
   return typeof passcode === 'string' ? passcode.trim() : ''
 }
 
+/** 创建应用锁。 */
 export function createAppLock(passcode: string): AppLockRecord {
   const normalized = normalizePasscode(passcode)
   // 空串/纯空格不该生成一条「看起来合法」的锁记录，否则别的调用路径会形成绕过。
@@ -86,6 +88,7 @@ export function createAppLock(passcode: string): AppLockRecord {
   return { salt, hash, params: DEFAULT_SCRYPT_PARAMS }
 }
 
+/** 校验应用锁。 */
 export function verifyAppLock(passcode: unknown, record: AppLockRecord | null | undefined): boolean {
   if (!record?.salt || !record.hash) return false
   const normalized = normalizePasscode(passcode)
@@ -126,6 +129,7 @@ export async function createAppLockAsync(passcode: string): Promise<AppLockRecor
   return { salt, hash, params: DEFAULT_SCRYPT_PARAMS }
 }
 
+/** 判断可用密码。 */
 export function isUsablePasscode(passcode: string): boolean {
   return passcode.trim().length >= 4 && passcode.trim().length <= 128
 }
@@ -150,17 +154,14 @@ export function resetAppLockThrottle(): void {
   lockBlockedUntil = 0
 }
 
-/** 失败次数与冷却截止时间；仅用于日志和测试观察。 */
-export function appLockThrottleState(): { failures: number; blockedUntil: number } {
-  return { failures: lockFailures, blockedUntil: lockBlockedUntil }
-}
-
+/** 应用锁失败过多时抛出冷却限制错误。 */
 function assertNotBlocked(now: number): void {
   if (now < lockBlockedUntil) {
     throw new Error(`尝试次数过多，请 ${Math.ceil((lockBlockedUntil - now) / 1000)} 秒后再试。`)
   }
 }
 
+/** 累计应用锁失败次数并在达到阈值后进入冷却。 */
 function recordFailure(now: number): void {
   lockFailures += 1
   if (lockFailures >= THROTTLE_AFTER_FAILURES) {

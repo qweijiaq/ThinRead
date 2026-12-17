@@ -4,7 +4,7 @@ import { EmptyIllustration } from './EmptyIllustration.js'
 import type { Scene } from './empty-illustrations.js'
 
 export interface EmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'> {
-  scene: Scene
+  scene?: Scene
   title?: ReactNode
   hint?: ReactNode
   size?: number
@@ -18,7 +18,7 @@ export interface EmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, 't
 export function EmptyState({ scene, title, hint, size, className, children, ...rest }: EmptyStateProps): JSX.Element {
   return (
     <div {...rest} className={className ? `empty-state ${className}` : 'empty-state'}>
-      <EmptyIllustration scene={scene} size={size} />
+      {scene ? <EmptyIllustration scene={scene} size={size} /> : null}
       {title ? <p className="empty-state-title">{title}</p> : null}
       {hint ? <p className="empty-state-hint">{hint}</p> : null}
       {children}

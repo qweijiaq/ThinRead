@@ -43,7 +43,7 @@ import {
   platformShortOf,
   publicationBadgeView,
 } from '../src/lib/publish-tracking.js'
-import { hasTranslation } from '../src/lib/i18n.js'
+import { hasTranslation, loadEnglish } from '../src/lib/i18n.js'
 
 /**
  * 发表追踪（台账级）的回归测试。
@@ -363,7 +363,8 @@ test('ipc schemas enforce the same bounds as the main-process helpers', () => {
 
 // —— 平台枚举唯一性 ——
 
-test('the platform registry lives only in shared/types.ts', () => {
+test('the platform registry lives only in shared/types.ts', async () => {
+  await loadEnglish()
   assert.deepEqual(PUBLISH_PLATFORMS, [
     'wechat',
     'zhihu',
@@ -407,7 +408,7 @@ test('the platform registry lives only in shared/types.ts', () => {
     }
   }
   for (const root of ['electron', 'src', 'shared']) walk(path.join(process.cwd(), root))
-  assert.deepEqual(offenders, ['shared/types.ts (12)'])
+  assert.deepEqual(offenders, ['shared/types-publish.ts (12)'])
   // 平台显示名都有英文翻译（徽标 tooltip / chips 走动态 t()，静态扫描抓不到）。
   for (const label of Object.values(PUBLISH_PLATFORM_LABELS)) {
     assert.equal(hasTranslation(label), true, `en.json 缺少平台名翻译：${label}`)

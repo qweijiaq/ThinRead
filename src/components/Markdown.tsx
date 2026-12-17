@@ -100,6 +100,7 @@ function preprocess(text: string): string {
     .join('\n')
 }
 
+/** 递归提取 React 节点中的纯文本。 */
 function nodeText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
   if (Array.isArray(node)) return node.map((child) => nodeText(child)).join('')
@@ -241,6 +242,7 @@ function scrubAttributes(element: Element): void {
   }
 }
 
+/** 清理 DOM 树中不安全或不需要的节点与属性。 */
 function scrubTree(node: Element, insideForeignObject: boolean): void {
   for (const child of [...node.children]) {
     const tag = child.localName.toLowerCase()
@@ -302,6 +304,7 @@ function useThemeClass(): string {
   useEffect(() => {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
     const root = document.documentElement
+    /** 同步阅读主题类名到根元素。 */
     const sync = (): void => setThemeClass(root.className)
     sync()
     const observer = new MutationObserver(sync)
@@ -368,11 +371,13 @@ function MermaidDiagram({ source }: { source: string }): JSX.Element {
 
 const REMARK_PLUGINS = [remarkGfm]
 
+/** 渲染Markdown组件。 */
 function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
   // 预处理和组件表都必须稳定，否则每次父组件渲染都会重新解析整篇 Markdown。
   const processed = useMemo(() => preprocess(text), [text])
   const components = useMemo<Components>(
     () => ({
+      /** 渲染站内 wiki 链接或普通链接。 */
       a: ({ href, children }) => {
         if (href?.startsWith(WIKI_LINK_PREFIX)) {
           const title = safeDecode(href.slice(WIKI_LINK_PREFIX.length))
@@ -414,6 +419,7 @@ function MarkdownImpl({ text, onWikiLink }: MarkdownProps): JSX.Element {
       h4: ({ children }) => <h4 id={headingSlug(nodeText(children))}>{children}</h4>,
       h5: ({ children }) => <h5 id={headingSlug(nodeText(children))}>{children}</h5>,
       h6: ({ children }) => <h6 id={headingSlug(nodeText(children))}>{children}</h6>,
+      /** 渲染代码块并接入高亮与复制/辅助操作。 */
       pre: ({ children }) => {
         const codeElement = preCodeElement(children)
         const source = mermaidSource(codeElement)

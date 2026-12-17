@@ -82,6 +82,7 @@ const REPORT_TOOL_IDS = new Set([
   'podcast',
 ])
 
+/** 将实验工具映射为内容类型。 */
 export function contentKindForTool(tool: string): ContentKind {
   if (tool === 'book-compose') return 'compose'
   if (tool === 'chapter-notes') return 'notes'
@@ -95,6 +96,7 @@ export function contentKindForTool(tool: string): ContentKind {
   return 'other'
 }
 
+/** 解析元数据对象。 */
 function parseMetaObject(raw: string | null): Record<string, unknown> {
   if (!raw) return {}
   try {
@@ -105,6 +107,7 @@ function parseMetaObject(raw: string | null): Record<string, unknown> {
   }
 }
 
+/** 从产物元数据解析来源书籍与章节。 */
 export function artifactSource(
   tool: string,
   scope: string,
@@ -159,6 +162,7 @@ const GLOBAL_LATEST_TOOLS = new Set(['lab-dedupe', 'lab-merge', 'lab-pdf-page'])
 /** 旧版全局作用域，以及新版里同样表示「全局」的作用域名：只有这些才回退到旧数据。 */
 const GLOBAL_FALLBACK_SCOPES = new Set(['latest', 'library'])
 
+/** 获取实验台产物。 */
 export function getLabArtifact(tool: string, scope = 'latest'): LabArtifact | null {
   const conn = database()
   const cleanScope = typeof scope === 'string' ? scope.trim() || 'latest' : 'latest'
@@ -189,6 +193,7 @@ export function getLabArtifact(tool: string, scope = 'latest'): LabArtifact | nu
   return row ? mapLabArtifact(row) : null
 }
 
+/** 根据 ID 获取实验台产物版本。 */
 export function getLabArtifactById(id: string): LabArtifact | null {
   const row = database().prepare('SELECT * FROM lab_artifact_versions WHERE id = ?').get(id) as
     | LabArtifactRow
@@ -220,6 +225,7 @@ interface ContentRow extends LabArtifactRow {
   chapter_title: string | null
 }
 
+/** 列出实验台产物。 */
 export function listLabArtifacts(tool: string, limit = 30, scope?: string): LabArtifact[] {
   const cleanScope = typeof scope === 'string' ? scope.trim() : ''
   // 之前只能按 tool 全局取前 N 条，再由渲染层过滤 `scope === book:<id>`：
@@ -286,6 +292,7 @@ export interface TranslationOutcome {
   totalUnits: number
 }
 
+/** 解析翻译元数据。 */
 function parseTranslationMeta(raw: string | null): TranslationOutcome | null {
   const parsed = parseMetaObject(raw)
   const failed = Number(parsed.failedUnits)
@@ -339,6 +346,7 @@ export function recordChapterTranslationOutcome(input: {
   }
 }
 
+/** 获取章节翻译的最终状态结果。 */
 export function getChapterTranslationOutcome(chapterId: string): TranslationOutcome | null {
   const cleanId = typeof chapterId === 'string' ? chapterId.trim() : ''
   if (!cleanId) return null
@@ -378,6 +386,7 @@ export function chapterTranslationIsComplete(chapterId: string): boolean {
   return !outcome || outcome.failedUnits <= 0
 }
 
+/** 保存实验台产物。 */
 export function saveLabArtifact(input: {
   tool: string
   scope: string
@@ -419,6 +428,7 @@ export function saveLabArtifact(input: {
   }
 }
 
+/** 更新实验台产物。 */
 export function updateLabArtifact(
   id: string,
   patch: { title?: string; content?: string; meta?: string | null },
@@ -436,6 +446,7 @@ export function updateLabArtifact(
   return updated
 }
 
+/** 将数据库产物行转换为实验产物对象。 */
 function mapLabArtifact(row: LabArtifactRow): LabArtifact {
   return {
     id: row.id,
@@ -448,6 +459,7 @@ function mapLabArtifact(row: LabArtifactRow): LabArtifact {
   }
 }
 
+/** 将数据库行转换为内容条目对象。 */
 function mapContentItem(row: ContentRow): ContentItem {
   return {
     ...mapLabArtifact(row),
@@ -463,6 +475,7 @@ function mapContentItem(row: ContentRow): ContentItem {
   }
 }
 
+/** 返回内容条目的联表查询语句。 */
 function contentSelect(): string {
   return `SELECT a.*, b.title AS book_title, c.title AS chapter_title
           FROM lab_artifact_versions a
@@ -470,6 +483,7 @@ function contentSelect(): string {
           LEFT JOIN books b ON b.id = COALESCE(a.book_id, c.book_id)`
 }
 
+/** 列出内容页面。 */
 export function listContentPage(filter: ContentFilter = {}): PageResult<ContentItem> {
   const where: string[] = []
   const params: Array<string | number | null> = []
@@ -527,12 +541,14 @@ export function listContentPage(filter: ContentFilter = {}): PageResult<ContentI
   return { items: rows.map(mapContentItem), total }
 }
 
+/** 列出内容。 */
 export function listContent(filter: ContentFilter = {}): ContentItem[] {
   return listContentPage({ ...filter, limit: filter.limit ?? 100 }).items
 }
 
 
 
+/** 获取内容。 */
 export function getContent(id: string): ContentItem | null {
   const row = database().prepare(`${contentSelect()} WHERE a.id = ?`).get(id) as ContentRow | undefined
   return row ? mapContentItem(row) : null
@@ -552,6 +568,7 @@ export function listContentVersions(tool: string, scope: string): ContentItem[] 
   return rows.map(mapContentItem)
 }
 
+/** 设置内容收藏。 */
 export function setContentFavorite(id: string, favorite: boolean): ContentItem {
   database().prepare('UPDATE lab_artifact_versions SET favorite = ? WHERE id = ?').run(favorite ? 1 : 0, id)
   const item = getContent(id)
@@ -559,6 +576,7 @@ export function setContentFavorite(id: string, favorite: boolean): ContentItem {
   return item
 }
 
+/** 设置内容状态。 */
 export function setContentStatus(id: string, status: ContentStatus): ContentItem {
   if (status !== 'draft' && status !== 'adopted' && status !== 'archived' && status !== 'deleted') {
     throw new Error('内容状态无效。')
@@ -571,21 +589,25 @@ export function setContentStatus(id: string, status: ContentStatus): ContentItem
   return item
 }
 
+/** 删除内容。 */
 export function deleteContent(id: string): void {
   setContentStatus(id, 'deleted')
 }
 
+/** 清除内容。 */
 export function purgeContent(id: string): void {
   const item = getContent(id)
   if (!item || item.status !== 'deleted') throw new Error('只有回收站里的内容可以彻底删除。')
   database().prepare('DELETE FROM lab_artifact_versions WHERE id = ?').run(id)
 }
 
+/** 清除已删除内容。 */
 export function purgeDeletedContent(): number {
   const result = database().prepare("DELETE FROM lab_artifact_versions WHERE status = 'deleted'").run()
   return Number(result.changes) || 0
 }
 
+/** 将已存内容转换为 Markdown 文本。 */
 export function contentAsMarkdown(item: ContentItem): string {
   if (item.kind === 'chat') {
     try {

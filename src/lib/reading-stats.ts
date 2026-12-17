@@ -18,6 +18,7 @@ interface LoadResult {
   raw: string | null
 }
 
+/** 返回空的阅读统计数据。 */
 function emptyStats(): StoredStats {
   return { total: 0, days: {}, books: {} }
 }
@@ -30,10 +31,12 @@ function monthKey(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`
 }
 
+/** 生成阅读统计的日期键。 */
 function dateKey(date: Date): string {
   return `${monthKey(date.getFullYear(), date.getMonth() + 1)}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+/** 选择天。 */
 function pickDays(value: unknown): Record<string, number> {
   const days: Record<string, number> = {}
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -47,6 +50,7 @@ function pickDays(value: unknown): Record<string, number> {
   return days
 }
 
+/** 选择书籍。 */
 function pickBooks(value: unknown): Record<string, number> {
   const books: Record<string, number> = {}
   if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -109,6 +113,7 @@ function readStored(): LoadResult {
   return { stats, corrupted, raw }
 }
 
+/** 加载相关数据。 */
 function load(): StoredStats {
   return readStored().stats
 }
@@ -123,6 +128,7 @@ function backupCorrupted(result: LoadResult): void {
   }
 }
 
+/** 保存当前数据。 */
 function save(stats: StoredStats): void {
   try {
     const raw = JSON.stringify(stats)
@@ -138,6 +144,7 @@ function save(stats: StoredStats): void {
   }
 }
 
+/** 合并统计。 */
 function mergeStats(left: StoredStats, right: Partial<StoredStats>): StoredStats {
   const days: Record<string, number> = { ...left.days }
   for (const [key, value] of Object.entries(right.days ?? {})) {
@@ -247,6 +254,7 @@ export function addReadingSeconds(seconds: number, bookId?: string | null): void
   if (typeof window !== 'undefined') pushReading(key, seconds, bookId ?? null)
 }
 
+/** 将日期键平移指定天数。 */
 function shiftKey(key: string, delta: number): string {
   const step = Number.isFinite(delta) ? Math.trunc(delta) : 0
   const match = DAY_KEY_PATTERN.exec(key.trim())
@@ -263,6 +271,7 @@ function shiftKey(key: string, delta: number): string {
   return dateKey(date)
 }
 
+/** 计算连续天数。 */
 function computeStreaks(days: Record<string, number>): { current: number; longest: number } {
   const today = dateKey(new Date())
   let cursor = (days[today] ?? 0) > 0 ? today : shiftKey(today, -1)

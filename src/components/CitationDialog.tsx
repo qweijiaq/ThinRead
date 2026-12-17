@@ -22,6 +22,7 @@ const STYLE_OPTIONS: Array<{ value: CitationStyle; label: string }> = [
   { value: 'ris', label: 'RIS' },
 ]
 
+/** 渲染引用对话框组件。 */
 export function CitationDialog({ open, title, author, onClose }: CitationDialogProps): JSX.Element | null {
   const [style, setStyle] = useState<CitationStyle>('apa')
   const [meta, setMeta] = useState<CitationMeta>({
@@ -57,11 +58,13 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
 
   if (!open) return null
 
+  /** 更新引用元数据中的单个字段并标记已修改。 */
   function patch(key: keyof CitationMeta, value: string): void {
     setMeta((current) => ({ ...current, [key]: value }))
     setStatus(null)
   }
 
+  /** 复制内容。 */
   async function copy(): Promise<void> {
     if (busy) return
     setBusy(true)
@@ -78,6 +81,7 @@ export function CitationDialog({ open, title, author, onClose }: CitationDialogP
     }
   }
 
+  /** 导出文件。 */
   async function exportFile(): Promise<void> {
     // 系统保存面板是模态但非阻塞渲染进程的：连点会串行弹出多个面板、重复覆盖同一个文件。
     if (busy) return

@@ -5,6 +5,7 @@
 /** GB18030 / UTF-8 都解不出来时，替换字符占比超过这个值就认为编码不可识别。 */
 const MAX_REPLACEMENT_RATIO = 0.02
 
+/** 判断前缀字节。 */
 function hasPrefixBytes(buffer: Uint8Array, bytes: number[]): boolean {
   return buffer.length >= bytes.length && bytes.every((byte, index) => buffer[index] === byte)
 }
@@ -27,6 +28,7 @@ function guessUtf16Endianness(buffer: Uint8Array): 'utf-16le' | 'utf-16be' | nul
   return oddZeros > evenZeros ? 'utf-16le' : 'utf-16be'
 }
 
+/** 计算文本中替换字符的占比。 */
 function replacementRatio(text: string): number {
   if (!text) return 0
   let count = 0

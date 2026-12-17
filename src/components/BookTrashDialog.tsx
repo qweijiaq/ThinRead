@@ -8,7 +8,7 @@ import { confirmDialog } from './ConfirmDialog.js'
 import { EmptyState } from './EmptyState.js'
 import { DialogShell } from './DialogShell.js'
 import { shortDateTime } from './locale-date.js'
-import { SkeletonRows } from './Skeleton.js'
+import { LoadingStatus } from './Skeleton.js'
 
 interface BookTrashDialogProps {
   open: boolean
@@ -16,6 +16,7 @@ interface BookTrashDialogProps {
   onChanged(): void
 }
 
+/** 渲染书籍回收站对话框组件。 */
 export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogProps): JSX.Element | null {
   // t() 是普通函数、不订阅语言变化：不调用 useLocale() 的话，对话框开着切语言不会重渲染。
   useLocale()
@@ -55,6 +56,7 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
 
   if (!open) return null
 
+  /** 还原已删除的书籍。 */
   async function restore(item: TrashedBook): Promise<void> {
     if (busy) return
     setBusy(item.id)
@@ -71,6 +73,7 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
     }
   }
 
+  /** 彻底删除选中的已删除书籍。 */
   async function purge(item: TrashedBook): Promise<void> {
     if (busy) return
     const confirmed = await confirmDialog({
@@ -92,6 +95,7 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
     }
   }
 
+  /** 清空回收站中的全部书籍。 */
   async function empty(): Promise<void> {
     if (busy || books.length === 0) return
     const snapshot = books
@@ -137,16 +141,13 @@ export function BookTrashDialog({ open, onClose, onChanged }: BookTrashDialogPro
       error={error}
       skeleton={
         loading ? (
-          <div className="trash-loading" role="status" aria-busy="true">
-            <span className="sr-only">{t('正在加载…')}</span>
-            <SkeletonRows rows={3} />
-          </div>
+          <LoadingStatus label={t('正在加载…')} />
         ) : null
       }
       closeDisabled={Boolean(busy)}
       initialFocusSelector="button"
     >
-      {!loading && books.length === 0 ? <EmptyState className="trash-empty" scene="trash" size={64} hint={t('回收站是空的。')} /> : null}
+      {!loading && books.length === 0 ? <EmptyState className="trash-empty" hint={t('回收站是空的。')} /> : null}
 
       {books.length > 0 ? (
         <div className="trash-list">

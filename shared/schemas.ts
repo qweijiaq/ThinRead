@@ -3,9 +3,6 @@ import { z } from 'zod'
 import type {
   FeynmanResult,
   GeneratedNote,
-  LabChatAnswer,
-  LabDuplicatePair,
-  LabMergeGroup,
   LabQuiz,
   Note,
   NoteReport,
@@ -129,14 +126,6 @@ export const feynmanResultSchema = z.object({
   missing: z.array(z.string()),
   misconceptions: z.array(z.string()),
 }) satisfies z.ZodType<FeynmanResult>
-
-export const labChatAnswerSchema = z.object({
-  answer: z.string().trim().min(1),
-}) satisfies z.ZodType<LabChatAnswer>
-
-export const chatTurnsSchema = z.object({
-  turns: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })),
-})
 
 /**
  * 主题清单必须与 `ReaderStyle['theme']` 完全一致：新增主题却忘了补这里，
@@ -280,9 +269,6 @@ export const feynmanArtifactSchema = z.object({
   result: feynmanResultSchema,
 })
 
-export const composeArtifactSchema = z.object({ markdown: z.string() })
-export const pdfPageArtifactSchema = z.object({ result: z.object({ markdown: z.string() }) })
-
 /**
  * Wave B（Lab 截断标志落库）：`runLab` 产出的 `truncated/auditedChars` 经 artifact meta
  * 存盘，重开历史时由 `src/components/LabReport.tsx` 用本函数读回并展示。
@@ -336,30 +322,4 @@ export interface XhsCoverageAuditExtras {
 /** 续查游标的校验形状：供 ipc-schemas 侧引用，避免各处手写不一致。 */
 export const xhsCoverageCursorSchema = z.number().int().min(0)
 
-export const labMergeGroupsSchema = z.array(
-  z.object({
-    canonical: z.string(),
-    tags: z.array(z.string()),
-    reason: z.string(),
-    noteCount: z.number(),
-  }),
-) satisfies z.ZodType<LabMergeGroup[]>
-
-export const labDuplicatePairsSchema = z.array(
-  z.object({
-    keepId: z.string(),
-    keepTitle: z.string(),
-    keepBookTitle: z.string(),
-    keepChapterId: z.string().nullable(),
-    keepChapterTitle: z.string().nullable(),
-    keepPreview: z.string(),
-    mergeId: z.string(),
-    mergeTitle: z.string(),
-    mergeBookTitle: z.string(),
-    mergeChapterId: z.string().nullable(),
-    mergeChapterTitle: z.string().nullable(),
-    mergePreview: z.string(),
-    score: z.number(),
-  }),
-) satisfies z.ZodType<LabDuplicatePair[]>
 

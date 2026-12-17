@@ -32,6 +32,7 @@ interface PlannedChapter extends PdfChapterStart {
   synthetic?: boolean
 }
 
+/** 清理标题。 */
 function cleanTitle(value: string): string {
   return value.replace(/\s+/g, ' ').replace(/^[\s·•\-–—]+|[\s·•\-–—]+$/g, '').trim()
 }
@@ -41,6 +42,7 @@ function isMeaningfulText(text: string, minChars: number): boolean {
   return text.replace(/\s/g, '').length >= minChars
 }
 
+/** 拼接指定页码范围各页文本。 */
 function pageRangeText(textByPage: Map<number, string>, start: number, end: number): string {
   const parts: string[] = []
   for (let page = start; page <= end; page++) {

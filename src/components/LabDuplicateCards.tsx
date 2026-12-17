@@ -6,10 +6,12 @@ import type { LabDuplicatePair } from '../../shared/types.js'
 
 const TOOL = 'lab-dedupe'
 
+/** 为重复笔记对生成稳定的列表键。 */
 function pairKey(pair: LabDuplicatePair): string {
   return `${pair.keepId}:${pair.mergeId}`
 }
 
+/** 安全提取非字符串字段为空字符串。 */
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
@@ -64,6 +66,7 @@ function normalizePairs(raw: unknown): LabDuplicatePair[] {
   return pairs
 }
 
+/** 渲染实验台重复项卡片组件。 */
 export function LabDuplicateCards(): JSX.Element {
   const [pairs, setPairs] = useState<LabDuplicatePair[]>([])
   const [loading, setLoading] = useState(true)
@@ -137,6 +140,7 @@ export function LabDuplicateCards(): JSX.Element {
     }
   }, [])
 
+  /** 加载相关数据。 */
   async function load(): Promise<void> {
     const token = ++loadTokenRef.current
     setLoading(true)
@@ -166,6 +170,7 @@ export function LabDuplicateCards(): JSX.Element {
     void load()
   }, [hydrated])
 
+  /** 合并数据。 */
   async function merge(target: LabDuplicatePair): Promise<void> {
     // 串行合并：并发时基于同一份快照按下标删除会删错条目。
     if (merging !== null) return

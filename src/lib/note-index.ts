@@ -12,6 +12,7 @@ export interface NoteIndex {
   backlinks: Map<string, Note[]>
 }
 
+/** 构建笔记索引。 */
 export function buildNoteIndex(notes: Note[]): NoteIndex {
   const byId = new Map<string, Note>()
   const collected = new Map<string, Note[]>()
@@ -43,6 +44,7 @@ export function buildNoteIndex(notes: Note[]): NoteIndex {
 /** 共享的空数组同样冻结：`sort`/`push` 会污染所有「没有反链」的卡片（测试里也依赖它共享同一实例）。 */
 const EMPTY = Object.freeze([] as Note[]) as Note[]
 
+/** 查找指向指定笔记的反向链接列表。 */
 export function backlinksFor(index: NoteIndex, note: Note): Note[] {
   const list = index.backlinks.get(normalizeWikiTitle(note.title)) ?? EMPTY
   // 自己链接自己（`[[本笔记标题]]`）不该出现在自己卡片的「被引用」里。

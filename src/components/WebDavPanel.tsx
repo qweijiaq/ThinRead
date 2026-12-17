@@ -2,11 +2,12 @@ import { Button, Field } from './Controls.js'
 import { Checkbox } from './Checkbox.js'
 import { useEffect, useState, type JSX } from 'react'
 
-import type { SyncSnapshot, WebDavConfigView, WebDavInspection } from '../../shared/types.js'
+import type { MergeSnapshotResult, SyncMergePolicy, SyncSnapshot, WebDavConfigView, WebDavInspection } from '../../shared/types.js'
 import { bridge } from '../lib/bridge.js'
 import { messageOf } from '../lib/errors.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { confirmDialog } from './ConfirmDialog.js'
+import { MergeConflictReport, MergePolicySelect } from './MergeConflictReport.js'
 import { fullDateTime } from './locale-date.js'
 
 /**
@@ -56,6 +57,8 @@ export function WebDavPanel(): JSX.Element {
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [remoteNew, setRemoteNew] = useState(false)
+  const [mergePolicy, setMergePolicy] = useState<SyncMergePolicy>('newest')
+  const [mergeResult, setMergeResult] = useState<MergeSnapshotResult | null>(null)
   const [inspection, setInspection] = useState<WebDavInspection | null>(null)
   /** `WebDavInspection` 本身不带快照名，单独记一份「这份比较结果属于哪个快照」。 */
   const [inspectionName, setInspectionName] = useState<string | null>(null)
@@ -143,6 +146,7 @@ export function WebDavPanel(): JSX.Element {
     return confirmed ? trimmed : null
   }
 
+  /** 保存与测试。 */
   async function saveAndTest(): Promise<void> {
     setBusy('test')
     setNotice(null)
@@ -179,6 +183,7 @@ export function WebDavPanel(): JSX.Element {
     }
   }
 
+  /** 将本地数据推送到 WebDAV 并显示结果。 */
   async function push(): Promise<void> {
     setBusy('push')
     setNotice(null)
@@ -200,6 +205,7 @@ export function WebDavPanel(): JSX.Element {
     }
   }
 
+  /** 检查指定 WebDAV 快照内容。 */
   async function inspect(name: string): Promise<void> {
     setBusy(name)
     setNotice(null)
@@ -213,13 +219,17 @@ export function WebDavPanel(): JSX.Element {
     }
   }
 
+  /** 合并数据。 */
   async function merge(name: string): Promise<void> {
     setBusy(name)
     setNotice(null)
+    setMergeResult(null)
     try {
-      const result = await bridge.mergeWebDavSnapshot(name, passphrase)
+      const result = await bridge.mergeWebDavSnapshot(name, passphrase, mergePolicy)
+      setMergeResult(result)
+      const conflict = result.conflictCount > 0 ? ` · ${t('冲突')} ${result.conflictCount}` : ''
       setNotice(
-        `${t('已合并')} · ${t('书')} ${result.books} · ${t('章节')} ${result.chapters} · ${t('笔记')} ${result.notes} · ${t('标注')} ${result.annotations} · ${t('书签')} ${result.bookmarks}`,
+        `${t('已合并')} · ${t('书')} ${result.books} · ${t('章节')} ${result.chapters} · ${t('笔记')} ${result.notes} · ${t('标注')} ${result.annotations} · ${t('书签')} ${result.bookmarks}${conflict}`,
       )
     } catch (error) {
       setNotice(messageOf(error))
@@ -228,6 +238,7 @@ export function WebDavPanel(): JSX.Element {
     }
   }
 
+  /** 从指定 WebDAV 快照拉取数据。 */
   async function pull(name: string): Promise<void> {
     if (busy) return
     // 确认框停留期间就要占住 busy：否则「保存并测试」「推送到 WebDAV」和其它快照行的按钮仍可点击，
@@ -257,6 +268,7 @@ export function WebDavPanel(): JSX.Element {
     }
   }
 
+  /** 移除条目。 */
   async function remove(name: string): Promise<void> {
     if (busy) return
     // 同上：确认框期间先占住 busy，避免与推送/恢复并发。
@@ -366,7 +378,9 @@ export function WebDavPanel(): JSX.Element {
           <div>{t('远端')}：{t('笔记')} {inspection.remote.notes} · {t('标注')} {inspection.remote.annotations} · {t('书签')} {inspection.remote.bookmarks} · {t('位置')} {inspection.remote.positions}</div>
         </div>
       ) : null}
+      <MergePolicySelect value={mergePolicy} onChange={setMergePolicy} disabled={busy !== null} />
       {notice ? <div className="inline-notice" role="status" aria-live="polite">{notice}</div> : null}
+      <MergeConflictReport result={mergeResult} />
       {pendingReload ? (
         <div className="backup-actions">
           <Button type="button" className="primary-button small" onClick={() => window.location.reload()}>

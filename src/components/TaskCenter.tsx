@@ -59,6 +59,7 @@ function toFinite(value: number): number {
   return Number.isFinite(value) ? value : 0
 }
 
+/** 格式化令牌。 */
 function formatTokens(value: number): string {
   const tokens = toFinite(value)
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`
@@ -66,6 +67,7 @@ function formatTokens(value: number): string {
   return String(tokens)
 }
 
+/** 格式化成本。 */
 function formatCost(value: number): string {
   return `¥${toFinite(value).toFixed(2)}`
 }
@@ -112,6 +114,7 @@ const STATUS_FINISHED: Record<BackgroundTask['status'], boolean> = {
   cancelled: true,
 }
 
+/** 判断已完成。 */
 function isFinished(status: BackgroundTask['status']): boolean {
   return STATUS_FINISHED[status] ?? false
 }
@@ -147,6 +150,7 @@ function clampProgressPercent(percent: number): number {
   return Math.min(100, Math.max(MIN_PROGRESS_PERCENT, percent))
 }
 
+/** 渲染任务中心组件。 */
 export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }: TaskCenterProps): JSX.Element | null {
   useLocale()
   const [open, setOpen] = useState(false)
@@ -211,13 +215,14 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
         className="task-center-toggle"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
+        aria-controls="task-center-panel"
       >
         <span className={`task-dot${running > 0 ? ' is-running' : ''}`} />
         {t('任务')}
         {running > 0 ? ` · ${running} ${t('进行中')}` : finished > 0 ? ` · ${finished} ${t('已结束')}` : ''}
       </Button>
       {open ? (
-        <div className="task-center-panel fade-up">
+        <div id="task-center-panel" className="task-center-panel fade-up">
           <div className="task-center-head">
             <strong>{t('后台任务')}</strong>
             {finished > 0 ? (
@@ -267,7 +272,7 @@ export function TaskCenter({ tasks, onCancel, onRetry, onDismiss, onOpenStats }:
               <div key={task.id} className={`task-row status-${task.status}`}>
                 <div className="task-row-head">
                   <span>{task.title}</span>
-                  <em>
+                  <em key={task.status}>
                     <Icon name={STATUS_ICON[task.status] ?? 'statusInfo'} size={14} />
                     {t(STATUS_LABEL[task.status] ?? STATUS_FALLBACK)}
                   </em>

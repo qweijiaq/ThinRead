@@ -66,6 +66,7 @@ interface ManifestItem {
 
 const HTML_MEDIA_TYPES = new Set(['application/xhtml+xml', 'text/html', 'application/html+xml'])
 
+/** 判断HTML文档。 */
 function isHtmlDocument(item: ManifestItem): boolean {
   if (HTML_MEDIA_TYPES.has(item.mediaType)) return true
   // 很多自制 EPUB 省略 media-type 或写成非标准值，扩展名是可靠的第二判据。
@@ -105,6 +106,7 @@ function sniffEncoding(bytes: Uint8Array): string {
 
 let warnedReplacementChars = false
 
+/** 按检测到的编码解码 EPUB 字节内容。 */
 function decode(bytes: Uint8Array): string {
   const encoding = sniffEncoding(bytes)
   let text: string
@@ -126,11 +128,13 @@ function decode(bytes: Uint8Array): string {
   return text
 }
 
+/** 返回 POSIX 风格目录名，根目录返回空串。 */
 function dirnameOf(file: string): string {
   const dir = path.posix.dirname(file)
   return dir === '.' ? '' : dir
 }
 
+/** 安全解码 URL 路径片段。 */
 function safeDecodeComponent(value: string): string {
   try {
     return decodeURIComponent(value)
@@ -141,36 +145,44 @@ function safeDecodeComponent(value: string): string {
   }
 }
 
+/** 解析链接地址。 */
 function resolveHref(baseFile: string, href: string): string {
   const clean = safeDecodeComponent(href.split('#')[0] ?? '')
   const joined = path.posix.normalize(path.posix.join(dirnameOf(baseFile), clean))
   return joined.replace(/^\.\//, '')
 }
 
+/** 根据扩展名返回图片 MIME 类型。 */
 function mimeFor(file: string): string | null {
   return IMAGE_MIME[path.posix.extname(file).toLowerCase()] ?? null
 }
 
+/** 读取 DOM 节点的标签名。 */
 function tagNameOf(node: DomNode): string {
   return String(node?.tagName ?? node?.name ?? '').toLowerCase()
 }
 
+/** 判断元素。 */
 function isElement(node: DomNode): boolean {
   return node?.type === 'tag'
 }
 
+/** 判断块。 */
 function isBlock(node: DomNode): boolean {
   return isElement(node) && BLOCK_TAGS.has(tagNameOf(node))
 }
 
+/** 判断节点是否包含非空白文本。 */
 function hasNonWhitespaceText(node: DomNode): boolean {
   return node?.type === 'text' && String(node.data ?? '').trim().length > 0
 }
 
+/** 提取标题节点文本并压缩空白。 */
 function headingText($: cheerio.CheerioAPI, node: DomNode): string {
   return $(node).text().replace(/\s+/g, ' ').trim()
 }
 
+/** 将 EPUB 章节图片内联为 data URL。 */
 function inlineImagesInPlace(
   $: cheerio.CheerioAPI,
   chapterPath: string,
@@ -202,6 +214,7 @@ function inlineImagesInPlace(
   })
 }
 
+/** 判断松散节点。 */
 function isLooseNode(node: DomNode): boolean {
   return hasNonWhitespaceText(node) || (isElement(node) && !isBlock(node))
 }
@@ -213,6 +226,7 @@ function rebuildChildren($: cheerio.CheerioAPI, $element: cheerio.Cheerio<DomNod
 
   const rebuilt: cheerio.Cheerio<DomNode>[] = []
   let group: DomNode[] = []
+  /** 将当前节点分组收尾为段落或文本节点。 */
   const flush = (): void => {
     if (group.length === 0) return
     if (group.some(isLooseNode)) {
@@ -308,6 +322,7 @@ interface HeadingInfo {
   level: number
 }
 
+/** 收集标题。 */
 function collectHeadings($: cheerio.CheerioAPI, $container: cheerio.Cheerio<DomNode>): HeadingInfo[] {
   const headings: HeadingInfo[] = []
   const parent = $container.get(0)
@@ -321,6 +336,7 @@ function collectHeadings($: cheerio.CheerioAPI, $container: cheerio.Cheerio<DomN
   return headings
 }
 
+/** 收集章节标题节点作为分章边界。 */
 function boundaryNodes(headings: HeadingInfo[]): Set<DomNode> {
   const boundaries = new Set<DomNode>()
   for (const heading of headings) {
@@ -358,6 +374,7 @@ interface Draft {
   nodes: DomNode[]
 }
 
+/** 构建草稿。 */
 function buildDrafts(
   $: cheerio.CheerioAPI,
   $container: cheerio.Cheerio<DomNode>,
@@ -380,6 +397,7 @@ function buildDrafts(
   return drafts
 }
 
+/** 为章节草稿生成拼接后的 HTML。 */
 function draftHtml($: cheerio.CheerioAPI, draft: Draft, headings: HeadingInfo[]): { title: string; html: string } {
   let title = draft.title
   let exclude = draft.heading
@@ -402,6 +420,7 @@ function draftHtml($: cheerio.CheerioAPI, draft: Draft, headings: HeadingInfo[])
   return { title: title.slice(0, 80), html: ($wrapper.html() ?? '').trim() }
 }
 
+/** 选择 EPUB 正文容器及其子内容。 */
 function contentContainer(
   $: cheerio.CheerioAPI,
   $body: cheerio.Cheerio<DomNode>,
@@ -444,12 +463,14 @@ function assertNoDrm(encryptionBytes: Uint8Array): void {
   }
 }
 
+/** 解析EPUB。 */
 export function parseEpub(buffer: Buffer, sourceName: string): ParsedBook {
   let files: Record<string, Uint8Array>
   let oversized = false
   try {
     let expandedBytes = 0
     files = unzipSync(new Uint8Array(buffer), {
+      /** 解析 ZIP 条目时校验解压后的总大小限制。 */
       filter(file) {
         expandedBytes += file.originalSize
         if (expandedBytes > MAX_EPUB_TOTAL_BYTES) {

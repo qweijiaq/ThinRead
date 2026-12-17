@@ -54,6 +54,7 @@ const NAMED_ENTITIES: Record<string, string> = {
   apos: "'",
 }
 
+/** 解码代码要点。 */
 function decodeCodePoint(value: number): string {
   // 越界值统一替换为 U+FFFD，而不是静默删字符：删掉会让文本悄悄变短，
   // 替换符至少能让人看出这里解码失败。
@@ -106,14 +107,17 @@ export function stripHtmlToText(html: string): string {
     .replace(/\n{3,}/g, '\n\n')
 }
 
+/** 清理标题。 */
 function cleanTitle(value: string): string {
   return value.trim().replace(/^《(.+)》$/, '$1').trim()
 }
 
+/** 规范化空白。 */
 function normalizeSpace(value: string): string {
   return value.replace(/[\s　]+/g, ' ').trim()
 }
 
+/** 从 Markdown 行中提取标题文本。 */
 function headingText(line: string): string {
   const hash = line.match(MD_HEADING)
   if (hash) return (hash[1] ?? '').trim()
@@ -144,6 +148,7 @@ export function parseWechatReadingNotes(input: string, fallbackTitle = DEFAULT_T
   let noteStarted = false
   let pendingBlank = false
 
+  /** 将当前笔记行收尾为微信读书笔记条目。 */
   const flush = (): void => {
     const text = normalizeSpace(textLines.join(' '))
     const note = normalizeSpace(noteLines.join(' '))

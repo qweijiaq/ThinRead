@@ -40,6 +40,7 @@ function isVisibleElement(element: HTMLElement): boolean {
   return element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== 'hidden'
 }
 
+/** 判断当前是否有打开的下拉选择弹层。 */
 function hasOpenSelectPopover(root: HTMLElement): boolean {
   if (root.querySelector(OPEN_LISTBOX_TRIGGER)) return true
   const active = document.activeElement
@@ -77,6 +78,7 @@ interface InertMark {
 const inertMarks = new Map<Element, InertMark>()
 const INERT_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TEMPLATE', 'HEAD'])
 
+/** 收集后台节点。 */
 function collectBackgroundNodes(dialog: Element): Element[] {
   const nodes: Element[] = []
   let current: Element | null = dialog
@@ -92,6 +94,7 @@ function collectBackgroundNodes(dialog: Element): Element[] {
   return nodes
 }
 
+/** 获取惰性。 */
 function acquireInert(nodes: Element[]): void {
   for (const node of nodes) {
     const existing = inertMarks.get(node)
@@ -107,6 +110,7 @@ function acquireInert(nodes: Element[]): void {
   }
 }
 
+/** 释放惰性。 */
 function releaseInert(nodes: Element[]): void {
   for (const node of nodes) {
     const mark = inertMarks.get(node)
@@ -157,10 +161,12 @@ export function useDialogFocus<T extends HTMLElement>(
       target?.focus()
     }, 30)
 
+    /** 获取容器内可聚焦元素列表。 */
     function focusable(root: HTMLElement): HTMLElement[] {
       return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(isVisibleElement)
     }
 
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       // 节点一律在事件发生时才读 `rootRef.current`：effect 建立时快照的 root 有两个坑——
       // `open` 变 true 时节点尚未挂载（陷阱整段静默失效），以及 open 期间节点被重建

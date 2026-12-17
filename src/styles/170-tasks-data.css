@@ -139,7 +139,7 @@
 }
 .task-row .progress-fill {
   border-radius: var(--radius-full);
-  background: linear-gradient(90deg, var(--accent), var(--accent-dark));
+  background: var(--accent);
   transition: width var(--dur) var(--ease-out-quart);
 }
 .task-failures {
@@ -457,4 +457,52 @@
 }
 .reading-heatmap .heatmap-cell.level-4 {
   background: color-mix(in srgb, var(--accent) 96%, var(--warn));
+}
+.merge-policy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.merge-policy-row .ui-select {
+  min-width: 140px;
+}
+.merge-conflicts {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-8);
+  background: var(--paper-2);
+  font-size: var(--text-xs);
+}
+.merge-conflicts strong {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.merge-conflicts ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.merge-conflicts li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.merge-conflict-title {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.merge-conflict-meta {
+  color: var(--muted);
+  font-size: var(--text-2xs);
 }

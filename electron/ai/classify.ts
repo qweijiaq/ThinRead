@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import type { ChapterKind, ChapterSuggestion, ClassifyResult } from '../../shared/types.js'
+import { oneLine } from '../text.js'
 import { createLanguageModel, nonThinkingProviderOptions } from './provider.js'
 import type { ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
@@ -12,7 +13,7 @@ export interface ClassifiableChapter {
   text: string
 }
 
-const AUTO_HIDE: ChapterKind[] = ['cover', 'copyright', 'nav', 'ad', 'index', 'unknown']
+const AUTO_HIDE = new Set<ChapterKind>(['cover', 'copyright', 'nav', 'ad', 'index', 'unknown'])
 const AD_PATTERN = /(扫码|二维码|公众号|关注公众号|微信号|QQ\s*群|加微信|培训班|网校|招生|课程报名|优惠|促销)/i
 const MAX_AI_CHAPTERS = 120
 /** 标题来自导入文件：压成一行并截断，伪 JSON / 伪「输入：」才不会把提示词结构打断。 */
@@ -21,6 +22,8 @@ const BATCH_SIZE = 12
 const EXCERPT_CHARS = 180
 /** 乱码判定只扫开头这么多字符：够看出编码坏没坏，又不至于把主进程按住。 */
 const GARBLED_SCAN_CHARS = 4_000
+/** 目录判定同样只看开头一段，避免对整章做 split/map/filter 的多次分配。 */
+const TOC_SCAN_CHARS = 8_000
 /** 批次之间彼此独立，小并发即可明显缩短总耗时；串行 10 批最坏要十几分钟。 */
 const BATCH_CONCURRENCY = 3
 /** 整次识别的总预算：单独一个批次的超时管不住「10 批 × 每次 60 秒 + 重试」的叠加。 */
@@ -36,6 +39,22 @@ const CHAPTER_KINDS = [
   'index',
   'unknown',
 ] as const
+const CHAPTER_KIND_SET = new Set<string>(CHAPTER_KINDS)
+
+/** 目录行特征：篇章节编号或「1.」式条目。 */
+const TOC_LINE_PATTERN = /^(第[一二三四五六七八九十百千\d]+[章节篇卷]|\d+[.、\s])/
+
+/** 章节类型的展示标签。 */
+const KIND_LABELS: Record<string, string> = {
+  content: '正文',
+  front: '前言/序',
+  nav: '目录',
+  cover: '封面',
+  copyright: '版权页',
+  ad: '广告',
+  index: '索引',
+  unknown: '无法识别',
+}
 
 /**
  * 模型常见的同义写法：`body`/`正文` 是 content，`toc`/`目录` 是 nav，其余归 unknown。
@@ -63,16 +82,11 @@ const KIND_ALIASES: Record<string, ChapterKind> = {
   other: 'unknown',
 }
 
-/** 导入文件里的章节标题可能带换行或超长内容：压成一行再截断，避免打断提示词结构。 */
-function oneLine(value: string, limit: number): string {
-  const flat = value.replace(/\s+/g, ' ').trim()
-  return flat.length > limit ? flat.slice(0, limit) : flat
-}
-
+/** 规范化类型。 */
 function normalizeKind(raw: string): ChapterKind | null {
   const key = raw.trim().toLowerCase()
   if (Object.hasOwn(KIND_ALIASES, key)) return KIND_ALIASES[key]!
-  return CHAPTER_KINDS.includes(key as ChapterKind) ? (key as ChapterKind) : null
+  return CHAPTER_KIND_SET.has(key) ? (key as ChapterKind) : null
 }
 
 /**
@@ -148,6 +162,7 @@ export function parseClassifyJson(text: string): z.infer<typeof classifySchema> 
   return null
 }
 
+/** 使用规则批量猜测章节类型。 */
 export function classifyHeuristically(chapters: ClassifiableChapter[]): ChapterSuggestion[] {
   return chapters.map((chapter) => {
     const judgment = classifyOne(chapter)
@@ -161,11 +176,13 @@ export function classifyHeuristically(chapters: ClassifiableChapter[]): ChapterS
   })
 }
 
+/** 判断自动隐藏。 */
 function shouldAutoHide(kind: ChapterKind, confidence: number): boolean {
-  if (!AUTO_HIDE.includes(kind)) return false
+  if (!AUTO_HIDE.has(kind)) return false
   return confidence >= (kind === 'unknown' ? 0.85 : 0.75)
 }
 
+/** 判断单个章节的类型与置信度。 */
 function classifyOne(chapter: ClassifiableChapter, options: { skipToc?: boolean } = {}): Judgment {
   const title = chapter.title.trim()
   const text = chapter.text.trim()
@@ -209,6 +226,7 @@ function classifyOne(chapter: ClassifiableChapter, options: { skipToc?: boolean 
   return { kind: 'content', reason: '', confidence: 0.9 }
 }
 
+/** 估算文本中乱码字符的占比。 */
 function garbledRatio(text: string): number {
   // 只看开头一段：乱码/目录判断不需要扫完整章（一章可达数十万字，120 章会阻塞主进程）。
   const sample = text.length > GARBLED_SCAN_CHARS ? text.slice(0, GARBLED_SCAN_CHARS) : text
@@ -226,17 +244,24 @@ function garbledRatio(text: string): number {
   return total === 0 ? 0 : bad / total
 }
 
+/** 判断内容是否类似表格的目录。 */
 function looksLikeTableOfContents(text: string): boolean {
-  const lines = text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-  if (lines.length < 6) return false
-  const short = lines.filter((line) => line.length <= 40).length
-  const chapterLike = lines.filter((line) => /^(第[一二三四五六七八九十百千\d]+[章节篇卷]|\d+[.、\s])/.test(line)).length
-  return short / lines.length > 0.8 && chapterLike >= Math.min(4, lines.length * 0.25)
+  const sample = text.length > TOC_SCAN_CHARS ? text.slice(0, TOC_SCAN_CHARS) : text
+  let lines = 0
+  let short = 0
+  let chapterLike = 0
+  for (const raw of sample.split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    lines += 1
+    if (line.length <= 40) short += 1
+    if (TOC_LINE_PATTERN.test(line)) chapterLike += 1
+  }
+  if (lines < 6) return false
+  return short / lines > 0.8 && chapterLike >= Math.min(4, lines * 0.25)
 }
 
+/** 调用规则判断给定章节是否为正文。 */
 export function judgeChapter(
   chapter: { title: string; text: string },
   options: { skipToc?: boolean } = {},
@@ -244,10 +269,12 @@ export function judgeChapter(
   return classifyOne({ id: '', idx: 0, title: chapter.title, text: chapter.text }, options)
 }
 
+/** 判断自动隐藏章节。 */
 export function shouldAutoHideChapter(kind: ChapterKind, confidence: number): boolean {
   return shouldAutoHide(kind, confidence)
 }
 
+/** 结合规则与 AI 对章节进行分类。 */
 export async function classifyChapters(
   chapters: ClassifiableChapter[],
   config: ModelConfig,
@@ -300,6 +327,7 @@ export async function classifyChapters(
   }
 }
 
+/** 调用模型批量完成章节类型分类。 */
 async function classifyWithAI(
   chapters: ClassifiableChapter[],
   config: ModelConfig,
@@ -314,6 +342,7 @@ async function classifyWithAI(
   const requestSignal = (): AbortSignal =>
     AbortSignal.timeout(Math.max(1_000, Math.min(60_000, deadline - Date.now())))
 
+  /** 运行批次。 */
   const runBatch = async (batch: ClassifiableChapter[]): Promise<void> => {
     const payload = batch.map((chapter) => ({
       index: chapter.idx,
@@ -369,8 +398,9 @@ async function classifyWithAI(
       }
       if (!parsed) throw new Error('模型没有返回可解析的目录 JSON，请换一个模型或稍后重试。')
 
+      const byIndex = new Map(batch.map((chapter) => [chapter.idx, chapter]))
       for (const item of parsed.chapters) {
-        const chapter = batch.find((candidate) => candidate.idx === item.index)
+        const chapter = byIndex.get(item.index)
         if (!chapter) continue
         result.set(chapter.id, {
           kind: item.kind as ChapterKind,
@@ -404,16 +434,7 @@ async function classifyWithAI(
   return { judgments: result, errors }
 }
 
+/** 返回章节类型的展示标签。 */
 function kindLabel(kind: string): string {
-  const labels: Record<string, string> = {
-    content: '正文',
-    front: '前言/序',
-    nav: '目录',
-    cover: '封面',
-    copyright: '版权页',
-    ad: '广告',
-    index: '索引',
-    unknown: '无法识别',
-  }
-  return labels[kind] ?? kind
+  return KIND_LABELS[kind] ?? kind
 }

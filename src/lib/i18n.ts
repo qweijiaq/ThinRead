@@ -1,12 +1,53 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-import en from './locales/en.json'
-
 export type Locale = 'zh' | 'en'
 
 const STORAGE_KEY = 'reading-notes-locale'
 const listeners = new Set<() => void>()
 
+/**
+ * 英文词典（约 190KB）默认不随主包加载：中文界面根本用不到它。
+ * 只有真正需要英文时（启动时 locale=en、或用户在设置里切到英文）才动态 import，
+ * 加载完成后通知所有 useLocale() 订阅者重渲染。
+ */
+let EN: Record<string, string> = {}
+let englishLoaded = false
+let englishPromise: Promise<void> | null = null
+
+/** 加载英文。 */
+export function loadEnglish(): Promise<void> {
+  if (englishLoaded) return Promise.resolve()
+  if (!englishPromise) {
+    englishPromise = import('./locales/en.json')
+      .then((module) => {
+        EN = module.default as Record<string, string>
+        englishLoaded = true
+        notifyListeners()
+      })
+      .catch((error: unknown) => {
+        // 加载失败（chunk 丢失等）时保留中文回退；清掉缓存以便下次切换时重试。
+        englishPromise = null
+        console.error('i18n english load failed', error)
+      })
+  }
+  return englishPromise
+}
+
+/** 通知监听器。 */
+function notifyListeners(): void {
+  // 遍历前先拍快照：`Set` 的迭代器会反映迭代过程中的增删，某个监听器在处理里挂载/卸载组件
+  // 或再次切换语言时，会在本次循环里漏通知/重通知甚至递归。同时逐个隔离异常——语言切换属于
+  // 用户可见状态，一个监听器抛错不该让其余界面停在旧语言上且无法恢复。
+  for (const listener of [...listeners]) {
+    try {
+      listener()
+    } catch (error) {
+      console.error('i18n listener failed', error)
+    }
+  }
+}
+
+/** 加载语言。 */
 function loadLocale(): Locale {
   try {
     return localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'zh'
@@ -35,14 +76,17 @@ function applyLang(value: Locale): void {
 let locale: Locale = loadLocale()
 applyLang(locale)
 
+/** 获取语言。 */
 export function getLocale(): Locale {
   return locale
 }
 
+/** 设置语言。 */
 export function setLocale(next: Locale): void {
   if (next === locale) {
     // 即使是同一个语言，也顺手纠正一次 lang，避免首屏 HTML 的属性残留。
     applyLang(locale)
+    if (next === 'en' && !englishLoaded) void loadEnglish()
     return
   }
   locale = next
@@ -55,23 +99,21 @@ export function setLocale(next: Locale): void {
   } catch {
     // 持久化失败只影响「下次启动」的语言；本次的文案与 <html lang> 都已经生效。
   }
-  // 遍历前先拍快照：`Set` 的迭代器会反映迭代过程中的增删，某个监听器在处理里挂载/卸载组件
-  // 或再次切换语言时，会在本次循环里漏通知/重通知甚至递归。同时逐个隔离异常——语言切换属于
-  // 用户可见状态，一个监听器抛错不该让其余界面停在旧语言上且无法恢复。
-  for (const listener of [...listeners]) {
-    try {
-      listener()
-    } catch (error) {
-      console.error('i18n listener failed', error)
-    }
+  if (next === 'en' && !englishLoaded) {
+    // 词典加载完成后会由 loadEnglish() 通知订阅者；此时先不通知，避免把「已选英文但文案仍中文」闪给用户。
+    void loadEnglish()
+    return
   }
+  notifyListeners()
 }
 
+/** 订阅语言变化并在取消订阅时移除监听。 */
 function subscribe(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
 
+/** 封装语言相关的状态与副作用。 */
 export function useLocale(): Locale {
   return useSyncExternalStore(subscribe, getLocale, getLocale)
 }
@@ -92,13 +134,6 @@ export function useT(): (source: string) => string {
   useLocale()
   return useCallback((source: string) => t(source), [])
 }
-
-/**
- * 英文词典先覆盖应用外壳（顶栏、通用按钮）。
- * 其余界面仍是中文；迁移方式是把中文字面量换成 t('原文')，未命中时自动回退中文。
- */
-const EN: Record<string, string> = en
-
 
 /**
  * 英文里名词要区分单复数；中文不区分，直接用 many。

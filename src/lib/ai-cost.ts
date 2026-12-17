@@ -114,6 +114,7 @@ export function estimateRequestCostRange(input: {
   if (inputPrice <= 0 || outputPrice <= 0) return null
   const charsPerRequest = chars / requests
   const inputTokens = charsPerRequest * TOKEN_PER_CHAR + PROMPT_TOKEN_OVERHEAD
+  /** 估算单次请求的输入与输出 token 成本。 */
   const perRequest = (outputRatio: number): number =>
     (inputTokens * inputPrice + charsPerRequest * outputRatio * outputPrice) / 1_000_000
   const low = perRequest(0.4) * requests

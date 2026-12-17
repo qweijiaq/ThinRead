@@ -18,7 +18,7 @@ const MODEL = 'Xenova/bge-small-zh-v1.5'
 // 0.55 太松，几乎只要同一主题就会连上；提高门槛并要求与最高分接近。
 const MIN_SCORE = 0.62
 const RELATIVE_GAP = 0.1
-const BATCH_SIZE = 4
+const BATCH_SIZE = 8
 const RETRY_DELAY = 5 * 60 * 1000
 
 let cacheDir: string | null = null
@@ -34,6 +34,7 @@ const RESULT_CACHE_TTL_MS = 60_000
 const RESULT_CACHE_MAX = 40
 const resultCache = new Map<string, { at: number; result: RelatedNote[] }>()
 
+/** 读取语义搜索的结果缓存。 */
 function cachedResult(key: string): RelatedNote[] | null {
   const entry = resultCache.get(key)
   if (!entry) return null
@@ -44,6 +45,7 @@ function cachedResult(key: string): RelatedNote[] | null {
   return entry.result
 }
 
+/** 写入语义搜索结果缓存并清理过期项。 */
 function rememberResult(key: string, result: RelatedNote[]): void {
   resultCache.set(key, { at: Date.now(), result })
   while (resultCache.size > RESULT_CACHE_MAX) {
@@ -53,6 +55,7 @@ function rememberResult(key: string, result: RelatedNote[]): void {
   }
 }
 
+/** 配置语义模型的缓存目录与回调。 */
 export function configureSemantic(dataDir: string, ready: () => void): void {
   cacheDir = path.join(dataDir, 'models')
   env.cacheDir = cacheDir
@@ -193,20 +196,27 @@ export async function semanticSearchNotes(queryText: string, limit = 8): Promise
   }
 }
 
+/** 在启用调试环境变量时输出语义模块日志。 */
 function debug(...args: unknown[]): void {
   if (process.env.DEBUG_SEMANTIC) console.log('[semantic]', ...args)
 }
 
+let modelPresent = false
+
+/** 判断模型。 */
 function hasModel(): boolean {
   if (!cacheDir) return false
+  if (modelPresent) return true
   const dir = path.join(cacheDir, MODEL, 'onnx')
   try {
-    return fs.readdirSync(dir).some((file) => file.endsWith('.onnx'))
+    modelPresent = fs.readdirSync(dir).some((file) => file.endsWith('.onnx'))
+    return modelPresent
   } catch {
     return false
   }
 }
 
+/** 加载提取器。 */
 async function loadExtractor(): Promise<FeatureExtractionPipeline> {
   if (extractor) return extractor
   if (!loading) {
@@ -221,6 +231,7 @@ async function loadExtractor(): Promise<FeatureExtractionPipeline> {
   }
 }
 
+/** 调用本地模型批量生成文本嵌入向量。 */
 async function embed(texts: string[]): Promise<number[][]> {
   if (texts.length === 0) return []
   const model = await loadExtractor()
@@ -233,6 +244,7 @@ export function warmSemanticIndex(): void {
   void warm()
 }
 
+/** 预热语义嵌入模型并避免并发重复加载。 */
 function warm(): Promise<void> {
   if (warming) return warming
   if (lastFailure > 0 && Date.now() - lastFailure < RETRY_DELAY) return Promise.resolve()
@@ -266,11 +278,13 @@ function warm(): Promise<void> {
   return warming
 }
 
+/** 拼接笔记标题、标签与正文作为嵌入文本。 */
 function noteText(note: { title: string; content: string; tags: string[] }): string {
   const tags = note.tags.join(' ')
   return `${note.title}\n${tags}\n${note.content}`.slice(0, 1200)
 }
 
+/** 计算两个向量的点积相似度。 */
 function dot(a: ArrayLike<number>, b: ArrayLike<number>): number {
   if (a.length === 0 || a.length !== b.length) return 0
   let sum = 0

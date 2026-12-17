@@ -22,6 +22,7 @@ const ECHOED_MARKER_LINE =
   /^(?:【(?:前文|后文|选中片段|选段)】.*|<\/?(?:context_before|selected_text|context_after)>)\s*$/gm
 const RESULT_PREAMBLE = /^(?:好的[，,]?\s*)?(?:以下是|下面是|这是)?[^。\n]{0,10}(?:重写|修改)(?:后)?[^。\n]{0,10}[：:]\s*/i
 
+/** 清理重写。 */
 function cleanRewrite(text: string): string {
   const withoutFence = stripMarkdownFence(text)
   return withoutFence.replace(ECHOED_MARKER_LINE, '').replace(RESULT_PREAMBLE, '').trim()

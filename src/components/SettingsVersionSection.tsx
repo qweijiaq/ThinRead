@@ -12,10 +12,12 @@ interface SettingsVersionSectionProps {
   onOpenPath(run: () => Promise<unknown>): void
 }
 
+/** 渲染设置版本区块组件。 */
 export function SettingsVersionSection({ appInfo, onOpenPath }: SettingsVersionSectionProps): JSX.Element | null {
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
 
+  /** 校验更新。 */
   async function checkUpdates(): Promise<void> {
     if (updateBusy) return
     setUpdateBusy(true)

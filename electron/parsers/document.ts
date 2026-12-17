@@ -28,6 +28,7 @@ const XML_ENTITIES: Record<string, string> = {
 }
 const XML_ENTITY = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});/g
 
+/** 解码XML。 */
 function decodeXml(value: string): string {
   if (!value.includes('&')) return value
   return value.replace(XML_ENTITY, (whole, body: string) => {
@@ -46,6 +47,7 @@ function decodeXml(value: string): string {
 /** 字段名只有固定的几个，正则编译一次即可复用（没有 /g，不存在 lastIndex 状态）。 */
 const CORE_FIELD_PATTERNS = new Map<string, RegExp>()
 
+/** 获取解析文档元数据字段的正则。 */
 function coreFieldPattern(tag: string): RegExp {
   const cached = CORE_FIELD_PATTERNS.get(tag)
   if (cached) return cached
@@ -54,6 +56,7 @@ function coreFieldPattern(tag: string): RegExp {
   return pattern
 }
 
+/** 读取 XML 中指定元数据字段的值。 */
 function coreField(xml: string, tag: string): string {
   const match = xml.match(coreFieldPattern(tag))
   return match ? decodeXml(match[1]!.trim()) : ''
@@ -66,6 +69,7 @@ function coreField(xml: string, tag: string): string {
  */
 const HEADING_STYLE = /^(?:heading|标题)\s*([1-6])?$/i
 
+/** 从 Word 样式名解析标题级别。 */
 function headingLevel(style: string): number {
   const match = HEADING_STYLE.exec(style.trim())
   if (!match) return 0
@@ -81,6 +85,7 @@ function headingLevel(style: string): number {
 const PARAGRAPH_TOKEN =
   /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*?(?:\/>|>[\s\S]*?<\/w:tab>)|<w:(?:br|cr)\b[^>]*?(?:\/>|>[\s\S]*?<\/w:(?:br|cr)>)|<w:noBreakHyphen\b[^>]*?(?:\/>|>[\s\S]*?<\/w:noBreakHyphen>)|<w:softHyphen\b[^>]*?(?:\/>|>[\s\S]*?<\/w:softHyphen)>/g
 
+/** 提取段落 XML 中的纯文本内容。 */
 function paragraphText(raw: string): string {
   const parts: string[] = []
   for (const match of raw.matchAll(PARAGRAPH_TOKEN)) {
@@ -154,6 +159,7 @@ export function parseDocx(buffer: Buffer, sourceName: string, options: ChapterSp
   return { title, author, chapters: splitTextIntoChapters(body, title, options) }
 }
 
+/** 解析HTML文档。 */
 export function parseHtmlDocument(
   html: string,
   sourceName: string,
@@ -173,6 +179,7 @@ export function parseHtmlDocument(
   return { title, author, chapters }
 }
 
+/** 解析Markdown文档。 */
 export function parseMarkdownDocument(
   text: string,
   sourceName: string,

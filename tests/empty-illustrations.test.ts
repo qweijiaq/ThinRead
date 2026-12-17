@@ -34,14 +34,12 @@ test('每个插画都画在 96×96 画布内', () => {
   }
 })
 
-test('每个插画至少 3 个形状，且恰好 1 个 accent 点缀', () => {
+test('每个插画至少 3 个形状', () => {
   for (const [name, shapes] of Object.entries(EMPTY_ILLUSTRATIONS)) {
     assert.ok(shapes.length >= 3, `插画 ${name} 只有 ${shapes.length} 个形状，太单薄`)
-    const accents = shapes.filter((shape) => shape.accent)
-    assert.equal(accents.length, 1, `插画 ${name} 的 accent 形状应为 1 个，实际 ${accents.length} 个`)
   }
 })
 
-test('七个场景齐全', () => {
-  assert.deepEqual(Object.keys(EMPTY_ILLUSTRATIONS).sort(), ['lab', 'listen', 'map', 'notes', 'search', 'shelf', 'trash'])
+test('只保留三个高频空态场景', () => {
+  assert.deepEqual(Object.keys(EMPTY_ILLUSTRATIONS).sort(), ['notes', 'search', 'shelf'])
 })

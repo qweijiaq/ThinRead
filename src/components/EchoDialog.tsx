@@ -31,6 +31,7 @@ function echoSnippet(content: string | null | undefined): { text: string; trunca
   return { text: chars.slice(0, ECHO_SNIPPET_LIMIT).join(''), truncated: true }
 }
 
+/** 渲染回声对话框组件。 */
 export function EchoDialog({ bookTitle, chapterTitle, excerpt, echoes, onOpen, onClose }: EchoDialogProps): JSX.Element {
   useLocale()
   // Esc 只交给 useDialogFocus：它在捕获阶段处理 Escape，并且会判「只有栈顶 [aria-modal] 才响应」

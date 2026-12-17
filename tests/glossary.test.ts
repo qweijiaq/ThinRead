@@ -4,7 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { GLOSSARY, GLOSSARY_TERMS, glossaryEntry } from '../src/lib/glossary.js'
-import { hasTranslation } from '../src/lib/i18n.js'
+import { hasTranslation, loadEnglish } from '../src/lib/i18n.js'
 
 /**
  * 术语表完整性：界面上挂的每个问号都必须有话可说。
@@ -24,7 +24,8 @@ test('glossary：每条术语的标题、解释、英文都非空', () => {
   }
 })
 
-test('glossary：术语与其英文都进了 en.json（切英文后不回落原文）', () => {
+test('glossary：术语与其英文都进了 en.json（切英文后不回落原文）', async () => {
+  await loadEnglish()
   // 标题与解释在渲染处都过 t()，任一缺失都会让英文界面里露出中文原文。
   for (const term of GLOSSARY_TERMS) {
     const entry = GLOSSARY[term]!
@@ -44,6 +45,7 @@ test('glossary：App 里挂出的术语都在表内', () => {
   const files = [
     'src/components/NotesPanel.tsx',
     'src/components/BookCompose.tsx',
+    'src/components/BookComposeView.tsx',
     'src/components/ContentView.tsx',
   ]
   const used = new Set<string>()

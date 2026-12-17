@@ -5,7 +5,6 @@
 @keyframes view-fade {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -21,17 +20,6 @@
   to {
     opacity: 1;
     transform: none;
-  }
-}
-
-@keyframes toast-float-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 10px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0) scale(1);
   }
 }
 
@@ -80,10 +68,6 @@
   animation: modal-spring-in var(--dur) var(--ease-spring) backwards;
 }
 
-.toast {
-  animation: toast-float-in var(--dur) var(--ease-spring) backwards;
-}
-
 /* 进度条与图标旋转的丝滑过渡 */
 .progress-fill {
   transition: width var(--dur-slow) var(--ease-spring);
@@ -100,3 +84,197 @@
     animation-delay: 0s !important;
   }
 }
+
+/* ─── 交互反馈二：倒计时、流式输出与状态切换 ─────────────────────── */
+
+@keyframes toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes caret-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+@keyframes status-pop {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes center-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes selection-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% + 4px)) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -100%) scale(1);
+  }
+}
+
+@keyframes chapter-head-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes part-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes turn-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Toast：倒计时进度条随文案同一条时间线走（新提示替换时重新挂载，进度重新计时）。
+   进度条内缩、不裁切容器，避免把内部关闭钮的键盘焦点环切掉。 */
+.toast-progress {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.42;
+  transform-origin: left center;
+  animation: toast-progress linear forwards;
+}
+
+/* 选取工具条、自动翻章倒计时与目标达成提示。 */
+.selection-toolbar {
+  animation: selection-pop var(--dur-fast) var(--ease-spring) backwards;
+}
+
+.goal-toast,
+.auto-next-toast {
+  animation: center-rise var(--dur) var(--ease-out-quart) backwards;
+}
+
+.auto-next-toast {
+  overflow: hidden;
+}
+
+.auto-next-toast::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0.55;
+  transform-origin: left center;
+  transform: scaleX(var(--countdown-ratio, 1));
+  transition: transform 1s linear;
+}
+
+/* 换章时只让章节头里的眉题与标题轻微入场（不重挂操作按钮，避免键盘焦点丢失）。 */
+.chapter-head .chapter-kicker,
+.chapter-head h1 {
+  animation: chapter-head-in var(--dur) var(--ease-out-quart) backwards;
+}
+
+/* 分篇展开：新挂载的章节组从分篇标题下方轻落。 */
+.part-chapters {
+  animation: part-open var(--dur-fast) var(--ease-out-quart) backwards;
+}
+
+/* AI 流式输出：新回合淡入，气泡末尾的光标缓慢呼吸；卡片式流式进度也做轻微升起。 */
+.qa-turn,
+.lab-chat-turn,
+.feynman-result {
+  animation: turn-in var(--dur) var(--ease-out-quart) backwards;
+}
+
+.streaming-card {
+  animation: card-rise var(--dur) var(--ease-out-quart) backwards;
+}
+
+/* 光标挂在 Markdown 最后一个块的末尾（伪元素，不改变气泡高度），流式结束随类名一起消失。 */
+.qa-bubble.is-streaming > .markdown > :last-child::after,
+.lab-chat-bubble.is-streaming > .markdown > :last-child::after,
+.feynman-streaming .lab-markdown .markdown > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  border-radius: 1px;
+  background: currentColor;
+  vertical-align: -0.15em;
+  animation: caret-blink calc(var(--dur-slow) * 3) steps(2, jump-none) infinite;
+}
+
+/* 任务中心：状态文案切换时轻弹一下。 */
+.task-row-head em {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  animation: status-pop var(--dur) var(--ease-out-quart) backwards;
+}
+
+.task-center-toggle {
+  transition:
+    transform var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur) var(--ease-out-quart),
+    border-color var(--dur) var(--ease-out-quart);
+}
+

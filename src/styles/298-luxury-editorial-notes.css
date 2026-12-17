@@ -1,0 +1,624 @@
+/* ══ 5. 右侧笔记栏（NotesPanel）：柔和分区、轻盈卡片、去视觉拥挤 ═══ */
+
+.side-panel {
+  background: var(--paper-2);
+  border-left: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+}
+
+.side-tabs {
+  gap: 6px;
+  padding: 12px 20px 0;
+  background: var(--paper-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.side-tab {
+  padding: 9px 12px 10px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-bottom-width: 2px;
+  transition: color var(--dur-fast) var(--ease-spring), border-color var(--dur) var(--ease-spring),
+    transform var(--dur-fast) var(--ease-spring);
+}
+
+.side-tab:hover {
+  color: var(--ink);
+}
+
+.side-tab.active {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.notes-panel {
+  padding: 24px 22px 64px;
+}
+
+.notes-head h2 {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+/* 演示模式轻提示条：柔化硬边，融入右侧留白 */
+.demo-note-banner {
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-soft) 34%, var(--white));
+}
+
+.demo-note-banner strong {
+  color: var(--accent-dark);
+}
+
+/* 「配置真实模型」按钮跟在说明文字下面：横幅是 grid，按钮默认会被拉满整行。 */
+.demo-note-banner > button {
+  justify-self: start;
+  margin-top: 6px;
+}
+
+/* 导入弹窗的拖放区：首屏第一焦点，整块可点、可拖（#3）。 */
+.import-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 30px 24px 26px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--paper-2) 70%, var(--white));
+  color: var(--ink);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color var(--dur) var(--ease-spring), background var(--dur) var(--ease-spring),
+    transform var(--dur) var(--ease-spring);
+}
+
+.import-dropzone strong {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.import-dropzone .field-hint {
+  font-size: var(--text-sm);
+  letter-spacing: 0.04em;
+}
+
+.import-dropzone .od-icon {
+  color: var(--accent);
+}
+
+.import-dropzone:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-strong));
+  background: color-mix(in srgb, var(--accent-soft) 22%, var(--white));
+}
+
+.import-dropzone.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 40%, var(--white));
+  transform: scale(1.005);
+}
+
+.import-dropzone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.import-dropzone[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* 投放区下面那条「忽略参考文献」：压成一行，不占首屏。 */
+.import-option-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.import-option-inline .field-hint {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-dropzone {
+    transition: none;
+  }
+  .import-dropzone.is-active {
+    transform: none;
+  }
+}
+
+/* ── 设置 · 模型服务（#4）────────────────────────────────────── */
+
+/* API Key 显隐：输入框 + 贴住的眼睛按钮。 */
+.api-key-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.api-key-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.api-key-toggle {
+  flex: none;
+  color: var(--muted);
+}
+
+.api-key-toggle:hover {
+  color: var(--ink);
+}
+
+/* 演示模式的一键快选卡片：两列自适应，点一下直接展开对应 Key 表单。 */
+.provider-quick-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.provider-quick-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-2);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-spring), background var(--dur-fast) var(--ease-spring);
+}
+
+.provider-quick-pick strong {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.provider-quick-pick span {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.provider-quick-pick:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 20%, var(--white));
+}
+
+.provider-quick-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 短数字输入框按内容配宽（准则 #8）：价格、预算、页码不需要占满整行。 */
+.short-number {
+  max-width: 130px;
+}
+
+/* ── 通用排版准则（#7）──────────────────────────────────────── */
+
+/* 单行标签条：不换行、不撑高卡片；超出部分由 +N 徽章承担（准则 #13）。 */
+.tag-list {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tag-list .tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-list .tag-more {
+  flex: none;
+  color: var(--muted);
+}
+
+/* 键值固定两列（准则 #6）：设置里的版本 / 数据目录。 */
+.version-grid {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: var(--text-sm);
+}
+
+.version-grid span {
+  color: var(--muted);
+}
+
+.version-grid strong {
+  min-width: 0;
+  color: var(--ink-soft);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* 笔记库双列卡片严格底对齐（准则 #7）：摘要长短不同时，标签栏都贴住卡片底边。 */
+.library-note {
+  display: flex;
+  flex-direction: column;
+}
+
+.notes-library-list .library-note-tags {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+/* 笔记栏分段锚点（草稿 / 卡片 / 核对）：与书架一致的轻盈凹槽分段器 */
+.notes-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--paper-3);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.notes-jump button {
+  padding: 5px 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background var(--dur) var(--ease-spring),
+    color var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur) var(--ease-spring);
+}
+
+.notes-jump button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--white) 55%, transparent);
+}
+
+.notes-jump button.is-active {
+  border-color: color-mix(in srgb, var(--line) 75%, transparent);
+  background: var(--white);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.note-card,
+.note-group .note-card {
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 12px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur) var(--ease-spring),
+    transform var(--dur) var(--ease-spring);
+}
+
+.note-card:hover,
+.note-group .note-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.note-quote,
+.note-group .note-quote {
+  padding: 9px 12px;
+  border-radius: 0 var(--radius-8) var(--radius-8) 0;
+  border-left: 2.5px solid color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+  background: var(--paper-2);
+}
+
+.kind-badge,
+.author-badge,
+.importance-badge,
+.verify-chip,
+.quote-label,
+.tag {
+  border-radius: var(--radius-full);
+  border-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.condensed-tools {
+  padding-top: 8px;
+  border-top-color: color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.verify-bar,
+.notes-verify-bar {
+  border-radius: 10px;
+}
+
+.add-note-button {
+  border-radius: 10px;
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: transparent;
+}
+
+.add-note-button:hover {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line-strong));
+  background: var(--white);
+  color: var(--accent-dark);
+}
+
+/* ══ 6. 笔记库 / AI 工作台 / 成书 / 统计 / 弹窗 / 轻提示 ════════════ */
+
+/* 笔记库双列卡片 */
+.notes-library {
+  width: 100%;
+  max-width: 1300px;
+  margin: 0 auto;
+  padding: 36px clamp(32px, 5vw, 68px) 90px;
+}
+
+.notes-library-head { margin-bottom: 10px; }
+.notes-library-head p { font-size: 13px; }
+.notes-library .notes-audit {
+  margin: 0;
+  padding: 10px 0;
+  border: none;
+  border-block: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+}
+.notes-library .notes-result-bar { font-size: 12px; }
+.notes-library .notes-library-list { gap: 18px; }
+.notes-library-list .library-note-title { font: 600 18px/1.5 var(--font-display); }
+.notes-library-list .library-note-meta { margin-block: 6px 10px; font-size: 12px; }
+.notes-library-list .library-note-snippet { font-size: 14px; line-height: 1.8; }
+.notes-library-list .library-note-share { opacity: 1; color: var(--muted); }
+.notes-library-list .library-note-share:hover { color: var(--accent); background: var(--accent-soft); }
+.library-note {
+  padding: 21px 23px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 14px;
+  background: var(--white);
+  box-shadow: none;
+  transition:
+    transform var(--dur) var(--ease-spring),
+    border-color var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur) var(--ease-spring);
+}
+
+.library-note:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+
+/* AI 工作台 */
+.lab-view {
+  padding: 32px 44px 36px;
+}
+
+.lab-rail {
+  border-radius: 14px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--paper-3) 76%, var(--paper));
+}
+
+.lab-rail-group button {
+  padding: 8px 11px;
+  border-radius: var(--radius-8);
+  font-size: 12.5px;
+  transition: background var(--dur-fast) var(--ease-spring), color var(--dur-fast) var(--ease-spring);
+}
+
+.lab-rail-group button.is-active {
+  background: var(--white);
+  color: var(--accent-dark);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.lab-main {
+  padding: 24px clamp(18px, 2.2vw, 36px) 32px;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+  border-radius: 16px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 空源区隐藏，避免标题下方出现两条紧贴的分隔线 */
+.lab-sources:empty {
+  display: none;
+}
+
+.lab-chat-input textarea {
+  border-radius: 12px;
+  border-color: color-mix(in srgb, var(--line-strong) 82%, transparent);
+  background: var(--paper-2);
+  padding: 11px 14px;
+  transition:
+    border-color var(--dur-fast) var(--ease-spring),
+    background var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur-fast) var(--ease-spring);
+}
+
+.lab-chat-input textarea:focus {
+  border-color: var(--accent);
+  background: var(--white);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* 成书页 */
+.compose-view {
+  padding: 36px 48px 80px;
+}
+
+.compose-side,
+.compose-article {
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 统计页 */
+.stats-view {
+  padding: 44px 56px 110px;
+}
+
+.stats-card {
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 14px;
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur) var(--ease-spring), box-shadow var(--dur) var(--ease-spring);
+}
+
+.stats-card:hover {
+  transform: translateY(-1.5px);
+  box-shadow: var(--shadow-md);
+}
+
+.stats-badge {
+  border-radius: 14px;
+  transition: transform var(--dur) var(--ease-spring), border-color var(--dur-fast) var(--ease-spring);
+}
+
+.stats-badge.is-unlocked {
+  background: var(--white);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 统计热力图时间范围：统一采用凹槽分段器，去掉突兀黑框 */
+.heatmap-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--paper-3);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+.heatmap-range button {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+  transition:
+    background var(--dur) var(--ease-spring),
+    color var(--dur-fast) var(--ease-spring),
+    box-shadow var(--dur) var(--ease-spring);
+}
+
+.heatmap-range button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--white) 55%, transparent);
+}
+
+.heatmap-range button.active {
+  border-color: color-mix(in srgb, var(--line) 75%, transparent);
+  background: var(--white);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+/* 弹窗与抽屉：纸面实色 + 极细边框，不做镜面高光 */
+.modal,
+.confirm-dialog,
+.onboarding-card,
+.share-modal,
+.app-lock-card {
+  border: 1px solid color-mix(in srgb, var(--line-strong) 75%, transparent);
+  border-radius: 16px;
+  background: var(--paper-2);
+  box-shadow: var(--shadow-lg);
+}
+
+.modal-backdrop {
+  background: color-mix(in srgb, var(--scrim) 82%, transparent);
+}
+
+/* 轻提示（Toast）：底部居中的纸面提示条，细边 + 轻阴影，不再用毛玻璃 */
+.toast {
+  top: auto;
+  bottom: 28px;
+  padding: 11px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-10);
+  background: var(--white);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+}
+
+.toast.error {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* 桌面视图标题与阅读栏 */
+:is(.notes-library-head, .lab-header, .map-header, .stats-view-head, .compose-head, .content-head) h1 {
+  font: 600 clamp(28px, 2.5vw, 36px)/1.3 var(--font-display);
+  letter-spacing: .02em;
+  color: var(--accent-dark);
+}
+.sidebar .chapter-row.active {
+  background: var(--accent-soft);
+  box-shadow: none;
+}
+.sidebar .chapter-row.active::before { content: none; }
+.sidebar .chapter-row .chapter-item { padding: 11px 12px; }
+.reader :is(.chapter-html, .chapter-plain) {
+  color: color-mix(in srgb, var(--ink) 72%, var(--ink-soft));
+  text-wrap: pretty;
+}
+.reader .chapter-head h1 { letter-spacing: .015em; overflow-wrap: anywhere; }
+.side-panel .side-tab { font-size: 13px; }
+.side-panel .side-tab.active { color: var(--accent-dark); }
+.side-panel .note-card { box-shadow: none; }
+.side-panel .note-card:focus-within { border-color: var(--accent); }
+.modal .modal-head h2, .onboarding-head h2 {
+  color: var(--accent-dark);
+  font-family: var(--font-display);
+  letter-spacing: .015em;
+}
+.onboarding-card .onboarding-steps li { padding-block: 16px; }
+.onboarding-card .onboarding-head { padding-bottom: 14px; }
+.onboarding-card .onboarding-example .is-draft { background: var(--accent-soft); }
+.settings-drawer .settings-body .field-hint { font-size: 12px; line-height: 1.7; }
+.settings-drawer .settings-body .form-row > label { font-size: 14px; }
+
+@media (max-height: 740px) {
+  .shelf-title { padding-block: 18px; gap: 12px; }
+  .shelf-title h1 { font-size: 32px; }
+  .shelf-controls { margin-block: 15px; }
+  .library-demo-banner { margin-bottom: 10px; }
+}
+
+/* 响应式细节保持宽窄屏都舒适 */
+@media (max-width: 1200px) {
+  .library {
+    padding: 24px 36px 84px;
+  }
+  .reader {
+    padding: 36px 30px 130px;
+  }
+}

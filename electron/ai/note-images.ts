@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 
 import type { VisionMode } from '../../shared/types.js'
+import { decodeBase64 } from '../base64.js'
 import { logWarn } from '../logger.js'
+import { isLocalProvider } from './provider.js'
 import type { ModelConfig } from './provider.js'
 
 export interface NoteImage {
@@ -56,12 +58,13 @@ export function supportsVision(config: ModelConfig): boolean {
   if (config.provider === 'opendesign') {
     return /vision|gpt-|claude|gemini|qwen.*vl/.test(model)
   }
-  if (config.provider === 'ollama' || config.provider === 'lmstudio') {
+  if (isLocalProvider(config.provider)) {
     return /llava|vision|vl|omni|gemma-?3|minicpm-v/.test(model)
   }
   return false
 }
 
+/** 判断当前图片是否应交给视觉模型识别。 */
 export function shouldUseVision(config: ModelConfig, mode: VisionMode | undefined): boolean {
   if (mode === 'off') return false
   if (mode === 'always') return true
@@ -82,15 +85,18 @@ const VISION_UNSUPPORTED_HINTS: RegExp[] = [
   /unknown variant `?image_url`?/i,
 ]
 
+/** 判断视觉错误。 */
 export function isVisionError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return VISION_UNSUPPORTED_HINTS.some((pattern) => pattern.test(message))
 }
 
+/** 计算图片 data URL 的短签名。 */
 export function imageSignature(dataUrl: string): string {
   return createHash('sha256').update(dataUrl).digest('hex').slice(0, 16)
 }
 
+/** 判断装饰性图片。 */
 export function isDecorativeImage(alt: string, caption: string): boolean {
   return DECORATIVE_IMAGE.test(`${alt} ${caption}`)
 }
@@ -101,18 +107,7 @@ export function isDecorativeImage(alt: string, caption: string): boolean {
  */
 const DATA_URL = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]*)*;base64,([\s\S]+)$/i
 
-/**
- * `Buffer.from(str, 'base64')` 对非法字符只会截断、不会抛错，
- * 所以必须显式校验字符集，否则损坏的 base64 会被当成合法图片送去解码。
- */
-function decodeBase64(input: string): Buffer | null {
-  const compact = input.replace(/\s+/g, '')
-  if (!compact || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return null
-  if (compact.length % 4 === 1) return null
-  const bytes = Buffer.from(compact, 'base64')
-  return bytes.length > 0 ? bytes : null
-}
-
+/** 解析图片 data URL 的媒体类型与数据。 */
 function parseDataUrl(dataUrl: string): { mediaType: string; bytes: Buffer } | null {
   const match = DATA_URL.exec(dataUrl.trim())
   if (!match) return null
@@ -129,6 +124,7 @@ function parseDataUrl(dataUrl: string): { mediaType: string; bytes: Buffer } | n
 type CanvasModule = typeof import('@napi-rs/canvas')
 let canvasModule: Promise<CanvasModule> | null = null
 
+/** 加载画布。 */
 function loadCanvas(): Promise<CanvasModule> {
   if (!canvasModule) {
     canvasModule = import('@napi-rs/canvas')
@@ -150,12 +146,55 @@ function loadCanvas(): Promise<CanvasModule> {
   return canvasModule
 }
 
+const COMPRESSED_CACHE_MAX_ENTRIES = 24
+const COMPRESSED_CACHE_MAX_CHARS = 12 * 1024 * 1024
+const compressedCache = new Map<string, { data: string; mediaType: string }>()
+let compressedCacheChars = 0
+
+/** 读取已缓存的压缩图片。 */
+function cachedCompressed(signature: string): { data: string; mediaType: string } | null {
+  if (!signature) return null
+  const hit = compressedCache.get(signature)
+  if (!hit) return null
+  compressedCache.delete(signature)
+  compressedCache.set(signature, hit)
+  return hit
+}
+
+/** 写入压缩图片缓存并限制容量。 */
+function rememberCompressed(signature: string, value: { data: string; mediaType: string }): void {
+  if (!signature) return
+  const existing = compressedCache.get(signature)
+  if (existing) {
+    compressedCacheChars -= existing.data.length
+    compressedCache.delete(signature)
+  }
+  const chars = value.data.length
+  if (chars > COMPRESSED_CACHE_MAX_CHARS) return
+  while (
+    compressedCache.size >= COMPRESSED_CACHE_MAX_ENTRIES ||
+    compressedCacheChars + chars > COMPRESSED_CACHE_MAX_CHARS
+  ) {
+    const oldest = compressedCache.keys().next().value
+    if (typeof oldest !== 'string') break
+    const removed = compressedCache.get(oldest)
+    compressedCache.delete(oldest)
+    if (removed) compressedCacheChars -= removed.data.length
+  }
+  compressedCache.set(signature, value)
+  compressedCacheChars += chars
+}
+
+/** 压缩图片。 */
 async function compressImage(
   dataUrl: string,
   signal: AbortSignal,
   imageId: string,
+  signature = '',
 ): Promise<{ data: string; mediaType: string } | null> {
   if (signal.aborted) return null
+  const cached = cachedCompressed(signature)
+  if (cached) return cached
   const parsed = parseDataUrl(dataUrl)
   if (!parsed) return null
   try {
@@ -177,7 +216,9 @@ async function compressImage(
     let output = canvas.toBuffer('image/jpeg', 82)
     if (output.length > MAX_OUTPUT_BYTES) output = canvas.toBuffer('image/jpeg', 68)
     if (output.length === 0 || output.length > MAX_OUTPUT_BYTES) return null
-    return { data: output.toString('base64'), mediaType: 'image/jpeg' }
+    const compressed = { data: output.toString('base64'), mediaType: 'image/jpeg' }
+    rememberCompressed(signature, compressed)
+    return compressed
   } catch (error) {
     // 空 catch 会把「原生模块缺失 / 解码失败 / 内存不足 / 画布 API 变更」全部吞掉，
     // 与上层 `next.dataUrl = ''` 叠加后，「故意不发的小图」和「链路坏了」在线上无法区分。
@@ -220,10 +261,11 @@ export async function prepareNoteImages(
   // 后面的图仍能补上，所以候选名单不能按 max 预切。
   const jobs: Array<Promise<{ data: string; mediaType: string } | null>> = []
   let started = 0
+  /** 启动作业。 */
   const startJobs = (target: number): void => {
     while (jobs.length < target && started < result.length) {
       const image = result[started]!
-      jobs.push(compressImage(image.dataUrl, signal, image.id))
+      jobs.push(compressImage(image.dataUrl, signal, image.id, image.signature))
       started++
     }
   }
@@ -255,6 +297,7 @@ export async function prepareNoteImages(
   return result
 }
 
+/** 构造图片理解结果的提示词片段。 */
 export function imagePromptBlock(images: NoteImage[]): string {
   if (images.length === 0) return ''
   const lines = images.map((image, index) => {

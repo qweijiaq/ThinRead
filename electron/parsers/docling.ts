@@ -4,15 +4,9 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import type { DoclingStatus } from '../../shared/types.js'
 import type { NewChapter } from '../db.js'
 import { htmlToText } from '../html.js'
-
-export interface DoclingStatus {
-  available: boolean
-  version?: string
-  python?: string
-  error?: string
-}
 
 export interface DoclingChapterStart {
   page: number
@@ -58,6 +52,7 @@ const STATUS_FAILURE_TTL_MS = 60_000
  */
 const DEFAULT_HF_ENDPOINT = 'https://hf-mirror.com'
 
+/** 列出可用的 Docling Python 解释器候选路径。 */
 function candidatePythons(dataDir: string): string[] {
   return [
     process.env.THINREAD_DOCLING_PYTHON ?? '',
@@ -70,6 +65,7 @@ function candidatePythons(dataDir: string): string[] {
   ].filter(Boolean)
 }
 
+/** 查找 Docling 解析脚本路径。 */
 function findDoclingScript(): string | null {
   const resources = (process as unknown as { resourcesPath?: string }).resourcesPath
   const candidates = [
@@ -89,12 +85,14 @@ const MAX_PROCESS_OUTPUT_CHARS = 64 * 1024
 /** 单行上限：tqdm 之类的进度条可能长时间不输出换行。 */
 const MAX_LINE_CHARS = 8 * 1024
 
+/** 追加尾部。 */
 function appendTail(current: string, chunk: string, maxChars: number): string {
   if (maxChars <= 0) return ''
   const next = current + chunk
   return next.length > maxChars ? next.slice(-maxChars) : next
 }
 
+/** 运行子进程。 */
 async function runProcess(
   command: string,
   args: string[],
@@ -124,10 +122,12 @@ async function runProcess(
       forceKillTimer = setTimeout(() => child.kill('SIGKILL'), 1_500)
       forceKillTimer.unref()
     }
+    /** 处理中断事件。 */
     const onAbort = (): void => {
       terminate('\n已取消深度解析')
       finish(-1)
     }
+    /** 子进程退出时刷新剩余输出并结束等待。 */
     const finish = (code: number): void => {
       if (settled) return
       settled = true
@@ -191,6 +191,7 @@ async function runProcess(
   })
 }
 
+/** 检测Docling。 */
 async function detectDocling(dataDir: string): Promise<DoclingStatus> {
   const script = findDoclingScript()
   if (!script) return { available: false, error: '找不到 Docling 解析脚本。' }
@@ -236,10 +237,12 @@ export function getDoclingStatus(dataDir: string): Promise<DoclingStatus> {
   return entry.promise
 }
 
+/** 清空Docling状态缓存。 */
 export function clearDoclingStatusCache(): void {
   statusCache.clear()
 }
 
+/** 构造 Docling 子进程所需环境变量。 */
 function doclingEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env }
   const cache = process.env.HF_HOME
@@ -257,6 +260,7 @@ function doclingEnvironment(): NodeJS.ProcessEnv {
   return env
 }
 
+/** 解析PDF带Docling。 */
 export async function parsePdfWithDocling(args: {
   sourcePath: string
   dataDir: string

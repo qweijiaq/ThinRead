@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import * as cheerio from 'cheerio'
 
 import type { CompressedIllustration, IllustrationCandidate } from '../shared/types.js'
+import { decodeBase64 } from './base64.js'
 import { getDb } from './db.js'
 
 /**
@@ -28,24 +29,19 @@ const PASSTHROUGH_MIME = new Set(['image/gif', 'image/svg+xml', 'image/avif'])
 const DATA_URL = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]*)*;base64,([\s\S]+)$/i
 const IMAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{16}$/
 
+/** 计算图片源的哈希值。 */
 function imageHash(src: string): string {
   return crypto.createHash('sha256').update(src).digest('hex').slice(0, IMAGE_HASH_LENGTH)
 }
 
+/** 生成插图的稳定 ID。 */
 export function illustrationId(chapterId: string, src: string): string {
   return `${chapterId}:${imageHash(src)}`
 }
 
+/** 判断字符串是否为插图图片 ID。 */
 export function isIllustrationId(value: string): boolean {
   return IMAGE_ID.test(value)
-}
-
-function decodeBase64(input: string): Buffer | null {
-  const compact = input.replace(/\s+/g, '')
-  if (!compact || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return null
-  if (compact.length % 4 === 1) return null
-  const bytes = Buffer.from(compact, 'base64')
-  return bytes.length > 0 ? bytes : null
 }
 
 /** data URL → { mime, bytes }；不是合法图片 data URL 时返回 null。 */
@@ -152,6 +148,7 @@ export async function compressImageBuffer(
   return { buffer: encoded, mime: 'image/webp', originalBytes, compressedBytes: encoded.byteLength, width, height }
 }
 
+/** 将压缩后的图片字节转换为 data URL。 */
 function toDataUrl(buffer: Buffer, mime: string): string {
   return `data:${mime};base64,${buffer.toString('base64')}`
 }

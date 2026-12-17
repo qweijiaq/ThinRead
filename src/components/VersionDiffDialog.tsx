@@ -15,12 +15,14 @@ interface VersionDiffDialogProps {
   onClose(): void
 }
 
+/** 格式化版本时间。 */
 function formatVersionTime(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value.slice(0, 16).replace('T', ' ')
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
+/** 渲染版本差异对话框组件。 */
 export function VersionDiffDialog({ current, versions, onClose }: VersionDiffDialogProps): JSX.Element {
   const dialogRef = useDialogFocus<HTMLDivElement>(true, onClose, 'button')
   const others = useMemo(() => versions.filter((item) => item.id !== current.id), [versions, current.id])

@@ -19,10 +19,12 @@ export interface Point {
  */
 const COLLINEAR_EPS = 0.5
 
+/** 计算三点叉积用于判断布局方向。 */
 function orientation(a: Point, b: Point, c: Point): number {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 }
 
+/** 计算两点间欧氏距离。 */
 function distance(from: Point, to: Point): number {
   return Math.hypot(to.x - from.x, to.y - from.y)
 }
@@ -41,10 +43,12 @@ function sideOf(a: Point, b: Point, base: number, c: Point): -1 | 0 | 1 {
   return cross > 0 ? 1 : -1
 }
 
+/** 判断有限要点。 */
 function isFinitePoint(point: Point | undefined): point is Point {
   return point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y)
 }
 
+/** 响应分段回调。 */
 function onSegment(a: Point, b: Point, c: Point): boolean {
   return (
     Math.min(a.x, b.x) - COLLINEAR_EPS <= c.x &&
@@ -164,6 +168,7 @@ export function countCrossings(
   return crossings
 }
 
+/** 统计重叠。 */
 export function countOverlaps(boxes: LayoutBox[]): number {
   let overlaps = 0
   for (let index = 0; index < boxes.length; index++) {

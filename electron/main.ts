@@ -54,6 +54,7 @@ let execRan = false
 const MAX_DEEP_LINK_DEFERRALS = 3
 let deepLinkDeferrals = 0
 
+/** 将深链目标发送给窗口或暂存待处理。 */
 function deliverDeepLink(target: DeepLinkTarget, window: BrowserWindow | null = mainWindow): void {
   pendingDeepLink = target
   if (!window || window.isDestroyed() || window.webContents.isLoading()) {
@@ -80,6 +81,7 @@ function deliverDeepLink(target: DeepLinkTarget, window: BrowserWindow | null = 
   window.webContents.send('app:deep-link', target)
 }
 
+/** 向窗口发送应用通知事件。 */
 function sendAppNotice(window: BrowserWindow | null, kind: 'info' | 'error', text: string): void {
   if (!window || window.isDestroyed()) return
   window.webContents.send('app:notice', { kind, text })
@@ -142,6 +144,7 @@ function flushPendingCaptures(): void {
   }
 }
 
+/** 暂存待处理的网页抓取任务并尝试刷新。 */
 function queueCapture(capture: CaptureLinkTarget): void {
   pendingCaptures.push(capture)
   flushPendingCaptures()
@@ -297,6 +300,7 @@ app.on('second-instance', (_event, argv) => {
   mainWindow.focus()
 })
 
+/** 首次启动时写入演示书籍数据。 */
 async function seedDemoLibrary(): Promise<void> {
   if (listBooks().length > 0) return
   const parsed = parseEpub(sampleEpubBuffer(), 'sample.epub')
@@ -332,6 +336,7 @@ async function seedDemoLibrary(): Promise<void> {
   setProgress(book.id, chapter.id)
 }
 
+/** 确保窗口可见。 */
 function ensureWindowVisible(window: BrowserWindow): void {
   // 定时器（启动后的延迟检查）可能在窗口已经关闭之后才跑；此处兜底避免
   // `Object has been destroyed` 变成主进程未捕获异常、把正常关窗变成一次「崩溃」。
@@ -360,6 +365,7 @@ function ensureWindowVisible(window: BrowserWindow): void {
   })
 }
 
+/** 创建窗口。 */
 function createWindow(): void {
   const headless = process.env.THINREAD_HEADLESS === '1'
   const appRoot = app.getAppPath()
@@ -388,6 +394,18 @@ function createWindow(): void {
     },
   })
   mainWindow = window
+  // --exec-file 冒烟脚本的进度日志转发到终端；只放行 [ui-smoke] 前缀，避免污染常规日志。
+  if (execFileArg) {
+    window.webContents.on('console-message', (details, _level, legacyMessage) => {
+      const text =
+        typeof (details as { message?: unknown } | null)?.message === 'string'
+          ? ((details as { message: string }).message)
+          : typeof legacyMessage === 'string'
+            ? legacyMessage
+            : ''
+      if (text.startsWith('[ui-smoke]')) console.log(text)
+    })
+  }
 
   const devUrl = process.env.VITE_DEV_SERVER_URL
   if (devUrl) {
@@ -421,6 +439,7 @@ function createWindow(): void {
     // 窗口可能在 show() 后立刻被关掉（红点 / Cmd+W / 自动化脚本），定时器必须在 closed 里清掉。
     let initialVisibilityTimer: NodeJS.Timeout | null = setTimeout(() => ensureWindowVisible(window), 350)
     let visibilityTimer: NodeJS.Timeout | null = null
+    /** 调度可见性检查。 */
     const scheduleVisibilityCheck = (): void => {
       if (visibilityTimer) clearTimeout(visibilityTimer)
       visibilityTimer = setTimeout(() => ensureWindowVisible(window), 260)
@@ -549,6 +568,7 @@ function createWindow(): void {
  */
 const updaterEnabled = process.env.THINREAD_UPDATER === '1'
 
+/** 配置并启动应用自动更新检查。 */
 function setupAutoUpdater(): void {
   if (!app.isPackaged || !updaterEnabled) return
   const resources = (process as unknown as { resourcesPath?: string }).resourcesPath
@@ -571,6 +591,7 @@ function setupAutoUpdater(): void {
  */
 function scheduleStartupMaintenance(dataDir: string): void {
   let started = false
+  /** 运行维护。 */
   const runMaintenance = (): void => {
     if (started) return
     started = true

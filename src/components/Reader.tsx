@@ -1,9 +1,13 @@
-import { Button } from './Controls.js'
-import { Checkbox } from './Checkbox.js'
-import { Icon } from './icons.js'
-import { CloseIcon } from './Icon.js'
+import { createReaderPodcastActions } from './reader-podcast-actions.js'
+import { createReaderTextActions } from './reader-text-actions.js'
+import { ReaderView } from './ReaderView.js'
+
+
+
+
+
 import { bridge } from '../lib/bridge.js'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX } from 'react'
+import {  lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX } from 'react'
 
 import type {
   BookTranslationInfo,
@@ -14,6 +18,18 @@ import type {
   ReaderStyle,
   RelatedNote,
 } from '../../shared/types.js'
+import {
+  TOOLBAR_EDGE_PADDING,
+  TOOLBAR_HALF_WIDTH,
+  TOOLBAR_TOP_PADDING,
+  buildQuoteIndex,
+  findQuoteInIndex,
+  findQuoteRange,
+  htmlCharCount,
+  stripDuplicateTitle } from '../lib/reader-content.js'
+
+
+
 import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
 import { enhanceCodeBlocks, handleCodeAssistClick, handleCodeBlockClick } from '../lib/enhance-code-blocks.js'
@@ -21,58 +37,17 @@ import { enhanceImages, handleImageCopyClick, handleImageUnderstandClick } from 
 import { getAutoNext, getDailyGoal, setAutoNext as setAutoNextPreference, subscribePreferences } from '../lib/preferences.js'
 import { addReadingSeconds, getReadingSummary } from '../lib/reading-stats.js'
 import { focusSentenceAt, unwrapSentences, wrapSentences } from '../lib/sentence-focus.js'
-import { CitationDialog } from './CitationDialog.js'
 import { confirmDialog } from './ConfirmDialog.js'
-import { CodeReviewDialog } from './CodeReviewDialog.js'
-import { EchoDialog } from './EchoDialog.js'
-import { GenerationPreflight } from './GenerationPreflight.js'
-import { ListenPanel, type ListenPodcastContext, type ListenPodcastEpisode } from './ListenPanel.js'
-import { PdfOriginalView } from './PdfOriginalView.js'
-import { ReadingSummaryDialog } from './ReadingSummaryDialog.js'
-import { TextDiffDialog } from './TextDiffDialog.js'
-import { saveLabArtifact } from '../lib/lab-artifacts.js'
-import { bookPodcastEstimate, groupPodcastEpisodes, useBookPodcast } from '../hooks/useBookPodcast.js'
+import type { ListenPodcastContext, ListenPodcastEpisode } from './ListenPanel.js'
 
-/**
- * 章节深链的唯一写点，格式与解析端（shared/deep-link.ts 的 parseDeepLink）成对维护：
- * thinread://book/<bookId>/chapter/<chapterId>。路径段必须编码——id 里一旦出现
- * `/`、`#`、`?` 或非 ASCII 字符，不编码就会静默生成指向错误目标的链接。
- * （正式构造函数应落在 shared 层；本轮边界不含 shared/，先在组件内收敛。）
- */
-function chapterDeepLink(bookId: string, chapterId: string): string {
-  return `thinread://book/${encodeURIComponent(bookId)}/chapter/${encodeURIComponent(chapterId)}`
-}
-
-/**
- * 选词浮栏的定位常量（#58）：浮栏最多 9 个按钮，实际宽度约 400~470px。
- * `TOOLBAR_HALF_WIDTH` 是「中心点到浮栏边缘」的最大预留，`TOOLBAR_EDGE_PADDING`
- * 保证再窄的窗口也不会贴边，`TOOLBAR_TOP_PADDING` 是视口顶部的安全距离。
- */
-const TOOLBAR_HALF_WIDTH = 260
-const TOOLBAR_EDGE_PADDING = 8
-const TOOLBAR_TOP_PADDING = 60
-
-/**
- * 译文 HTML 的纯文本字数（#56）。
- * 主进程的 `chapter.chars` 就是 `htmlToText(html).length`，即去掉 script/style 后的
- * textContent 长度；渲染进程没有 cheerio，用 DOMParser 取同一口径的近似值，
- * 差异只落在「约 N 字 / 预计 N 分钟」这种估算上。
- */
-function htmlCharCount(html: string): number {
-  try {
-    const doc = new DOMParser().parseFromString(`<div id="__count">${html}</div>`, 'text/html')
-    const root = doc.getElementById('__count')
-    if (!root) return html.replace(/<[^>]*>/g, '').length
-    root.querySelectorAll('script, style').forEach((node) => node.remove())
-    return (root.textContent ?? '').replace(/\s+/g, ' ').trim().length
-  } catch {
-    return html.replace(/<[^>]*>/g, '').length
-  }
-}
+import {  useBookPodcast } from '../hooks/useBookPodcast.js'
+import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 interface ReaderProps {
   chapter: ChapterContent | null
   loading: boolean
+  takeChapterPosition(chapterId: string): number | undefined
   style: ReaderStyle
   bookTitle: string
   bookAuthor: string
@@ -131,185 +106,22 @@ interface ReaderProps {
 }
 
 /** 旧版本解析出的章节会把标题重复放进正文；渲染时去掉与章节标题相同的前导标题文本。 */
-import { ReaderSelectionToolbar } from './ReaderSelectionToolbar.js'
 
-function stripDuplicateTitle(html: string, title: string): string {
-  try {
-    const doc = new DOMParser().parseFromString(`<div id="__root">${html}</div>`, 'text/html')
-    const root = doc.getElementById('__root')
-    if (!root) return html
-    const normalizedTitle = title.replace(/\s+/g, ' ').trim()
-    const isTitleText = (text: string): boolean => text.replace(/\s+/g, ' ').trim() === normalizedTitle
 
-    const dropLeadingTitleText = (): void => {
-      for (let index = 0; index < 4; index++) {
-        const node = root.firstChild
-        if (!node || node.nodeType !== Node.TEXT_NODE) return
-        const text = node.textContent ?? ''
-        if (text.trim() && !isTitleText(text)) return
-        node.remove()
-      }
-    }
+const CitationDialog = lazy(async () => ({ default: (await import('./CitationDialog.js')).CitationDialog }))
+const CodeReviewDialog = lazy(async () => ({ default: (await import('./CodeReviewDialog.js')).CodeReviewDialog }))
+const EchoDialog = lazy(async () => ({ default: (await import('./EchoDialog.js')).EchoDialog }))
+const GenerationPreflight = lazy(async () => ({ default: (await import('./GenerationPreflight.js')).GenerationPreflight }))
+const ListenPanel = lazy(async () => ({ default: (await import('./ListenPanel.js')).ListenPanel }))
+const PdfOriginalView = lazy(async () => ({ default: (await import('./PdfOriginalView.js')).PdfOriginalView }))
+const ReadingSummaryDialog = lazy(async () => ({ default: (await import('./ReadingSummaryDialog.js')).ReadingSummaryDialog }))
+const TextDiffDialog = lazy(async () => ({ default: (await import('./TextDiffDialog.js')).TextDiffDialog }))
 
-    dropLeadingTitleText()
-    const first = root.firstElementChild
-    if (
-      first &&
-      (/^H[1-6]$/.test(first.tagName) || first.tagName === 'P') &&
-      isTitleText(first.textContent ?? '')
-    ) {
-      first.remove()
-    }
-    dropLeadingTitleText()
-    return root.innerHTML
-  } catch {
-    return html
-  }
-}
-
-interface TextPoint {
-  node: Text
-  offset: number
-}
-
-/**
- * 一章正文的「去空白归一化文本 + 每个字符对应的 DOM 位置」。
- *
- * 建索引是一次 O(章节字符数) 的 TreeWalker 遍历；把索引和查找拆开，是为了让
- * 「一章几十条标注」的场景只遍历一次 DOM（见下方 marks effect），而不是每条标注一遍。
- */
-interface QuoteIndex {
-  normalized: string
-  points: TextPoint[]
-}
-
-function buildQuoteIndex(root: HTMLElement): QuoteIndex {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-  const points: TextPoint[] = []
-  const chunks: string[] = []
-  let node = walker.nextNode()
-  while (node) {
-    const text = node.textContent ?? ''
-    for (let index = 0; index < text.length; index++) {
-      const char = text[index]!
-      if (/\s/.test(char)) continue
-      points.push({ node: node as Text, offset: index })
-      chunks.push(char.toLowerCase())
-    }
-    node = walker.nextNode()
-  }
-  // 逐字符 `+=` 在长章节里会产生大量中间字符串；先收集再一次性 join。
-  return { normalized: chunks.join(''), points }
-}
-
-function findQuoteInIndex(index: QuoteIndex, quote: string): Range | null {
-  const needle = quote.replace(/\s+/g, '').toLowerCase().slice(0, 40)
-  if (needle.length < 4) return null
-  const at = index.normalized.indexOf(needle)
-  if (at < 0) return null
-  const start = index.points[at]
-  const end = index.points[at + needle.length - 1]
-  if (!start || !end) return null
-  const range = document.createRange()
-  range.setStart(start.node, start.offset)
-  range.setEnd(end.node, end.offset + 1)
-  return range
-}
-
-/** 单次查找（跳转定位等一次性场景）：建索引的开销无法摊薄，直接走一遍。 */
-function findQuoteRange(root: HTMLElement, quote: string): Range | null {
-  return findQuoteInIndex(buildQuoteIndex(root), quote)
-}
-
-type MoreMenuIcon = 'pdf' | 'echo' | 'summary' | 'copy' | 'link' | 'cite' | 'focus' | 'rename' | 'translate' | 'split'
-
-function MoreMenuGlyph({ kind }: { kind: MoreMenuIcon }): JSX.Element {
-  const paths: Record<MoreMenuIcon, JSX.Element> = {
-    pdf: (
-      <>
-        <path d="M5 2.75h6.5L15 6.25v11H5z" />
-        <path d="M11.5 2.75v3.5H15" />
-        <path d="M7.5 10h5M7.5 13h5" />
-      </>
-    ),
-    echo: (
-      <>
-        <path d="M4 8c2-2.5 3 2.5 5 0s3 2.5 5 0 2 2.5 2 2.5" />
-        <path d="M4 13c2-2.5 3 2.5 5 0s3 2.5 5 0 2 2.5 2 2.5" />
-      </>
-    ),
-    summary: (
-      <>
-        <path d="M5 3h10v14H5z" />
-        <path d="M8 7h4M8 10h4M8 13h2" />
-      </>
-    ),
-    copy: (
-      <>
-        <rect x="7" y="7" width="8" height="9" rx="1.5" />
-        <path d="M12 7V4.5A1.5 1.5 0 0 0 10.5 3H5.5A1.5 1.5 0 0 0 4 4.5v8A1.5 1.5 0 0 0 5.5 14H7" />
-      </>
-    ),
-    link: (
-      <>
-        <path d="M8 12l4-4" />
-        <path d="M7 14H6a3 3 0 0 1 0-6h2" />
-        <path d="M13 6h1a3 3 0 0 1 0 6h-2" />
-      </>
-    ),
-    cite: (
-      <>
-        <path d="M5 8h4v5H5zM11 8h4v5h-4z" />
-        <path d="M7 8V6.5A1.5 1.5 0 0 1 8.5 5M13 8V6.5A1.5 1.5 0 0 1 14.5 5" />
-      </>
-    ),
-    focus: (
-      <>
-        <circle cx="10" cy="10" r="5.5" />
-        <circle cx="10" cy="10" r="1.5" />
-        <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2" />
-      </>
-    ),
-    rename: (
-      <>
-        <path d="M4 16l1-4 8-8 3 3-8 8z" />
-        <path d="M11.5 5.5l3 3" />
-      </>
-    ),
-    translate: (
-      <>
-        <circle cx="10" cy="10" r="7" />
-        <path d="M3 10h14" />
-        <path d="M10 3c2 2.5 3 4.8 3 7s-1 4.5-3 7c-2-2.5-3-4.8-3-7s1-4.5 3-7z" />
-      </>
-    ),
-    split: (
-      <>
-        <path d="M4 5h12M4 10h12M4 15h12" />
-        <path d="M10 2.5v15" />
-      </>
-    ),
-  }
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      width="15"
-      height="15"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[kind]}
-    </svg>
-  )
-}
-
+/** 渲染阅读器组件。 */
 export function Reader({
   chapter,
   loading,
+  takeChapterPosition,
   style,
   bookTitle,
   bookAuthor,
@@ -409,6 +221,14 @@ export function Reader({
   } | null>(null)
   const [bookDialog, setBookDialog] = useState<{ chapters: number; tokens: string; cost: string } | null>(null)
   const [bookDialogBusy, setBookDialogBusy] = useState(false)
+  const helpDialogRef = useDialogFocus<HTMLDivElement>(helpOpen, () => setHelpOpen(false), 'button')
+  const helpOverlayClose = useOverlayClose(() => setHelpOpen(false))
+  /** 关闭书籍对话框。 */
+  const closeBookDialog = (): void => {
+    if (!bookDialogBusy) setBookDialog(null)
+  }
+  const bookDialogRef = useDialogFocus<HTMLDivElement>(Boolean(bookDialog), closeBookDialog, 'button')
+  const bookOverlayClose = useOverlayClose(closeBookDialog)
   const bookPodcast = useBookPodcast({
     notify: (toast) => onNotify?.(toast),
     onDone: (event) => void applyBookRunDone(event),
@@ -428,6 +248,7 @@ export function Reader({
    * 有改动就先确认再退出，避免 key 重挂载把未保存的编辑静默丢掉（#2）。
    */
   const editSnapshotRef = useRef<string | null>(null)
+  /** 应用章节HTML。 */
   function applyChapterHtml(ownerId: string, next: string | null | undefined): void {
     if (!next || chapterIdRef.current !== ownerId) return
     setLocalHtml(next)
@@ -457,6 +278,7 @@ export function Reader({
    */
   const listenMenuRef = useRef<HTMLDetailsElement | null>(null)
   const [listenMenuOpen, setListenMenuOpen] = useState(false)
+  /** 关闭听读菜单。 */
   function closeListenMenu(): void {
     if (listenMenuRef.current) listenMenuRef.current.open = false
     setListenMenuOpen(false)
@@ -464,9 +286,11 @@ export function Reader({
 
   useEffect(() => {
     if (!listenMenuOpen) return
+    /** 处理指针按下事件。 */
     function onPointerDown(event: PointerEvent): void {
       if (!listenMenuRef.current?.contains(event.target as Node)) closeListenMenu()
     }
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       if (event.key === 'Escape') closeListenMenu()
     }
@@ -480,9 +304,11 @@ export function Reader({
 
   useEffect(() => {
     if (!moreOpen) return
+    /** 处理指针按下事件。 */
     function onPointerDown(event: PointerEvent): void {
       if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false)
     }
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       if (event.key === 'Escape') setMoreOpen(false)
     }
@@ -495,6 +321,7 @@ export function Reader({
   }, [moreOpen])
 
   useEffect(() => {
+    /** 记录最近阅读活动时间。 */
     const mark = (): void => {
       lastActivityRef.current = Date.now()
     }
@@ -519,16 +346,25 @@ export function Reader({
   }, [chapter?.bookId])
 
   useEffect(() => {
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return
+      // 弹窗打开时不再响应阅读器快捷键：帮助/整本播客弹层之上按 j/k 不能偷偷翻页或加书签。
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        if (helpOpen && event.key === '?') {
+          event.preventDefault()
+          setHelpOpen(false)
+        }
+        return
+      }
       if (event.key === 'ArrowLeft' || event.key === 'k' || event.key === 'K') {
         event.preventDefault()
-        onPrevChapter?.()
+        void navigateChapter(onPrevChapter)
       } else if (event.key === 'ArrowRight' || event.key === 'j' || event.key === 'J') {
         event.preventDefault()
-        onNextChapter?.()
+        void navigateChapter(onNextChapter)
       } else if (event.key === 'f' || event.key === 'F') {
         event.preventDefault()
         onToggleFocus?.()
@@ -564,7 +400,7 @@ export function Reader({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [focusMode, helpOpen, onNextChapter, onPrevChapter, onToggleFocus])
+  }, [bookDialog, editing, focusMode, helpOpen, onNextChapter, onPrevChapter, onToggleFocus])
   const html = useMemo(() => {
     const source = localHtml ?? chapter?.formattedHtml ?? chapter?.html
     return source ? stripDuplicateTitle(source, chapter?.title ?? '') : null
@@ -572,166 +408,24 @@ export function Reader({
 
   const imageCount = useMemo(() => (html?.match(/<img\b/gi) ?? []).length, [html])
 
-  async function understandImages(single?: string): Promise<void> {
-    const root = containerRef.current
-    if (!root || !chapter || understandingRef.current) return
-    const ownerId = chapter.id
-    const all = [...root.querySelectorAll('img')]
-      .filter((img) => img.dataset.imageUnderstood !== '1')
-      .map((img) => img.currentSrc || img.src)
-      .filter(Boolean)
-    const targets = single ? [single] : [...new Set(all)]
-    if (targets.length === 0) {
-      const message = t('这一章没有需要理解的图片')
-      setImageStatus(message)
-      setImageStatusError(false)
-      onNotify?.({ kind: 'info', text: message })
-      return
-    }
-    understandingRef.current = true
-    setUnderstandingImages(true)
-    setImageStatusError(false)
-    let understood = 0
-    let usedModel = ''
-    try {
-      for (let index = 0; index < targets.length; index++) {
-        // 用户已经切走这一章：剩下的图片不再发送，免得白花模型额度。
-        if (chapterIdRef.current !== ownerId) break
-        setImageStatus(
-          targets.length > 1
-            ? `${t('理解图片中')} ${index + 1}/${targets.length}`
-            : t('理解图片中…'),
-        )
-        const result = await bridge.understandChapterImage(ownerId, targets[index]!)
-        applyChapterHtml(ownerId, result.html)
-        usedModel = result.model || usedModel
-        understood += result.understood
-      }
-      const message = `${t('已理解')} ${understood} ${t('张图片')}${usedModel ? ` · ${usedModel}` : ''}`
-      setImageStatus(message)
-      if (understood > 0) onNotify?.({ kind: 'info', text: message })
-      window.setTimeout(() => setImageStatus(null), 2200)
-    } catch (error) {
-      const message = messageOf(error)
-      setImageStatus(message)
-      setImageStatusError(true)
-      onNotify?.({ kind: 'error', text: message })
-    } finally {
-      understandingRef.current = false
-      setUnderstandingImages(false)
-    }
-  }
+  // 纯文本章节的分段/页码标记只在章节正文变化时算一次；高亮、选区和侧栏状态变化引发的重渲染
+  // 不再对整章文本反复 split + 正则扫描。
+  const plainBlocks = useMemo(() => {
+    if (!chapter?.text) return []
+    return chapter.text.split(/\n{2,}/).map((paragraph) => {
+      const marker = paragraph.match(/^\[第 (\d+) 页\]\n?/)
+      return marker
+        ? { page: marker[1] ?? '', text: paragraph.slice(marker[0].length) }
+        : { page: null, text: paragraph }
+    })
+  }, [chapter?.text])
 
-  /**
-   * 复制整章正文（#221）。
-   *
-   * `bridge.copyText` 返回 Promise（主进程写剪贴板会失败：剪贴板不可用、平台限制、
-   * IPC 通道异常）。原来只有 `.then()`，失败时既没有提示、还留下一条 unhandled rejection，
-   * 按钮文案也仍然显示「复制全文」——用户会以为已经复制成功。
-   */
-  async function copyFullText(): Promise<void> {
-    if (!chapter) return
-    try {
-      await bridge.copyText(`${chapter.title}\n\n${chapter.text}`)
-      setFullCopied(true)
-      window.setTimeout(() => setFullCopied(false), 1600)
-    } catch (error) {
-      onNotify?.({ kind: 'error', text: `${t('复制失败：')}${messageOf(error)}` })
-    }
-  }
+  const translatedBlocks = useMemo(
+    () => (translatedText ?? '').split(/\n{2,}/),
+    [translatedText],
+  )
 
-  /**
-   * 复制章节深链（#221 同源）。
-   *
-   * 原来是 `void bridge.copyText(...)` 之后**无条件** `setLinkCopied(true)`：复制根本没成功
-   * （甚至没 await 完）就先把菜单项改成「已复制链接」，属于假报成功。这里改成 await + catch。
-   */
-  async function copyDeepLink(): Promise<void> {
-    if (!chapter) return
-    try {
-      await bridge.copyText(chapterDeepLink(chapter.bookId, chapter.id))
-      setLinkCopied(true)
-      window.setTimeout(() => setLinkCopied(false), 1600)
-    } catch (error) {
-      onNotify?.({ kind: 'error', text: `${t('复制失败：')}${messageOf(error)}` })
-    }
-  }
-
-  async function runCodeAssist(input: { action: 'review' | 'explain' | 'fix'; code: string; language: string }): Promise<void> {
-    if (!chapter || codeAssistRef.current) return
-    const ownerId = chapter.id
-    codeAssistRef.current = true
-    if (input.action === 'review') {
-      setCodeReview({
-        open: true,
-        loading: true,
-        code: input.code,
-        language: input.language,
-        review: '',
-        error: null,
-        model: '',
-      })
-      try {
-        const result = await bridge.codeAssist(ownerId, input.code, 'review', input.language)
-        // 换章之后这份评审属于上一章的代码，直接收起对话框，别让它挂在新章节上。
-        if (chapterIdRef.current !== ownerId) {
-          setCodeReview(null)
-          return
-        }
-        setCodeReview((current) =>
-          current
-            ? { ...current, loading: false, review: result.text, model: result.model ?? '' }
-            : current,
-        )
-      } catch (error) {
-        const message = messageOf(error)
-        setCodeReview((current) =>
-          chapterIdRef.current === ownerId && current ? { ...current, loading: false, error: message } : current,
-        )
-      } finally {
-        codeAssistRef.current = false
-      }
-      return
-    }
-
-    if (input.action === 'fix') {
-      try {
-        const result = await bridge.codeAssist(ownerId, input.code, 'fix', input.language)
-        if (chapterIdRef.current !== ownerId) {
-          onNotify?.({ kind: 'info', text: t('章节已切换，这次代码修复的结果没有应用。') })
-          return
-        }
-        if (result.text.trim() === input.code.trim()) {
-          onNotify?.({ kind: 'info', text: t('代码没有需要修复的地方') })
-        } else {
-          setPendingFix({ code: input.code, fixed: result.text, model: result.model ?? '' })
-        }
-      } catch (error) {
-        onNotify?.({ kind: 'error', text: messageOf(error) })
-      } finally {
-        codeAssistRef.current = false
-      }
-      return
-    }
-
-    try {
-      const result = await bridge.codeAssist(ownerId, input.code, 'explain', input.language)
-      if (chapterIdRef.current !== ownerId) {
-        onNotify?.({ kind: 'info', text: t('章节已切换，这次代码理解的结果没有写入当前正文。') })
-        return
-      }
-      // 讲代码期间换了章节：结果不再属于当前正文，丢掉。
-      applyChapterHtml(ownerId, result.html)
-      onNotify?.({
-        kind: 'info',
-        text: `${t('已理解代码')}${result.model ? ` · ${result.model}` : ''}`,
-      })
-    } catch (error) {
-      onNotify?.({ kind: 'error', text: messageOf(error) })
-    } finally {
-      codeAssistRef.current = false
-    }
-  }
+  const { understandImages, copyFullText, copyDeepLink, runCodeAssist } = createReaderTextActions({ applyChapterHtml, chapter, chapterIdRef, codeAssistRef, containerRef, onNotify, setCodeReview, setFullCopied, setImageStatus, setImageStatusError, setLinkCopied, setPendingFix, setUnderstandingImages, understandingRef })
 
   const pdfPage = useMemo(() => {
     const match = chapter?.text.match(/\[第 (\d+) 页\]/)
@@ -790,6 +484,7 @@ export function Reader({
   useEffect(() => {
     const root = containerRef.current
     if (!root || editing) return
+    /** 增强章节正文中的代码块与图片交互。 */
     const enhance = (): void => {
       enhanceCodeBlocks(root)
       enhanceImages(root)
@@ -797,6 +492,7 @@ export function Reader({
     enhance()
     const observer = new MutationObserver(enhance)
     observer.observe(root, { childList: true, subtree: true })
+    /** 处理点击事件。 */
     const onClick = (event: MouseEvent): void => {
       const codeAssist = handleCodeAssistClick(event, root)
       if (codeAssist) {
@@ -823,6 +519,7 @@ export function Reader({
     const root = containerRef.current
     if (!root || !sentenceFocus || editing) return
     wrapSentences(root)
+    /** 处理点击事件。 */
     const onClick = (event: MouseEvent): void => {
       if (focusSentenceAt(event, root)) event.stopPropagation()
     }
@@ -833,47 +530,70 @@ export function Reader({
     }
   }, [chapter?.id, locale, sentenceFocus, showTranslation, editing])
 
-  useEffect(() => {
+  // Resolve the saved offset before revealing the page. A late image may resize
+  // the article, but it must never pull a reader back after they have scrolled.
+  useLayoutEffect(() => {
     const root = containerRef.current
-    if (!root || !chapter || loading) return
+    const article = root?.querySelector('article')
+    if (!root || !article || !chapter || loading) return
     let cancelled = false
-    restoringRef.current = true
-    root.scrollTop = 0
-    // 已经解析出来的位置比例。兜底恢复必须按它判断，而不是 `positionTarget?.ratio`：
-    // 从 `getReadingPosition` 读历史位置是更常见的路径，那时 positionTarget 为空，
-    // 原来的条件恒为 false，兜底永远不执行（#125）。
-    let resolvedRatio = -1
-    const apply = async (): Promise<void> => {
-      let ratio = 0
-      if (positionTarget && positionTarget.chapterId === chapter.id) ratio = positionTarget.ratio
-      else {
-        const position = await bridge.getReadingPosition(chapter.id).catch(() => null)
-        ratio = position?.scrollRatio ?? 0
-      }
-      if (cancelled) return
-      resolvedRatio = ratio
-      const max = Math.max(0, root.scrollHeight - root.clientHeight)
-      root.scrollTop = Math.max(0, Math.min(max, ratio * max))
-      paintProgress(ratio)
+    let observer: ResizeObserver | undefined
+    let appliedTop = 0
+    let stopTimer: number | undefined
+    let frame: number | undefined
+    if (progressTimerRef.current !== null) {
+      window.clearTimeout(progressTimerRef.current)
+      progressTimerRef.current = null
     }
-    const timer = window.setTimeout(() => {
-      void apply().finally(() => {
-        window.setTimeout(() => {
-          if (!cancelled) restoringRef.current = false
-        }, 90)
+    /** 按已保存进度恢复阅读位置。 */
+    const restore = (ratio: number): void => {
+      if (cancelled) return
+      /** 恢复滚动位置并在完成后解除恢复标记。 */
+      const place = () => {
+        restoringRef.current = true
+        root.scrollTop = ratio * Math.max(0, root.scrollHeight - root.clientHeight)
+        appliedTop = root.scrollTop
+        paintProgress(ratio)
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => { restoringRef.current = false })
+      }
+      place()
+      article.style.visibility = ''
+      if (ratio <= 0 || !article.querySelector('img')) return
+      const initialWidth = article.clientWidth
+      observer = new ResizeObserver(() => {
+        if (cancelled || article.clientWidth !== initialWidth || Math.abs(root.scrollTop - appliedTop) > 1) {
+          observer?.disconnect()
+          return
+        }
+        place()
       })
-    }, 60)
-    // 图片/字体可能稍后才撑开高度，再兜底恢复一次（按已解析出的比例判断）。
-    const lateTimer = window.setTimeout(() => {
-      if (!cancelled && resolvedRatio > 0) void apply()
-    }, 700)
+      observer.observe(article)
+      stopTimer = window.setTimeout(() => observer?.disconnect(), 2000)
+    }
+    const saved = takeChapterPosition(chapter.id)
+    if (positionTarget?.chapterId === chapter.id) {
+      restore(positionTarget.ratio)
+    } else if (saved !== undefined) {
+      restore(saved)
+    } else {
+      article.style.visibility = 'hidden'
+      void bridge.getReadingPosition(chapter.id).then(
+        position => restore(position?.scrollRatio ?? 0),
+        () => restore(0),
+      )
+    }
     return () => {
       cancelled = true
-      window.clearTimeout(timer)
-      window.clearTimeout(lateTimer)
+      restoringRef.current = false
+      article.style.visibility = ''
+      observer?.disconnect()
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      window.clearTimeout(stopTimer)
     }
-  }, [chapter?.id, loading, positionTarget?.chapterId, positionTarget?.key, positionTarget?.ratio])
+  }, [chapter?.id, loading, takeChapterPosition, positionTarget?.chapterId, positionTarget?.key, positionTarget?.ratio])
 
+  /** 切换翻译视图。 */
   function toggleTranslationView(): void {
     const root = containerRef.current
     if (root) {
@@ -896,9 +616,10 @@ export function Reader({
     return () => window.cancelAnimationFrame(frame)
   }, [showTranslation])
 
+  /** 绘制进度。 */
   function paintProgress(ratio: number): void {
     if (progressFillRef.current) {
-      progressFillRef.current.style.width = `${Math.round(ratio * 100)}%`
+      progressFillRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, ratio))})`
     }
     // 进度条通过 DOM 直接更新；只有接近底部/离开底部时才触发整章重渲染，
     // 避免长章节滚动时每秒十次协调整棵正文树。
@@ -907,6 +628,7 @@ export function Reader({
     if (wasNearEnd !== isNearEnd) setReadProgress(ratio)
   }
 
+  /** 处理阅读器滚动。 */
   function handleReaderScroll(): void {
     setToolbar((current) => (current ? null : current))
     const root = containerRef.current
@@ -932,6 +654,7 @@ export function Reader({
     }, 350)
   }
 
+  /** 在当前阅读位置保存书签。 */
   function bookmarkHere(): void {
     const root = containerRef.current
     if (!root || !chapter) return
@@ -958,6 +681,7 @@ export function Reader({
     if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current)
   }, [])
 
+  /** 展示庆祝提示并自动定时清除。 */
   function celebrate(message: string): void {
     setCelebration(message)
     if (celebrationTimerRef.current !== null) window.clearTimeout(celebrationTimerRef.current)
@@ -1068,7 +792,7 @@ export function Reader({
   }, [marks, html, chapter?.id, loading, sentenceFocus, showTranslation])
 
   useEffect(() => {
-    if (progressFillRef.current) progressFillRef.current.style.width = '0%'
+    if (progressFillRef.current) progressFillRef.current.style.transform = 'scaleX(0)'
     setReadProgress(0)
     setCountdown(null)
     autoNextSuppressed.current = false
@@ -1076,22 +800,23 @@ export function Reader({
 
   useEffect(() => {
     if (!autoNext || !onNextChapter || chapterIndex == null || chapterTotal == null) return
-    if (chapterIndex + 1 >= chapterTotal || readProgress < 0.995) return
+    if (editing || chapterIndex + 1 >= chapterTotal || readProgress < 0.995) return
     if (autoNextSuppressed.current || countdown !== null) return
     setCountdown(3)
-  }, [autoNext, chapterIndex, chapterTotal, countdown, onNextChapter, readProgress])
+  }, [autoNext, chapterIndex, chapterTotal, countdown, editing, onNextChapter, readProgress])
 
   useEffect(() => {
     if (countdown === null) return
     if (countdown <= 0) {
       setCountdown(null)
-      onNextChapter?.()
+      if (!editing) onNextChapter?.()
       return
     }
     const timer = window.setTimeout(() => setCountdown((value) => (value == null ? null : value - 1)), 1000)
     return () => window.clearTimeout(timer)
-  }, [countdown, onNextChapter])
+  }, [countdown, editing, onNextChapter])
 
+  /** 切换自动下一个。 */
   function toggleAutoNext(enabled: boolean): void {
     setAutoNextPreference(enabled)
     autoNextSuppressed.current = !enabled
@@ -1150,6 +875,7 @@ export function Reader({
     return clean.innerHTML
   }
 
+  /** 保存正文。 */
   async function saveBody(): Promise<void> {
     if (!chapter || !contentRef.current || savingBody) return
     const ownerId = chapter.id
@@ -1165,6 +891,7 @@ export function Reader({
         text: t('已保存正文'),
         action: {
           label: t('撤销'),
+          /** 处理点击事件。 */
           onClick: () => {
             void bridge
               .undoChapterContent(ownerId)
@@ -1190,12 +917,13 @@ export function Reader({
    * 退出会因 key 切换重挂载、把未保存的改动静默丢掉。先与进入编辑时的快照比对，
    * 有改动就让用户在「放弃修改 / 继续编辑」之间确认，没改动直接退出。
    */
-  async function exitEditing(): Promise<void> {
+  async function confirmDiscardEditing(): Promise<boolean> {
+    if (!editing) return true
     const snapshot = editSnapshotRef.current
     const current = contentRef.current ? serializableBody() : null
     if (!snapshot || current === null || current === snapshot) {
       setEditing(false)
-      return
+      return true
     }
     const discard = await confirmDialog({
       title: t('放弃正文修改？'),
@@ -1204,7 +932,21 @@ export function Reader({
       cancelLabel: t('继续编辑'),
       danger: true,
     })
-    if (discard) setEditing(false)
+    if (!discard) return false
+    setEditing(false)
+    return true
+  }
+
+  /** 退出编辑。 */
+  async function exitEditing(): Promise<void> {
+    await confirmDiscardEditing()
+  }
+
+  /** 切章前先处理编辑态草稿：有未保存修改时让用户确认，取消则留在当前章继续编辑。 */
+  async function navigateChapter(move: (() => void) | undefined): Promise<void> {
+    if (!move) return
+    if (!(await confirmDiscardEditing())) return
+    move()
   }
 
   // 进入编辑后立刻记录 DOM 快照（此时编辑器刚挂载、还没有用户改动）；退出/换章时清空。
@@ -1216,6 +958,7 @@ export function Reader({
 
   useEffect(() => {
     if (!editing) return
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault()
@@ -1230,184 +973,8 @@ export function Reader({
   }, [editing, savingBody, chapter?.id])
 
   // —— 播客升级（v0.3）：本章播客 + 整本书播客化（纯接线，队列与段级重做在主进程）——
-
-  async function loadPodcastEpisodes(): Promise<ListenPodcastEpisode[]> {
-    const artifacts = await bridge.listLabArtifacts('podcast', 60)
-    return groupPodcastEpisodes(artifacts)
-  }
-
-  /** 无读薄稿时的引导复用听读空态的口径：先说清缺什么，再让用户决定是否继续。 */
-  async function requestChapterPodcast(): Promise<void> {
-    const snapshot = chapter
-    if (!snapshot || podcastBusy) return
-    setPodcastError(null)
-    try {
-      const settings = await bridge.getSettings()
-      if (settings.demo) {
-        void runChapterPodcast()
-        return
-      }
-      const notes = await bridge.listNotes(snapshot.bookId, snapshot.id)
-      const hasCondensed = notes.some((note) => note.kind === 'condensed')
-      if (!hasCondensed) {
-        const proceed = await confirmDialog({
-          title: t('本章还没有读薄稿'),
-          message: t('双人播客会更依赖原文本身，建议先「读薄」这一章再生成。仍要现在生成播客脚本？'),
-          confirmLabel: t('继续生成'),
-        })
-        if (!proceed) return
-      }
-      const model = settings.labModel || settings.model
-      setPodcastPreflight({
-        chars: snapshot.text.length,
-        model,
-        provider: settings.provider,
-        mode: settings.generationMode,
-        pricing: settings.aiPricing?.[model] ?? null,
-      })
-    } catch (err) {
-      setPodcastError(messageOf(err))
-    }
-  }
-
-  async function runChapterPodcast(): Promise<void> {
-    const snapshot = chapter
-    if (!snapshot) return
-    setPodcastBusy(true)
-    setPodcastError(null)
-    try {
-      const report = await bridge.runLab({ tool: 'podcast', chapterId: snapshot.id, bookIds: [snapshot.bookId] })
-      const meta = {
-        request: { tool: 'podcast' as const, chapterId: snapshot.id, bookIds: [snapshot.bookId] },
-        bookId: snapshot.bookId,
-        chapterId: snapshot.id,
-        label: snapshot.title,
-      }
-      let savedId: string | null = null
-      let savedMeta: string | null = null
-      try {
-        const saved = await saveLabArtifact('podcast', report.title, report.markdown, meta, `chapter:${snapshot.id}`)
-        savedId = saved.id
-        savedMeta = saved.meta
-      } catch (err) {
-        setPodcastError(`${t('播客脚本已生成，但写入历史失败（切走后会丢失）：')}${messageOf(err)}`)
-      }
-      if (chapterIdRef.current !== snapshot.id) {
-        onNotify?.({ kind: 'info', text: `${t('双人播客已生成')} · ${snapshot.title}` })
-        return
-      }
-      const context: ListenPodcastContext = {
-        chapterId: snapshot.id,
-        artifactId: savedId,
-        scope: `chapter:${snapshot.id}`,
-        meta: savedMeta ?? JSON.stringify(meta),
-        run: null,
-      }
-      let episodes: ListenPodcastEpisode[] = []
-      try {
-        episodes = await loadPodcastEpisodes()
-      } catch {
-        // 选集刷新失败不影响本章播放。
-      }
-      setPodcastPanel({
-        title: `${t('双人播客')} · ${bookTitle}`,
-        text: report.markdown,
-        context,
-        episodes: episodes.length > 1 ? episodes : undefined,
-      })
-    } catch (err) {
-      if (chapterIdRef.current === snapshot.id) setPodcastError(messageOf(err))
-      else onNotify?.({ kind: 'error', text: messageOf(err) })
-    } finally {
-      setPodcastBusy(false)
-    }
-  }
-
-  async function openBookPodcastDialog(): Promise<void> {
-    const snapshot = chapter
-    if (!snapshot) return
-    setPodcastError(null)
-    try {
-      const [settings, opened] = await Promise.all([bridge.getSettings(), bridge.openBook(snapshot.bookId)])
-      const visible = opened.chapters.filter((item) => !item.hidden)
-      if (visible.length === 0) {
-        setPodcastError(t('这本书没有可生成播客的章节。'))
-        return
-      }
-      const model = settings.labModel || settings.model
-      const estimate = bookPodcastEstimate({
-        chapterCount: visible.length,
-        totalChars: visible.reduce((sum, item) => sum + (Number.isFinite(item.chars) ? item.chars : 0), 0),
-        pricing: settings.aiPricing?.[model] ?? null,
-      })
-      setBookDialog({
-        chapters: visible.length,
-        tokens: `~${estimate.tokens.toLocaleString()} tokens`,
-        cost:
-          estimate.cost === null
-            ? t('未填写价格，无法估算')
-            : estimate.cost === 0
-              ? t('本地模型，不产生 token 费用')
-              : estimate.cost < 0.01
-                ? '< ¥0.01'
-                : `≈ ¥${estimate.cost.toFixed(2)}`,
-      })
-    } catch (err) {
-      setPodcastError(messageOf(err))
-    }
-  }
-
-  async function startBookPodcast(mode: 'script' | 'script-audio'): Promise<void> {
-    const snapshot = chapter
-    if (!snapshot) return
-    setBookDialogBusy(true)
-    setBookDialog(null)
-    await bookPodcast.start(snapshot.bookId, mode, false)
-    setBookDialogBusy(false)
-    onNotify?.({ kind: 'info', text: t('整本书播客已开始，进度见右下角任务中心；取消只停止后续章节。') })
-  }
-
-  /** 整本队列完成后刷新选集：run 信息（导出整本 MP3 用）挂到每一集上。 */
-  async function applyBookRunDone(event: { runId: string; mode: 'script' | 'script-audio' }): Promise<void> {
-    try {
-      const run = { runId: event.runId, mode: event.mode }
-      const episodes = (await loadPodcastEpisodes()).map((item) => ({ ...item, run }))
-      if (episodes.length === 0) return
-      setPodcastPanel((current) => {
-        const matched = episodes.find((item) => item.chapterId === current?.context.chapterId) ?? episodes[0]!
-        return {
-          title: `${t('双人播客')} · ${bookTitle}`,
-          text: matched.text,
-          context: {
-            chapterId: matched.chapterId,
-            artifactId: matched.artifactId,
-            scope: `chapter:${matched.chapterId}`,
-            meta: matched.meta ?? null,
-            run,
-          },
-          episodes: episodes.length > 1 ? episodes : undefined,
-        }
-      })
-    } catch (err) {
-      onNotify?.({ kind: 'error', text: `${t('选集刷新失败：')}${messageOf(err)}` })
-    }
-  }
-
-  /** 段级重做/编辑保存后刷新选集（保留 run 归属）。 */
-  async function refreshPanelEpisodes(): Promise<void> {
-    try {
-      const episodes = await loadPodcastEpisodes()
-      setPodcastPanel((current) => {
-        if (!current) return current
-        const run = current.episodes?.[0]?.run ?? null
-        const mapped = run ? episodes.map((item) => ({ ...item, run })) : episodes
-        return { ...current, episodes: mapped.length > 1 ? mapped : undefined }
-      })
-    } catch {
-      // 静默：下次打开面板会重新读。
-    }
-  }
-
+  const { requestChapterPodcast, runChapterPodcast, openBookPodcastDialog, startBookPodcast, applyBookRunDone, refreshPanelEpisodes } = createReaderPodcastActions({ bookPodcast, bookTitle, chapter, chapterIdRef, onNotify, podcastBusy, setBookDialog, setBookDialogBusy, setPodcastBusy, setPodcastError, setPodcastPanel, setPodcastPreflight })
+  /** 处理鼠标抬起。 */
   function handleMouseUp(): void {
     if (editing) return
     const current = window.getSelection()
@@ -1438,708 +1005,7 @@ export function Reader({
     })
   }
 
-  return (
-    <section className="reader-wrap">
-      {focusMode ? (
-        <Button type="button" className="focus-exit" onClick={onToggleFocus} aria-label={t('退出专注')} title={t('退出专注')}>
-          <CloseIcon />
-        </Button>
-      ) : null}
-      {helpOpen ? (
-        <div className="reader-help-backdrop" onMouseDown={() => setHelpOpen(false)}>
-          <div
-            className="reader-help"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('阅读快捷键')}
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="reader-help-head">
-              <strong>{t('阅读快捷键')}</strong>
-              <Button type="button" className="icon-button" onClick={() => setHelpOpen(false)} aria-label={t('关闭')}>
-                <CloseIcon />
-              </Button>
-            </div>
-            <dl>
-              <div><dt>⌘K / Ctrl+K</dt><dd>{t('打开 / 关闭搜索')}</dd></div>
-              <div><dt>← / →</dt><dd>{t('上一章 / 下一章')}</dd></div>
-              <div><dt>j / k</dt><dd>{t('下一章 / 上一章')}</dd></div>
-              <div><dt>f</dt><dd>{t('进入 / 退出专注')}</dd></div>
-              <div><dt>b</dt><dd>{t('在当前位置加书签')}</dd></div>
-              <div><dt>g / G</dt><dd>{t('跳到章首 / 章尾')}</dd></div>
-              <div><dt>Esc</dt><dd>{t('关闭弹层或退出专注')}</dd></div>
-              <div><dt>?</dt><dd>{t('显示 / 隐藏本帮助')}</dd></div>
-            </dl>
-          </div>
-        </div>
-      ) : null}
-      {countdown !== null ? (
-        <div className="auto-next-toast" role="status" aria-live="polite">
-          <span>{countdown} {t('秒后进入下一章')}</span>
-          <Button
-            type="button"
-            className="text-button"
-            onClick={() => {
-              autoNextSuppressed.current = true
-              setCountdown(null)
-            }}
-          >
-            {t('取消')}
-          </Button>
-        </div>
-      ) : null}
-      {celebration ? (
-        <div className="goal-toast" role="status" aria-live="polite">
-          {celebration}
-        </div>
-      ) : null}
-      <div className="reader-progress" aria-hidden="true">
-        {/* 宽度由滚动时的 DOM 直接更新，React 不再在每次重渲染时覆盖它。 */}
-        <span ref={progressFillRef} style={{ width: '0%' }} />
-      </div>
-      <div
-        className={`reader${sentenceFocus ? ' is-sentence-focus' : ''}`}
-        ref={containerRef}
-        onMouseUp={handleMouseUp}
-        onScroll={handleReaderScroll}
-      >
-        {loading || !chapter ? (
-          <div className="reader-skeleton" role="status" aria-busy="true" style={{ maxWidth: `${style.maxWidth}px` }}>
-            <span className="sr-only">{t('正在加载…')}</span>
-            <div className="skeleton-line skeleton-chapter-kicker" />
-            <div className="skeleton-chapter-title" />
-            <div className="skeleton-chapter-meta">
-              <span />
-              <span />
-              <span />
-            </div>
-            <div className="skeleton-chapter-rule" />
-            <div className="skeleton-line skeleton-para" />
-            <div className="skeleton-line skeleton-para" />
-            <div className="skeleton-line skeleton-para skeleton-para-short" />
-            <div className="skeleton-chapter-subhead" />
-            <div className="skeleton-line skeleton-para" />
-            <div className="skeleton-line skeleton-para" />
-            <div className="skeleton-line skeleton-para skeleton-para-short" />
-          </div>
-        ) : (
-          <article className="fade-up" style={{ maxWidth: `${style.maxWidth}px` }}>
-            {/* fade-up：章节内容经 skeleton 重挂载时入场一次（6px/320ms out-expo），
-                只是视觉收口，不参与滚动恢复与进度计算的逻辑。 */}
-            <header className="chapter-head">
-              <div className="chapter-kicker">
-                {chapter.partTitle && !chapter.isPart ? (
-                  <span className="chapter-part">{chapter.partTitle}</span>
-                ) : null}
-                {chapter.partTitle && !chapter.isPart ? ' · ' : null}
-                {chapter.isPart ? `${t('篇首')} · ` : null}
-                {t('约')} {displayChars.toLocaleString()} {t('字')}
-                {chapterIndex != null && chapterTotal != null && chapterTotal > 0
-                  ? ` · ${chapterIndex + 1} / ${chapterTotal} ${t('章')}`
-                  : ''}
-                {` · ${t('预计')} ${Math.max(1, Math.round(displayChars / 400))} ${t('分钟')}`}
-              </div>
-              <h1>{chapter.title}</h1>
-              <div className="chapter-head-actions">
-                {onToggleFocus ? (
-                  <Button type="button" className="ghost-button small" onClick={onToggleFocus} title={t('专注阅读')}>
-                    <Icon name={focusMode ? 'eyeOff' : 'eye'} size={14} />
-                    {focusMode ? t('退出专注') : t('专注')}
-                  </Button>
-                ) : null}
-                {onAdjustStyle ? (
-                  <span className="reader-font-controls">
-                    <Button
-                      type="button"
-                      className="ghost-button small"
-                      title={t('减小字号')}
-                      onClick={() => onAdjustStyle({ fontSize: Math.max(13, style.fontSize - 1) })}
-                    >
-                      A−
-                    </Button>
-                    <Button
-                      type="button"
-                      className="ghost-button small"
-                      title={t('增大字号')}
-                      onClick={() => onAdjustStyle({ fontSize: Math.min(28, style.fontSize + 1) })}
-                    >
-                      A+
-                    </Button>
-                  </span>
-                ) : null}
-                {/* 「听读」与「播客」原先并排两个按钮，名字近、区别看不见。合成一个「听」下拉：
-                    听读=逐句朗读原文，播客=双人对话脚本。用原生 details，两项始终在 DOM 里
-                    （只是收起时不可见），入口可达性、快捷键遍历都不变。 */}
-                <details
-                  className="reader-listen-menu"
-                  ref={listenMenuRef}
-                  onToggle={(event) => setListenMenuOpen(event.currentTarget.open)}
-                >
-                  <summary className="ghost-button small">
-                    <Icon name="listen" size={14} />
-                    {t('听')}
-                  </summary>
-                  <div className="reader-listen-items" role="menu" aria-label={t('听')}>
-                    <Button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        closeListenMenu()
-                        onListen()
-                      }}
-                    >
-                      <strong>{t('听读')}</strong>
-                      <span>{t('逐句朗读原文')}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        closeListenMenu()
-                        void requestChapterPodcast()
-                      }}
-                      disabled={podcastBusy || bookPodcast.running}
-                      title={t('按本章生成双人播客脚本，生成后直接进听读面板播放')}
-                    >
-                      <strong>{podcastBusy ? t('生成中…') : t('播客')}</strong>
-                      <span>{t('双人对话脚本')}</span>
-                    </Button>
-                  </div>
-                </details>
-                <Button type="button" className="ghost-button small" onClick={bookmarkHere}>
-                  <Icon name="bookmark" size={14} />
-                  {t('书签')}
-                </Button>
-                <Button type="button" className="ghost-button small" onClick={onOpenXhs}>
-                  {t('小红书')}
-                </Button>
+  const viewProps = { CitationDialog, CodeReviewDialog, EchoDialog, GenerationPreflight, ListenPanel, PdfOriginalView, ReadingSummaryDialog, TextDiffDialog, applyChapterHtml, autoNext, autoNextSuppressed, bookAuthor, bookDialog, bookDialogBusy, bookDialogRef, bookForeign, bookOverlayClose, bookPodcast, bookTitle, bookTranslation, bookTranslationProgress, bookTranslationRunning, bookmarkHere, celebrate, celebration, chapter, chapterIndex, chapterTotal, citationOpen, closeBookDialog, closeListenMenu, codeReview, containerRef, contentRef, contentStyle, copyDeepLink, copyFullText, countdown, displayChars, echoOpen, echoes, editing, excerpt, exitEditing, focusMode, fullCopied, handleMouseUp, handleReaderScroll, hasTranslation, helpDialogRef, helpOpen, helpOverlayClose, html, imageCount, imageStatus, imageStatusError, linkCopied, listenMenuRef, loading, moreOpen, moreRef, navigateChapter, onAdjustStyle, onAsk, onClearMarks, onCreateMark, onExcerpt, onExplore, onListen, onListenSelection, onMarginNote, onNextChapter, onNotify, onOpenEcho, onOpenFormat, onOpenXhs, onRenameChapter, onReparseBook, onRetranslateTranslation, onSaveSummary, onShareQuote, onToggleFocus, onTranslateBook, openBookPodcastDialog, pdfBookId, pdfBookTitle, pdfOpen, pdfPage, pendingFix, plainBlocks, podcastBusy, podcastError, podcastPanel, podcastPreflight, progressFillRef, refreshPanelEpisodes, requestChapterPodcast, runChapterPodcast, saveBody, savingBody, selectedMarks, selection, sentenceFocus, sessionSecondsRef, setCitationOpen, setCodeReview, setCountdown, setEchoOpen, setEditing, setHelpOpen, setListenMenuOpen, setMoreOpen, setPdfOpen, setPendingFix, setPodcastError, setPodcastPanel, setPodcastPreflight, setSelection, setSentenceFocus, setSummaryMinutes, setSummaryOpen, setToolbar, showTranslation, startBookPodcast, style, summaryMinutes, summaryOpen, toggleAutoNext, toggleTranslationView, toolbar, translatedBlocks, translatedHtml, translatedText, translationBusy, translationProgress, understandImages, understandingImages }
+  return <ReaderView vm={viewProps} />
 
-                {bookForeign ? (
-                  <Button
-                    type="button"
-                    className={`ghost-button small${showTranslation && translatedHtml ? ' is-active' : ''}`}
-                    onClick={() => {
-                      if (hasTranslation && !translatedHtml) onRetranslateTranslation()
-                      else toggleTranslationView()
-                    }}
-                    disabled={(translationBusy || bookTranslationRunning) && !translatedHtml}
-                    title={
-                      hasTranslation && !translatedHtml
-                        ? t('用新格式重新翻译，保留标题和表格')
-                        : hasTranslation
-                          ? showTranslation
-                            ? t('切回原文')
-                            : t('查看 AI 译文')
-                          : t('把这章原文翻译成简体中文')
-                    }
-                  >
-                    {translationBusy && !translatedHtml
-                      ? translationProgress
-                        ? `${t('翻译中')} ${translationProgress.done}/${translationProgress.total}`
-                        : t('翻译中…')
-                      : !hasTranslation
-                        ? t('翻译')
-                        : !translatedHtml
-                          ? t('重新翻译')
-                          : showTranslation
-                            ? t('原文')
-                            : t('译文')}
-                  </Button>
-                ) : null}
-
-                {html ? (
-                  editing ? (
-                    <>
-                      <Button
-                        type="button"
-                        className="primary-button small"
-                        onClick={() => void saveBody()}
-                        disabled={savingBody}
-                      >
-                        {savingBody ? t('保存中…') : t('保存正文')}
-                      </Button>
-                      <Button
-                        type="button"
-                        className="ghost-button small"
-                        onClick={() => void exitEditing()}
-                        disabled={savingBody}
-                      >
-                        {t('取消')}
-                      </Button>
-                    </>
-                  ) : null
-                ) : null}
-                {imageStatus ? (
-                  <span className={`reader-image-status${imageStatusError ? ' is-error' : ''}`} data-tip={imageStatus}>{imageStatus}</span>
-                ) : null}
-
-                <div className="reader-more" ref={moreRef}>
-                  <Button
-                    type="button"
-                    className={`ghost-button small${moreOpen ? ' is-active' : ''}`}
-                    aria-haspopup="menu"
-                    aria-expanded={moreOpen}
-                    onClick={() => setMoreOpen((value) => !value)}
-                  >
-                    {t('更多')}
-                  </Button>
-                  {moreOpen ? (
-                    <div className="reader-more-menu" role="menu" aria-label={t('更多操作')}>
-                      {pdfBookId ? (
-                        <Button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMoreOpen(false)
-                            setPdfOpen(true)
-                          }}
-                        >
-                          <span className="reader-more-icon"><MoreMenuGlyph kind="pdf" /></span>
-                          <span>{t('原版 PDF')}</span>
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          onOpenFormat()
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="summary" /></span>
-                        <span>{t('排版')}</span>
-                      </Button>
-                      {/* 「编辑正文」进「更多」：正文编辑是低频动作，占着头部一行反而挤压高频项。 */}
-                      {html && !editing ? (
-                        <Button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMoreOpen(false)
-                            setEditing(true)
-                          }}
-                        >
-                          <span className="reader-more-icon"><MoreMenuGlyph kind="rename" /></span>
-                          <span>{t('编辑正文')}</span>
-                        </Button>
-                      ) : null}
-                      {/* 「理解图片」原来在章节头常驻，只有含图章节才出现，却占掉了高频首行的位置；
-                          挪进「更多」后仍按同样的条件渲染。 */}
-                      {!editing && imageCount > 0 ? (
-                        <Button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMoreOpen(false)
-                            void understandImages()
-                          }}
-                          disabled={understandingImages}
-                          title={t('理解本章图片，并把说明插入正文')}
-                        >
-                          <span className="reader-more-icon"><MoreMenuGlyph kind="focus" /></span>
-                          <span>{understandingImages ? t('理解图片中…') : t('理解图片')}</span>
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          setEchoOpen(true)
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="echo" /></span>
-                        <span>{t('相关笔记')}{echoes.length > 0 ? ` · ${echoes.length}` : ''}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          void openBookPodcastDialog()
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="echo" /></span>
-                        <span>{t('整本书播客化')}</span>
-                      </Button>
-                      {bookForeign ? (
-                        <Button
-                          type="button"
-                          role="menuitem"
-                          disabled={bookTranslationRunning}
-                          onClick={() => {
-                            setMoreOpen(false)
-                            onTranslateBook()
-                          }}
-                        >
-                          <span className="reader-more-icon"><MoreMenuGlyph kind="translate" /></span>
-                          <span>
-                            {bookTranslationRunning
-                              ? bookTranslationProgress
-                                ? `${t('翻译全书中')} ${bookTranslationProgress.done}/${bookTranslationProgress.total}`
-                                : t('翻译全书中…')
-                              : bookTranslation && bookTranslation.translated < bookTranslation.total
-                                ? `${t('翻译全书')}${
-                                    bookTranslation.translated > 0
-                                      ? ` · ${t('剩余')} ${bookTranslation.total - bookTranslation.translated} ${t('章')}`
-                                      : ''
-                                  }`
-                                : t('重新翻译全书')}
-                          </span>
-                        </Button>
-                      ) : null}
-                      {bookForeign && hasTranslation ? (
-                        <Button
-                          type="button"
-                          role="menuitem"
-                          disabled={translationBusy}
-                          onClick={() => {
-                            setMoreOpen(false)
-                            onRetranslateTranslation()
-                          }}
-                        >
-                          <span className="reader-more-icon"><MoreMenuGlyph kind="translate" /></span>
-                          <span>{t('重新翻译')}</span>
-                        </Button>
-                      ) : null}
-                      {onSaveSummary && chapter ? (
-                        <Button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMoreOpen(false)
-                            setSummaryMinutes(Math.max(1, Math.round(sessionSecondsRef.current / 60)))
-                            setSummaryOpen(true)
-                          }}
-                        >
-                          <span className="reader-more-icon"><MoreMenuGlyph kind="summary" /></span>
-                          <span>{t('阅读小结')}</span>
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          void copyFullText()
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="copy" /></span>
-                        <span>{fullCopied ? t('已复制') : t('复制全文')}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          void copyDeepLink()
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="link" /></span>
-                        <span>{linkCopied ? t('已复制链接') : t('复制深链')}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          setCitationOpen(true)
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="cite" /></span>
-                        <span>{t('导出引用')}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        aria-pressed={sentenceFocus}
-                        onClick={() => {
-                          setMoreOpen(false)
-                          setSentenceFocus((value) => !value)
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="focus" /></span>
-                        <span>{sentenceFocus ? t('退出逐句') : t('逐句专注')}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreOpen(false)
-                          onRenameChapter()
-                        }}
-                      >
-                        <span className="reader-more-icon"><MoreMenuGlyph kind="rename" /></span>
-                        <span>{t('改名')}</span>
-                      </Button>
-                      {onReparseBook ? (
-                        <Button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setMoreOpen(false)
-                            onReparseBook()
-                          }}
-                          title={t('章节切分不对时用：按新的规则重新拆分全书章节，笔记会尽量归位')}
-                        >
-                          <span className="reader-more-icon"><MoreMenuGlyph kind="split" /></span>
-                          <span>{t('重新拆分章节')}</span>
-                        </Button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            </header>
-            {bookPodcast.running ? (
-              <div className="inline-notice reader-podcast-status" role="status">
-                {t('整本书播客进行中')} {bookPodcast.done}/{bookPodcast.total}
-                {bookPodcast.currentTitle ? ` · ${bookPodcast.currentTitle}` : ''}
-                <Button type="button" className="text-button" onClick={() => void bookPodcast.cancel()}>
-                  {t('取消')}
-                </Button>
-              </div>
-            ) : null}
-            {podcastError ? (
-              <div className="inline-error reader-podcast-status" role="alert">
-                {podcastError}
-                <Button type="button" className="text-button" onClick={() => setPodcastError(null)}>
-                  {t('关闭')}
-                </Button>
-              </div>
-            ) : null}
-            {showTranslation && (translatedHtml || translatedText) ? (
-              translatedHtml ? (
-                <div
-                  className="chapter-html translated-text"
-                  style={contentStyle}
-                  dangerouslySetInnerHTML={{ __html: translatedHtml }}
-                />
-              ) : (
-                <div className="chapter-plain translated-text" style={contentStyle}>
-                  {(translatedText ?? '').split(/\n{2,}/).map((paragraph, index) => (
-                    <p key={index}>{paragraph}</p>
-                  ))}
-                </div>
-              )
-            ) : html ? (
-              <div
-                key={editing ? 'editing' : 'viewing'}
-                ref={contentRef}
-                className={`chapter-html${editing ? ' is-editing' : ''}`}
-                style={contentStyle}
-                contentEditable={editing}
-                suppressContentEditableWarning
-                spellCheck={false}
-                dangerouslySetInnerHTML={{ __html: html }}
-              />
-            ) : (
-              <div className="chapter-plain" style={contentStyle}>
-                {chapter.text.split(/\n{2,}/).map((paragraph, index) => {
-                  const marker = paragraph.match(/^\[第 (\d+) 页\]\n?/)
-                  if (marker) {
-                    return (
-                      <div key={index}>
-                        <div className="page-marker">{t('第')} {marker[1]} {t('页')}</div>
-                        <p>{paragraph.slice(marker[0].length)}</p>
-                      </div>
-                    )
-                  }
-                  return <p key={index}>{paragraph}</p>
-                })}
-              </div>
-            )}
-            <div className="chapter-end">
-              {onNextChapter && chapterIndex != null && chapterTotal != null && chapterIndex + 1 < chapterTotal ? (
-                <Button type="button" className="primary-button" onClick={onNextChapter}>
-                  {t('下一章')}
-                </Button>
-              ) : (
-                <span className="muted">{t('已经是最后一章')}</span>
-              )}
-              {onNextChapter && chapterIndex != null && chapterTotal != null && chapterIndex + 1 < chapterTotal ? (
-                <Checkbox className="auto-next-toggle" checked={autoNext} onChange={(next) => toggleAutoNext(next)} label={t('读到底自动进入下一章')} />
-              ) : null}
-            </div>
-          </article>
-        )}
-      </div>
-      {toolbar && selection ? (
-        <ReaderSelectionToolbar
-          x={toolbar.x}
-          y={toolbar.y}
-          selection={selection}
-          selectedMarkIds={selectedMarks.map((mark) => mark.id)}
-          onCreateMark={onCreateMark}
-          onClearMarks={onClearMarks}
-          onExplore={onExplore}
-          onAsk={onAsk}
-          onExcerpt={onExcerpt}
-          onMarginNote={onMarginNote}
-          onShareQuote={onShareQuote}
-          onListenSelection={onListenSelection}
-          onDismiss={() => {
-            setSelection('')
-            setToolbar(null)
-          }}
-          onNotify={celebrate}
-        />
-      ) : null}
-      {pendingFix ? (
-        <TextDiffDialog
-          title={t('代码修复对比')}
-          before={pendingFix.code}
-          after={pendingFix.fixed}
-          applyLabel={t('应用修复')}
-          onApply={() => {
-            const pending = pendingFix
-            setPendingFix(null)
-            void (async () => {
-              if (!chapter) return
-              try {
-                const result = await bridge.applyCodeFix(chapter.id, pending.code, pending.fixed)
-                applyChapterHtml(chapter.id, result.html)
-                onNotify?.({
-                  kind: 'info',
-                  text: result.changed
-                    ? `${t('已修复代码')}${pending.model ? ` · ${pending.model}` : ''}`
-                    : t('代码没有需要修复的地方'),
-                })
-              } catch (error) {
-                onNotify?.({ kind: 'error', text: messageOf(error) })
-              }
-            })()
-          }}
-          onClose={() => setPendingFix(null)}
-        />
-      ) : null}
-      <CodeReviewDialog
-        open={Boolean(codeReview?.open)}
-        loading={codeReview?.loading ?? false}
-        code={codeReview?.code ?? ''}
-        language={codeReview?.language ?? ''}
-        review={codeReview?.review ?? ''}
-        error={codeReview?.error ?? null}
-        model={codeReview?.model ?? ''}
-        onClose={() => setCodeReview(null)}
-      />
-
-      {citationOpen ? (
-        <CitationDialog
-          open={citationOpen}
-          title={bookTitle}
-          author={bookAuthor}
-          onClose={() => setCitationOpen(false)}
-        />
-      ) : null}
-      {summaryOpen && chapter && onSaveSummary ? (
-        <ReadingSummaryDialog
-          chapterId={chapter.id}
-          bookTitle={bookTitle}
-          chapterTitle={chapter.title}
-          minutes={summaryMinutes}
-          onSave={onSaveSummary}
-          onClose={() => setSummaryOpen(false)}
-        />
-      ) : null}
-      {pdfOpen && pdfBookId ? (
-        <PdfOriginalView
-          bookId={pdfBookId}
-          chapterId={chapter?.id ?? null}
-          title={pdfBookTitle ?? bookTitle}
-          initialPage={pdfPage}
-          onClose={() => setPdfOpen(false)}
-        />
-      ) : null}
-      {echoOpen && chapter ? (
-        <EchoDialog
-          bookTitle={bookTitle}
-          chapterTitle={chapter.title}
-          excerpt={excerpt}
-          echoes={echoes}
-          onOpen={(echo) => {
-            setEchoOpen(false)
-            onOpenEcho(echo)
-          }}
-          onClose={() => setEchoOpen(false)}
-        />
-      ) : null}
-
-      {podcastPreflight && chapter ? (
-        <GenerationPreflight
-          open
-          title={`${bookTitle} · ${chapter.title}`}
-          chars={podcastPreflight.chars}
-          model={podcastPreflight.model}
-          provider={podcastPreflight.provider}
-          mode={podcastPreflight.mode}
-          images={0}
-          pricing={podcastPreflight.pricing ?? undefined}
-          onConfirm={() => {
-            setPodcastPreflight(null)
-            void runChapterPodcast()
-          }}
-          onCancel={() => setPodcastPreflight(null)}
-          onOpenSettings={() => {
-            setPodcastPreflight(null)
-            onNotify?.({ kind: 'info', text: t('请在右上角设置里检查模型与价格。') })
-          }}
-        />
-      ) : null}
-
-      {bookDialog ? (
-        <div className="modal-backdrop" onMouseDown={() => setBookDialog(null)}>
-          <div
-            className="modal podcast-book-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('整本书播客化')}
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <div className="modal-head">
-              <div>
-                <h2>{t('整本书播客化')}</h2>
-                <p className="modal-subtitle">{bookTitle}</p>
-              </div>
-              <Button type="button" className="icon-button" onClick={() => setBookDialog(null)} aria-label={t('关闭')}>
-                <CloseIcon />
-              </Button>
-            </div>
-            <p>{t('将按章节排队生成双人播客脚本：已有脚本的章节直接复用，单集失败会记录并继续后面的章节；取消只停止后续章节，已完成集保留。')}</p>
-            <p className="podcast-book-estimate">
-              {t('共')} {bookDialog.chapters} {t('章')} · {t('预计 token')} {bookDialog.tokens} · {t('预计费用')} {bookDialog.cost}
-            </p>
-            <p className="field-hint">
-              {t('「脚本 + 合成 MP3」需要千问 TTS Key：合成在后台逐集进行，完成后可在播客面板导出整本或单集。')}
-            </p>
-            <div className="modal-footer">
-              <div className="modal-footer-actions">
-                <Button type="button" className="ghost-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script')}>
-                  {t('仅生成脚本')}
-                </Button>
-                <Button type="button" className="primary-button small" disabled={bookDialogBusy} onClick={() => void startBookPodcast('script-audio')}>
-                  {t('脚本 + 合成 MP3')}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {podcastPanel ? (
-        <ListenPanel
-          key={`${podcastPanel.context.chapterId}:${podcastPanel.context.run?.runId ?? 'single'}`}
-          title={podcastPanel.title}
-          text={podcastPanel.text}
-          scope={podcastPanel.context.chapterId}
-          contentId={podcastPanel.context.artifactId}
-          podcast={podcastPanel.context}
-          episodes={podcastPanel.episodes}
-          onPodcastChanged={() => void refreshPanelEpisodes()}
-          onPodcastWholeBook={() => void openBookPodcastDialog()}
-          onClose={() => setPodcastPanel(null)}
-        />
-      ) : null}
-    </section>
-  )
 }

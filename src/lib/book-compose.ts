@@ -5,6 +5,7 @@ import type {
   LabArtifact,
   TokenUsage,
 } from '../../shared/types.js'
+import { optionalCount } from './counts.js'
 
 /** 成稿选项的默认值：解析旧数据或非法值时统一回落到这里。 */
 const DEFAULT_COMPOSE_OPTIONS: BookComposeOptions = { length: 'tight', voice: 'calm' }
@@ -16,8 +17,7 @@ const DEFAULT_COMPOSE_OPTIONS: BookComposeOptions = { length: 'tight', voice: 'c
  * 但**真实的 0 会被保留**，不再被 `||` 替换掉。
  */
 function finiteCount(value: unknown, fallback: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return fallback
-  return Math.floor(value)
+  return optionalCount(value) ?? fallback
 }
 
 /**
@@ -58,10 +58,6 @@ function normalizeUsage(value: unknown): TokenUsage | undefined {
   return { inputTokens, outputTokens, totalTokens }
 }
 
-function optionalCount(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null
-}
-
 export interface GenerationView {
   running: boolean
   done: number
@@ -85,6 +81,7 @@ export const EMPTY_GENERATION: GenerationView = Object.freeze({
   message: '',
 })
 
+/** 解析成书产物。 */
 export function parseComposeArtifact(artifact: LabArtifact | null): BookComposeResult | null {
   if (!artifact) return null
   let parsed: unknown = null

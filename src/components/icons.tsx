@@ -46,6 +46,7 @@ export const ICONS = {
 export type IconName = keyof typeof ICONS
 export type IconSize = 14 | 16 | 18 | 20
 export interface IconProps { name: IconName; size?: IconSize; className?: string; label?: string }
+/** 渲染图标组件。 */
 export function Icon({name, size = 16, className = '', label}: IconProps): JSX.Element {
   return (
     <svg className={`od-icon ${className}`} viewBox="0 0 24 24" width={size} height={size}

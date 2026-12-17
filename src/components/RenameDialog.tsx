@@ -18,6 +18,7 @@ interface RenameDialogProps {
   onClose(): void
 }
 
+/** 渲染重命名对话框组件。 */
 export function RenameDialog({ open, title, label, value, secondaryLabel, secondaryValue, onSave, onClose }: RenameDialogProps): JSX.Element | null {
   const [draft, setDraft] = useState(value)
   const [secondaryDraft, setSecondaryDraft] = useState(secondaryValue ?? '')
@@ -93,6 +94,7 @@ export function RenameDialog({ open, title, label, value, secondaryLabel, second
     }
   }
 
+  /** 防止重复提交并保存新的名称。 */
   async function submit(): Promise<void> {
     if (saving) return
     setSaving(true)

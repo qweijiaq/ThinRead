@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
+import { escapeHtml } from '../../shared/escape-html.js'
 import type { NewChapter } from '../db.js'
 import {
   buildOutlineChapters,
@@ -83,6 +84,7 @@ export async function getPdfPageCount(buffer: Buffer): Promise<number> {
   }
 }
 
+/** 解析PDF。 */
 export async function parsePdf(
   buffer: Buffer,
   sourceName: string,
@@ -174,6 +176,7 @@ export async function parsePdf(
   }
 }
 
+/** 展平大纲。 */
 function flattenOutline(items: PdfOutlineNode[], depth = 0): Array<PdfChapterStart & { dest?: unknown }> {
   const result: Array<PdfChapterStart & { dest?: unknown }> = []
   for (const item of items) {
@@ -187,6 +190,7 @@ function flattenOutline(items: PdfOutlineNode[], depth = 0): Array<PdfChapterSta
   return result
 }
 
+/** 解析目标页面。 */
 async function resolveDestinationPage(doc: PdfDocument, dest: unknown): Promise<number | null> {
   let target = dest
   if (typeof target === 'string') {
@@ -204,6 +208,7 @@ async function resolveDestinationPage(doc: PdfDocument, dest: unknown): Promise<
   return null
 }
 
+/** 读取大纲起点。 */
 export async function readOutlineStarts(doc: PdfDocument, pageCount: number): Promise<PdfChapterStart[]> {
   if (!doc.getOutline) return []
   const outline = await doc.getOutline().catch(() => null)
@@ -230,6 +235,7 @@ export async function readOutlineStarts(doc: PdfDocument, pageCount: number): Pr
   return top.length >= 2 ? top : valid
 }
 
+/** 规范化页面文本。 */
 function normalizePageText(text: string): string {
   return text
     .replace(/\u0000/g, '')
@@ -238,6 +244,7 @@ function normalizePageText(text: string): string {
     .trim()
 }
 
+/** 判断内容是否类似插图页面。 */
 function looksLikeFigurePage(
   ops: { fnArray: number[] },
   OPS: PdfJs['OPS'],
@@ -257,6 +264,7 @@ function looksLikeFigurePage(
   return paths >= MIN_FIGURE_PATHS || images > 0
 }
 
+/** 查找 PDF 页面渲染脚本路径。 */
 function findRenderScript(): string | null {
   const resources = (process as unknown as { resourcesPath?: string }).resourcesPath
   const candidates = [
@@ -268,6 +276,7 @@ function findRenderScript(): string | null {
   return candidates.find((candidate) => fs.existsSync(candidate)) ?? null
 }
 
+/** 渲染PDF页面。 */
 export async function renderPdfPages(sourcePath: string, imageDir: string, pages: number[]): Promise<number[]> {
   if (process.platform !== 'darwin' || pages.length === 0 || !fs.existsSync(sourcePath)) return []
   const script = findRenderScript()
@@ -312,6 +321,7 @@ export async function renderPdfPages(sourcePath: string, imageDir: string, pages
   return pages.filter((page) => fs.existsSync(path.join(imageDir, `page-${page}.jpg`)))
 }
 
+/** 读取渲染后的图片。 */
 export async function readRenderedImages(imageDir: string, pages: number[]): Promise<Map<number, string>> {
   const result = new Map<number, string>()
   for (const page of pages) {
@@ -330,14 +340,7 @@ export async function readRenderedImages(imageDir: string, pages: number[]): Pro
   return result
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
+/** 将章节文本与插图合并为 HTML。 */
 function chapterHtmlWithImages(text: string, images: Map<number, string>): string {
   const parts = text.split(/(?=\[第 \d+ 页\])/)
   const html: string[] = []

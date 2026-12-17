@@ -59,3 +59,16 @@
 .hidden-chapters:active:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
+
+.side-tab:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.task-center-toggle:active:not(:disabled) {
+  transform: translateY(0.5px) scale(0.98);
+}
+
+.dialog-close:active:not(:disabled),
+.modal-head .icon-button:active:not(:disabled) {
+  transform: scale(0.92);
+}

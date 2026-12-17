@@ -11,6 +11,7 @@ interface ModelFieldProps {
   onChange(value: string): void
 }
 
+/** 渲染模型字段组件。 */
 export function ModelField({id, value, suggestions, placeholder, onChange}: ModelFieldProps): JSX.Element {
   useLocale()
   return <div className="model-field">

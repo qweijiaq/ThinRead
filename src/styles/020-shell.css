@@ -132,7 +132,8 @@
   color: var(--muted);
   font-size: 16px;
   line-height: 1;
-  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart);
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart),
+    transform var(--dur-fast) var(--ease-out-quart);
 }
 .icon-button:hover {
   background: var(--paper-3);
@@ -149,6 +150,8 @@
   font-size: var(--text-sm);
   padding: 2px 4px;
   border-radius: var(--radius-xs);
+  transition: background var(--dur-fast) var(--ease-out-quart), color var(--dur-fast) var(--ease-out-quart),
+    transform var(--dur-fast) var(--ease-spring), opacity var(--dur-fast) linear;
 }
 .text-button:hover {
   /* 文本按钮 hover 用 accent-soft 微填充替代下划线（下划线留给"链接"语义，见 040 阅读区）。 */

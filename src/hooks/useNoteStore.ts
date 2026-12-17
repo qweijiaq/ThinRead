@@ -76,6 +76,7 @@ export function useNoteStore(): NoteStore {
    *    （否则跨章保存会把别的章节的笔记插进当前章节列表）。
    */
   const patchNote = useCallback((updated: Note) => {
+    /** 将更新后的笔记合并进列表，不存在时追加。 */
     const upsert = (current: Note[]): Note[] => {
       const index = current.findIndex((note) => note.id === updated.id)
       if (index === -1) return [updated, ...current]

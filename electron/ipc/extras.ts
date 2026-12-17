@@ -25,6 +25,7 @@ import {
   publicationUpdateArgs,
   publicationsForBookArgs,
   publicationsListArgs,
+  syncMergeArgs,
   syncPushArgs,
   syncSnapshotArgs,
   syncSnapshotNameArgs,
@@ -126,10 +127,10 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     return inspectWebDavSnapshot(name, passphrase ?? '')
   })
 
-  ipcMain.handle('sync:webdav-merge', async (_event, rawName: unknown, rawPassphrase: unknown) => {
-    const [name, passphrase] = parseIpc('sync:webdav-merge', syncSnapshotArgs, [rawName, rawPassphrase])
+  ipcMain.handle('sync:webdav-merge', async (_event, rawName: unknown, rawPassphrase: unknown, rawPolicy: unknown) => {
+    const [name, passphrase, policy] = parseIpc('sync:webdav-merge', syncMergeArgs, [rawName, rawPassphrase, rawPolicy])
     if (!name.trim()) throw new Error('同步快照名称无效。')
-    return mergeWebDavSnapshot(dataDir, name, passphrase ?? '')
+    return mergeWebDavSnapshot(dataDir, name, passphrase ?? '', policy ?? 'newest')
   })
 
   ipcMain.handle('sync:webdav-delete', (_event, rawName: unknown) => {
@@ -167,10 +168,10 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     return pushSyncSnapshot(dataDir, passphrase ?? '')
   })
 
-  ipcMain.handle('sync:merge', (_event, rawName: unknown, rawPassphrase: unknown) => {
-    const [name, passphrase] = parseIpc('sync:merge', syncSnapshotArgs, [rawName, rawPassphrase])
+  ipcMain.handle('sync:merge', (_event, rawName: unknown, rawPassphrase: unknown, rawPolicy: unknown) => {
+    const [name, passphrase, policy] = parseIpc('sync:merge', syncMergeArgs, [rawName, rawPassphrase, rawPolicy])
     if (!name.trim()) throw new Error('同步快照名称无效。')
-    return mergeSyncSnapshot(dataDir, name, passphrase ?? '')
+    return mergeSyncSnapshot(dataDir, name, passphrase ?? '', policy ?? 'newest')
   })
 
   ipcMain.handle('sync:pull', async (_event, rawName: unknown, rawPassphrase: unknown) => {
@@ -272,11 +273,6 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     return { ok: true }
   })
 
-  ipcMain.handle('podcast:book-status', (_event, rawRunId: unknown) => {
-    const [runId] = parseIpc('podcast:book-status', podcastBookRunIdArgs, [rawRunId])
-    return podcastRunSnapshot(runId)
-  })
-
   ipcMain.handle('podcast:audio-export', async (_event, rawInput: unknown) => {
     const [input] = parseIpc('podcast:audio-export', podcastAudioExportArgs, [rawInput])
     const run = podcastRuns.get(input.runId)
@@ -318,22 +314,7 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
     })
   })
 
-  /** 整本书播客化的主进程运行态。渲染层通过 progress/done 事件接任务中心，取消走 podcast:book-cancel。 */
-  function podcastRunSnapshot(runId: string): PodcastBookDoneEvent | null {
-    const run = podcastRuns.get(runId)
-    if (!run) return null
-    return {
-      runId,
-      bookId: run.bookId,
-      mode: run.mode,
-      cancelled: run.cancelled,
-      done: run.done,
-      total: run.total,
-      episodes: run.episodes,
-      failures: run.failures,
-    }
-  }
-
+  /** 启动播客书籍运行。 */
   function startPodcastBookRun(
     sender: Electron.WebContents,
     input: { bookId: string; mode?: 'script' | 'script-audio'; refresh?: boolean },
@@ -358,6 +339,7 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
       controller,
     }
     podcastRuns.set(runId, run)
+    /** 向发起方发送播客生成进度事件。 */
     const send = (channel: string, payload: unknown): void => {
       if (!sender.isDestroyed()) sender.send(channel, payload)
     }
@@ -369,10 +351,12 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
         const outcome = await runBookPodcastQueue(
           {
             isCancelled: () => run.cancelled,
+            /** 判断已存在。 */
             hasExisting: (chapterId) => {
               if (input.refresh) return false
               return Boolean(getLabArtifact('podcast', `chapter:${chapterId}`))
             },
+            /** 为指定章节生成播客内容。 */
             generate: async (chapterId, title) => {
               const report = await runLab({
                 config,
@@ -408,6 +392,7 @@ export function registerExtrasIpc({ getWindow, dataDir, cancelAllAiJobs }: Extra
               })
               return { artifactId: artifact.id, ...(audioPath ? { audioPath } : {}) }
             },
+            /** 响应事件回调。 */
             onEvent: (episodeEvent) => {
               run.done = episodeEvent.done
               // 缓存命中集在 `generate` 之外短路，这里补记（产物 id 现查，供渲染层选集定位）。
@@ -490,6 +475,7 @@ interface PodcastRun {
 /** 运行记录留在内存：窗口重载后任务中心的历史行仍在 localStorage，但取消/导出要求进程活着，界面上会明确提示。 */
 const podcastRuns = new Map<string, PodcastRun>()
 
+/** 清理文件名片段中的非法字符。 */
 function sanitizeFileSegment(value: string): string {
   return value.replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 60) || 'episode'
 }

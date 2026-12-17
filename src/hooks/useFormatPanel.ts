@@ -119,6 +119,7 @@ export function useFormatPanel(options: FormatPanelOptions): FormatPanelState {
         text: notice.doneText,
         action: {
           label: t('撤销'),
+          /** 处理点击事件。 */
           onClick: () => {
             void bridge
               .undoChapterContent(id)

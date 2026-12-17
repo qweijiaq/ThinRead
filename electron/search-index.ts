@@ -39,14 +39,17 @@ export function initSearchIndex(dataDir: string): void {
   cacheDir = dataDir
 }
 
+/** 返回搜索索引缓存文件路径。 */
 function cacheFile(): string | null {
   return cacheDir ? path.join(cacheDir, 'search-index.json.gz') : null
 }
 
+/** 生成搜索文档的唯一键。 */
 function documentKey(document: SearchDocument): string {
   return `${document.type}:${document.id}`
 }
 
+/** 比较两份搜索文档内容是否一致。 */
 function sameDocument(left: SearchDocument, right: SearchDocument): boolean {
   return (
     left.title === right.title &&
@@ -58,6 +61,7 @@ function sameDocument(left: SearchDocument, right: SearchDocument): boolean {
   )
 }
 
+/** 构造缓存。 */
 function makeCache(
   signature: string,
   documents: SearchDocument[],
@@ -99,6 +103,7 @@ function hydratePersisted(text: string): IndexCache | null {
   }
 }
 
+/** 加载持久化。 */
 function loadPersisted(): IndexCache | null {
   const file = cacheFile()
   if (!file || !fs.existsSync(file)) return null
@@ -125,6 +130,7 @@ async function loadPersistedAsync(): Promise<IndexCache | null> {
   }
 }
 
+/** 持久化数据。 */
 function persist(next: IndexCache): void {
   const file = cacheFile()
   if (!file || persisting) return
@@ -172,10 +178,12 @@ export function tokenize(text: string): string[] {
   return [...tokens]
 }
 
+/** 提取文档用于倒排索引的词元。 */
 function documentTokens(document: SearchDocument): string[] {
   return tokenize(`${document.title}\n${document.title}\n${document.text}`)
 }
 
+/** 添加文档。 */
 function addDocument(
   document: SearchDocument,
   inverted: Map<string, string[]>,
@@ -191,6 +199,7 @@ function addDocument(
   }
 }
 
+/** 移除文档。 */
 function removeDocument(
   key: string,
   inverted: Map<string, string[]>,
@@ -240,6 +249,7 @@ function reindexDocuments(
   return makeCache(signature, documents, inverted, tokensById)
 }
 
+/** 从空白索引异步重建搜索索引。 */
 async function buildFromScratchAsync(documents: SearchDocument[], signature: string): Promise<IndexCache> {
   const inverted = new Map<string, string[]>()
   const tokensById = new Map<string, string[]>()
@@ -260,6 +270,7 @@ async function buildFromScratchAsync(documents: SearchDocument[], signature: str
   return makeCache(signature, documents, inverted, tokensById)
 }
 
+/** 构建缓存。 */
 function buildCache(): IndexCache {
   const signature = searchIndexSignature()
   if (cache && cache.signature === signature) return cache
@@ -302,6 +313,7 @@ async function buildCacheAsync(): Promise<IndexCache> {
   }
 }
 
+/** 构造片段。 */
 function makeSnippet(text: string, query: string, tokens: string[]): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   const needle = query.toLowerCase()
@@ -322,6 +334,7 @@ function makeSnippet(text: string, query: string, tokens: string[]): string {
   return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }
 
+/** 评分文档。 */
 function scoreDocument(document: SearchDocument, query: string, tokens: string[]): number {
   const title = document.title.toLowerCase()
   const text = document.text.toLowerCase()
@@ -343,6 +356,7 @@ function scoreDocument(document: SearchDocument, query: string, tokens: string[]
   return score
 }
 
+/** 根据查询词元求候选文档 ID 集合。 */
 function candidateIds(index: IndexCache, queryTokens: string[]): Set<string> | null {
   let candidates: Set<string> | null = null
   for (const token of queryTokens) {
@@ -356,6 +370,7 @@ function candidateIds(index: IndexCache, queryTokens: string[]): Set<string> | n
   return candidates
 }
 
+/** 运行搜索。 */
 function runSearch(index: IndexCache, query: string, limit: number): SearchResult[] {
   const queryTokens = [...new Set(tokenize(query))]
   const candidates = candidateIds(index, queryTokens)
@@ -382,6 +397,7 @@ function runSearch(index: IndexCache, query: string, limit: number): SearchResul
   }))
 }
 
+/** 规范化搜索查询字符串。 */
 function prepareQuery(rawQuery: string): string | null {
   const query = rawQuery.replace(/\s+/g, ' ').trim()
   if (query.length < 2) return null

@@ -66,6 +66,7 @@ interface NotesCacheEntry {
   report: NoteReport
 }
 
+/** 生成章节笔记生成的缓存键。 */
 export function notesCacheKey(args: GenerateArgs): string {
   return createHash('sha256')
     .update(
@@ -88,6 +89,7 @@ export function notesCacheKey(args: GenerateArgs): string {
     .digest('hex')
 }
 
+/** 读取笔记缓存。 */
 export async function readNotesCache(args: GenerateArgs, signal: AbortSignal): Promise<GenerateResult | null> {
   if (!args.cacheDir || args.demo || args.fresh || signal.aborted) return null
   try {
@@ -117,6 +119,7 @@ export async function readNotesCache(args: GenerateArgs, signal: AbortSignal): P
   }
 }
 
+/** 写入笔记缓存。 */
 export async function writeNotesCache(args: GenerateArgs, result: GenerateResult): Promise<void> {
   if (!args.cacheDir || args.demo) return
   try {
@@ -152,11 +155,13 @@ interface NotesCheckpointEntry {
   chunks: Record<string, NotesCheckpointChunk>
 }
 
+/** 生成分块缓存的键。 */
 export function chunkCacheKey(chunk: Chunk): string {
   const images = chunk.images.map((image) => image.signature).join(',')
   return createHash('sha256').update(`${chunk.title}\n${images}\n${chunk.text}`).digest('hex')
 }
 
+/** 读取笔记检查点。 */
 export async function readNotesCheckpoint(args: GenerateArgs): Promise<Map<string, CondenseOutput>> {
   const result = new Map<string, CondenseOutput>()
   if (!args.cacheDir || args.demo || args.fresh) return result
@@ -178,6 +183,7 @@ export async function readNotesCheckpoint(args: GenerateArgs): Promise<Map<strin
   return result
 }
 
+/** 写入笔记检查点。 */
 export async function writeNotesCheckpoint(
   args: GenerateArgs,
   chunks: Map<string, CondenseOutput>,
@@ -217,6 +223,7 @@ export function createCoalescedWriter(write: () => Promise<void>): {
 } {
   let writing: Promise<void> | null = null
   let pending = false
+  /** 循环写出待持久化的缓存数据。 */
   const drain = async (): Promise<void> => {
     try {
       // 补写循环：写入期间来的请求只置 pending，由这里一次性补掉。
@@ -231,10 +238,12 @@ export function createCoalescedWriter(write: () => Promise<void>): {
     }
   }
   return {
+    /** 标记缓存待写入并启动串行刷写。 */
     request: (): void => {
       pending = true
       if (!writing) writing = drain()
     },
+    /** 等待后台排队写入全部完成。 */
     flush: async (): Promise<void> => {
       // 没有在飞的写入时，drain 会立刻把 pending 落完再返回。
       if (!writing && pending) writing = drain()
@@ -256,6 +265,7 @@ export const SEGMENT_CACHE_VERSION = 1
 /** 排版段缓存的目录名（在 notes-cache 根目录下，与 `notes`/`notes-checkpoint` 并列，随 `pruneNotesCache` 一起清理）。 */
 export const FORMAT_SEGMENT_DIR = 'format-segments'
 
+/** 为分段内容生成哈希缓存键。 */
 export function hashSegmentCacheKey(parts: unknown[]): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 }
@@ -288,6 +298,7 @@ export async function readSegmentCache(
   }
 }
 
+/** 写入分段缓存。 */
 export async function writeSegmentCache(
   cacheDir: string,
   folder: string,
@@ -313,6 +324,7 @@ export async function writeSegmentCache(
  */
 const PRUNE_TMP_TTL_MS = 60 * 60 * 1000
 
+/** 清理笔记缓存。 */
 export async function pruneNotesCache(
   cacheDir: string,
   maxAgeMs = NOTES_CACHE_TTL_MS,

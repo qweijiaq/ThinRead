@@ -54,6 +54,7 @@ export function CodeBlock({ code, className }: CodeBlockProps): JSX.Element {
     }
   }, [language, source])
 
+  /** 复制内容。 */
   async function copy(): Promise<void> {
     try {
       const copyText = bridge?.copyText

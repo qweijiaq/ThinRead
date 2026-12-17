@@ -59,6 +59,7 @@ interface SettingsDraftShape {
   aiBudgetEnabled: boolean
   aiBudgetMonthly: string
   readwiseToken: string
+  qwenTtsKey: string
   qwenTtsBaseUrl: string
   qwenTtsModel: string
   qwenTtsVoiceA: string
@@ -105,6 +106,7 @@ function draftSignatureOf(draft: SettingsDraftShape): string {
     draft.aiBudgetEnabled,
     draft.aiBudgetMonthly,
     draft.readwiseToken,
+    draft.qwenTtsKey.trim(),
     draft.qwenTtsBaseUrl,
     draft.qwenTtsModel,
     draft.qwenTtsVoiceA,
@@ -115,6 +117,7 @@ function draftSignatureOf(draft: SettingsDraftShape): string {
   ])
 }
 
+/** 渲染设置对话框组件。 */
 export function SettingsDialog({
   open,
   focusModels = false,
@@ -152,7 +155,7 @@ export function SettingsDialog({
   const [qwenTtsVoiceEn, setQwenTtsVoiceEn] = useState(settings.qwenTtsVoiceEn)
   const [qwenTtsPricePerK, setQwenTtsPricePerK] = useState(String(settings.qwenTtsPricePerK || ''))
   const [qwenTtsVoices, setQwenTtsVoices] = useState<string[]>(settings.qwenTtsVoices)
-  // qwenTtsKey 不进脏值基线，但 persist() 会带上它，所以状态留在父组件、输入框受控给高级集成面板。
+  // persist() 会带上它；已纳入草稿签名，改了 Key 直接关窗也会触发未保存确认。
   const [qwenTtsKey, setQwenTtsKey] = useState('')
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -205,6 +208,7 @@ export function SettingsDialog({
       aiBudgetEnabled,
       aiBudgetMonthly,
       readwiseToken,
+      qwenTtsKey,
       qwenTtsBaseUrl,
       qwenTtsModel,
       qwenTtsVoiceA,
@@ -273,6 +277,7 @@ export function SettingsDialog({
       aiBudgetEnabled: settings.aiBudgetEnabled,
       aiBudgetMonthly: String(settings.aiBudgetMonthlyCny || ''),
       readwiseToken: '',
+      qwenTtsKey: '',
       qwenTtsBaseUrl: settings.qwenTtsBaseUrl,
       qwenTtsModel: settings.qwenTtsModel,
       qwenTtsVoiceA: settings.qwenTtsVoiceA,
@@ -297,6 +302,7 @@ export function SettingsDialog({
 
   if (!open) return null
 
+  /** 变更服务商。 */
   function changeProvider(next: ProviderId): void {
     setProvider(next)
     const nextPreset = PROVIDER_PRESETS.find((item) => item.id === next)
@@ -307,6 +313,7 @@ export function SettingsDialog({
     setResult(null)
   }
 
+  /** 持久化数据。 */
   async function persist(options: { silent?: boolean } = {}): Promise<SettingsView | null> {
     setSaving(true)
     try {
@@ -358,6 +365,7 @@ export function SettingsDialog({
     }
   }
 
+  /** 保存设置后测试当前 AI 配置连通性。 */
   async function test(): Promise<void> {
     // 测试连接会先保存当前设置；这里不弹“已切换到…”的提示，只提示测试结果。
     const saved = await persist({ silent: true })

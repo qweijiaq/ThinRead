@@ -11,10 +11,12 @@ interface SettingsLockSectionProps {
   onSaved(settings: SettingsView, options?: { silent?: boolean }): void
 }
 
+/** 渲染设置锁区块组件。 */
 export function SettingsLockSection({ settings, onSaved }: SettingsLockSectionProps): JSX.Element {
   const [lockPasscode, setLockPasscode] = useState('')
   const [lockTest, setLockTest] = useState<TestResult | null>(null)
 
+  /** 保存应用锁。 */
   async function saveAppLock(): Promise<void> {
     const passcode = lockPasscode.trim()
     if (passcode.length < 4) {
@@ -31,6 +33,7 @@ export function SettingsLockSection({ settings, onSaved }: SettingsLockSectionPr
     }
   }
 
+  /** 禁用应用锁。 */
   async function disableAppLock(): Promise<void> {
     const confirmed = await confirmDialog({
       title: t('关闭应用锁'),

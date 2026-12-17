@@ -65,6 +65,7 @@ export const SHARE_SERIF = '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun"
 export const SHARE_SANS = '"Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", Arial, sans-serif'
 export const SHARE_MONO = '"SF Mono", Menlo, "SFMono-Regular", Consolas, monospace'
 
+/** 返回分享视觉素材的配色方案。 */
 export function sharePalette(theme: ShareTheme): SharePalette {
   return SHARE_PALETTES[theme] ?? SHARE_PALETTES.paper
 }
@@ -94,6 +95,7 @@ export function segmentText(text: string): string[] {
   return text.match(/[㐀-鿿]|[^\s㐀-鿿]+|\s+/g) ?? []
 }
 
+/** 创建由种子决定的伪随机数生成器。 */
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0
   return () => {
@@ -180,6 +182,7 @@ export function drawTracked(
   return count > 0 ? cursor - x - spacing : 0
 }
 
+/** 绘制带字距右侧。 */
 export function drawTrackedRight(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -220,6 +223,7 @@ export function drawMasthead(
   ctx.restore()
 }
 
+/** 绘制细线。 */
 export function drawHairline(
   ctx: CanvasRenderingContext2D,
   palette: SharePalette,
@@ -238,6 +242,7 @@ export function drawHairline(
   ctx.restore()
 }
 
+/** 绘制强调色分隔线。 */
 export function drawAccentRule(
   ctx: CanvasRenderingContext2D,
   palette: SharePalette,
@@ -248,19 +253,6 @@ export function drawAccentRule(
 ): void {
   ctx.fillStyle = palette.accent
   ctx.fillRect(x, y, width, height)
-}
-
-export function drawCircle(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  radius: number,
-  color: string,
-): void {
-  ctx.beginPath()
-  ctx.arc(x, y, radius, 0, Math.PI * 2)
-  ctx.fillStyle = color
-  ctx.fill()
 }
 
 /**
@@ -335,6 +327,7 @@ const KEY_WORDS = /(不是|而是|真正|关键|核心|本质|意味着|所以|�
  */
 const MIN_EMPHASIS_LENGTH = 2
 
+/** 修剪短语。 */
 function trimPhrase(text: string, maxLength: number): string {
   const clean = text.replace(/^[\s，。；：、,.;:!?！？]+|[\s，。；：、,.;:!?！？]+$/g, '')
   if (clean.length <= maxLength) return clean

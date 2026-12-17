@@ -32,6 +32,7 @@ interface PopoverPosition {
   maxHeight: number
 }
 
+/** 渲染选择组件。 */
 export function Select({
   value,
   options,
@@ -53,6 +54,7 @@ export function Select({
   const [activeIndex, setActiveIndex] = useState(0)
   /** 选项的稳定 id：aria-activedescendant 必须能指向真实存在的节点。 */
   const listId = useId()
+  /** 生成下拉选项的 DOM id。 */
   const optionId = (index: number): string => `${listId}-option-${index}`
   const openedAtRef = useRef(0)
   /** 打开那一刻要聚焦的选项下标；只在弹层刚出现时用一次。 */
@@ -67,6 +69,7 @@ export function Select({
       : options
   const selected = options.find((option) => option.value === value)
 
+  /** 打开菜单。 */
   function openMenu(): void {
     if (disabled) return
     openedAtRef.current = Date.now()
@@ -81,6 +84,7 @@ export function Select({
     setOpen(true)
   }
 
+  /** 选择目标项。 */
   function choose(option: SelectOption): void {
     if (option.disabled) return
     onChange(option.value)
@@ -142,20 +146,24 @@ export function Select({
       closeMenu()
       return
     }
+    /** 处理指针按下事件。 */
     function onPointerDown(event: PointerEvent): void {
       const target = event.target as Node
       if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return
       setOpen(false)
     }
+    /** 处理键盘快捷键事件。 */
     function onKey(event: KeyboardEvent): void {
       if (event.key === 'Escape') closeMenu(true)
     }
+    /** 处理滚动事件。 */
     function onScroll(event: Event): void {
       if (popoverRef.current?.contains(event.target as Node)) return
       // 打开瞬间聚焦选项可能让滚动容器自动滚动；这一段不算用户滚动，否则弹层会刚开就关。
       if (Date.now() - openedAtRef.current < 250) return
       setOpen(false)
     }
+    /** 处理窗口尺寸变化事件。 */
     function onResize(): void {
       setOpen(false)
     }
@@ -171,6 +179,7 @@ export function Select({
     }
   }, [open, disabled, closeMenu])
 
+  /** 移动活动。 */
   function moveActive(delta: number): void {
     if (filteredOptions.length === 0) return
     let next = activeIndex

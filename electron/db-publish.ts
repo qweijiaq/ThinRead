@@ -46,6 +46,7 @@ interface ContentSeriesRow {
   series_date: string | null
 }
 
+/** 判断发布平台。 */
 function isPublishPlatform(value: unknown): value is PublishPlatform {
   return typeof value === 'string' && (PUBLISH_PLATFORMS as readonly string[]).includes(value)
 }
@@ -82,6 +83,7 @@ function normalizePublishUrl(value: unknown): string | null {
   return url
 }
 
+/** 规范化可选的文本。 */
 function normalizeOptionalText(value: unknown, field: string, max: number): string | null {
   if (value === null || value === undefined) return null
   if (typeof value !== 'string') throw new Error(`${field}格式不正确。`)
@@ -102,6 +104,7 @@ function normalizePlatformPair(
   return { platform, platformCustom: platform === 'other' ? custom : null }
 }
 
+/** 将数据库行转换为发表记录对象。 */
 function mapPublication(row: PublicationRow): Publication {
   const custom = typeof row.platform_custom === 'string' && row.platform_custom ? row.platform_custom : null
   // 判定结果直接落进三元表达式：把 `isPublishPlatform(row.platform)` 存成变量再用，
@@ -121,6 +124,7 @@ function mapPublication(row: PublicationRow): Publication {
   }
 }
 
+/** 确保指定内容条目存在。 */
 function requireContent(contentId: string): void {
   const row = getDb().prepare('SELECT id FROM lab_artifact_versions WHERE id = ?').get(contentId) as
     | { id: string }
@@ -128,6 +132,7 @@ function requireContent(contentId: string): void {
   if (!row) throw new Error('这份内容已经不存在，无法记录发表。')
 }
 
+/** 读取发表。 */
 function readPublication(id: string, action: string): Publication {
   const row = getDb()
     .prepare(`SELECT ${PUBLICATION_COLUMNS} FROM publications WHERE id = ?`)
@@ -176,6 +181,7 @@ export function listPublications(contentId?: string | null): Publication[] {
 const PUBLICATION_COLUMNS_P =
   'p.id, p.content_id, p.platform, p.platform_custom, p.url, p.published_at, p.note, p.created_at, p.updated_at'
 
+/** 列出指定书籍的全部发表记录。 */
 export function listPublicationsForBook(bookId: string): Publication[] {
   if (!bookId) return []
   const rows = getDb()
@@ -191,6 +197,7 @@ export function listPublicationsForBook(bookId: string): Publication[] {
   return rows.map(mapPublication)
 }
 
+/** 创建发表。 */
 export function createPublication(input: PublicationDraft): Publication {
   const contentId = typeof input.contentId === 'string' ? input.contentId : ''
   if (!contentId) throw new Error('缺少要记录发表的内容。')
@@ -214,6 +221,7 @@ export function createPublication(input: PublicationDraft): Publication {
   })
 }
 
+/** 更新发表。 */
 export function updatePublication(id: string, patch: PublicationPatch): Publication {
   const current = getDb()
     .prepare(`SELECT ${PUBLICATION_COLUMNS} FROM publications WHERE id = ?`)

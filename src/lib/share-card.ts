@@ -69,6 +69,7 @@ export interface ShareCardInput {
 
 type Palette = SharePalette
 
+/** 返回分享卡片的主题配色。 */
 export function sharePalette(theme: ShareTheme): SharePalette {
   return paletteFor(theme)
 }
@@ -98,6 +99,7 @@ const MAX_REST_POINTS = 3
 /** 画布底部留白：幽灵序号（height-176）、字数行（height-160）与页脚都要占位。 */
 const CONTENT_BOTTOM_RESERVE = 260
 
+/** 转换为纯文本文本。 */
 function toPlainText(markdown: string): string {
   return markdown
     // 围栏语言标记不只是小写字母：```JSON、```c++、```objective-c 原来会留下语言名。
@@ -121,6 +123,7 @@ function toPlainText(markdown: string): string {
     .trim()
 }
 
+/** 从文本中提取指定数量的要点句。 */
 export function keyPoints(text: string, limit: number): string[] {
   const plain = toPlainText(text)
   const sentences = plain
@@ -142,6 +145,7 @@ export function keyPoints(text: string, limit: number): string[] {
     .map((item) => item.sentence)
 }
 
+/** 将文本切分为分词片段。 */
 function tokenize(text: string): string[] {
   return segmentText(text)
 }
@@ -153,6 +157,7 @@ function cleanShareTitle(title: string): string {
     .trim()
 }
 
+/** 按画布宽度将文本自动换行。 */
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const lines: string[] = []
   let line = ''
@@ -199,6 +204,7 @@ interface FittedBlock {
   font: string
 }
 
+/** 适配块。 */
 function fitBlock(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -234,6 +240,7 @@ function fitBlock(
   return { lines, size, lineHeight, font: `${options.weight} ${size}px ${options.family}` }
 }
 
+/** 绘制行。 */
 function drawLines(
   ctx: CanvasRenderingContext2D,
   block: FittedBlock,
@@ -249,6 +256,7 @@ function drawLines(
   return block.lines.length * block.lineHeight
 }
 
+/** 绘制页脚。 */
 function drawFooter(
   ctx: CanvasRenderingContext2D,
   input: ShareCardInput,
@@ -285,6 +293,7 @@ function drawFooter(
   }
 }
 
+/** 绘制引用。 */
 function drawQuote(
   ctx: CanvasRenderingContext2D,
   input: ShareCardInput,
@@ -366,6 +375,7 @@ function drawQuote(
   drawFooter(ctx, input, palette, width, height, false)
 }
 
+/** 绘制知识。 */
 function drawKnowledge(
   ctx: CanvasRenderingContext2D,
   input: ShareCardInput,
@@ -450,6 +460,7 @@ function pointKind(text: string): PointKind {
   return 'idea'
 }
 
+/** 计算要点句的展示权重分数。 */
 function pointScore(text: string): number {
   let score = Math.min(text.length, 80) / 40
   if (pointKind(text) === 'contrast') score += 6
@@ -459,6 +470,7 @@ function pointScore(text: string): number {
   return score
 }
 
+/** 绘制精简。 */
 function drawCondensed(
   ctx: CanvasRenderingContext2D,
   input: ShareCardInput,
@@ -537,10 +549,12 @@ function drawCondensed(
     }),
   )
   const heroHeight = heroBlock.lines.length * heroBlock.lineHeight
+  /** 计算精简文本块的绘制高度。 */
   const blockHeight = (block: { lines: string[]; lineHeight: number }): number =>
     Math.max(block.lines.length * block.lineHeight, 36)
   // 正文可用高度：下面留给幽灵序号（height-176）、字数行（height-160）和页脚。
   const available = height - CONTENT_BOTTOM_RESERVE - y
+  /** 测量总计。 */
   const measureTotal = (): number =>
     26 + heroHeight + 34 +
     restBlocks.reduce((sum, block) => sum + blockHeight(block), 0) +
@@ -619,6 +633,7 @@ function drawCondensed(
   drawFooter(ctx, input, palette, width, height)
 }
 
+/** 绘制统计项。 */
 function drawStat(
   ctx: CanvasRenderingContext2D,
   palette: Palette,
@@ -633,6 +648,7 @@ function drawStat(
   drawTracked(ctx, label, x, y + 48, `500 10px ${SANS}`, palette.muted, 1.8)
 }
 
+/** 绘制书籍。 */
 function drawBook(
   ctx: CanvasRenderingContext2D,
   input: ShareCardInput,
@@ -748,12 +764,14 @@ function drawBook(
   drawFooter(ctx, input, palette, width, height)
 }
 
+/** 从笔记中提取卡片组栏目的文本内容。 */
 function deckSection(note: ShareNote): { title: string; body: string } {
   const title = toPlainText(note.title) || note.content.replace(/\s+/g, ' ').slice(0, 40)
   const body = toPlainText(note.quote?.trim() || note.content.trim())
   return { title, body }
 }
 
+/** 渲染卡片组。 */
 function renderDeck(canvas: HTMLCanvasElement, input: ShareCardInput): void {
   const notes = (input.deck ?? []).slice(0, 12)
   const width = 1080
@@ -851,6 +869,7 @@ function renderDeck(canvas: HTMLCanvasElement, input: ShareCardInput): void {
   drawTrackedRight(ctx, brand.slice(0, 40), right, height - 78, `500 10px ${SANS}`, palette.muted, 1.6)
 }
 
+/** 绘制徽章。 */
 function drawBadges(
   ctx: CanvasRenderingContext2D,
   palette: Palette,
@@ -906,6 +925,7 @@ function drawBadges(
   ctx.fillText(`${t('页边 · ')}${new Date().toLocaleDateString()}`, left, height - 64)
 }
 
+/** 渲染分享卡片。 */
 export function renderShareCard(canvas: HTMLCanvasElement, input: ShareCardInput): void {
   if (input.template === 'deck') {
     renderDeck(canvas, input)
@@ -930,6 +950,7 @@ export function renderShareCard(canvas: HTMLCanvasElement, input: ShareCardInput
   else drawBook(ctx, input, palette, width, height)
 }
 
+/** 组装分享卡片的纯文本内容。 */
 export function shareText(input: ShareCardInput): string {
   // 「隐藏出处」是复制通道与绘制通道共享的约束：卡片按 hideSource 省略出处，
   // 复制出的文字也必须一致，否则用户以为没带书名、粘贴出去却带着整串出处。
@@ -938,6 +959,7 @@ export function shareText(input: ShareCardInput): string {
     const text = typeof source === 'string' ? source.trim() : ''
     return text ? `—— ${text}` : ''
   }
+  /** 过滤空值并清理分享文本片段。 */
   const parts = (...values: Array<string | null | undefined>): string[] =>
     values.map((value) => (typeof value === 'string' ? value.trim() : '')).filter(Boolean)
 
@@ -962,6 +984,7 @@ export function shareText(input: ShareCardInput): string {
   return parts(input.title, input.body, attribution(input.source)).join('\n\n')
 }
 
+/** 生成分享图片的导出文件名。 */
 export function shareFilename(input: ShareCardInput): string {
   const base =
     input.template === 'book'

@@ -13,6 +13,8 @@
   const step = (name) => {
     stepIndex += 1
     stepName = name
+    // 主进程把以 [ui-smoke] 开头的渲染进程日志转发到 stdout：超时被杀时也能看到停在哪一步。
+    console.log(`[ui-smoke] 第 ${stepIndex} 步：${name}`)
   }
   const pageErrors = []
   window.addEventListener('error', (event) => {
@@ -363,6 +365,8 @@
     assert(input, '搜索弹窗没有输入框')
     await waitFor(() => document.activeElement === input, '搜索输入框自动聚焦')
     await waitFor(() => document.querySelectorAll('.search-command').length > 0, '搜索快速操作')
+    await Promise.all(modal.getAnimations().map(animation => animation.finished))
+    const inputTop = input.getBoundingClientRect().top
     setInput(input, '>设置')
     await waitFor(
       () => document.querySelectorAll('.search-command').length === 1 && document.querySelector('.search-command')?.textContent.includes('设置'),
@@ -371,6 +375,7 @@
 
     setInput(input, '专注')
     await waitFor(() => document.querySelectorAll('.search-result').length > 0, '搜索「专注」的结果')
+    assert(Math.abs(input.getBoundingClientRect().top - inputTop) < 1, '加载结果导致搜索框移位')
     const results = [...document.querySelectorAll('.search-result')]
     assert(
       results.some((result) => result.textContent.includes('专注')),
@@ -512,6 +517,27 @@
     assert(libraryCard, '书架缺少书籍卡片')
     libraryCard.click()
     await waitFor(() => document.querySelector('.reader article'), '打开阅读器')
+    // Exercise long names in full navigation without changing saved data.
+    const bar = document.querySelector('.reading-bar')
+    const bookText = bar.querySelector('.topbar-book').firstChild
+    const modelText = bar.querySelector('.model-label').firstChild
+    const originalNames = [bookText.nodeValue, modelText.nodeValue]
+    try {
+      bookText.nodeValue = '认知觉醒：开启自我改变的原动力与成长方法'.repeat(3)
+      modelText.nodeValue = 'OpenCode Go · deepseek-v4.1-flash'
+      const brand = bar.querySelector('.wordmark')
+      assert(brand.offsetHeight <= parseFloat(getComputedStyle(brand).lineHeight) + 1, '页边品牌折行')
+      const buttons = [...bar.querySelectorAll('button')].filter(button => button.offsetWidth)
+      let right = 0
+      for (const button of buttons) {
+        const bounds = button.getBoundingClientRect()
+        assert(bounds.left >= right && bounds.right <= innerWidth, '阅读顶栏按钮重叠或越界 ' + button.textContent)
+        right = bounds.right
+      }
+    } finally {
+      bookText.nodeValue = originalNames[0]
+      modelText.nodeValue = originalNames[1]
+    }
     const chapterItems = [...document.querySelectorAll('.chapter-item')]
     // 原来 `if (length > 1)` 条件跳过 + delay(350)：章节少时静默跳过，慢机器上又会读到
     // 上一章的残留正文。这里断言章节数，并等左侧高亮真的换章、正文重新渲染完成。
@@ -679,11 +705,22 @@
     const firstChapter = document.querySelector('.chapter-item')
     assert(firstChapter, '侧栏没有章节')
     const firstChapterTitle = firstChapter.getAttribute('data-tip') ?? ''
+    const firstId = opened.chapters.find(item => item.title === firstChapterTitle)?.id
+    assert(firstId, '无法定位首章')
+    await window.api.saveReadingPosition({ bookId: book.id, chapterId: firstId, scrollRatio: 0.62, scrollTop: 0 })
     firstChapter.click()
     await waitFor(
       () => !document.querySelector('.reader-skeleton') && activeChapterTitle() === firstChapterTitle,
       `切回第一章（${firstChapterTitle}）`,
     )
+    const reader = document.querySelector('.reader')
+    const article = reader.querySelector('article')
+    assert(getComputedStyle(article).transform === 'none', '章节切换时正文有位移动画')
+    const rangeHeight = reader.scrollHeight - reader.clientHeight
+    if (rangeHeight > 10) {
+      assert(Math.abs(reader.scrollTop - rangeHeight * 0.62) < 2, '阅读页未直接恢复已保存进度')
+      reader.scrollTop = 0
+    }
     // 进度是防抖保存的：原来 delay(350) 之后就断言笔记写库，慢机器上 openBook 可能仍返回
     // 上一章的 currentChapterId，把「笔记没写进去」变成假故障。这里等库里真的落到这一章。
     const noteChapterId = await waitForAsync(async () => {

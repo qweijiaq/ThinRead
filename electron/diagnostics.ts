@@ -55,6 +55,7 @@ function redactPath(value: string | null): string | null {
   return `~${value.slice(home.length)}`
 }
 
+/** 安全读取文件大小。 */
 function fileSize(file: string): number | null {
   try {
     return fs.statSync(file).size
@@ -63,6 +64,7 @@ function fileSize(file: string): number | null {
   }
 }
 
+/** 收集追踪记录。 */
 function collectTraces(dataDir: string): Record<string, Uint8Array> {
   const files: Record<string, Uint8Array> = {}
   const dir = path.join(dataDir, 'ai-traces')
@@ -110,6 +112,7 @@ function attempt<T>(label: string, fn: () => T): { ok: true; value: T } | { ok: 
   }
 }
 
+/** 构建诊断信息压缩包。 */
 export function buildDiagnosticsArchive(dataDir: string): Uint8Array {
   const booksResult = attempt('书架读取失败', () => listBooks())
   // 诊断包是同步 API，而这里要读磁盘判断原始文件：用 sync 版本避免把整个签名改成 async。

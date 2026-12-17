@@ -3,11 +3,15 @@ import { BookActions } from './BookActions.js'
 import type { ShelfSection } from './TopBar.js'
 import { bridge } from '../lib/bridge.js'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX } from 'react'
-import type { BookFormat, BookShelfStatus, BookSummary, ReadingPlanRecord } from '../../shared/types.js'
+import type { BookFormat, BookShelfStatus, BookSummary, LibraryNote, ReadingPlanRecord } from '../../shared/types.js'
 import { bookGenreLabel } from '../lib/genres.js'
-import { countUnit, getLocale, t, useLocale } from '../lib/i18n.js'
+import { formatCharCount } from '../lib/format-count.js'
+import { countUnit, t, useLocale } from '../lib/i18n.js'
 import { getDailyGoal, subscribePreferences } from '../lib/preferences.js'
 import { readingPlanDateKey, readingPlanMinutes } from '../lib/reading-plan.js'
+import { selectContinueBook, selectTodayPlans } from '../lib/library-shelf.js'
+import { snippet } from '../lib/links.js'
+import { useDailyReviewNote } from '../hooks/useDailyReviewNote.js'
 import { getReadingSummary, readingMinutes } from '../lib/reading-stats.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Icon, type IconName } from './icons.js'
@@ -15,7 +19,7 @@ import { EmptyState } from './EmptyState.js'
 import { PageLandscape } from './PageLandscape.js'
 import { NextStepBar } from './NextStepBar.js'
 import { Select } from './Select.js'
-import { SkeletonBlock } from './Skeleton.js'
+import { PageLoading } from './Skeleton.js'
 
 /** BookFormat → 图标名。放在模块顶层是安全的：这里不涉及文案翻译。 */
 const FORMAT_ICON: Record<BookFormat, IconName> = {
@@ -61,6 +65,7 @@ interface LibraryProps {
   onPlan(book: BookSummary): void
   onShelfStatus(bookId: string, status: BookShelfStatus): void
   onOpenPlan(bookId: string, chapterId: string): void
+  onOpenReviewNote(note: LibraryNote): void
   planVersion: number
   onMerge(): void
   onSettings(): void
@@ -68,19 +73,9 @@ interface LibraryProps {
   demo: boolean
 }
 
-function formatWords(value: number): string {
-  if (getLocale() === 'en') {
-    return value >= 10000 ? `${(value / 1000).toFixed(1)}k chars` : `${value.toLocaleString()} chars`
-  }
-  if (value >= 10000) {
-    const wan = value / 10000
-    return `${wan >= 100 ? Math.round(wan) : wan.toFixed(1)}${t(' 万字')}`
-  }
-  return `${value.toLocaleString()}${t(' 字')}`
-}
-
 const SHELF_LAYOUT_KEY = 'thinread:shelf-compact'
 
+/** 从会话存储读取书架紧凑布局偏好。 */
 function initialCompactLayout(): boolean {
   try {
     return sessionStorage.getItem(SHELF_LAYOUT_KEY) === 'true'
@@ -95,6 +90,7 @@ type LibrarySort = 'recent' | 'title' | 'progress' | 'chars'
 const INTERACTIVE_SELECTOR =
   'button, a[href], input, select, textarea, label, [role="button"], [role="listbox"], [role="option"], [role="combobox"], [role="menuitem"], [role="link"], [contenteditable="true"]'
 
+/** 判断可交互目标。 */
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(INTERACTIVE_SELECTOR) !== null
 }
@@ -109,6 +105,7 @@ function BookCover({ book }: { book: BookSummary }): JSX.Element {
     const element = frameRef.current
     if (!element) return
     let cancelled = false
+    /** 加载相关数据。 */
     const load = (): void => {
       void bridge
         .getBookCover(book.id)
@@ -157,7 +154,8 @@ function BookCover({ book }: { book: BookSummary }): JSX.Element {
   )
 }
 
-export function Library({ returnBook, section = 'home', onSample, onText, onShowAll, books, loading = false, importing, onOpen, onImport, onOpenTrash, onDelete, onRename, onCompose, onPlan, onShelfStatus, onOpenPlan, planVersion, onMerge, onSettings, onStats, demo }: LibraryProps): JSX.Element {
+/** 渲染书库组件。 */
+export function Library({ returnBook, section = 'home', onSample, onText, onShowAll, books, loading = false, importing, onOpen, onImport, onOpenTrash, onDelete, onRename, onCompose, onPlan, onShelfStatus, onOpenPlan, onOpenReviewNote, planVersion, onMerge, onSettings, onStats, demo }: LibraryProps): JSX.Element {
   useLocale()
   useEffect(() => {
     if (!returnBook || loading) return
@@ -176,6 +174,7 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
     } catch { return [] }
   })
   const [storageError, setStorageError] = useState(false)
+  /** 切换收藏。 */
   function toggleFavorite(id: string): void {
     const next = favorites.includes(id) ? favorites.filter(key => key !== id) : [...favorites, id]
     try {
@@ -188,13 +187,7 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
   const [compact, setCompact] = useState(initialCompactLayout)
   const [sort, setSort] = useState<LibrarySort>('recent')
   const [shelfFilter, setShelfFilter] = useState<'all' | BookShelfStatus>('all')
-  const continueBook = useMemo(() => {
-    return (
-      books
-        .filter((book) => book.currentChapterId && book.progress < 1)
-        .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? ''))[0] ?? null
-    )
-  }, [books])
+  const continueBook = useMemo(() => selectContinueBook(books), [books])
   /**
    * 阅读统计。
    *
@@ -257,45 +250,11 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
     return () => window.clearInterval(timer)
   }, [])
 
-  const todayPlans = useMemo(() => {
-    const today = todayKey
-    const bookMap = new Map(books.map((book) => [book.id, book]))
-    const items: Array<{
-      plan: ReadingPlanRecord
-      book: BookSummary
-      chapterIds: string[]
-      firstChapterId: string
-      chars: number
-      total: number
-      done: number
-    }> = []
-    for (const plan of plans) {
-      const book = bookMap.get(plan.bookId)
-      if (!book) continue
-      const done = new Set(plan.done)
-      const total = plan.days.reduce((sum, day) => sum + day.chapterIds.length, 0)
-      if (total === 0) continue
-      const day =
-        plan.days.find((item) => item.date === today && item.chapterIds.some((id) => !done.has(id))) ??
-        plan.days.find((item) => item.chapterIds.some((id) => !done.has(id)))
-      if (!day) continue
-      const remaining = day.chapterIds.filter((id) => !done.has(id))
-      items.push({
-        plan,
-        book,
-        chapterIds: remaining,
-        firstChapterId: remaining[0] ?? day.chapterIds[0]!,
-        // 节数用的是「今天还剩的章节」，字数也必须同源：`day.chars` 是当天全部章节的字数，
-        // 读到当天后半段时会渲染出「2 节 · 约 40 分钟」这种自相矛盾的估算。
-        // 按剩余章节占比折算（各章字数不等，只能是估算，文案里本来就有「约」）。
-        chars: Math.round((day.chars * remaining.length) / Math.max(1, day.chapterIds.length)),
-        total,
-        done: plan.done.length,
-      })
-      if (items.length >= 3) break
-    }
-    return items
-  }, [books, plans, todayKey])
+  const todayPlans = useMemo(
+    () => selectTodayPlans(books, plans, todayKey),
+    [books, plans, todayKey],
+  )
+  const dailyReview = useDailyReviewNote(books)
 
   /**
    * 头部汇总与状态 chip 计数一次算完。
@@ -337,46 +296,7 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
   }, [sectionBooks, query, sort, shelfFilter])
 
   const resume = continueBook ?? books.find(b => b.shelfStatus !== 'archived' && b.progress < 1)
-  if (loading) {
-    return (
-      <main className="library library-loading" role="status" aria-busy="true">
-        <span className="sr-only">{t('正在加载…')}</span>
-        <div className="library-head">
-          <div>
-            <SkeletonBlock className="sk-title" />
-            <SkeletonBlock className="sk-sub" />
-          </div>
-          <div className="library-head-actions">
-            <SkeletonBlock className="sk-pill" />
-            <SkeletonBlock className="sk-button" />
-          </div>
-        </div>
-        <div className="library-toolbar">
-          <SkeletonBlock className="sk-input" />
-          <SkeletonBlock className="sk-select" />
-        </div>
-        <div className="library-shelf-filter">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <SkeletonBlock key={index} className="sk-chip" />
-          ))}
-        </div>
-        <div className="book-grid">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <article key={index} className="book-card sk-book-card" aria-hidden="true">
-              <div className="book-spine sk-spine" />
-              <div className="book-body">
-                <SkeletonBlock className="sk-w-75 sk-book-title" />
-                <SkeletonBlock className="sk-w-40" />
-                <SkeletonBlock className="sk-w-85" />
-                <SkeletonBlock className="sk-w-60" />
-                <SkeletonBlock className="sk-bar" />
-              </div>
-            </article>
-          ))}
-        </div>
-      </main>
-    )
-  }
+  if (loading && books.length === 0) return <PageLoading />
 
   if (books.length === 0) {
     return (
@@ -426,7 +346,7 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
             <span className="howto-step-index" aria-hidden="true">3</span>
             <span className="howto-step-body">
               <strong>{t('成书写成文章、做分享图')}</strong>
-              <span>{t('把章节和卡片整理成整本书稿，也能一键导出分享卡和小红书图文。')}</span>
+              <span>{t('把章节和卡片整理成整本书稿，也能导出分享卡和小红书图文。')}</span>
             </span>
           </li>
         </ol>
@@ -463,7 +383,7 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
         <div>
           <h1>{section === 'favorites' ? t('收藏') : t('书架')}</h1>
           <p>
-            {sectionBooks.length} {countUnit(sectionBooks.length, t('本书'), t('本书一'))} · {formatWords(shelfTotals.totalChars)} ·{' '}
+            {sectionBooks.length} {countUnit(sectionBooks.length, t('本书'), t('本书一'))} · {formatCharCount(shelfTotals.totalChars)} ·{' '}
             {shelfTotals.noteCount} {countUnit(shelfTotals.noteCount, t('条笔记'), t('条笔记一'))}
             {reading.todaySeconds >= 60 || goalMinutes > 0
               ? ` · ${t('今日阅读')} ${readingMinutes(reading.todaySeconds)}${goalMinutes > 0 ? ` / ${goalMinutes}` : ''} ${t('分钟')}`
@@ -531,6 +451,29 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
                 </Button>
               </div>
             ))}
+          </div>
+        </section>
+      ) : null}
+      {section !== 'favorites' && dailyReview ? (
+        <section className="library-plan library-review" aria-label={t('今日回访')}>
+          <div className="library-plan-head">
+            <strong>{t('今日回访')}</strong>
+            <span>{t('随机回看一条旧笔记，看看它和现在的你还有没有关系')}</span>
+          </div>
+          <div className="library-plan-list">
+            <div className="library-plan-item">
+              <div>
+                <strong>{dailyReview.title || t('未命名笔记')}</strong>
+                <span>
+                  {snippet((dailyReview.quote || dailyReview.content || dailyReview.title).replace(/^#{1,6}\s+/, ''), 72)}
+                  {' · '}
+                  {dailyReview.bookTitle}
+                </span>
+              </div>
+              <Button type="button" className="ghost-button small" onClick={() => onOpenReviewNote(dailyReview)}>
+                {t('打开笔记')} <Icon name="caretRight" size={14} />
+              </Button>
+            </div>
           </div>
         </section>
       ) : null}
@@ -649,7 +592,7 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
               <div className="book-actions">
                 <span>
                   {book.progress > 0
-                    ? `${t('已读')} ${Math.round(book.progress * 100)}% · ${formatWords(book.readChars)}`
+                    ? `${t('已读')} ${Math.round(book.progress * 100)}% · ${formatCharCount(book.readChars)}`
                     : t('尚未开始')}
                 </span>
                 <BookActions title={book.title} favorite={favorites.includes(book.id)} onFavorite={() => toggleFavorite(book.id)}>
@@ -668,7 +611,7 @@ export function Library({ returnBook, section = 'home', onSample, onText, onShow
                   />
                 </div>
               <div className="book-meta">
-                <span>{formatWords(book.totalChars)}</span>
+                <span>{formatCharCount(book.totalChars)}</span>
                 <span>{book.chapterCount} {countUnit(book.chapterCount, t('节'), t('节一'))}</span>
                 {book.hiddenChapterCount > 0 ? <span>{t('已隐藏')} {book.hiddenChapterCount}</span> : null}
                 <span>{book.noteCount} {countUnit(book.noteCount, t('条笔记'), t('条笔记一'))}</span>

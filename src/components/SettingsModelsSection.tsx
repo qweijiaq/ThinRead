@@ -63,6 +63,7 @@ interface SettingsModelsSectionProps {
   onResult(result: TestResult | null): void
 }
 
+/** 渲染设置模型区块组件。 */
 export function SettingsModelsSection({
   open,
   settings,
@@ -119,6 +120,7 @@ export function SettingsModelsSection({
     ),
   ]
 
+  /** 刷新模型。 */
   async function refreshModels(manual = false): Promise<void> {
     const seq = ++modelListSeqRef.current
     if (provider === 'demo') {
@@ -149,6 +151,7 @@ export function SettingsModelsSection({
     }
   }
 
+  /** 检测本地模型。 */
   async function detectLocalModels(): Promise<void> {
     setDetectingLocal(true)
     onResult(null)

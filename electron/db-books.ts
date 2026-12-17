@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import path from 'node:path'
+
+
+import { cleanTitle } from './db-book-meta.js'
 import type { DatabaseSync } from 'node:sqlite'
 
 import type {
@@ -15,16 +16,31 @@ import type {
   ChapterKind,
   ChapterMeta,
   ReaderStyle,
-  RemovedPart,
-  TrashedBook,
-  TrashedChapter,
-} from '../shared/types.js'
+  RemovedPart } from '../shared/types.js'
+
+
 import { detectBookLanguage } from './book-language.js'
 import { htmlToText } from './html.js'
-import { pruneArtifactVersions } from './db-content.js'
-import { parseNoteReport, resetEmbeddingVectorCache } from './db-notes.js'
+
+import { parseNoteReport } from './db-notes.js'
 import { getDatabase, withTransaction } from './database.js'
 import { normalizeReaderStyle, parseStyleJson } from './reader-style.js'
+
+export {
+  BOOK_TRASH_RETENTION_DAYS,
+  deleteBook,
+  emptyBookTrash,
+  listTrashedBooks,
+  pruneBookTrash,
+  purgeTrashedBook,
+  restoreTrashedBook,
+  saveBookTrash,
+  snapshotBookForTrash,
+} from './db-book-trash.js'
+
+import { ensureCurrentChapter } from './db-chapter-trash.js'
+export * from './db-chapter-trash.js'
+export * from './db-book-meta.js'
 
 const database = getDatabase
 
@@ -35,6 +51,7 @@ const database = getDatabase
  */
 const CHAPTER_WRITE_BATCH = 400
 
+/** 批量向数据库插入新章节记录。 */
 function chapterBatchInsert(
   conn: DatabaseSync,
   chapters: NewChapter[],
@@ -69,6 +86,7 @@ function chapterBatchInsert(
   }
 }
 
+/** 清理写入中断后残留的书籍记录。 */
 function removeHalfWrittenBook(bookId: string): void {
   try {
     database().prepare('DELETE FROM books WHERE id = ?').run(bookId)
@@ -115,6 +133,7 @@ function* insertBookSteps(book: NewBook, chapters: NewChapter[], bookId: string)
   }
 }
 
+/** 完成已插入书籍。 */
 function finishInsertedBook(bookId: string): BookSummary {
   const summary = getBookSummary(bookId)
   if (!summary) throw new Error('书籍写入失败')
@@ -182,7 +201,7 @@ interface BookRow {
   shelf_status?: string | null
 }
 
-interface ChapterRow {
+export interface ChapterRow {
   id: string
   book_id: string
   idx: number
@@ -206,7 +225,7 @@ interface ChapterRow {
   translated_at: string | null
 }
 
-interface ChapterMarkRow {
+export interface ChapterMarkRow {
   id: string
   book_id: string
   chapter_id: string
@@ -215,7 +234,7 @@ interface ChapterMarkRow {
   created_at: string
 }
 
-interface ChapterBookmarkRow {
+export interface ChapterBookmarkRow {
   id: string
   book_id: string
   chapter_id: string
@@ -227,7 +246,7 @@ interface ChapterBookmarkRow {
   created_at: string
 }
 
-interface ChapterPositionRow {
+export interface ChapterPositionRow {
   chapter_id: string
   book_id: string
   scroll_ratio: number
@@ -236,7 +255,7 @@ interface ChapterPositionRow {
   updated_at: string
 }
 
-interface ChapterTrashPayload {
+export interface ChapterTrashPayload {
   chapter: ChapterRow
   notes: NoteRow[]
   marks: ChapterMarkRow[]
@@ -244,7 +263,7 @@ interface ChapterTrashPayload {
   position: ChapterPositionRow | null
 }
 
-interface NoteRow {
+export interface NoteRow {
   id: string
   book_id: string
   chapter_id: string | null
@@ -265,6 +284,7 @@ interface NoteRow {
   updated_at: string
 }
 
+/** 插入书籍。 */
 export function insertBook(book: NewBook, chapters: NewChapter[], bookId: string = crypto.randomUUID()): BookSummary {
   // 与 insertBookAsync 同一套分批事务；同步调用方（备份恢复、冒烟测试）不让出事件循环。
   const steps = insertBookSteps(book, chapters, bookId)
@@ -274,11 +294,7 @@ export function insertBook(book: NewBook, chapters: NewChapter[], bookId: string
   return finishInsertedBook(bookId)
 }
 
-/** 把多本书的章节和笔记并入第一本书；源书随后删除。 */
-export function updateBookSource(bookId: string, filePath: string, format: BookFormat): void {
-  database().prepare('UPDATE books SET file_path = ?, format = ? WHERE id = ?').run(filePath, format, bookId)
-}
-
+/** 合并书籍。 */
 export function mergeBooks(
   bookIds: string[],
   title: string,
@@ -415,6 +431,7 @@ const BOOK_SELECT = `WITH chapter_stats AS (
   LEFT JOIN current_pos cp ON cp.book_id = b.id
   LEFT JOIN read_stats rs ON rs.book_id = b.id`
 
+/** 列出书籍。 */
 export function listBooks(): BookSummary[] {
   const rows = database()
     .prepare(`${BOOK_SELECT} ORDER BY COALESCE(b.last_opened_at, b.created_at) DESC`)
@@ -424,6 +441,7 @@ export function listBooks(): BookSummary[] {
 
 const SHELF_STATUSES = new Set(['inbox', 'reading', 'finished', 'archived'])
 
+/** 设置书籍书架状态。 */
 export function setBookShelfStatus(bookId: string, status: BookShelfStatus): BookSummary {
   if (!SHELF_STATUSES.has(status)) throw new Error('书架状态无效。')
   const result = database().prepare('UPDATE books SET shelf_status = ? WHERE id = ?').run(status, bookId)
@@ -433,6 +451,7 @@ export function setBookShelfStatus(bookId: string, status: BookShelfStatus): Boo
   return updated
 }
 
+/** 获取书籍摘要。 */
 export function getBookSummary(bookId: string): BookSummary | null {
   const row = database().prepare(`${BOOK_SELECT} WHERE b.id = ?`).get(bookId) as unknown as
     | BookRow
@@ -466,43 +485,7 @@ export function getBookTranslationInfo(bookId: string): BookTranslationInfo {
   }
 }
 
-const bookCoverCache = new Map<string, { mtimeMs: number; size: number; dataUrl: string }>()
-
-export function updateBookCover(bookId: string, coverPath: string): void {
-  database().prepare('UPDATE books SET cover_path = ? WHERE id = ?').run(coverPath, bookId)
-  bookCoverCache.delete(bookId)
-}
-
-export function getBookCover(bookId: string): string | null {
-  const row = database().prepare('SELECT cover_path FROM books WHERE id = ?').get(bookId) as
-    | { cover_path: string | null }
-    | undefined
-  if (!row?.cover_path) return null
-  const extension = path.extname(row.cover_path).toLowerCase()
-  const mime =
-    extension === '.png' ? 'image/png'
-      : extension === '.gif' ? 'image/gif'
-        : extension === '.webp' ? 'image/webp'
-          : extension === '.svg' ? 'image/svg+xml'
-            : 'image/jpeg'
-  try {
-    const stat = fs.statSync(row.cover_path)
-    const cached = bookCoverCache.get(bookId)
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.dataUrl
-    const dataUrl = `data:${mime};base64,${fs.readFileSync(row.cover_path).toString('base64')}`
-    bookCoverCache.set(bookId, { mtimeMs: stat.mtimeMs, size: stat.size, dataUrl })
-    while (bookCoverCache.size > 80) {
-      const oldest = bookCoverCache.keys().next().value
-      if (typeof oldest !== 'string') break
-      bookCoverCache.delete(oldest)
-    }
-    return dataUrl
-  } catch {
-    bookCoverCache.delete(bookId)
-    return null
-  }
-}
-
+/** 设置书籍题材。 */
 export function setBookGenre(bookId: string, genre: BookGenre): BookSummary {
   const allowed = new Set<BookGenre>([
     'auto',
@@ -523,41 +506,7 @@ export function setBookGenre(bookId: string, genre: BookGenre): BookSummary {
   return updated
 }
 
-export function renameBook(bookId: string, title: string, author?: string): BookSummary {
-  const clean = cleanTitle(title, '书名')
-  const nextAuthor = author === undefined ? null : author.replace(/\s+/g, ' ').trim()
-  if (nextAuthor !== null && nextAuthor.length > 200) throw new Error('作者不能超过 200 个字。')
-  const result = database()
-    .prepare('UPDATE books SET title = ?, author = COALESCE(?, author) WHERE id = ?')
-    .run(clean, nextAuthor, bookId)
-  if (Number(result.changes) === 0) throw new Error('这本书不存在。')
-  const updated = getBookSummary(bookId)
-  if (!updated) throw new Error('这本书不存在。')
-  return updated
-}
-
-export function renameChapter(chapterId: string, title: string): void {
-  const clean = cleanTitle(title, '章节名')
-  const result = database().prepare('UPDATE chapters SET title = ? WHERE id = ?').run(clean, chapterId)
-  if (Number(result.changes) === 0) throw new Error('这一章不存在。')
-}
-
-export function renamePart(bookId: string, partIndex: number, title: string): void {
-  const clean = cleanTitle(title, '分篇名')
-  if (!Number.isFinite(partIndex)) throw new Error('分篇无效。')
-  const result = database()
-    .prepare('UPDATE chapters SET part_title = ? WHERE book_id = ? AND part_index = ?')
-    .run(clean, bookId, partIndex)
-  if (Number(result.changes) === 0) throw new Error('这个分篇不存在。')
-}
-
-function cleanTitle(value: string, label: string): string {
-  const text = value.replace(/\s+/g, ' ').trim()
-  if (!text) throw new Error(`${label}不能为空。`)
-  if (text.length > 200) throw new Error(`${label}不能超过 200 个字。`)
-  return text
-}
-
+/** 将数据库书籍行转换为书籍摘要对象。 */
 function mapBook(row: BookRow): BookSummary {
   const chapterCount = Number(row.chapter_count ?? 0)
   const readCount = Number(row.read_count ?? 0)
@@ -583,16 +532,7 @@ function mapBook(row: BookRow): BookSummary {
   }
 }
 
-export function optimizeDatabase(): void {
-  try {
-    database().exec('PRAGMA optimize')
-    database().exec('PRAGMA wal_checkpoint(TRUNCATE)')
-    pruneArtifactVersions()
-  } catch {
-    // 维护失败不影响启动；下次启动会再次尝试。
-  }
-}
-
+/** 设置进度。 */
 export function setProgress(bookId: string, chapterId: string): void {
   const conn = database()
   // 归属校验：`books:progress` 把 renderer 传来的两个 id 原样透传到这里。若不校验，
@@ -618,6 +558,7 @@ interface CurrentChapterRow {
   classified_by: string | null
 }
 
+/** 应用章节标记。 */
 export function applyChapterFlags(flags: ChapterFlag[]): void {
   const conn = database()
   const books = new Set<string>()
@@ -642,293 +583,8 @@ export function applyChapterFlags(flags: ChapterFlag[]): void {
   })
 }
 
-export function trashChapters(chapterIds: string[]): number {
-  const conn = database()
-  const books = new Set<string>()
-  let count = 0
-  withTransaction(() => {
-    for (const chapterId of [...new Set(chapterIds)].filter(Boolean)) {
-      const chapter = conn.prepare('SELECT * FROM chapters WHERE id = ?').get(chapterId) as unknown as
-        | ChapterRow
-        | undefined
-      if (!chapter) continue
-      const notes = conn.prepare('SELECT * FROM notes WHERE chapter_id = ?').all(chapterId) as unknown as NoteRow[]
-      const marks = conn
-        .prepare('SELECT * FROM reader_marks WHERE chapter_id = ?')
-        .all(chapterId) as unknown as ChapterMarkRow[]
-      const bookmarks = conn
-        .prepare('SELECT * FROM bookmarks WHERE chapter_id = ?')
-        .all(chapterId) as unknown as ChapterBookmarkRow[]
-      const position = conn
-        .prepare('SELECT * FROM reading_positions WHERE chapter_id = ?')
-        .get(chapterId) as unknown as ChapterPositionRow | undefined
-      const payload: ChapterTrashPayload = {
-        chapter,
-        notes,
-        marks,
-        bookmarks,
-        position: position ?? null,
-      }
-      conn
-        .prepare('INSERT OR REPLACE INTO chapter_trash (id, book_id, payload, deleted_at) VALUES (?, ?, ?, ?)')
-        .run(chapterId, chapter.book_id, JSON.stringify(payload), new Date().toISOString())
-      // notes 的外键是 ON DELETE SET NULL；不显式删除的话，删章后笔记会留成 chapter_id 为空的孤儿，
-      // 30 天后回收站 payload 被清理，就再也挂不回任何章节了。恢复时会从 payload 重新插入。
-      conn.prepare('DELETE FROM notes WHERE chapter_id = ?').run(chapterId)
-      conn.prepare('DELETE FROM chapters WHERE id = ?').run(chapterId)
-      books.add(chapter.book_id)
-      count++
-    }
-    for (const bookId of books) ensureCurrentChapter(conn, bookId)
-  })
-  return count
-}
 
-/** 兼容旧调用名；删除章节现在进入回收站，不再直接落盘。 */
-export function deleteChapters(chapterIds: string[]): void {
-  trashChapters(chapterIds)
-}
-
-export const CHAPTER_TRASH_RETENTION_DAYS = 30
-
-export function listTrashedChapters(): TrashedChapter[] {
-  const rows = database()
-    .prepare(
-      `SELECT t.id, t.payload, t.deleted_at, b.title AS book_title
-       FROM chapter_trash t
-       LEFT JOIN books b ON b.id = t.book_id
-       ORDER BY t.deleted_at DESC`,
-    )
-    .all() as unknown as Array<{ id: string; payload: string; deleted_at: string; book_title: string | null }>
-  return rows.map((row) => {
-    let payload: ChapterTrashPayload | null = null
-    try {
-      payload = JSON.parse(row.payload) as ChapterTrashPayload
-    } catch {
-      // 损坏的回收站数据仍然展示，用户可以彻底删除。
-    }
-    return {
-      id: row.id,
-      title: payload?.chapter?.title || '已删除的章节',
-      bookId: payload?.chapter?.book_id ?? '',
-      bookTitle: row.book_title?.trim() || '原书已删除',
-      noteCount: Array.isArray(payload?.notes) ? payload.notes.length : 0,
-      deletedAt: row.deleted_at,
-    }
-  })
-}
-
-/**
- * 旧版本删章时只把 chapters 行删掉，notes.chapter_id 被置空，笔记成了孤儿。
- * 回收站 payload 里有这些笔记的 id；永久删除章节时顺手清理掉仍然挂着 NULL 的那些。
- */
-function purgeOrphanedNotes(payloads: string[]): number {
-  const ids: string[] = []
-  for (const raw of payloads) {
-    try {
-      const payload = JSON.parse(raw) as { notes?: Array<{ id?: unknown }> }
-      for (const note of payload.notes ?? []) {
-        if (typeof note.id === 'string') ids.push(note.id)
-      }
-    } catch {
-      // 坏 payload 不影响其他章节的清理。
-    }
-  }
-  if (ids.length === 0) return 0
-  const conn = database()
-  let removed = 0
-  for (let index = 0; index < ids.length; index += 400) {
-    const chunk = ids.slice(index, index + 400)
-    const placeholders = chunk.map(() => '?').join(',')
-    const result = conn
-      .prepare(`DELETE FROM notes WHERE chapter_id IS NULL AND id IN (${placeholders})`)
-      .run(...chunk)
-    removed += Number(result.changes ?? 0)
-  }
-  return removed
-}
-
-export function pruneChapterTrash(days = CHAPTER_TRASH_RETENTION_DAYS): number {
-  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-  const conn = database()
-  const rows = conn
-    .prepare('SELECT payload FROM chapter_trash WHERE deleted_at < ?')
-    .all(cutoff) as unknown as Array<{ payload: string }>
-  return withTransaction(() => {
-    purgeOrphanedNotes(rows.map((row) => row.payload))
-    const result = conn.prepare('DELETE FROM chapter_trash WHERE deleted_at < ?').run(cutoff)
-    return Number(result.changes ?? 0)
-  })
-}
-
-export function purgeTrashedChapter(chapterId: string): void {
-  const conn = database()
-  const row = conn.prepare('SELECT payload FROM chapter_trash WHERE id = ?').get(chapterId) as
-    | { payload: string }
-    | undefined
-  withTransaction(() => {
-    if (row) purgeOrphanedNotes([row.payload])
-    conn.prepare('DELETE FROM chapter_trash WHERE id = ?').run(chapterId)
-  })
-}
-
-export function emptyChapterTrash(): number {
-  const conn = database()
-  const rows = conn.prepare('SELECT payload FROM chapter_trash').all() as unknown as Array<{ payload: string }>
-  return withTransaction(() => {
-    purgeOrphanedNotes(rows.map((row) => row.payload))
-    const result = conn.prepare('DELETE FROM chapter_trash').run()
-    return Number(result.changes ?? 0)
-  })
-}
-
-
-export function restoreTrashedChapter(chapterId: string): ChapterContent | null {
-  const row = database().prepare('SELECT payload, book_id FROM chapter_trash WHERE id = ?').get(chapterId) as
-    | { payload: string; book_id: string }
-    | undefined
-  if (!row) return null
-  let payload: ChapterTrashPayload
-  try {
-    payload = JSON.parse(row.payload) as ChapterTrashPayload
-  } catch {
-    return null
-  }
-  const chapter = payload.chapter
-  if (!chapter || !row.book_id) return null
-  const book = database().prepare('SELECT 1 FROM books WHERE id = ?').get(row.book_id)
-  if (!book) return null
-  const conn = database()
-  withTransaction(() => {
-    const existing = conn
-      .prepare('SELECT 1 FROM chapters WHERE book_id = ? AND idx = ?')
-      .get(row.book_id, chapter.idx)
-    const nextIdx = existing
-      ? Number(
-          (conn.prepare('SELECT COALESCE(MAX(idx), -1) AS max_idx FROM chapters WHERE book_id = ?').get(row.book_id) as {
-            max_idx: number
-          }).max_idx,
-        ) + 1
-      : chapter.idx
-    conn
-      .prepare(
-        `INSERT OR REPLACE INTO chapters
-         (id, book_id, idx, title, text, html, chars, hidden, kind, reason, classified_by, part_title, part_index, is_part, formatted_html, format_removed, format_updated_at, note_report)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        chapter.id,
-        row.book_id,
-        nextIdx,
-        chapter.title,
-        chapter.text,
-        chapter.html,
-        chapter.chars,
-        chapter.hidden,
-        chapter.kind,
-        chapter.reason,
-        chapter.classified_by,
-        chapter.part_title,
-        chapter.part_index,
-        chapter.is_part,
-        chapter.formatted_html,
-        chapter.format_removed,
-        chapter.format_updated_at,
-        chapter.note_report,
-      )
-    for (const note of payload.notes ?? []) {
-      conn
-        .prepare(
-          `INSERT OR REPLACE INTO notes
-           (id, book_id, chapter_id, kind, title, content, quote, quote_verified, author, edited, tags, section, importance, role, expansion, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          note.id,
-          row.book_id,
-          chapter.id,
-          note.kind,
-          note.title,
-          note.content,
-          note.quote,
-          note.quote_verified,
-          note.author,
-          note.edited,
-          note.tags,
-          note.section,
-          note.importance,
-          note.role,
-          note.expansion,
-          note.created_at,
-          note.updated_at,
-        )
-    }
-    for (const mark of payload.marks ?? []) {
-      conn
-        .prepare('INSERT OR REPLACE INTO reader_marks (id, book_id, chapter_id, quote, style, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(mark.id, row.book_id, chapter.id, mark.quote, mark.style, mark.created_at)
-    }
-    for (const bookmark of payload.bookmarks ?? []) {
-      conn
-        .prepare(
-          `INSERT OR REPLACE INTO bookmarks
-           (id, book_id, chapter_id, scroll_ratio, scroll_top, page, label, quote, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          bookmark.id,
-          row.book_id,
-          chapter.id,
-          bookmark.scroll_ratio,
-          bookmark.scroll_top,
-          bookmark.page,
-          bookmark.label,
-          bookmark.quote,
-          bookmark.created_at,
-        )
-    }
-    if (payload.position) {
-      conn
-        .prepare(
-          `INSERT OR REPLACE INTO reading_positions
-           (chapter_id, book_id, scroll_ratio, scroll_top, page, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          chapter.id,
-          row.book_id,
-          payload.position.scroll_ratio,
-          payload.position.scroll_top,
-          payload.position.page,
-          payload.position.updated_at,
-        )
-    }
-    conn.prepare('DELETE FROM chapter_trash WHERE id = ?').run(chapterId)
-    ensureCurrentChapter(conn, row.book_id)
-  })
-  return getChapter(chapterId)
-}
-
-/** 当前章节被隐藏或删除时，把阅读进度挪到第一个可见章节。 */
-function ensureCurrentChapter(conn: DatabaseSync, bookId: string): void {
-  const book = conn.prepare('SELECT current_chapter_id FROM books WHERE id = ?').get(bookId) as
-    | { current_chapter_id: string | null }
-    | undefined
-  const current = book?.current_chapter_id ?? null
-  if (current) {
-    // 必须带 book_id：有效性检查少了归属条件时，`current_chapter_id` 指向别书章节
-    // （见 setProgress 的归属校验）且该章节未隐藏就会直接 return，错误进度被永久保留。
-    const valid = conn
-      .prepare('SELECT id FROM chapters WHERE id = ? AND book_id = ? AND hidden = 0')
-      .get(current, bookId)
-    if (valid) return
-  }
-  const next = conn
-    .prepare('SELECT id FROM chapters WHERE book_id = ? AND hidden = 0 ORDER BY idx LIMIT 1')
-    .get(bookId) as { id: string } | undefined
-  conn.prepare('UPDATE books SET current_chapter_id = ? WHERE id = ?').run(next?.id ?? null, bookId)
-}
-
+/** 将数据库章节行转换为章节元数据。 */
 function mapChapterMeta(row: ChapterRow): ChapterMeta {
   return {
     id: row.id,
@@ -945,6 +601,7 @@ function mapChapterMeta(row: ChapterRow): ChapterMeta {
   }
 }
 
+/** 获取章节。 */
 export function getChapters(bookId: string): ChapterMeta[] {
   const rows = database()
     .prepare(
@@ -992,6 +649,7 @@ export function listTranslatedChapterIds(bookId: string): Set<string> {
   return new Set(rows.map((row) => row.id))
 }
 
+/** 获取章节。 */
 export function getChapter(chapterId: string): ChapterContent {
   const row = database().prepare('SELECT * FROM chapters WHERE id = ?').get(chapterId) as unknown as
     | ChapterRow
@@ -1011,6 +669,7 @@ export function getChapter(chapterId: string): ChapterContent {
   }
 }
 
+/** 解析已移除。 */
 function parseRemoved(raw: string | null): RemovedPart[] {
   if (!raw) return []
   try {
@@ -1038,6 +697,7 @@ export function saveChapterFormat(chapterId: string, html: string, removed: Remo
   return chars
 }
 
+/** 保存章节内容。 */
 export function saveChapterContent(chapterId: string, html: string): number {
   const chars = htmlToText(html).length
   database()
@@ -1046,6 +706,7 @@ export function saveChapterContent(chapterId: string, html: string): number {
   return chars
 }
 
+/** 保存章节翻译。 */
 export function saveChapterTranslation(
   chapterId: string,
   html: string,
@@ -1058,6 +719,7 @@ export function saveChapterTranslation(
   return { translatedAt }
 }
 
+/** 重置章节格式。 */
 export function resetChapterFormat(chapterId: string): number {
   database()
     .prepare(
@@ -1068,6 +730,7 @@ export function resetChapterFormat(chapterId: string): number {
   return Number(row?.chars ?? 0)
 }
 
+/** 获取书籍样式。 */
 export function getBookStyle(bookId: string): ReaderStyle {
   const row = database().prepare('SELECT style_json FROM books WHERE id = ?').get(bookId) as
     | { style_json: string | null }
@@ -1076,12 +739,14 @@ export function getBookStyle(bookId: string): ReaderStyle {
   return parseStyleJson(row.style_json)
 }
 
+/** 保存书籍样式。 */
 export function saveBookStyle(bookId: string, style: unknown): ReaderStyle {
   const normalized = normalizeReaderStyle(style)
   database().prepare('UPDATE books SET style_json = ? WHERE id = ?').run(JSON.stringify(normalized), bookId)
   return normalized
 }
 
+/** 获取书籍记录。 */
 export function getBookRecord(bookId: string): BookRecord | null {
   const row = database()
     .prepare('SELECT id, title, author, format, file_path FROM books WHERE id = ?')
@@ -1113,6 +778,7 @@ function* replaceBookChapterSteps(
     )
     .all(bookId) as unknown as Array<{ id: string; quote: string | null; chapter_title: string | null }>
 
+  /** 规范化输入数据。 */
   const normalize = (value: string): string =>
     value
       .toLowerCase()
@@ -1171,6 +837,7 @@ function* replaceBookChapterSteps(
    * 一章最多归一化一次；惰性也保证只用得上的章节才产生副本。
    */
   const normalizedTexts = new Map<string, string>()
+  /** 缓存并返回章节规范化后的正文。 */
   const normalizedText = (chapter: { id: string; text: string }): string => {
     const cached = normalizedTexts.get(chapter.id)
     if (cached !== undefined) return cached
@@ -1195,6 +862,7 @@ function* replaceBookChapterSteps(
      VALUES (?, ?, ?, ?, ?, ?)`,
   )
 
+  /** 记录章节替换过程中新建的章节 ID。 */
   const trackCreated = (id: string, chapter: NewChapter): void => {
     created.push({
       id,
@@ -1288,12 +956,14 @@ function* replaceBookChapterSteps(
   })
 }
 
+/** 完成替换后的书籍章节。 */
 function finishReplacedBookChapters(bookId: string): BookSummary {
   const summary = getBookSummary(bookId)
   if (!summary) throw new Error('重新解析失败')
   return summary
 }
 
+/** 替换书籍章节。 */
 export function replaceBookChapters(
   bookId: string,
   parsed: { title: string; author: string; chapters: NewChapter[] },
@@ -1346,187 +1016,5 @@ export function appendChapter(bookId: string, chapter: NewChapter): string {
     conn.prepare('UPDATE books SET last_opened_at = ? WHERE id = ?').run(new Date().toISOString(), bookId)
   })
   return id
-}
-
-/**
- * 删除前抓取整本书、章节、笔记以及随书级联删除的行，供书籍回收站恢复。
- * 划线 / 书签 / 阅读位置 / 笔记向量都是 `ON DELETE CASCADE`，不快照就等于永久丢失。
- */
-export function snapshotBookForTrash(bookId: string): string | null {
-  const conn = database()
-  const book = conn.prepare('SELECT * FROM books WHERE id = ?').get(bookId) as
-    | Record<string, unknown>
-    | undefined
-  if (!book) return null
-  const chapters = conn.prepare('SELECT * FROM chapters WHERE book_id = ? ORDER BY idx').all(bookId)
-  const notes = conn.prepare('SELECT * FROM notes WHERE book_id = ?').all(bookId)
-  const marks = conn.prepare('SELECT * FROM reader_marks WHERE book_id = ?').all(bookId)
-  const bookmarks = conn.prepare('SELECT * FROM bookmarks WHERE book_id = ?').all(bookId)
-  const positions = conn.prepare('SELECT * FROM reading_positions WHERE book_id = ?').all(bookId)
-  const embeddings = conn
-    .prepare(
-      'SELECT e.* FROM note_embeddings e JOIN notes n ON n.id = e.note_id WHERE n.book_id = ?',
-    )
-    .all(bookId)
-  return JSON.stringify({ book, chapters, notes, marks, bookmarks, positions, embeddings })
-}
-
-export function saveBookTrash(bookId: string, payload: string, fileDir: string): void {
-  database()
-    .prepare('INSERT OR REPLACE INTO book_trash (id, payload, file_dir, deleted_at) VALUES (?, ?, ?, ?)')
-    .run(bookId, payload, fileDir, new Date().toISOString())
-}
-
-export const BOOK_TRASH_RETENTION_DAYS = 30
-
-export function listTrashedBooks(): TrashedBook[] {
-  const rows = database()
-    .prepare('SELECT id, payload, deleted_at FROM book_trash ORDER BY deleted_at DESC')
-    .all() as unknown as Array<{ id: string; payload: string; deleted_at: string }>
-  return rows.flatMap((row) => {
-    try {
-      const parsed = JSON.parse(row.payload) as {
-        book?: Record<string, unknown>
-        chapters?: unknown[]
-        notes?: unknown[]
-      }
-      const book = parsed.book ?? {}
-      return [
-        {
-          id: row.id,
-          title: typeof book.title === 'string' ? book.title : '未命名',
-          author: typeof book.author === 'string' ? book.author : '',
-          format: (book.format as BookFormat) ?? 'text',
-          chapterCount: Array.isArray(parsed.chapters) ? parsed.chapters.length : 0,
-          noteCount: Array.isArray(parsed.notes) ? parsed.notes.length : 0,
-          deletedAt: row.deleted_at,
-        },
-      ]
-    } catch {
-      return []
-    }
-  })
-}
-
-/**
- * 回收站恢复时会把 payload 里记录的字段原样写回；payload 是 JSON，理论上可被篡改出任意列名。
- * 列名做转义，表名走白名单——SQL 里唯一无法参数化的部分不能留成自由字符串。
- */
-const TRASH_RESTORE_TABLES = new Set([
-  'books',
-  'chapters',
-  'notes',
-  'reader_marks',
-  'bookmarks',
-  'reading_positions',
-  'note_embeddings',
-])
-
-function insertRow(conn: DatabaseSync, table: string, row: Record<string, unknown>): void {
-  if (!TRASH_RESTORE_TABLES.has(table)) throw new Error(`回收站数据里有未知的表：${table}`)
-  const keys = Object.keys(row)
-  if (keys.length === 0) return
-  const columns = keys.map((key) => `"${key.replace(/"/g, '""')}"`).join(', ')
-  const placeholders = keys.map(() => '?').join(', ')
-  conn.prepare(`INSERT INTO ${table} (${columns}) VALUES (${placeholders})`).run(
-    ...keys.map((key) => row[key] as never),
-  )
-}
-
-/**
- * 回收站 payload 里 note_embeddings.vector 的三种历史形态：BLOB 时代 JSON 序列化后的
- * `{type:'Buffer',data:[…]}`、直接拿到的 Uint8Array、以及旧库的 TEXT JSON 字符串。
- * 恢复前统一成可绑定的 Buffer/字符串，未识别的形态原样交给 SQLite。
- */
-function normalizeEmbeddingRow(row: Record<string, unknown>): Record<string, unknown> {
-  const vector = row.vector
-  if (Buffer.isBuffer(vector)) return row
-  if (vector instanceof Uint8Array) return { ...row, vector: Buffer.from(vector) }
-  if (vector && typeof vector === 'object') {
-    const maybe = vector as { type?: unknown; data?: unknown }
-    if (maybe.type === 'Buffer' && Array.isArray(maybe.data)) {
-      return { ...row, vector: Buffer.from(maybe.data.filter((value): value is number => typeof value === 'number')) }
-    }
-  }
-  return row
-}
-
-export function restoreTrashedBook(bookId: string): BookSummary | null {
-  const row = database()
-    .prepare('SELECT payload FROM book_trash WHERE id = ?')
-    .get(bookId) as { payload: string } | undefined
-  if (!row) return null
-  type RowList = Array<Record<string, unknown>>
-  let payload: {
-    book?: Record<string, unknown>
-    chapters?: RowList
-    notes?: RowList
-    marks?: RowList
-    bookmarks?: RowList
-    positions?: RowList
-    embeddings?: RowList
-  }
-  try {
-    payload = JSON.parse(row.payload) as typeof payload
-  } catch {
-    return null
-  }
-  if (!payload.book || typeof payload.book !== 'object') return null
-  const book = payload.book
-  const conn = database()
-  if (conn.prepare('SELECT 1 FROM books WHERE id = ?').get(bookId)) return null
-  withTransaction(() => {
-    insertRow(conn, 'books', book)
-    for (const chapter of payload.chapters ?? []) insertRow(conn, 'chapters', chapter)
-    for (const note of payload.notes ?? []) insertRow(conn, 'notes', note)
-    // 旧版回收站 payload 没有这些表，缺字段时按空数组处理即可。
-    for (const mark of payload.marks ?? []) insertRow(conn, 'reader_marks', mark)
-    for (const bookmark of payload.bookmarks ?? []) insertRow(conn, 'bookmarks', bookmark)
-    for (const position of payload.positions ?? []) insertRow(conn, 'reading_positions', position)
-    for (const embedding of payload.embeddings ?? []) insertRow(conn, 'note_embeddings', normalizeEmbeddingRow(embedding))
-    conn.prepare('DELETE FROM book_trash WHERE id = ?').run(bookId)
-  })
-  // 整批恢复了 embeddings 行（不走 db-notes 的逐行写路径），让向量缓存下次读取时全量重建。
-  resetEmbeddingVectorCache()
-  return getBookSummary(bookId)
-}
-
-export function purgeTrashedBook(bookId: string): string | null {
-  const row = database().prepare('SELECT file_dir FROM book_trash WHERE id = ?').get(bookId) as
-    | { file_dir: string }
-    | undefined
-  database().prepare('DELETE FROM book_trash WHERE id = ?').run(bookId)
-  return row?.file_dir ?? null
-}
-
-export function emptyBookTrash(): string[] {
-  const rows = database().prepare('SELECT file_dir FROM book_trash').all() as unknown as Array<{
-    file_dir: string
-  }>
-  database().prepare('DELETE FROM book_trash').run()
-  return rows.map((row) => row.file_dir)
-}
-
-/** 返回需要一起删除的书籍目录；调用方负责删除磁盘文件。 */
-export function pruneBookTrash(days = BOOK_TRASH_RETENTION_DAYS): string[] {
-  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
-  const rows = database()
-    .prepare('SELECT file_dir FROM book_trash WHERE deleted_at < ?')
-    .all(cutoff) as unknown as Array<{ file_dir: string }>
-  database().prepare('DELETE FROM book_trash WHERE deleted_at < ?').run(cutoff)
-  return rows.map((row) => row.file_dir)
-}
-
-export function deleteBook(bookId: string): string | null {
-  const conn = database()
-  const row = conn.prepare('SELECT file_path FROM books WHERE id = ?').get(bookId) as
-    | { file_path: string }
-    | undefined
-  withTransaction(() => {
-    conn.prepare('DELETE FROM note_trash WHERE book_id = ?').run(bookId)
-    conn.prepare('DELETE FROM chapter_trash WHERE book_id = ?').run(bookId)
-    conn.prepare('DELETE FROM books WHERE id = ?').run(bookId)
-  })
-  return row?.file_path ?? null
 }
 

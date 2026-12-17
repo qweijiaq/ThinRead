@@ -767,7 +767,7 @@
   padding: 13px 14px;
   border: 1px dashed var(--line-strong);
   border-radius: 11px;
-  background: linear-gradient(180deg, var(--white), var(--paper-2));
+  background: var(--white);
 }
 
 .streaming-head {

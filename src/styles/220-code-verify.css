@@ -499,7 +499,6 @@ html:not(.theme-night) .code-block {
   font-size: var(--text-xs);
   line-height: 1.4;
   cursor: pointer;
-  backdrop-filter: blur(6px);
   transition: background var(--dur-fast) var(--ease-out-quart);
 }
 .reader-image-wrap:hover .reader-image-actions,

@@ -17,6 +17,7 @@ export function queryTerms(query: string): string[] {
 const ASCII_TERM = /^[a-z0-9]+$/
 const WORD_CHAR = /[a-z0-9]/
 
+/** 评分文本。 */
 export function scoreText(text: string, terms: string[]): number {
   if (terms.length === 0) return 0
   const lower = text.toLowerCase()
@@ -52,6 +53,7 @@ export function scoreText(text: string, terms: string[]): number {
 const LENGTH_NORMALIZATION_B = 0.6
 const AVG_LENGTH_FLOOR = 120
 
+/** 规范化按长度。 */
 function normalizeByLength(score: number, length: number, averageLength: number): number {
   if (score === 0) return 0
   const denominator = 1 - LENGTH_NORMALIZATION_B + (LENGTH_NORMALIZATION_B * length) / averageLength

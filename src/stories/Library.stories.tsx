@@ -29,6 +29,7 @@ const meta = {
     onPlan: fn(),
     onShelfStatus: fn(),
     onOpenPlan: fn(),
+    onOpenReviewNote: fn(),
     planVersion: 0,
     onMerge: fn(),
     onSettings: fn(),

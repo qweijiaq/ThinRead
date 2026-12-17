@@ -20,6 +20,7 @@ interface CodeReviewDialogProps {
   onClose(): void
 }
 
+/** 渲染代码评审对话框组件。 */
 export function CodeReviewDialog({
   open,
   loading,
@@ -51,6 +52,7 @@ export function CodeReviewDialog({
 
   if (!open) return null
 
+  /** 复制评审。 */
   async function copyReview(): Promise<void> {
     if (!review) return
     try {

@@ -1,4 +1,4 @@
-import { strToU8, zipSync } from 'fflate'
+import { strToU8, zip } from 'fflate'
 
 import { bookDescription, buildBookBlogHtml } from './blog-export.js'
 import { apaCitation, bibtexCitation, risCitation } from './citations.js'
@@ -54,6 +54,7 @@ function decodedByteLength(dataUrl: string): number | null {
   return Math.floor((payload.length * 3) / 4) - padding
 }
 
+/** 将字节数格式化为 MB 文本。 */
 function formatMb(bytes: number): string {
   return (bytes / 1024 / 1024).toFixed(1)
 }
@@ -153,6 +154,7 @@ function safeName(value: string): string {
   return base || 'reading-notes'
 }
 
+/** 生成发布包说明文档内容。 */
 function readme(input: PublishPackageInput, illustrationCount = 0): string {
   return [
     // 整句一个 key：分成 `《`/`》`/`读书笔记发布包` 三段翻译，英文拼接后是
@@ -224,8 +226,16 @@ export async function buildPublishPackage(input: PublishPackageInput): Promise<P
   files['citation.ris'] = strToU8(risCitation(citation))
   files['citation.txt'] = strToU8(`${apaCitation(citation)}\n`)
   if (input.includeMarkdown) files['notes.md'] = strToU8(input.markdown)
+  // fflate 的 zipSync 会在压缩期间一直占住渲染主线程；发布包含内联插图时可能有数 MB，
+  // 改用异步 zip 让压缩跑在 worker 中，导出弹窗的进度动画不会冻结。
+  const archive = await new Promise<Uint8Array>((resolve, reject) => {
+    zip(files, { level: 6 }, (error, data) => {
+      if (error) reject(error)
+      else resolve(data)
+    })
+  })
   return {
-    archive: zipSync(files, { level: 6 }),
+    archive,
     fileName: `${safeName(articleTitle)} ${t('发布包')}.zip`,
     entries: Object.keys(files),
   }

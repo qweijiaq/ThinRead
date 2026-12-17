@@ -17,6 +17,7 @@ function Glyph({ size = 13, children }: IconProps & { children: ReactNode }): JS
   )
 }
 
+/** 渲染闪光图标组件。 */
 export function SparkleIcon({ size = 13 }: IconProps): JSX.Element {
   return (
     <Glyph size={size}>
@@ -29,6 +30,7 @@ export function SparkleIcon({ size = 13 }: IconProps): JSX.Element {
   )
 }
 
+/** 渲染箭头图标组件。 */
 export function ChevronIcon({ direction = 'right', size = 14 }: IconProps & { direction?: 'left' | 'right' }): JSX.Element {
   return (
     <Glyph size={size}>

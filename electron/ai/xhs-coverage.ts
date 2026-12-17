@@ -4,6 +4,7 @@ import type { XhsCoverageAudit } from '../../shared/types.js'
 import type { XhsCoverageAuditExtras } from '../../shared/schemas.js'
 import { XHS_AUDIT_LIMITS } from '../../shared/types.js'
 
+import { extractJson } from './json-parse.js'
 import { createLanguageModel, isMissingApiKey, type ModelConfig } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
@@ -63,18 +64,6 @@ function readableError(error: unknown): string {
   return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw
 }
 
-function cleanJson(text: string): unknown {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] ?? text
-  const start = fenced.indexOf('{')
-  const end = fenced.lastIndexOf('}')
-  if (start < 0 || end <= start) return null
-  try {
-    return JSON.parse(fenced.slice(start, end + 1)) as unknown
-  } catch {
-    return null
-  }
-}
-
 /** 卡片按 prompt 预算分批：每批序列化后 ≤ MAX_CARDS_CHARS，最多 MAX_CARD_BATCHES 批。 */
 export function splitCardBatches(
   cards: XhsCoverageCard[],
@@ -104,6 +93,7 @@ export function splitCardBatches(
   return batches
 }
 
+/** 将小红书覆盖卡片整理为单行文本。 */
 function cardLine(card: XhsCoverageCard): string {
   const content = card.content.replace(/\s+/g, ' ').trim().slice(0, MAX_CARD_CONTENT_CHARS)
   return `[${card.chapterTitle ?? '未分章'}] ${card.title}：${content}`
@@ -223,19 +213,29 @@ export async function auditXhsCoverage(
   const seenIds = new Set<string>()
   let unparsableBatches = 0
   let sampleFailure = ''
-  for (const [batchIndex, batchCards] of cardBatches.entries()) {
-    if (args.signal?.aborted) throw new Error('已取消')
-    const cardLines = batchCards.map((card, index) => `${index + 1}. ${cardLine(card)}`).join('\n')
-    const result = await callCoverageModel(model, args, {
-      cardLines,
-      chapterText,
-      batchLabel: cardBatches.length > 1 ? `（卡片第 ${batchIndex + 1}/${cardBatches.length} 批）` : '',
-      signal: args.signal,
-    }).catch((error: unknown) => {
-      // 429/401/超时/预算拦截都会从这里冒出来；直接透传会把英文技术原文糊到对话框里。
-      throw new Error(`覆盖检查失败：${readableError(error)}`)
-    })
-    const parsed = cleanJson(result)
+  // 各批卡片互相独立：共享同一份章节正文并发送检，结果按批序合并保持确定性；
+  // 任意一批失败时中止其余在飞请求，避免白计费。
+  const poolAbort = new AbortController()
+  const batchSignal = args.signal ? AbortSignal.any([args.signal, poolAbort.signal]) : poolAbort.signal
+  const batchOutcomes = await Promise.all(
+    cardBatches.map(async (batchCards, batchIndex) => {
+      if (args.signal?.aborted) throw new Error('已取消')
+      const cardLines = batchCards.map((card, index) => `${index + 1}. ${cardLine(card)}`).join('\n')
+      const result = await callCoverageModel(model, args, {
+        cardLines,
+        chapterText,
+        batchLabel: cardBatches.length > 1 ? `（卡片第 ${batchIndex + 1}/${cardBatches.length} 批）` : '',
+        signal: batchSignal,
+      }).catch((error: unknown) => {
+        poolAbort.abort()
+        // 429/401/超时/预算拦截都会从这里冒出来；直接透传会把英文技术原文糊到对话框里。
+        throw new Error(`覆盖检查失败：${readableError(error)}`)
+      })
+      return result
+    }),
+  )
+  for (const result of batchOutcomes) {
+    const parsed = extractJson(result)
     if (!parsed || typeof parsed !== 'object') {
       // 解析失败不等于「没有漏点」：不能把模型的散文/截断 JSON 当成假阴性结论。
       unparsableBatches += 1

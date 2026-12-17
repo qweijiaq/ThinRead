@@ -10,6 +10,7 @@ import type {
   NoteQualitySummary,
   SyncSnapshot,
   MergeSnapshotResult,
+  SyncMergePolicy,
   SyncStatus,
   WebDavConfigInput,
   WebDavConfigView,
@@ -147,13 +148,17 @@ import type {
   TextImportInput,
 } from '../shared/types.js'
 
+/** 订阅指定 IPC 频道并返回取消订阅函数。 */
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
+  /** 订阅 IPC 通道并转发负载给回调。 */
   const listener = (_event: Electron.IpcRendererEvent, payload: T): void => cb(payload)
   ipcRenderer.on(channel, listener)
   return () => ipcRenderer.removeListener(channel, listener)
 }
 
+/** 订阅流式。 */
 function subscribeStream(channel: string, id: string, onDelta: (text: string) => void): () => void {
+  /** 订阅流式 IPC 通道并转发数据块。 */
   const listener = (_event: IpcRendererEvent, payload: { id?: unknown; text?: unknown }): void => {
     if (payload?.id === id && typeof payload.text === 'string') onDelta(payload.text)
   }
@@ -168,6 +173,7 @@ function subscribeStream(channel: string, id: string, onDelta: (text: string) =>
  */
 let streamSeq = 0
 
+/** 生成流式请求的唯一 ID。 */
 function streamId(): string {
   streamSeq += 1
   return `${Date.now().toString(36)}-${streamSeq}-${Math.random().toString(36).slice(2, 8)}`
@@ -194,6 +200,7 @@ function streamInvoke<T>(
   const unsubscribe = subscribeStream(deltaChannel, id, onDelta)
   let timer: ReturnType<typeof setTimeout> | null = null
   let released = false
+  /** 释放流式请求的监听资源。 */
   const release = (): void => {
     if (released) return
     released = true
@@ -328,12 +335,16 @@ const api: ReadingApi = {
     ipcRenderer.invoke('chapters:trash-purge', chapterId) as Promise<void>,
   emptyChapterTrash: () => ipcRenderer.invoke('chapters:trash-empty') as Promise<number>,
   listBackgroundTasks: () => ipcRenderer.invoke('tasks:list') as Promise<BackgroundTaskRecord[]>,
+  /** 响应深度链接回调。 */
   onDeepLink: (listener) => {
+    /** 接收主进程深链事件并回调。 */
     const handler = (_event: IpcRendererEvent, target: DeepLinkTarget): void => listener(target)
     ipcRenderer.on('app:deep-link', handler)
     return () => ipcRenderer.removeListener('app:deep-link', handler)
   },
+  /** 响应关系图谱进度回调。 */
   onRelationGraphProgress: (listener) => {
+    /** 接收关系图谱进度事件并回调。 */
     const handler = (_event: IpcRendererEvent, payload: { stage?: 'nodes' | 'edges' }): void => {
       if (payload?.stage === 'nodes' || payload?.stage === 'edges') listener(payload.stage)
     }
@@ -358,8 +369,6 @@ const api: ReadingApi = {
     ipcRenderer.invoke('book:compose-cancel', target) as Promise<void>,
   rewriteComposeSection: (input: ComposeSectionRewriteInput) =>
     ipcRenderer.invoke('compose:rewrite-section', input) as Promise<ComposeSectionRewriteResult>,
-  cancelComposeSectionRewrite: () =>
-    ipcRenderer.invoke('compose:rewrite-section-cancel') as Promise<void>,
   expandNote: (noteId) => ipcRenderer.invoke('notes:expand', noteId) as Promise<Note>,
   compareChapterNotes: (input: CompareNotesInput) =>
     ipcRenderer.invoke('notes:compare', input) as Promise<CompareNotesResult>,
@@ -416,8 +425,8 @@ const api: ReadingApi = {
   listWebDavSnapshots: () => ipcRenderer.invoke('sync:webdav-list') as Promise<SyncSnapshot[]>,
   pullWebDavSnapshot: (name: string, passphrase?: string) =>
     ipcRenderer.invoke('sync:webdav-pull', name, passphrase) as Promise<{ ok: boolean }>,
-  mergeWebDavSnapshot: (name: string, passphrase?: string) =>
-    ipcRenderer.invoke('sync:webdav-merge', name, passphrase) as Promise<MergeSnapshotResult>,
+  mergeWebDavSnapshot: (name: string, passphrase?: string, policy?: SyncMergePolicy) =>
+    ipcRenderer.invoke('sync:webdav-merge', name, passphrase, policy) as Promise<MergeSnapshotResult>,
   inspectWebDavSnapshot: (name: string, passphrase?: string) =>
     ipcRenderer.invoke('sync:webdav-inspect', name, passphrase) as Promise<WebDavInspection>,
   deleteWebDavSnapshot: (name: string) => ipcRenderer.invoke('sync:webdav-delete', name) as Promise<void>,
@@ -425,8 +434,8 @@ const api: ReadingApi = {
   pushSyncSnapshot: (passphrase?: string) => ipcRenderer.invoke('sync:push', passphrase) as Promise<SyncSnapshot>,
   pullSyncSnapshot: (name: string, passphrase?: string) =>
     ipcRenderer.invoke('sync:pull', name, passphrase) as Promise<{ ok: boolean }>,
-  mergeSyncSnapshot: (name: string, passphrase?: string) =>
-    ipcRenderer.invoke('sync:merge', name, passphrase) as Promise<MergeSnapshotResult>,
+  mergeSyncSnapshot: (name: string, passphrase?: string, policy?: SyncMergePolicy) =>
+    ipcRenderer.invoke('sync:merge', name, passphrase, policy) as Promise<MergeSnapshotResult>,
   deleteSyncSnapshot: (name: string) => ipcRenderer.invoke('sync:delete', name) as Promise<SyncStatus>,
   openSyncFolder: () => ipcRenderer.invoke('sync:open-folder') as Promise<void>,
   openDataDir: () => ipcRenderer.invoke('app:open-data') as Promise<void>,
@@ -519,7 +528,6 @@ const api: ReadingApi = {
   startBookPodcast: (input: { bookId: string; mode?: 'script' | 'script-audio'; refresh?: boolean }) =>
     ipcRenderer.invoke('podcast:book-start', input) as Promise<{ runId: string; total: number }>,
   cancelBookPodcast: (runId: string) => ipcRenderer.invoke('podcast:book-cancel', runId) as Promise<{ ok: boolean }>,
-  getBookPodcastRun: (runId: string) => ipcRenderer.invoke('podcast:book-status', runId) as Promise<PodcastBookDoneEvent | null>,
   exportBookPodcastAudio: (input: { runId: string; target: string }) =>
     ipcRenderer.invoke('podcast:audio-export', input) as Promise<{ saved: boolean; path: string | null }>,
   regeneratePodcastSegment: (input: { chapterId: string; speaker: 'A' | 'B'; current: string; before: string[]; after: string[] }) =>

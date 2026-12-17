@@ -147,3 +147,69 @@ test('imports books and chapters that do not exist locally', () => {
     fs.rmSync(targetDir, { recursive: true, force: true })
   }
 })
+
+function prepareNoteConflict(dir: string): { snapshotPath: string; noteId: string; bookId: string } {
+  initDatabase(dir)
+  const book = insertBook(
+    { title: '冲突测试', author: '作者', format: 'text', filePath: path.join(dir, 'source.txt') },
+    [{ title: '第一章', text: '正文', html: '<p>正文</p>' }],
+  )
+  const chapterId = getChapters(book.id)[0]!.id
+  const local = createNote({
+    bookId: book.id,
+    chapterId,
+    kind: 'thought',
+    title: '本地标题',
+    content: '本地内容',
+  })
+  closeDatabase()
+  const snapshotPath = path.join(dir, 'snapshot.db')
+  fs.copyFileSync(path.join(dir, 'reading-notes.db'), snapshotPath)
+  const source = new DatabaseSync(snapshotPath)
+  source
+    .prepare('UPDATE notes SET content = ?, updated_at = ? WHERE id = ?')
+    .run('快照内容', '2999-01-01T00:00:00.000Z', local.id)
+  source.close()
+  return { snapshotPath, noteId: local.id, bookId: book.id }
+}
+
+test('reports note conflicts and keeps local content when policy is local', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-notes-merge-local-'))
+  try {
+    const { snapshotPath, noteId, bookId } = prepareNoteConflict(dir)
+    initDatabase(dir)
+    const result = mergeSnapshotDatabase(snapshotPath, { conflictPolicy: 'local' })
+    assert.equal(result.conflictCount, 1)
+    assert.equal(result.notes, 0)
+    assert.equal(result.conflicts.length, 1)
+    assert.equal(result.conflicts[0]?.resolution, 'local')
+    assert.equal(result.conflicts[0]?.title, '本地标题')
+    assert.equal(result.conflicts[0]?.localUpdatedAt.length > 0, true)
+    assert.equal(result.conflicts[0]?.remoteUpdatedAt, '2999-01-01T00:00:00.000Z')
+    assert.equal(listNotes(bookId).find((note) => note.id === noteId)?.content, '本地内容')
+  } finally {
+    closeDatabase()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('takes snapshot content when policy is remote even if local is newer', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reading-notes-merge-remote-'))
+  try {
+    const { snapshotPath, noteId, bookId } = prepareNoteConflict(dir)
+    const source = new DatabaseSync(snapshotPath)
+    source
+      .prepare('UPDATE notes SET content = ?, updated_at = ? WHERE id = ?')
+      .run('较旧的快照内容', '2000-01-01T00:00:00.000Z', noteId)
+    source.close()
+    initDatabase(dir)
+    const result = mergeSnapshotDatabase(snapshotPath, { conflictPolicy: 'remote' })
+    assert.equal(result.conflictCount, 1)
+    assert.equal(result.notes, 1)
+    assert.equal(result.conflicts[0]?.resolution, 'remote')
+    assert.equal(listNotes(bookId).find((note) => note.id === noteId)?.content, '较旧的快照内容')
+  } finally {
+    closeDatabase()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

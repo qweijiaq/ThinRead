@@ -6,6 +6,7 @@ import { useEffect, useState, type JSX, type ReactNode } from 'react'
 import { t } from '../lib/i18n.js'
 import { costLabel, estimateCost, estimateTokens, type PricingLike } from '../lib/ai-cost.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
+import { useOverlayClose } from '../hooks/useOverlayClose.js'
 
 /**
  * 生成前的付费确认。**所有**会真正调用模型的入口都走这一个组件（读薄/播客/聊天/出题/
@@ -37,10 +38,12 @@ export interface GenerationPreflightProps {
   onOpenSettings(): void
 }
 
+/** 将生成模式转换为对应展示标签。 */
 function modeLabel(mode: NonNullable<GenerationPreflightProps['mode']>): string {
   return mode === 'fast' ? t('快速') : mode === 'deep' ? t('精读') : t('标准')
 }
 
+/** 渲染生成预检组件。 */
 export function GenerationPreflight({
   open,
   title,
@@ -60,6 +63,7 @@ export function GenerationPreflight({
 }: GenerationPreflightProps): JSX.Element | null {
   const [dontAsk, setDontAsk] = useState(false)
   const dialogRef = useDialogFocus<HTMLDivElement>(open, onCancel, 'button')
+  const overlayClose = useOverlayClose(onCancel)
 
   /**
    * 本组件常驻挂载、只靠 `open` 控制显示，state 不会随关闭销毁。
@@ -76,7 +80,7 @@ export function GenerationPreflight({
   const cost = estimateCost(pricing, inputTokens, outputTokens)
 
   return (
-    <div className="modal-backdrop" onMouseDown={onCancel}>
+    <div className="modal-backdrop" {...overlayClose}>
       <div
         ref={dialogRef}
         className="modal preflight-modal"

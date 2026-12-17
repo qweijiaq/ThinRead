@@ -15,6 +15,7 @@ interface SessionSummaryArgs {
   signal?: AbortSignal
 }
 
+/** 生成演示模式的会话小结。 */
 function demoSummary(args: SessionSummaryArgs): SessionSummary {
   return {
     title: `阅读小结 · ${args.chapterTitle}`,
@@ -96,6 +97,7 @@ export async function generateSessionSummary(args: SessionSummaryArgs): Promise<
   ].join('\n')
 
   const providerOptions = nonThinkingProviderOptions(args.config)
+  /** 调用模型生成会话摘要。 */
   const run = (maxOutputTokens: number, timeoutMs: number) =>
     tracedGenerateText(
       {

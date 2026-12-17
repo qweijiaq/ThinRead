@@ -19,6 +19,7 @@ interface MarginNoteDialogProps {
   onClose(): void
 }
 
+/** 渲染边注笔记对话框组件。 */
 export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNoteDialogProps): JSX.Element {
   const [result, setResult] = useState<LabReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -82,6 +83,7 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
     }
   }, [chapter.id, quote])
 
+  /** 保存当前数据。 */
   async function save(): Promise<void> {
     if (!result) return
     setSaving(true)
@@ -96,6 +98,7 @@ export function MarginNoteDialog({ chapter, quote, onSave, onClose }: MarginNote
     }
   }
 
+  /** 复制文本。 */
   async function copyText(): Promise<void> {
     if (!result) return
     setError(null)

@@ -5,6 +5,7 @@ import path from 'node:path'
 type Mode = 'open' | 'folder' | 'save' | 'confirm'
 type Options = Pick<OpenDialogOptions, 'title' | 'filters' | 'defaultPath'> & Partial<Pick<MessageBoxOptions, 'message' | 'detail' | 'buttons'>>
 type Request = { action?: unknown; name?: unknown }
+/** 校验文件名字符串是否合法。 */
 function validName(value: unknown): value is string {
   return typeof value === 'string' && !!value.trim() && value !== '.' && value !== '..' &&
     !/[\x00-\x1f/\\]/.test(value) && (process.platform !== 'win32' || !/[:*?"<>|]/.test(value))
@@ -27,12 +28,15 @@ async function present(mode: Mode, options: Options, owner?: BrowserWindow): Pro
   if (process.platform === 'darwin') shortcuts.set('volumes','/Volumes')
   let directory = app.getPath(mode === 'save' ? 'documents' : 'home')
   const extensions = options.filters?.flatMap(f => f.extensions.map(ext => ext.toLowerCase())) ?? []
+  /** 判断文件是否满足扩展名过滤条件。 */
   const accepts = (file: string) => !extensions.length || extensions.includes(path.extname(file).slice(1).toLowerCase())
   let replacement: string | null = null
   let selected: string | null = null
   const finished = new Promise<string | null>(resolve => win.once('closed', () => resolve(selected)))
   let busy = false
+  /** 向文件选择器视图推送目录数据。 */
   const send = (data: object) => { if (!win.isDestroyed()) contents.send('picker:view', data) }
+  /** 列出目录中的子项并加入待选列表。 */
   async function list(next: string): Promise<void> {
     const files = await fs.readdir(next, {withFileTypes:true})
     const rows = files.filter(f => f.isDirectory() || (mode !== 'folder' && f.isFile() && accepts(f.name)))
@@ -41,6 +45,7 @@ async function present(mode: Mode, options: Options, owner?: BrowserWindow): Pro
     directory = next
     send({directory, rows})
   }
+  /** 关闭选择窗口并保存最终结果。 */
   function done(result: string | null): void {
     selected = result
     if (!win.isDestroyed()) win.destroy()
@@ -105,21 +110,25 @@ async function present(mode: Mode, options: Options, owner?: BrowserWindow): Pro
   return finished
 }
 export const dialog = {
+  /** 显示打开对话框。 */
   async showOpenDialog(parent: BrowserWindow | OpenDialogOptions, opts?: OpenDialogOptions) {
     const options = parent instanceof BrowserWindow ? opts! : parent
     const result = await present(options.properties?.includes('openDirectory') ? 'folder' : 'open', options, parent instanceof BrowserWindow ? parent : undefined)
     return {canceled: !result, filePaths: result ? [result] : []}
   },
+  /** 显示保存对话框。 */
   async showSaveDialog(parent: BrowserWindow | SaveDialogOptions, opts?: SaveDialogOptions) {
     const options = parent instanceof BrowserWindow ? opts! : parent
     const result = await present('save',options,parent instanceof BrowserWindow ? parent : undefined)
     return {canceled: !result, filePath: result ?? ''}
   },
+  /** 显示消息盒子。 */
   async showMessageBox(parent: BrowserWindow | MessageBoxOptions, opts?: MessageBoxOptions) {
     const options = parent instanceof BrowserWindow ? opts! : parent
     const result = await present('confirm',options,parent instanceof BrowserWindow ? parent : undefined)
     return {response:result ? 0 : options.cancelId ?? 1}
   },
+  /** 显示错误盒子。 */
   async showErrorBox(title: string, message: string) {
     await present('confirm',{title,message,buttons:['关闭']})
   }

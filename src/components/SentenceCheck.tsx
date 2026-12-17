@@ -39,10 +39,12 @@ const TITLE_WEIGHT = 0.55
  */
 const MIN_CONTAINMENT_LENGTH = 4
 
+/** 规范化输入数据。 */
 function normalize(value: string): string {
   return value.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
 }
 
+/** 将文本拆分为二元字符集合用于相似度计算。 */
 function bigrams(value: string): Set<string> {
   const chars = [...value]
   const result = new Set<string>()
@@ -67,11 +69,13 @@ interface PreparedText {
   bigrams: Set<string>
 }
 
+/** 预处理文本并生成归一化内容与字符集合。 */
 function prepare(value: string): PreparedText {
   const norm = normalize(value)
   return { norm, chars: [...norm].length, bigrams: bigrams(norm) }
 }
 
+/** 使用 Dice 系数计算两段文本相似度。 */
 function diceScore(a: PreparedText, b: PreparedText): number {
   if (!a.norm || !b.norm) return 0
   const shorterLength = Math.min(a.chars, b.chars)
@@ -98,6 +102,7 @@ interface PreparedNote {
   titleText: PreparedText
 }
 
+/** 批量预处理笔记以备证据匹配。 */
 function prepareNotes(notes: Note[]): PreparedNote[] {
   const prepared: PreparedNote[] = []
   for (const note of notes) {
@@ -115,6 +120,7 @@ function prepareNotes(notes: Note[]): PreparedNote[] {
   return prepared
 }
 
+/** 为待检查句子挑选最匹配的笔记证据。 */
 function bestEvidence(sentence: PreparedText, notes: PreparedNote[]): EvidenceMatch | null {
   let best: EvidenceMatch | null = null
   for (const entry of notes) {
@@ -200,6 +206,7 @@ function splitSentences(content: string): Array<{ text: string; heading: boolean
   return rows
 }
 
+/** 去除空白并截断引用为短片段。 */
 function quoteSnippet(value: string): string {
   const flat = value.replace(/\s+/g, ' ').trim()
   return flat.length > 64 ? `${flat.slice(0, 64)}…` : flat

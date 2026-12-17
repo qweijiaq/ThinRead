@@ -33,6 +33,7 @@ function currentThemeVariables(): Record<string, string> {
   // 该异常不在 `parse` 的兜底路径里，会让整次渲染失败（导出页静默回退成代码块、配色错乱）。
   if (typeof document === 'undefined' || !document.documentElement) return { ...PAPER_THEME }
   const style = getComputedStyle(document.documentElement)
+  /** 读取数据。 */
   const read = (name: string, fallback: string): string => style.getPropertyValue(name).trim() || fallback
   const paper = read('--paper', '#f4efe5')
   const paper2 = read('--paper-2', '#fbf8f1')
@@ -106,6 +107,7 @@ function currentThemeVariables(): Record<string, string> {
 let loader: Promise<MermaidInstance> | null = null
 let sequence = 0
 
+/** 加载Mermaid。 */
 function loadMermaid(): Promise<MermaidInstance> {
   if (!loader) {
     loader = import('mermaid')
@@ -121,6 +123,7 @@ function loadMermaid(): Promise<MermaidInstance> {
   return loader
 }
 
+/** 返回 Mermaid 渲染配置。 */
 function mermaidConfig(): MermaidConfig {
   return {
     startOnLoad: false,
@@ -141,6 +144,7 @@ function mermaidConfig(): MermaidConfig {
  */
 let queue: Promise<unknown> = Promise.resolve()
 
+/** 串行排队执行 Mermaid 渲染任务。 */
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
   const run = queue.then(task, task)
   // 队列自身必须是「已消化错误」的状态，否则一次失败会让后面排队的图表全部直接 reject。
@@ -148,6 +152,7 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
+/** 立即渲染 Mermaid 图表为 SVG。 */
 async function renderMermaidSvgNow(source: string): Promise<string> {
   const mermaid = await loadMermaid()
   mermaid.initialize(mermaidConfig())

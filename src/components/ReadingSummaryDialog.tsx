@@ -4,25 +4,12 @@ import { bridge } from '../lib/bridge.js'
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 
 import type { SessionSummary } from '../../shared/types.js'
-import { messageOf } from '../lib/errors.js'
+import { isCancellationError, messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { useOverlayClose } from '../hooks/useOverlayClose.js'
 import { confirmDialog } from './ConfirmDialog.js'
 import { Markdown } from './Markdown.js'
-
-/**
- * 只认「本地主动取消」。原来的 `/abort|cancel/i.test(message)` 会把超时、配额、服务端取消
- * 这类真实故障一起静默丢掉：`summary` 为空、`error` 为空、`loading` 已结束，用户对着一片空白
- * 既不知道失败也不知道要重试（#134）。主进程用 AbortController 中止，抛出的就是 AbortError，
- * 经 IPC 转上来文案形如 `Error invoking remote method ...: AbortError: This operation was aborted`，
- * 按这两个明确形态判定，其余一律走错误分支。
- */
-function isCancellation(err: unknown): boolean {
-  if (err instanceof Error && err.name === 'AbortError') return true
-  const message = err instanceof Error ? err.message : String(err)
-  return /AbortError\b|operation was aborted/i.test(message)
-}
 
 /**
  * `bridge.cancelSessionSummary()` 在主进程里是无差别 `activeSummary?.abort()`（不带任何请求标识），
@@ -44,6 +31,7 @@ interface ReadingSummaryDialogProps {
   onClose(): void
 }
 
+/** 渲染阅读摘要对话框组件。 */
 export function ReadingSummaryDialog({
   chapterId,
   bookTitle,
@@ -104,7 +92,7 @@ export function ReadingSummaryDialog({
     } catch (err) {
       if (token !== requestRef.current) return
       // 重新生成会中止上一请求；旧请求的取消错误不应盖住新结果。
-      if (isCancellation(err)) return
+      if (isCancellationError(err)) return
       setError(messageOf(err))
     } finally {
       if (token === requestRef.current) {
@@ -164,6 +152,7 @@ export function ReadingSummaryDialog({
     }
   }
 
+  /** 保存当前数据。 */
   async function save(): Promise<void> {
     if (!summary || saving || saved) return
     setSaving(true)
@@ -178,6 +167,7 @@ export function ReadingSummaryDialog({
     }
   }
 
+  /** 复制内容。 */
   async function copy(): Promise<void> {
     if (!summary) return
     try {

@@ -7,13 +7,16 @@ import { t } from '../lib/i18n.js'
 export function Field({className = '', ...props}: ComponentPropsWithRef<'input'>): JSX.Element {
   return <input className={`field-control ${className}`} {...props} />
 }
+/** 渲染文本区域组件。 */
 export function TextArea({className = '', ...props}: ComponentPropsWithRef<'textarea'>): JSX.Element {
   return <textarea className={`field-control ${className}`} {...props} />
 }
+/** 渲染按钮组件。 */
 export function Button({type = 'button', title, ...props}: ComponentPropsWithRef<'button'>): JSX.Element {
   return <button type={type} data-control="button" data-tip={title} aria-description={title} {...props} />
 }
 
+/** 渲染音频播放器组件。 */
 export function AudioPlayer({src}: {src: string}): JSX.Element {
   const ref = useRef<HTMLAudioElement>(null)
   const [playing, play] = useState(false)
@@ -22,6 +25,7 @@ export function AudioPlayer({src}: {src: string}): JSX.Element {
   const [speed, setSpeed] = useState(1)
   const [volume, adjust] = useState(1)
   const [error, fail] = useState(false)
+  /** 将秒数格式化为 mm:ss 时间文本。 */
   const clock = (s: number) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
   return (
     <div className="custom-player">
@@ -49,6 +53,7 @@ export function AudioPlayer({src}: {src: string}): JSX.Element {
   )
 }
 
+/** 处理下拉菜单的方向键、回车与 Escape 导航。 */
 export function menuKeyDown(e: KeyboardEvent<HTMLElement>): void {
   if (e.nativeEvent.isComposing) return
   const keys = ['ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape']
@@ -67,14 +72,17 @@ export function menuKeyDown(e: KeyboardEvent<HTMLElement>): void {
   items[(next + items.length) % items.length]?.focus()
 }
 
+/** 渲染提示容器组件。 */
 export function TooltipHost(): JSX.Element | null {
   const [tip, show] = useState<{text:string; x:number; y:number; above:boolean} | null>(null)
   useEffect(() => {
     let timer: number | undefined
+    /** 隐藏界面。 */
     function hide(): void {
       window.clearTimeout(timer)
       show(null)
     }
+    /** 隐藏提示并在鼠标离开可交互区域时结束悬浮状态。 */
     function enter(e: Event): void {
       hide()
       const el = e.target instanceof Element && e.target.closest<HTMLElement>('[data-tip]')

@@ -11,6 +11,7 @@ const MAX_STATUS_DEPTH = 4
 /** 消息里形如 `HTTP 429`、`status: 503`、`statusCode=502` 的状态码。 */
 const STATUS_IN_MESSAGE = /(?:HTTP|status(?:Code)?)\D{0,4}([1-5]\d{2})/i
 
+/** 从错误对象中解析 HTTP 状态码。 */
 function statusFromRecord(record: unknown): number | null {
   if (!record || typeof record !== 'object') return null
   const row = record as { status?: unknown; statusCode?: unknown; response?: unknown }
@@ -45,6 +46,7 @@ function retryableStatus(status: number): boolean | null {
   return null
 }
 
+/** 判断错误是否允许自动重试。 */
 export function isRetryableError(error: unknown): boolean {
   const record = error as { code?: unknown; name?: unknown } | null
   const status = statusOf(error) ?? Number(STATUS_IN_MESSAGE.exec(error instanceof Error ? error.message : String(error ?? ''))?.[1] ?? NaN)
@@ -99,6 +101,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       signal.removeEventListener('abort', onAbort)
       resolve()
     }, delay)
+    /** 处理中断事件。 */
     function onAbort(): void {
       clearTimeout(timer)
       reject(abortError())
@@ -183,6 +186,7 @@ function retryAfterMs(error: unknown, now = Date.now()): number | null {
   return null
 }
 
+/** 规范化尝试次数。 */
 function normalizeAttempts(attempts: number | undefined): number {
   const value = Math.floor(Number(attempts ?? DEFAULT_ATTEMPTS))
   if (!Number.isFinite(value) || value < 1) return 1

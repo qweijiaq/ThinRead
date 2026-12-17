@@ -11,6 +11,7 @@ function tagsOf(note: Note): string[] {
   return tags.filter((tag): tag is string => typeof tag === 'string')
 }
 
+/** 汇总当前章节相关的笔记列表。 */
 export function relatedNotes(activeChapterId: string | null, notes: Note[], allNotes: Note[]): Note[] {
   const chapterNotes = notes.filter((note) => note.chapterId === activeChapterId)
   const tags = new Set(chapterNotes.flatMap(tagsOf))
@@ -20,10 +21,7 @@ export function relatedNotes(activeChapterId: string | null, notes: Note[], allN
     .slice(0, 6)
 }
 
-export function findNoteByTitle(title: string, notes: Note[]): Note | null {
-  return notes.find((note) => note.title === title) ?? null
-}
-
+/** 清理并截断文本生成链接预览摘要。 */
 export function snippet(value: string | null | undefined, length = 60): string {
   // 调用方传的是 `note.content` 等来自持久层/IPC 的字段，历史数据可能为 null/undefined；
   // 旧实现在 `value.replace(...)` 处抛 TypeError，`NotesPanel` / `NotesLibrary` 都在渲染路径里

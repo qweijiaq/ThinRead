@@ -16,6 +16,7 @@ const TAG_LEN = 16
 const KEY_LEN = 32
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 } as const
 
+/** 判断同步快照是否已加密。 */
 export function isEncryptedSnapshot(file: string): boolean {
   try {
     const fd = fs.openSync(file, 'r')
@@ -28,6 +29,7 @@ export function isEncryptedSnapshot(file: string): boolean {
   }
 }
 
+/** 使用口令加密同步快照文件。 */
 export function encryptSnapshot(source: string, destination: string, passphrase: string): void {
   const secret = passphrase.trim()
   if (!secret) throw new Error('加密口令不能为空。')
@@ -41,6 +43,7 @@ export function encryptSnapshot(source: string, destination: string, passphrase:
   fs.writeFileSync(destination, Buffer.concat([MAGIC, salt, iv, tag, ciphertext]), { mode: 0o600 })
 }
 
+/** 使用口令解密同步快照文件。 */
 export function decryptSnapshot(source: string, destination: string, passphrase: string): void {
   const secret = passphrase.trim()
   if (!secret) throw new Error('这个快照是加密的，需要输入口令。')

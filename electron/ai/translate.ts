@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio'
 
+import { escapeHtml } from '../../shared/escape-html.js'
 import { htmlToText } from '../html.js'
 import type { ModelConfig } from './provider.js'
 import { createLanguageModel, isMissingApiKey, nonThinkingProviderOptions } from './provider.js'
@@ -12,6 +13,7 @@ const MAX_BATCH_BLOCKS = 24
 const REQUEST_TIMEOUT_MS = 120_000
 /** 逐段兜底里连续失败到这么多段就熔断，别把不可重试的错误放大成几十次请求。 */
 const MAX_CONSECUTIVE_FALLBACK_FAILURES = 3
+const MAX_BATCH_CONCURRENCY = 3
 const BLOCK_SELECTOR = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,td,th,dt,dd,caption'
 
 export interface TranslateChapterArgs {
@@ -55,6 +57,7 @@ const PRESERVED_BLOCK_SELECTOR = 'img, svg, pre'
 /** 可以「留壳译心」的行内元素：标签和属性原样保留，里面的文字交给模型翻译。 */
 const INLINE_MARK_SELECTOR = 'em, strong, a'
 
+/** 拆分长段落。 */
 function splitLongParagraph(paragraph: string): string[] {
   if (paragraph.length <= MAX_CHUNK_CHARS) return [paragraph]
   const parts: string[] = []
@@ -87,6 +90,7 @@ export function splitTranslationChunks(text: string): string[] {
   const chunks: string[] = []
   let current: string[] = []
   let size = 0
+  /** 将当前段落收尾为一个翻译分块。 */
   const flush = (): void => {
     if (current.length === 0) return
     chunks.push(current.join('\n\n'))
@@ -104,14 +108,6 @@ export function splitTranslationChunks(text: string): string[] {
   return chunks
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
 /** 占位符总清理：模型吞掉一半、或自己编一个 `⟦C9⟧` 时，不该让内部标记出现在译文里。 */
 const PLACEHOLDER_TOKEN = /⟦\s*[COX]\s*\d+\s*⟧/g
 
@@ -120,6 +116,7 @@ function placeholderPattern(kind: 'C' | 'O' | 'X', index: number): RegExp {
   return new RegExp(`⟦\\s*${kind}\\s*${index}\\s*⟧`, 'g')
 }
 
+/** 渲染块文本。 */
 function renderBlockText(text: string, preserved: string[], marks: InlineMark[]): string {
   let html = escapeHtml(text)
   preserved.forEach((fragment, index) => {
@@ -152,6 +149,7 @@ function openTagOf(element: unknown): string | null {
   return `<${tag}${attrs}>`
 }
 
+/** 收集块。 */
 function collectBlocks(html: string) {
   const $ = cheerio.load(`<div id="__translate_root">${html}</div>`)
   const root = $('#__translate_root')
@@ -203,6 +201,7 @@ function collectBlocks(html: string) {
   return { $, root, blocks }
 }
 
+/** 解析JSON数组。 */
 function parseJsonArray(text: string): string[] | null {
   const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim()
   const attempts = [trimmed]
@@ -240,10 +239,12 @@ function buildUnits(blocks: BlockText[]): TranslateUnit[] {
   return units
 }
 
+/** 按字符上限将翻译单元分组。 */
 function batchUnits(units: TranslateUnit[]): number[][] {
   const batches: number[][] = []
   let current: number[] = []
   let size = 0
+  /** 将当前单元收尾为一个翻译批次。 */
   const flush = (): void => {
     if (current.length === 0) return
     batches.push(current)
@@ -353,6 +354,7 @@ export function parseGlossaryPairs(text: string): GlossaryPairs {
       target = item[1]
     } else if (item && typeof item === 'object' && !Array.isArray(item)) {
       const record = item as Record<string, unknown>
+      /** 从对象中按候选键依次取出字符串值。 */
       const pick = (...keys: string[]): string => {
         for (const key of keys) if (typeof record[key] === 'string') return (record[key] as string).trim()
         return ''
@@ -385,12 +387,14 @@ function parseJsonLoose(text: string): unknown {
   }
 }
 
+/** 构造术语表提示词片段。 */
 function glossaryBlock(glossary: GlossaryPairs): string {
   if (glossary.length === 0) return ''
   const lines = glossary.map(([source, target]) => `${source}→${target}`).join('；')
   return `已确定的术语对照（后续批次必须沿用右列译名，不要另译）：${lines}。`
 }
 
+/** 批量请求模型翻译文本列表。 */
 async function translateTexts(
   model: ReturnType<typeof createLanguageModel>,
   args: TranslateChapterArgs,
@@ -485,6 +489,7 @@ function userFacingReason(error: unknown): string {
   return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw
 }
 
+/** 将纯文本分块并请求模型翻译，保留段落结构。 */
 async function translatePlainText(
   model: ReturnType<typeof createLanguageModel>,
   args: TranslateChapterArgs,
@@ -535,6 +540,44 @@ async function translatePlainText(
   return { html, text: htmlToText(html), failedUnits: failed, totalUnits: chunks.length }
 }
 
+/** 执行一批翻译单元并校验返回数量，异常时回退。 */
+async function translateBatch(
+  model: ReturnType<typeof createLanguageModel>,
+  args: TranslateChapterArgs,
+  texts: string[],
+  glossary: GlossaryPairs,
+): Promise<{ translated: string[]; failed: number }> {
+  try {
+    const translated = await translateTexts(model, args, texts, glossary)
+    return { translated, failed: 0 }
+  } catch (error) {
+    if (args.signal.aborted) throw new Error('翻译已取消')
+    if (isFatalAiError(error)) throw new Error(`整章翻译中止：${userFacingReason(error)}`)
+    const translated: string[] = []
+    let failed = 0
+    let consecutiveFailures = 0
+    for (const text of texts) {
+      if (args.signal.aborted) throw new Error('翻译已取消')
+      try {
+        const [single] = await translateTexts(model, args, [text], glossary)
+        if (!single || !single.trim()) failed += 1
+        translated.push(single?.trim() ? single : text)
+        consecutiveFailures = 0
+      } catch (innerError) {
+        if (args.signal.aborted) throw new Error('翻译已取消')
+        if (isFatalAiError(innerError)) throw new Error(`整章翻译中止：${userFacingReason(innerError)}`)
+        consecutiveFailures += 1
+        if (consecutiveFailures >= MAX_CONSECUTIVE_FALLBACK_FAILURES) {
+          throw new Error(`整章翻译中止：连续 ${consecutiveFailures} 段都失败（${userFacingReason(innerError)}）`)
+        }
+        failed += 1
+        translated.push(text)
+      }
+    }
+    return { translated, failed }
+  }
+}
+
 /** 翻译整章：保留标题、表格、列表和段落结构，只替换块内文字。 */
 export async function translateChapter(args: TranslateChapterArgs): Promise<TranslationResult> {
   if (!args.text.trim()) throw new Error('这一章没有可翻译的正文。')
@@ -561,54 +604,57 @@ export async function translateChapter(args: TranslateChapterArgs): Promise<Tran
   // 首批译完后抽一次术语表，随后续批次附带（章节任务内存，不落库）。
   // 只抽一次：抽取失败就不再追加重试，否则每个批次都要多付一次注定徒劳的请求。
   let glossary: GlossaryPairs = []
-  let glossaryAttempted = false
-  for (const batch of batches) {
-    if (args.signal.aborted) throw new Error('翻译已取消')
-    const texts = batch.map((index) => units[index]!.text)
-    let translated: string[]
-    try {
-      translated = await translateTexts(model, args, texts, glossary)
-    } catch (error) {
-      // 用户取消不能被兜底吞掉：否则最后一批会带着原文「成功」落库，
-      // hasTranslation() 之后会跳过整章，用户再也拿不到完整译文。
-      if (args.signal.aborted) throw new Error('翻译已取消')
-      // 鉴权/额度这类不可重试失败：逐段兜底只会把同一个错误放大 24 倍，直接中断整章。
-      if (isFatalAiError(error)) throw new Error(`整章翻译中止：${userFacingReason(error)}`)
-      // 整批失败时逐段兜底，至少保住能翻译的部分和结构。
-      translated = []
-      let consecutiveFailures = 0
-      for (const text of texts) {
-        if (args.signal.aborted) throw new Error('翻译已取消')
-        try {
-          const [single] = await translateTexts(model, args, [text], glossary)
-          if (!single || !single.trim()) failedUnits += 1
-          translated.push(single?.trim() ? single : text)
-          consecutiveFailures = 0
-        } catch (error) {
-          if (args.signal.aborted) throw new Error('翻译已取消')
-          if (isFatalAiError(error)) throw new Error(`整章翻译中止：${userFacingReason(error)}`)
-          // 连续多段都翻不出来时，多半不是单段运气问题：熔断比继续刷请求更省钱也更快给出原因。
-          consecutiveFailures += 1
-          if (consecutiveFailures >= MAX_CONSECUTIVE_FALLBACK_FAILURES) {
-            throw new Error(`整章翻译中止：连续 ${consecutiveFailures} 段都失败（${userFacingReason(error)}）`)
-          }
-          failedUnits += 1
-          translated.push(text)
-        }
-      }
-    }
-    if (!glossaryAttempted && batches.length > 1 && translated.length > 0) {
-      glossaryAttempted = true
-      glossary = await extractGlossary(model, args, texts, translated)
-    }
+  /** 应用批次。 */
+  const applyBatch = (batch: number[], outcome: { translated: string[]; failed: number }): void => {
+    failedUnits += outcome.failed
     batch.forEach((unitIndex, offset) => {
       const unit = units[unitIndex]!
-      const value = translated[offset]
+      const value = outcome.translated[offset]
       if (value === undefined) failedUnits += 1
       translatedParts[unit.blockIndex]!.push(value?.trim() ? value : unit.text)
     })
     done += batch.length
     args.onProgress?.(done, units.length)
+  }
+  const firstBatch = batches[0]!
+  const firstTexts = firstBatch.map((index) => units[index]!.text)
+  const firstOutcome = await translateBatch(model, args, firstTexts, glossary)
+  applyBatch(firstBatch, firstOutcome)
+  const glossaryAttempted = batches.length > 1 && firstOutcome.translated.length > 0
+  if (glossaryAttempted) {
+    glossary = await extractGlossary(model, args, firstTexts, firstOutcome.translated)
+  }
+  const rest = batches.slice(1)
+  if (rest.length > 0) {
+    const poolAbort = new AbortController()
+    const poolSignal = AbortSignal.any([args.signal, poolAbort.signal])
+    const poolArgs: TranslateChapterArgs = { ...args, signal: poolSignal }
+    let next = 0
+    let firstError: unknown = null
+    /** 并发工作循环：翻译章节分块并汇总结果。 */
+    const worker = async (): Promise<void> => {
+      while (true) {
+        if (firstError) return
+        if (poolSignal.aborted) throw new Error('翻译已取消')
+        const index = next++
+        if (index >= rest.length) return
+        const batch = rest[index]!
+        try {
+          const texts = batch.map((unitIndex) => units[unitIndex]!.text)
+          const outcome = await translateBatch(model, poolArgs, texts, glossary)
+          if (firstError) return
+          applyBatch(batch, outcome)
+        } catch (error) {
+          if (!firstError) firstError = error
+          poolAbort.abort()
+          return
+        }
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(MAX_BATCH_CONCURRENCY, rest.length) }, () => worker()),
+    )
+    if (firstError) throw firstError
   }
   blocks.forEach((block, index) => {
     const parts = translatedParts[index]!

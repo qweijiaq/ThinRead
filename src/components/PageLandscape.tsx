@@ -9,6 +9,7 @@ const far = lines(34, i =>
 const near = lines(42, i =>
   `M40 ${190+i} C280 ${145+i*3} 305 ${190-i*2} 500 ${102+i*3} S630 ${12+i*5} 720 ${55+i*4}`)
 
+/** 渲染页面横版组件。 */
 export function PageLandscape(): JSX.Element {
   return (
     <svg className="page-landscape" viewBox="0 0 700 190" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">

@@ -1,5 +1,6 @@
 import type { SearchResult } from '../../shared/types.js'
 
+/** 生成搜索结果的唯一键。 */
 function key(item: SearchResult): string {
   return `${item.type}:${item.id}`
 }
@@ -18,6 +19,7 @@ interface Entry {
  */
 export function mergeSearchResults(base: SearchResult[], extra: SearchResult[]): SearchResult[] {
   const entries = new Map<string, Entry>()
+  /** 添加条目。 */
   const add = (items: SearchResult[], weight: number): void => {
     items.forEach((item, index) => {
       const id = key(item)

@@ -5,6 +5,7 @@ import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { t } from '../lib/i18n.js'
 import { Icon } from './icons.js'
 
+/** 渲染书籍操作组件。 */
 export function BookActions({title, children, favorite, onFavorite}: {
   title: string; children: ReactNode; favorite: boolean; onFavorite(): void
 }): JSX.Element {

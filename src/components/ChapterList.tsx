@@ -38,10 +38,12 @@ type Block =
  */
 const BOOKMARK_PREVIEW_LIMIT = 8
 
+/** 为章节分节生成稳定的渲染键。 */
 function partKey(chapter: ChapterMeta): string {
   return `${chapter.partIndex ?? 0}:${chapter.partTitle ?? ''}`
 }
 
+/** 构建块。 */
 function buildBlocks(visible: ChapterMeta[]): Block[] {
   const blocks: Block[] = []
   /**
@@ -71,6 +73,7 @@ function buildBlocks(visible: ChapterMeta[]): Block[] {
   return blocks
 }
 
+/** 渲染章节列表组件。 */
 export function ChapterList({
   chapters,
   currentId,
@@ -110,6 +113,7 @@ export function ChapterList({
    * （父组件还没把 bookId 透传下来，只能从 chapters 里取这个稳定的书级信号）。
    */
   const bookSignature = chapters[0]?.id ?? ''
+  /** 将书籍标识与键拼接为当前列表内唯一的键。 */
   const scopedKey = (key: string): string => `${bookSignature}\u0000${key}`
 
   useEffect(() => {
@@ -138,6 +142,7 @@ export function ChapterList({
     })
   }, [chapters, bookSignature])
 
+  /** 切换分节。 */
   function togglePart(key: string): void {
     const target = scopedKey(key)
     setCollapsed((previous) => {
@@ -148,6 +153,7 @@ export function ChapterList({
     })
   }
 
+  /** 渲染章节。 */
   function renderChapter(entry: ChapterEntry): JSX.Element {
     const { chapter, number } = entry
     const count = noteCounts[chapter.id] ?? 0
@@ -252,7 +258,7 @@ export function ChapterList({
           return (
             <div key={block.key} className="part-block">
               <div className="part-row">
-                <Button type="button" className="part-header" onClick={() => togglePart(block.key)}>
+                <Button type="button" className="part-header" title={block.title} aria-expanded={!isCollapsed} onClick={() => togglePart(block.key)}>
                   <span className={`part-caret${isCollapsed ? ' collapsed' : ''}`}>
                     <Icon name="caretDown" size={14} />
                   </span>

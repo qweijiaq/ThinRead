@@ -9,7 +9,7 @@ import { DEFAULT_READER_STYLE, type BookSummary,
 } from '../../shared/types.js'
 import { messageOf } from '../lib/errors.js'
 import { t } from '../lib/i18n.js'
-import { SAMPLE_BOOK } from '../components/OnboardingDialog.js'
+import { SAMPLE_BOOK } from '../lib/sample-book.js'
 import { withMigratedTypography } from './useReaderStyle.js'
 
 import type { ToastState } from './useToast.js'
@@ -40,6 +40,7 @@ export interface Bookshelf {
   setChapter: React.Dispatch<React.SetStateAction<ChapterContent | null>>
   readerMarks: ReaderMark[]
   setReaderMarks: React.Dispatch<React.SetStateAction<ReaderMark[]>>
+  takeChapterPosition(chapterId: string): number | undefined
   loadingChapter: boolean
   setLoadingChapter: React.Dispatch<React.SetStateAction<boolean>>
   updateBook(bookId: string, patch: Partial<BookSummary>): void
@@ -65,6 +66,15 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
   // 切章请求序号：快速连点目录时先发出的请求可能后返回，
   // 只有最新一次请求可以写章节内容、阅读标记和进度，否则旧章节会覆盖新章节。
   const chapterSeq = useRef(0)
+  // Only a fresh navigation can use the prefetched position. Remounts after
+  // visiting another view must read the more recent saved position.
+  const entry = useRef<{ chapterId: string; ratio: number } | null>(null)
+  const takeChapterPosition = useCallback((chapterId: string) => {
+    if (entry.current?.chapterId !== chapterId) return
+    const { ratio } = entry.current
+    entry.current = null
+    return ratio
+  }, [])
   // 切书请求序号：与 chapterSeq 分开——`openChapter` 也会被书内导航调用，不能替切书作废请求。
   // 快速连开两本书时先发出的 `openBook` 可能后返回，旧书的 book/chapters/style/书签
   // 不能盖掉新书的（同文件 openChapter 的同款问题，#3）。
@@ -79,6 +89,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
     // 离开阅读器时作废还在飞的切章/切书请求，否则它们回来后会把章节写回已清空的状态。
     chapterSeq.current += 1
     openBookSeq.current += 1
+    setLoadingChapter(false)
     setBook(null)
     setChapters([])
     setChapter(null)
@@ -93,17 +104,16 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
       setLoadingChapter(true)
       setReaderMarks([])
       try {
-        const [content, marks] = await Promise.all([
+        const [content, marks, saved] = await Promise.all([
           bridge.getChapter(meta.id),
           bridge.listChapterMarks(meta.id),
+          bridge.getReadingPosition(meta.id).catch(() => null),
         ])
         if (seq !== chapterSeq.current) return false
-        setChapter(content)
-        setReaderMarks(marks)
         // 笔记列表和阅读进度互不依赖，并行取，章节切换少一次等待。
         //
         // `refreshNotes` 内部自己吞异常（只上报，见 useNoteStore），所以这里唯一会 reject 的
-        // 是 `setProgress`。它失败时正文和标记其实已经渲染成功：不能让异常落进下面的 catch
+        // 是 `setProgress`。它失败时正文和标记其实已经读取成功：不能让异常落进下面的 catch
         // 被报成「打开章节失败」，也不能因此跳过本地的 currentChapterId / progress 更新
         // （那会让侧栏位置停在上一章）。单独提示，然后继续。
         await Promise.all([
@@ -113,6 +123,11 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
           }),
         ])
         if (seq !== chapterSeq.current) return false
+        // Commit body and marks together when the chapter is ready. While waiting,
+        // the old page remains visible and inert, with its scroll height intact.
+        entry.current = { chapterId: meta.id, ratio: saved?.scrollRatio ?? 0 }
+        setChapter(content)
+        setReaderMarks(marks)
         const visible = chapterList.filter((item) => !item.hidden)
         const position = visible.findIndex((item) => item.id === meta.id)
         // 章节可能被隐藏（从书签/笔记跳转、整理面板里打开），此时 position 为 -1。
@@ -147,6 +162,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
         if (seq !== openBookSeq.current) return { ok: false, target: null }
         const helpers = actions.current
         setBook(opened.book)
+        setChapter(previous => previous?.bookId === opened.book.id ? previous : null)
         setChapters(opened.chapters)
         helpers.refreshBookmarks(opened.book.id)
         helpers.setStyle({ ...DEFAULT_READER_STYLE, ...withMigratedTypography(opened.style), theme: helpers.appTheme })
@@ -287,6 +303,7 @@ export function useBookshelf(actions: MutableRefObject<BookshelfActions>): Books
     readerMarks,
     setReaderMarks,
     loadingChapter,
+    takeChapterPosition,
     setLoadingChapter,
     updateBook,
     clearBook,

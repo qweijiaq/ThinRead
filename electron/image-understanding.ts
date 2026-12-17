@@ -23,6 +23,7 @@ const MAX_IMAGE_UNDERSTANDING_BYTES = 4 * 1024 * 1024
 const UNDERSTOOD_ATTR = 'data-image-understood'
 const IMAGE_KEY_ATTR = 'data-image-understanding'
 
+/** 解析图片 data URL 的 MIME 类型与内容。 */
 function dataUrlParts(value: string): { mediaType: string; base64: string } | null {
   const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(value.trim())
   if (!match) return null
@@ -35,6 +36,7 @@ function base64ByteLength(base64: string): number {
   return Math.max(0, Math.floor((base64.length * 3) / 4) - padding)
 }
 
+/** 生成图片源对应的缓存键。 */
 function imageKey(src: string): string {
   return createHash('sha256').update(src).digest('hex').slice(0, 16)
 }
@@ -71,6 +73,7 @@ function imageAnchor(image: cheerio.Cheerio<any>): cheerio.Cheerio<any> {
   return image
 }
 
+/** 提取图片附近的上下文文本用于识图。 */
 function nearbyText(image: cheerio.Cheerio<any>): string {
   const anchor = imageAnchor(image)
   const before = anchor.prevAll('p, blockquote, li, div, h1, h2, h3, h4, h5, h6').first().text().trim()
@@ -83,6 +86,7 @@ function nearbyText(image: cheerio.Cheerio<any>): string {
   return [before, own].filter(Boolean).join('\n').slice(0, 800)
 }
 
+/** 调用视觉模型描述图片内容。 */
 async function describeImage(args: {
   config: ModelConfig
   demo: boolean

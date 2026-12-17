@@ -44,6 +44,7 @@ const TOOL_SCOPE: Record<LabToolId, LabScopeKind> = {
   'pdf-page': 'library',
 }
 
+/** 生成实验数据作用域键。 */
 function scopeKey(kind: LabScopeKind, bookIds: string[], chapterId: string): string {
   // 未选章必须走显式哨兵 `chapter:none`，而不是裸 `chapter:` 前缀：旧写法下所有「没选章节」
   // 的历史产物都落在同一个 `chapter:` 键上互相串数据（处理记录 #101）。
@@ -64,6 +65,7 @@ function scopeKey(kind: LabScopeKind, bookIds: string[], chapterId: string): str
   return 'library'
 }
 
+/** 生成实验报告作用域键。 */
 export function labReportScope(
   tool: LabToolId,
   bookIds: string[],
@@ -74,6 +76,7 @@ export function labReportScope(
   return scopeKey(TOOL_SCOPE[tool], bookIds, chapterId)
 }
 
+/** 生成实验对话作用域键。 */
 export function labChatScope(tool: LabToolId, bookIds: string[], chapterId: string): string {
   return scopeKey(TOOL_SCOPE[tool], bookIds, chapterId)
 }

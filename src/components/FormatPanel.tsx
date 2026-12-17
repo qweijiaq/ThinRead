@@ -1,7 +1,7 @@
 import { Button, Field } from './Controls.js'
 import { useEffect, useRef, useState, type JSX } from 'react'
 
-import type { ChapterContent, ReaderStyle, RemovedPart } from '../../shared/types.js'
+import { DEFAULT_READER_STYLE, type ChapterContent, type ReaderStyle, type RemovedPart } from '../../shared/types.js'
 import { t, useLocale } from '../lib/i18n.js'
 import { Checkbox } from './Checkbox.js'
 
@@ -45,7 +45,7 @@ const STYLE_SLIDERS: {
   step: number
   format(value: number): string
 }[] = [
-  { key: 'fontSize', label: '字号', min: 15, max: 22, step: 0.5, format: (value) => `${value}px` },
+  { key: 'fontSize', label: '字号', min: 14, max: 24, step: 0.5, format: (value) => `${value}px` },
   { key: 'lineHeight', label: '行距', min: 1.5, max: 2.4, step: 0.05, format: (value) => value.toFixed(2) },
   { key: 'letterSpacing', label: '字距', min: 0, max: 2, step: 0.1, format: (value) => `${value.toFixed(1)}px` },
   { key: 'fontWeight', label: '字重', min: 300, max: 600, step: 100, format: (value) => `${value}` },
@@ -53,11 +53,41 @@ const STYLE_SLIDERS: {
   { key: 'maxWidth', label: '版心宽度', min: 560, max: 960, step: 20, format: (value) => `${value}px` },
 ]
 
+/** 阅读舒适度预设：只改排版字段，不碰主题与字体。 */
+const STYLE_PRESETS: {
+  id: 'comfortable' | 'compact' | 'large'
+  label: string
+  patch: Partial<ReaderStyle>
+}[] = [
+  {
+    id: 'comfortable',
+    label: '舒适',
+    patch: { fontSize: 17, lineHeight: 1.95, letterSpacing: 0.3, paragraphSpacing: 0.9, maxWidth: 640, fontWeight: 400, indent: false },
+  },
+  {
+    id: 'compact',
+    label: '紧凑',
+    patch: { fontSize: 15, lineHeight: 1.7, letterSpacing: 0.2, paragraphSpacing: 0.6, maxWidth: 700, fontWeight: 400, indent: false },
+  },
+  {
+    id: 'large',
+    label: '大字',
+    patch: { fontSize: 19.5, lineHeight: 2.05, letterSpacing: 0.4, paragraphSpacing: 1, maxWidth: 620, fontWeight: 400, indent: false },
+  },
+]
+
+/** 判断当前阅读样式是否匹配给定预设补丁。 */
+function matchesPreset(style: ReaderStyle, patch: Partial<ReaderStyle>): boolean {
+  return (Object.keys(patch) as Array<keyof ReaderStyle>).every((key) => style[key] === patch[key])
+}
+
+/** 去除空白并截断文本为样式预览摘要。 */
 function snippet(text: string, length = 90): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length > length ? `${flat.slice(0, length)}…` : flat
 }
 
+/** 渲染已移除行组件。 */
 function RemovedRow({
   part,
   disabled,
@@ -85,6 +115,7 @@ function RemovedRow({
   )
 }
 
+/** 渲染格式面板组件。 */
 export function FormatPanel({
   chapter,
   style,
@@ -134,6 +165,7 @@ export function FormatPanel({
     [],
   )
 
+  /** 将待提交的样式补丁写入草稿并立即预览。 */
   function commitPending(): void {
     const patch = pendingPatch.current
     pendingPatch.current = {}
@@ -141,6 +173,7 @@ export function FormatPanel({
     onStyleChangeRef.current(patch)
   }
 
+  /** 合并草稿与补丁后刷新样式预览。 */
   function previewStyle(patch: Partial<ReaderStyle>): void {
     const next = { ...draftRef.current, ...patch }
     draftRef.current = next
@@ -153,6 +186,7 @@ export function FormatPanel({
     }, 120)
   }
 
+  /** 立即刷新样式。 */
   function flushStyle(): void {
     if (styleTimer.current === null) return
     window.clearTimeout(styleTimer.current)
@@ -181,6 +215,7 @@ export function FormatPanel({
   // 来自 SQLite/IPC：旧版本行记录可能没有这个字段，缺省时 `removed.length` 会让整个面板白屏。
   const removed = chapter.removed ?? []
 
+  /** 提交输入文本并清空输入框。 */
   function send(): void {
     const text = input.trim()
     if (!text || busy) return
@@ -216,7 +251,7 @@ export function FormatPanel({
         }
         disabled={busy || demo}
       >
-        {busy ? t('AI 正在整理这一章…') : hasFormatted ? t('✦ 重新整理这一章') : t('✦ 整理这一章')}
+        {busy ? t('AI 正在整理这一章…') : hasFormatted ? t('重新整理这一章') : t('整理这一章')}
       </Button>
 
       <div className="format-reference-option">
@@ -277,7 +312,27 @@ export function FormatPanel({
       <section className="format-section">
         <div className="format-section-head">
           <span>{t('排版偏好')}</span>
-          <span className="muted">{t('字号/段距按书保存')}</span>
+          <Button type="button" className="text-button"
+            onClick={() => onStyleChange({ ...DEFAULT_READER_STYLE, theme: style.theme })}>
+            {t('舒适排版')}
+          </Button>
+        </div>
+
+        <div className="style-row">
+          <span className="style-label">{t('预设')}</span>
+          <div className="segmented">
+            {STYLE_PRESETS.map((preset) => (
+              <Button
+                key={preset.id}
+                type="button"
+                className={matchesPreset(draft, preset.patch) ? 'active' : ''}
+                aria-pressed={matchesPreset(draft, preset.patch)}
+                onClick={() => previewStyle(preset.patch)}
+              >
+                {t(preset.label)}
+              </Button>
+            ))}
+          </div>
         </div>
 
         <div className="style-row">

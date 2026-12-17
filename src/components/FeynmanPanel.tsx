@@ -19,6 +19,7 @@ function toFeynmanResult(value: unknown): FeynmanResult | null {
   if (!value || typeof value !== 'object') return null
   const source = value as Partial<FeynmanResult>
   if (typeof source.feedback !== 'string') return null
+  /** 将费曼讲解结果归一化为字符串数组。 */
   const list = (input: unknown): string[] =>
     Array.isArray(input) ? input.filter((item): item is string => typeof item === 'string') : []
   return {
@@ -29,6 +30,7 @@ function toFeynmanResult(value: unknown): FeynmanResult | null {
   }
 }
 
+/** 渲染费曼面板组件。 */
 export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPanelProps): JSX.Element {
   const [explanation, setExplanation] = useState('')
   const [result, setResult] = useState<FeynmanResult | null>(null)
@@ -135,6 +137,7 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
     return () => window.clearTimeout(timer)
   }, [hydrated, artifactId, chapter?.id, explanation, result])
 
+  /** 提交用户解释并请求费曼理解度评估。 */
   async function evaluate(): Promise<void> {
     if (!chapter || busy) return
     const chapterId = chapter.id
@@ -170,6 +173,7 @@ export function FeynmanPanel({ chapter, bookTitle, hasNotes, onSave }: FeynmanPa
     }
   }
 
+  /** 保存当前数据。 */
   async function save(): Promise<void> {
     if (!result) return
     const content = [

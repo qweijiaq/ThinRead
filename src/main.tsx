@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App.js'
 import { ErrorBoundary } from './components/ErrorBoundary.js'
 import { reportRendererError } from './lib/report-error.js'
+import { getLocale, loadEnglish } from './lib/i18n.js'
 import './styles.css'
 
 // 渲染层兜底：没有 ErrorBoundary 能接住的异常（事件处理器、Promise、定时器）也写进本地日志。
@@ -29,11 +30,16 @@ if (!window.api) {
     '</div></div>',
   ].join('')
 } else {
-  createRoot(root).render(
-    <StrictMode>
-      <ErrorBoundary scope="app">
-        <App />
-      </ErrorBoundary>
-    </StrictMode>,
-  )
+  // 英文用户先把词典 chunk 拉下来再首屏渲染，避免先闪一帧中文再切英文；中文用户直接渲染。
+  async function boot(): Promise<void> {
+    if (getLocale() === 'en') await loadEnglish()
+    createRoot(root).render(
+      <StrictMode>
+        <ErrorBoundary scope="app">
+          <App />
+        </ErrorBoundary>
+      </StrictMode>,
+    )
+  }
+  void boot()
 }

@@ -31,6 +31,7 @@ export function pagesProgressLabel(progress: DoclingProgressEvent, vision = fals
   return template.replace('{done}', String(progress.done ?? 0)).replace('{total}', String(progress.total ?? 0))
 }
 
+/** 根据 Docling 进度阶段生成展示文案。 */
 function phaseLabel(progress: DoclingProgressEvent | null): string {
   if (!progress) return t('正在准备 Docling…')
   if (progress.phase === 'pages') {
@@ -53,6 +54,7 @@ function phaseLabel(progress: DoclingProgressEvent | null): string {
   }
 }
 
+/** 将已耗时毫秒格式化为易读文案。 */
 function elapsedLabel(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000))
   const minutes = Math.floor(total / 60)
@@ -60,6 +62,7 @@ function elapsedLabel(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`
 }
 
+/** 渲染深度解析浮层组件。 */
 export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }: DeepParseOverlayProps): JSX.Element | null {
   const [now, setNow] = useState(Date.now())
   const [cancelling, setCancelling] = useState(false)
@@ -101,6 +104,7 @@ export function DeepParseOverlay({ open, title, startedAt, progress, onCancel }:
     [],
   )
 
+  /** 确认后请求取消深度解析任务。 */
   async function requestCancel(): Promise<void> {
     if (cancelling || !onCancel) return
     // 取消走的是全局通道：会终止全部在途导入，不只本书。动手前先确认（#3 收尾）。

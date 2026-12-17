@@ -28,6 +28,7 @@ interface SettingsIntegrationsSectionProps {
   setQwenTtsKey: Dispatch<SetStateAction<string>>
 }
 
+/** 渲染设置集成区块组件。 */
 export function SettingsIntegrationsSection({
   settings,
   readwiseToken,
@@ -52,6 +53,7 @@ export function SettingsIntegrationsSection({
   const [readwiseTest, setReadwiseTest] = useState<TestResult | null>(null)
   const [newVoice, setNewVoice] = useState('')
 
+  /** 测试 Readwise 令牌并展示结果。 */
   async function testReadwiseToken(): Promise<void> {
     setReadwiseTest(null)
     try {
@@ -61,6 +63,7 @@ export function SettingsIntegrationsSection({
     }
   }
 
+  /** 添加语音。 */
   function addVoice(): void {
     const value = newVoice.trim()
     if (!value) return
@@ -68,6 +71,7 @@ export function SettingsIntegrationsSection({
     setNewVoice('')
   }
 
+  /** 移除语音。 */
   function removeVoice(voice: string): void {
     setQwenTtsVoices((current) => current.filter((item) => item !== voice))
   }

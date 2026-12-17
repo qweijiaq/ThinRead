@@ -11,6 +11,7 @@ const MAX_IMAGES = 20
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024
 const MAX_IMAGE_TOTAL = 12 * 1024 * 1024
 
+/** 解析 IPv4 地址为数值段。 */
 function parseIpv4(host: string): number[] | null {
   const parts = host.split('.')
   if (parts.length !== 4) return null
@@ -51,6 +52,7 @@ function parseIpv6(raw: string): number[] | null {
   return words
 }
 
+/** 判断 IPv4 地址是否属于私有网段。 */
 function isPrivateIpv4(bytes: number[]): boolean {
   const [a, b] = bytes
   if (a === 0 || a === 10 || a === 127) return true
@@ -61,6 +63,7 @@ function isPrivateIpv4(bytes: number[]): boolean {
   return false
 }
 
+/** 判断 IPv6 地址是否属于私有网段。 */
 function isPrivateIpv6(words: number[]): boolean {
   const leadingZero = words.slice(0, 7).every((word) => word === 0)
   // ::1 回环、:: 未指定
@@ -75,6 +78,7 @@ function isPrivateIpv6(words: number[]): boolean {
   return false
 }
 
+/** 校验 URL 可抓取且不指向私有地址。 */
 function assertFetchableUrl(raw: string): URL {
   let url: URL
   try {
@@ -139,6 +143,7 @@ function sniffCharset(contentType: string, head: Uint8Array): string {
  * 恶意/异常服务器不报 content-length 时能把主进程内存打满。超限立刻 cancel。
  */
 async function readBodyWithLimit(response: Response, maxBytes: number): Promise<Uint8Array> {
+  /** 构造网页内容超限错误。 */
   const tooLarge = (): Error => new Error('网页内容超过 8MB，暂不导入。')
   if (!response.body) {
     const bytes = new Uint8Array(await response.arrayBuffer())
@@ -166,6 +171,7 @@ async function readBodyWithLimit(response: Response, maxBytes: number): Promise<
   return Buffer.concat(chunks, total)
 }
 
+/** 尝试多个选择器读取网页 meta 内容。 */
 function metaContent($: cheerio.CheerioAPI, selectors: string[]): string {
   for (const selector of selectors) {
     const value = $(selector).first().attr('content')?.trim()
@@ -193,6 +199,7 @@ export async function inlineRemoteImages(html: string, baseUrl: string): Promise
   let totalBytes = 0
   let next = 0
 
+  /** 并发工作循环：内联网页中的远程图片。 */
   const worker = async (): Promise<void> => {
     while (true) {
       const index = next++

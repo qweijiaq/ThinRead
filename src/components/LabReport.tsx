@@ -29,6 +29,7 @@ export function labAuditFieldsForMeta(
   }
 }
 
+/** 读取实验台审计元数据。 */
 export function readLabAuditMeta(
   metaJson: string | null | undefined,
 ): { truncated?: boolean; auditedChars?: number } {
@@ -72,6 +73,7 @@ const CHAPTER_TOOLS = new Set<LabToolId>([
 ])
 const BOOK_TOOLS = new Set<LabToolId>(['cross-book-synthesis', 'reading-path'])
 
+/** 渲染实验台报告组件。 */
 export function LabReport({
   tool,
   bookIds,
@@ -161,11 +163,13 @@ export function LabReport({
   const needsChapter = CHAPTER_TOOLS.has(tool)
   const ready = (!needsQuestion || question.trim().length > 0) && (!needsChapter || chapterId.trim().length > 0)
 
+  /** 启动一次实验台分析任务。 */
   async function run(requestOverride?: LabRequest): Promise<void> {
     if (busy) return
     if (!requestOverride && !ready) return
     const runScope = scopeKeyRef.current
     const runId = ++runIdRef.current
+    /** 判断当前运行结果是否已过期。 */
     const stale = (): boolean => runId !== runIdRef.current || scopeKeyRef.current !== runScope
     if (!demo) {
       const settings = await bridge.getSettings().catch(() => null)
@@ -273,6 +277,7 @@ export function LabReport({
     return { bookId: fallbackBookId, chapterId: needsChapter ? chapterId : '' }
   }
 
+  /** 复制内容。 */
   async function copy(): Promise<void> {
     if (!result) return
     try {
@@ -284,6 +289,7 @@ export function LabReport({
     }
   }
 
+  /** 保存当前数据。 */
   async function save(): Promise<void> {
     if (!result) return
     const target = attribution()
@@ -301,6 +307,7 @@ export function LabReport({
     }
   }
 
+  /** 导出文件。 */
   async function exportFile(): Promise<void> {
     if (!result) return
     try {
@@ -310,6 +317,7 @@ export function LabReport({
     }
   }
 
+  /** 重新生成实验报告或在缺少请求时引导用户重试。 */
   function regenerate(): void {
     if (busy) return
     if (!storedRequest && !ready) {

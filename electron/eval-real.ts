@@ -64,8 +64,6 @@ const FIXTURES: EvalFixture[] = [
   },
 ]
 
-export const EVAL_FIXTURES: EvalFixture[] = FIXTURES
-
 /** B5 评测扩容（v0.3）：长篇嵌套论证（>40k 字）+ 中英混排各 1 个合成样章。 */
 FIXTURES.push(
   {

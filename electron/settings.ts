@@ -92,6 +92,7 @@ const DEFAULT_SETTINGS: StoredSettings = {
   keys: {},
 }
 
+/** 初始化设置文件路径并加载设置。 */
 export function initSettings(dataDir: string): void {
   fs.mkdirSync(dataDir, { recursive: true })
   filePath = path.join(dataDir, 'settings.json')
@@ -99,14 +100,17 @@ export function initSettings(dataDir: string): void {
   cached = readFile()
 }
 
+/** 规范化模式。 */
 function normalizeMode(value: unknown): GenerationMode {
   return value === 'fast' || value === 'deep' ? value : 'standard'
 }
 
+/** 规范化笔记语言。 */
 function normalizeNotesLanguage(value: unknown): NotesLanguage {
   return value === 'source' ? 'source' : 'zh'
 }
 
+/** 规范化视觉模式。 */
 function normalizeVisionMode(value: unknown): VisionMode {
   return value === 'always' || value === 'off' ? value : 'auto'
 }
@@ -127,6 +131,7 @@ export function normalizeAiPricing(value: unknown): AiModelPricing {
   return result
 }
 
+/** 规范化AI预算。 */
 function normalizeAiBudget(value: unknown): { monthlyCny: number; enabled: boolean } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return { monthlyCny: 0, enabled: false }
   const row = value as Record<string, unknown>
@@ -136,14 +141,17 @@ function normalizeAiBudget(value: unknown): { monthlyCny: number; enabled: boole
   }
 }
 
+/** 规范化同步元数据。 */
 function normalizeSyncMeta(value: unknown): { lastPushAt?: string; lastPullAt?: string; lastMergeAt?: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const row = value as Record<string, unknown>
+  /** 从同步元数据对象中读取非空字符串字段。 */
   const pick = (key: string): string | undefined =>
     typeof row[key] === 'string' && String(row[key]).trim() ? String(row[key]) : undefined
   return { lastPushAt: pick('lastPushAt'), lastPullAt: pick('lastPullAt'), lastMergeAt: pick('lastMergeAt') }
 }
 
+/** 备份损坏的设置文件。 */
 function backupCorruptFile(): string | null {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const target = `${filePath}.corrupt-${stamp}`
@@ -156,6 +164,7 @@ function backupCorruptFile(): string | null {
   }
 }
 
+/** 读取文件。 */
 function readFile(): StoredSettings {
   let text = ''
   try {
@@ -195,15 +204,18 @@ function readFile(): StoredSettings {
   }
 }
 
+/** 获取设置恢复配置。 */
 export function getSettingsRecovery(): { corruptBackupPath: string | null } {
   return { corruptBackupPath }
 }
 
+/** 返回已加载的设置并确保已初始化。 */
 function settings(): StoredSettings {
   if (!cached) throw new Error('设置尚未初始化')
   return cached
 }
 
+/** 持久化数据。 */
 function persist(): void {
   const payload = JSON.stringify(settings(), null, 2)
   const temp = `${filePath}.tmp-${process.pid}`
@@ -225,6 +237,7 @@ function persist(): void {
   }
 }
 
+/** 获取活动设置。 */
 export function getActiveSettings(task?: 'notes' | 'compose' | 'lab'): {
   provider: ProviderId
   baseUrl: string
@@ -251,6 +264,7 @@ export function getActiveSettings(task?: 'notes' | 'compose' | 'lab'): {
   }
 }
 
+/** 读取已保存键值。 */
 function readStoredKey(stored: StoredKey | undefined): string | null {
   if (!stored) return null
   if (stored.enc && safeStorage.isEncryptionAvailable()) {
@@ -263,6 +277,7 @@ function readStoredKey(stored: StoredKey | undefined): string | null {
   return stored.plain ?? null
 }
 
+/** 读取键值。 */
 function readKey(provider: ProviderId): string | null {
   return readStoredKey(settings().keys[provider])
 }
@@ -286,6 +301,7 @@ function needsReentry(stored: StoredKey | undefined): boolean {
 let reentryCacheKey = ''
 let reentryCacheValue = false
 
+/** 判断是否有 API 密钥需要用户重新输入。 */
 function anyKeyNeedsReentry(): boolean {
   const current = settings()
   // 这个检查会尝试解密 Key；设置面板在一次会话里可能被反复读取。
@@ -304,27 +320,32 @@ function anyKeyNeedsReentry(): boolean {
   return reentryCacheValue
 }
 
+/** 获取AI定价。 */
 export function getAiPricing(): AiModelPricing {
   // 用户填写优先；没填过的模型使用内置参考价，打开统计页就能看到估算费用。
   return { ...REFERENCE_AI_PRICING, ...normalizeAiPricing(settings().aiPricing) }
 }
 
+/** 获取AI预算。 */
 export function getAiBudget(): { monthlyCny: number; enabled: boolean } {
   return normalizeAiBudget(settings().aiBudget)
 }
 
+/** 设置同步元数据。 */
 export function setSyncMeta(patch: Partial<{ lastPushAt: string; lastPullAt: string; lastMergeAt: string }>): void {
   const current = settings()
   current.syncMeta = { ...normalizeSyncMeta(current.syncMeta), ...patch }
   persist()
 }
 
+/** 设置同步文件夹。 */
 export function setSyncFolder(folder: string): void {
   const current = settings()
   current.syncFolder = folder.trim()
   persist()
 }
 
+/** 获取脱敏后的 WebDAV 配置视图。 */
 export function getWebDavConfigView(): WebDavConfigView {
   const current = settings()
   const webdav = current.webdav
@@ -340,6 +361,7 @@ export function getWebDavConfigView(): WebDavConfigView {
   }
 }
 
+/** 获取内部使用的 WebDAV 配置。 */
 export function getWebDavConfig(): { url: string; username: string; remotePath: string; password: string } {
   const current = settings()
   return {
@@ -350,6 +372,7 @@ export function getWebDavConfig(): { url: string; username: string; remotePath: 
   }
 }
 
+/** 保存 WebDAV 配置。 */
 export function saveWebDavConfig(input: WebDavConfigInput): WebDavConfigView {
   const current = settings()
   const url = input.url.trim()
@@ -369,21 +392,25 @@ export function saveWebDavConfig(input: WebDavConfigInput): WebDavConfigView {
   return getWebDavConfigView()
 }
 
+/** 记录 WebDAV 上次同步元数据。 */
 export function setWebDavMeta(patch: Partial<{ lastPushAt: string; lastPullAt: string }>): void {
   const current = settings()
   current.webdavMeta = { ...current.webdavMeta, ...patch }
   persist()
 }
 
+/** 获取Readwise令牌。 */
 export function getReadwiseToken(): string | null {
   return readStoredKey(settings().readwise)
 }
 
+/** 解析千问 TTS 音色 B 的配置。 */
 function resolveQwenVoiceB(voiceA: string, voiceB: string | undefined): string {
   if (voiceB && voiceB.trim() && voiceB !== voiceA) return voiceB
   return voiceA === QWEN_TTS_DEFAULTS.voiceB ? QWEN_TTS_DEFAULTS.voiceA : QWEN_TTS_DEFAULTS.voiceB
 }
 
+/** 获取千问 TTS 配置。 */
 export function getQwenTtsConfig(): {
   baseUrl: string
   model: string
@@ -406,6 +433,7 @@ export function getQwenTtsConfig(): {
   }
 }
 
+/** 获取千问 TTS 可用音色列表。 */
 export function getQwenTtsVoices(): string[] {
   const tts = settings().qwenTts
   const defaults = [
@@ -429,6 +457,7 @@ export function getQwenTtsVoices(): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))]
 }
 
+/** 获取应用锁启用。 */
 export function getAppLockEnabled(): boolean {
   return Boolean(settings().lock?.salt && settings().lock?.hash)
 }
@@ -441,6 +470,7 @@ export function verifyAppLockPasscode(passcode: unknown): Promise<boolean> {
   return verifyAppLockGuardedAsync(passcode, settings().lock)
 }
 
+/** 设置应用锁密码。 */
 export async function setAppLockPasscode(passcode: string | null): Promise<boolean> {
   // 口令一改，之前的失败计数就不该继续压制新口令。
   resetAppLockThrottle()
@@ -456,6 +486,7 @@ export async function setAppLockPasscode(passcode: string | null): Promise<boole
   return true
 }
 
+/** 获取UI偏好。 */
 export function getUiPreferences(): { autoNext: boolean; dailyGoal: number; configured: boolean } {
   const ui = settings().ui
   const dailyGoal = Math.floor(Number(ui?.dailyGoal) || 0)
@@ -466,6 +497,7 @@ export function getUiPreferences(): { autoNext: boolean; dailyGoal: number; conf
   }
 }
 
+/** 保存UI偏好。 */
 export function saveUiPreferences(patch: { autoNext?: boolean; dailyGoal?: number }): {
   autoNext: boolean
   dailyGoal: number
@@ -483,6 +515,7 @@ export function saveUiPreferences(patch: { autoNext?: boolean; dailyGoal?: numbe
   return getUiPreferences()
 }
 
+/** 编码键值。 */
 function encodeKey(apiKey: string): StoredKey {
   const hint = apiKey.length <= 8 ? '****' : `••••${apiKey.slice(-4)}`
   if (safeStorage.isEncryptionAvailable()) {
@@ -491,6 +524,7 @@ function encodeKey(apiKey: string): StoredKey {
   return { plain: apiKey, hint }
 }
 
+/** 获取设置视图。 */
 export function getSettingsView(): SettingsView {
   const current = settings()
   const stored = current.keys[current.provider]
@@ -536,6 +570,7 @@ export function getSettingsView(): SettingsView {
   }
 }
 
+/** 保存设置。 */
 export function saveSettings(patch: SettingsPatch): SettingsView {
   const current = settings()
   const providerChanged = patch.provider !== current.provider
@@ -615,6 +650,7 @@ export function saveSettings(patch: SettingsPatch): SettingsView {
   return getSettingsView()
 }
 
+/** 判断演示模式。 */
 export function isDemoMode(): boolean {
   return settings().provider === 'demo'
 }

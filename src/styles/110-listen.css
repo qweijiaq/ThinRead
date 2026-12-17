@@ -9,7 +9,6 @@
   padding: 20px;
   /* 遮罩走全局 --scrim：亮/夜同一族，不再各写一份深色字面量。 */
   background: var(--scrim);
-  backdrop-filter: blur(4px);
 }
 .listen-panel {
   width: min(780px, 94vw);

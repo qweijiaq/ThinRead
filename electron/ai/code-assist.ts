@@ -2,34 +2,34 @@ import { createHash } from 'node:crypto'
 
 import * as cheerio from 'cheerio'
 
+import type { CodeAssistResult } from '../../shared/types.js'
 import type { ModelConfig } from './provider.js'
 import { createLanguageModel, nonThinkingProviderOptions } from './provider.js'
 import { tracedGenerateText } from './trace.js'
 
 export type CodeAssistMode = 'review' | 'explain' | 'fix'
 
-export interface CodeAssistResult {
-  text: string
-  html?: string
-  understood?: number
-  skipped?: number
-  changed?: boolean
-}
+/** 主进程内部改正文的两个入口只产出 IPC 结果的一个子集（mode/chars/model 由 IPC 层补齐）。 */
+type CodeBlockEditResult = Pick<CodeAssistResult, 'text' | 'html' | 'understood' | 'skipped' | 'changed'>
 
+/** 规范化代码。 */
 function normalizeCode(value: string): string {
   return value.replace(/\r\n?/g, '\n').trim()
 }
 
+/** 去除代码空白以便比较。 */
 function compactCode(value: string): string {
   return normalizeCode(value).replace(/\s+/g, '')
 }
 
+/** 为规范化代码生成缓存键。 */
 function codeKey(code: string): string {
   return createHash('sha256').update(normalizeCode(code)).digest('hex').slice(0, 16)
 }
 
 const MARK_TRUNCATED = '（输出达到长度上限，结论可能不完整；建议缩短代码或分段检查。）'
 
+/** 清理模型文本。 */
 function cleanModelText(value: string, limit = 8_000): string {
   const text = value
     // 语言标记不限于 markdown/md：只认这两个会把 ```json / ```text 的语言名留成正文首行。
@@ -54,6 +54,7 @@ function withTruncationMark(text: string, finishReason: string | undefined): str
  */
 const PYTHON_CONTENT_HINT = /^\s*(?:def\s+\w+\s*\([^)]*\)\s*:|print\s*\()/m
 
+/** 按语言选择代码注释标记。 */
 function commentMarker(language: string, code: string): string {
   const hint = language.toLowerCase()
   if (/python|\bpy\b/.test(hint)) return '#'
@@ -64,6 +65,7 @@ function commentMarker(language: string, code: string): string {
   return '//'
 }
 
+/** 从模型输出文本中截取 JSON 对象字符串。 */
 function codeFromJson(text: string): string {
   const start = text.indexOf('{')
   const end = text.lastIndexOf('}')
@@ -86,6 +88,7 @@ function looksLikeCode(value: string): boolean {
   return /[;{}()=<>]|->|=>/m.test(trimmed)
 }
 
+/** 从模型响应中提取修复后的代码。 */
 function extractFixedCode(value: string): { code: string; matched: 'json' | 'fence' | 'raw' } {
   const raw = value.replace(/\r\n?/g, '\n').trim()
   if (!raw) return { code: '', matched: 'raw' }
@@ -112,6 +115,7 @@ function extractFixedCode(value: string): { code: string; matched: 'json' | 'fen
   }
 }
 
+/** 解析修复后的代码。 */
 export function parseFixedCode(value: string): string {
   return extractFixedCode(value).code
 }
@@ -126,6 +130,7 @@ const CODE_FIX_REQUEST_TIMEOUT_MS = 120_000
 /** 剩余预算低于这个值就别再发请求了（发了也来不及返回）。 */
 const CODE_FIX_MIN_RETRY_MS = 15_000
 
+/** 请求代码。 */
 async function askCode(args: {
   config: ModelConfig
   demo: boolean
@@ -157,7 +162,9 @@ async function askCode(args: {
     // 而这里最多发两次请求。每次都用剩余时间：否则第一次跑满 120s 时，重试会在发出的瞬间被
     // 外层 abort，用户只看到无意义的超时，第一次的 token 也白花了。
     const deadline = Date.now() + CODE_FIX_TOTAL_BUDGET_MS
+    /** 计算距离请求截止时间的剩余毫秒数。 */
     const remaining = (): number => deadline - Date.now()
+    /** 以剩余时间预算发起一次代码修复模型请求。 */
     const run = async (maxOutputTokens: number, strict = false) => {
       const timeoutMs = Math.min(CODE_FIX_REQUEST_TIMEOUT_MS, remaining())
       if (timeoutMs < CODE_FIX_MIN_RETRY_MS) {
@@ -291,14 +298,17 @@ async function askCode(args: {
 
 type CodeAssistArgs = Omit<Parameters<typeof askCode>[0], 'mode'>
 
+/** 请求模型评审代码。 */
 export async function reviewCode(args: CodeAssistArgs): Promise<string> {
   return askCode({ ...args, mode: 'review' })
 }
 
+/** 请求模型讲解代码。 */
 export async function explainCode(args: CodeAssistArgs): Promise<string> {
   return askCode({ ...args, mode: 'explain' })
 }
 
+/** 请求模型修复代码。 */
 export async function fixCode(args: CodeAssistArgs): Promise<string> {
   return askCode({ ...args, mode: 'fix' })
 }
@@ -330,7 +340,7 @@ function locateCodeBlock($: cheerio.CheerioAPI, root: Selection, code: string): 
 }
 
 /** 用修复后的代码替换对应 pre，并移除已经过期的代码理解。 */
-export function replaceCodeBlock(source: string, code: string, fixedCode: string): CodeAssistResult {
+export function replaceCodeBlock(source: string, code: string, fixedCode: string): CodeBlockEditResult {
   const $ = cheerio.load(`<div id="__code_fix_root">${source}</div>`)
   const root = $('#__code_fix_root')
   const target = locateCodeBlock($, root as Selection, code)
@@ -353,7 +363,7 @@ export function insertCodeUnderstanding(
   source: string,
   code: string,
   text: string,
-): CodeAssistResult {
+): CodeBlockEditResult {
   const $ = cheerio.load(`<div id="__code_understanding_root">${source}</div>`)
   const root = $('#__code_understanding_root')
   // 与 replaceCodeBlock 共用定位逻辑，避免同一段代码在两个入口被认成不同的块。

@@ -11,10 +11,12 @@ export interface LabArtifactMeta {
   label?: string
 }
 
+/** 加载实验台产物。 */
 export async function loadLabArtifact(tool: string, scope = 'latest'): Promise<LabArtifact | null> {
   return bridge.getLabArtifact(tool, scope)
 }
 
+/** 列出实验台产物。 */
 export async function listLabArtifacts(tool: string): Promise<LabArtifact[]> {
   return bridge.listLabArtifacts(tool, 40)
 }
@@ -31,6 +33,7 @@ export class LabArtifactSaveError extends Error {
   }
 }
 
+/** 保存实验台产物。 */
 export async function saveLabArtifact(
   tool: string,
   title: string,
@@ -54,6 +57,7 @@ export async function saveLabArtifact(
   }
 }
 
+/** 判断记录。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

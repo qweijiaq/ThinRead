@@ -12,10 +12,12 @@ const PROPFIND_BODY = `<?xml version="1.0" encoding="utf-8"?>
   <d:prop><d:displayname/><d:getcontentlength/><d:getlastmodified/></d:prop>
 </d:propfind>`
 
+/** 生成 WebDAV Basic 认证头。 */
 function authHeader(config: WebDavConfig): string {
   return `Basic ${Buffer.from(`${config.username}:${config.password}`).toString('base64')}`
 }
 
+/** 规范化 WebDAV 根地址。 */
 export function webDavRoot(config: WebDavConfigInput | WebDavConfig): string {
   const url = config.url.trim().replace(/\/+$/, '')
   if (!url) throw new Error('还没有填写 WebDAV 地址。')
@@ -23,6 +25,7 @@ export function webDavRoot(config: WebDavConfigInput | WebDavConfig): string {
   return `${url}/${remotePath.split('/').filter(Boolean).map(encodeURIComponent).join('/')}`
 }
 
+/** 向 WebDAV 发送带认证的 HTTP 请求。 */
 async function request(
   config: WebDavConfig,
   method: string,
@@ -45,6 +48,7 @@ async function request(
   return response
 }
 
+/** 确保集合。 */
 async function ensureCollection(config: WebDavConfig, url: string): Promise<void> {
   const target = new URL(url)
   let cursor = target.origin
@@ -56,6 +60,7 @@ async function ensureCollection(config: WebDavConfig, url: string): Promise<void
   }
 }
 
+/** 校验 WebDAV 地址与认证是否可用。 */
 export async function testWebDav(config: WebDavConfig): Promise<void> {
   if (!config.url.trim()) throw new Error('还没有填写 WebDAV 地址。')
   const response = await request(config, 'PROPFIND', `${webDavRoot(config)}/`, PROPFIND_BODY, {
@@ -69,10 +74,12 @@ export async function testWebDav(config: WebDavConfig): Promise<void> {
   if (!response.ok) throw new Error(`WebDAV 连接失败：HTTP ${response.status}`)
 }
 
+/** 确保 WebDAV 根目录存在。 */
 export async function ensureWebDavRoot(config: WebDavConfig): Promise<void> {
   await testWebDav(config)
 }
 
+/** 上传文件到 WebDAV 根目录。 */
 export async function putWebDav(config: WebDavConfig, name: string, data: Buffer): Promise<void> {
   await ensureWebDavRoot(config)
   const response = await request(config, 'PUT', `${webDavRoot(config)}/${encodeURIComponent(name)}`, new Uint8Array(data), {
@@ -81,17 +88,20 @@ export async function putWebDav(config: WebDavConfig, name: string, data: Buffer
   if (!response.ok) throw new Error(`上传失败：HTTP ${response.status}`)
 }
 
+/** 发起 WebDAV GET 请求。 */
 export async function getWebDav(config: WebDavConfig, name: string): Promise<Buffer> {
   const response = await request(config, 'GET', `${webDavRoot(config)}/${encodeURIComponent(name)}`)
   if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`)
   return Buffer.from(await response.arrayBuffer())
 }
 
+/** 发起 WebDAV DELETE 请求。 */
 export async function deleteWebDav(config: WebDavConfig, name: string): Promise<void> {
   const response = await request(config, 'DELETE', `${webDavRoot(config)}/${encodeURIComponent(name)}`)
   if (!response.ok && response.status !== 404) throw new Error(`删除失败：HTTP ${response.status}`)
 }
 
+/** 发起 WebDAV PROPFIND 请求列出目录。 */
 export async function listWebDav(config: WebDavConfig): Promise<string[]> {
   await ensureWebDavRoot(config)
   const response = await request(config, 'PROPFIND', `${webDavRoot(config)}/`, PROPFIND_BODY, {

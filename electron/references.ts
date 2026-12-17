@@ -15,19 +15,23 @@ export interface TextReferenceStripResult extends ReferenceStripResult {
   text: string
 }
 
+/** 解析参考文献标题标签级别。 */
 function headingLevel(tag: string): number | null {
   const match = /^h([1-6])$/.exec(tag)
   return match ? Number(match[1]) : null
 }
 
+/** 读取节点标签名。 */
 function tagOf(node: unknown): string {
   return String((node as { tagName?: string }).tagName ?? '').toLowerCase()
 }
 
+/** 提取节点纯文本并压缩空白。 */
 function textOf($: cheerio.CheerioAPI, node: unknown): string {
   return $(node as never).text().replace(/\s+/g, ' ').trim()
 }
 
+/** 判断节点内是否包含同级或更高级标题。 */
 function containsHeadingAtOrAbove($: cheerio.CheerioAPI, node: unknown, level: number): boolean {
   return $(node as never)
     .find('h1, h2, h3, h4, h5, h6')
@@ -38,6 +42,7 @@ function containsHeadingAtOrAbove($: cheerio.CheerioAPI, node: unknown, level: n
     })
 }
 
+/** 推送已移除。 */
 function pushRemoved(
   removed: Array<{ text: string; reason: string }>,
   seen: Set<string>,
@@ -59,6 +64,7 @@ export function stripReferenceSectionsFromHtml(html: string): HtmlReferenceStrip
   const seen = new Set<string>()
   let skippingUntil: number | null = null
 
+  /** 递归遍历节点并剥离参考文献分节。 */
   const visit = (node: unknown): void => {
     const tag = tagOf(node)
     const level = headingLevel(tag)
@@ -115,6 +121,7 @@ export function stripReferenceSectionsFromText(text: string): TextReferenceStrip
   let skipping = false
   let skipped: string[] = []
 
+  /** 完成跳过。 */
   const finishSkip = (): void => {
     if (skipped.length > 0) pushRemoved(removed, seen, skipped.join('\n'))
     skipped = []

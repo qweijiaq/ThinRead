@@ -25,6 +25,7 @@ const MAX_BACKUP_FILE_BYTES = 512 * 1024 * 1024
 const MAX_BACKUP_TOTAL_MB = 512
 const MAX_BACKUP_TOTAL_BYTES = MAX_BACKUP_TOTAL_MB * 1024 * 1024
 
+/** 读取备份压缩包并可选地过滤条目。 */
 function unzipBackup(archivePath: string, onlyNames?: Set<string>): Record<string, Uint8Array> {
   const stat = fs.statSync(archivePath)
   if (stat.size > MAX_BACKUP_ARCHIVE_BYTES) {
@@ -36,6 +37,7 @@ function unzipBackup(archivePath: string, onlyNames?: Set<string>): Record<strin
   // v1 备份里超标的 books/* 还会导致恢复完成后书文件永久缺失却毫无提示。
   const skippedOversized: string[] = []
   const files = unzipSync(new Uint8Array(fs.readFileSync(archivePath)), {
+    /** 过滤备份压缩包中需要的文件条目。 */
     filter(file) {
       if (onlyNames && !onlyNames.has(file.name)) return false
       expandedBytes += file.originalSize
@@ -108,6 +110,7 @@ function parseBooksManifest(raw: Uint8Array | undefined): Record<string, BookFil
   return manifest
 }
 
+/** 返回备份存储目录路径。 */
 export function backupsDir(dataDir: string): string {
   return path.join(dataDir, BACKUP_DIR)
 }
@@ -117,14 +120,17 @@ export function backupBlobsDir(dataDir: string): string {
   return path.join(backupsDir(dataDir), BLOBS_DIR)
 }
 
+/** 确保目录。 */
 function ensureDir(dir: string): void {
   fs.mkdirSync(dir, { recursive: true })
 }
 
+/** 生成用于备份文件名的紧凑时间戳。 */
 function timestamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z').replace('T', '-').replace('Z', '')
 }
 
+/** 计算文件内容的哈希值。 */
 function hashFile(file: string): string {
   return hashFileWithSize(file).hash
 }
@@ -162,6 +168,7 @@ function storeBookFiles(
   ensureDir(blobs)
   const hashes = new Set<string>()
 
+  /** 递归收集书籍目录中的文件条目。 */
   const walk = (relative: string): void => {
     let entries: fs.Dirent[]
     try {
@@ -249,10 +256,12 @@ export function collectBackupGarbage(dataDir: string): number {
   return removed
 }
 
+/** 返回备份压缩包对应的元数据路径。 */
 function metadataPath(archivePath: string): string {
   return `${archivePath}.json`
 }
 
+/** 读取元数据。 */
 function readMetadata(archivePath: string): BackupMetadata | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(metadataPath(archivePath), 'utf8')) as Partial<BackupMetadata>
@@ -273,6 +282,7 @@ function readMetadata(archivePath: string): BackupMetadata | null {
   }
 }
 
+/** 创建备份。 */
 export function createBackup(dataDir: string, kind: BackupKind = 'manual', label = ''): BackupInfo {
   const dir = backupsDir(dataDir)
   ensureDir(dir)
@@ -325,6 +335,7 @@ export function createBackup(dataDir: string, kind: BackupKind = 'manual', label
   }
 }
 
+/** 列出备份。 */
 export function listBackups(dataDir: string): BackupInfo[] {
   const dir = backupsDir(dataDir)
   if (!fs.existsSync(dir)) return []
@@ -350,6 +361,7 @@ export function listBackups(dataDir: string): BackupInfo[] {
   return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
+/** 校验备份 ID 并生成其归档路径。 */
 function archivePathFor(dataDir: string, id: string): string {
   if (!/^backup-[A-Za-z0-9-]+$/.test(id)) throw new Error('备份编号无效。')
   const target = path.join(backupsDir(dataDir), `${id}.zip`)
@@ -359,6 +371,7 @@ function archivePathFor(dataDir: string, id: string): string {
   return target
 }
 
+/** 导出备份。 */
 export function exportBackup(dataDir: string, id: string, destination: string): void {
   const archivePath = archivePathFor(dataDir, id)
   fs.mkdirSync(path.dirname(destination), { recursive: true })
@@ -427,6 +440,7 @@ export function ensureDailyBackup(dataDir: string): BackupInfo | null {
   }
 }
 
+/** 删除备份。 */
 export function deleteBackup(dataDir: string, id: string): void {
   const archivePath = archivePathFor(dataDir, id)
   fs.rmSync(archivePath, { force: true })
@@ -434,6 +448,7 @@ export function deleteBackup(dataDir: string, id: string): void {
   collectBackupGarbage(dataDir)
 }
 
+/** 清理自动备份。 */
 function pruneAutoBackups(dataDir: string): void {
   const autos = listBackups(dataDir).filter((item) => item.kind === 'auto')
   for (const item of autos.slice(AUTO_KEEP)) {
@@ -445,6 +460,7 @@ function pruneAutoBackups(dataDir: string): void {
   }
 }
 
+/** 解析并校验压缩包条目在暂存目录内的安全路径。 */
 function safeArchivePath(stagingDir: string, name: string): string {
   const target = path.resolve(stagingDir, ...name.split('/'))
   if (target !== stagingDir && !target.startsWith(`${stagingDir}${path.sep}`)) {
@@ -486,6 +502,7 @@ function rollbackRestore(dataDir: string, oldRoot: string): void {
   }
 }
 
+/** 查找待恢复的旧数据根目录。 */
 function findRestoreOldRoot(dataDir: string): string | null {
   let names: string[] = []
   try {
@@ -632,6 +649,7 @@ export function recoverCorruptDatabase(dataDir: string): {
   }
 }
 
+/** 恢复备份。 */
 export function restoreBackup(dataDir: string, id: string, options?: { safetyBackup?: boolean }): void {
   const archivePath = archivePathFor(dataDir, id)
   if (options?.safetyBackup) {

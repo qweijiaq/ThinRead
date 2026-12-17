@@ -27,6 +27,7 @@ function normalizeReadingPage(value: unknown): number | null {
   return Math.round(page)
 }
 
+/** 将数据库行转换为 OCR 作业对象。 */
 function mapOcrJob(row: {
   id: string
   file_name: string
@@ -57,6 +58,7 @@ function mapOcrJob(row: {
   }
 }
 
+/** 创建OCR作业。 */
 export function createOcrJob(input: {
   fileName: string
   filePath: string
@@ -75,6 +77,7 @@ export function createOcrJob(input: {
   return job
 }
 
+/** 更新OCR作业。 */
 export function updateOcrJob(
   id: string,
   patch: { status?: OcrJob['status']; current?: number; total?: number },
@@ -92,6 +95,7 @@ export function updateOcrJob(
     )
 }
 
+/** 获取OCR作业。 */
 export function getOcrJob(id: string): OcrJob | null {
   const row = database().prepare('SELECT * FROM ocr_jobs WHERE id = ?').get(id) as
     | Parameters<typeof mapOcrJob>[0]
@@ -99,6 +103,7 @@ export function getOcrJob(id: string): OcrJob | null {
   return row ? mapOcrJob(row) : null
 }
 
+/** 列出OCR作业。 */
 export function listOcrJobs(limit = 20): OcrJob[] {
   const rows = database()
     .prepare('SELECT * FROM ocr_jobs ORDER BY updated_at DESC LIMIT ?')
@@ -106,10 +111,12 @@ export function listOcrJobs(limit = 20): OcrJob[] {
   return rows.map(mapOcrJob)
 }
 
+/** 标记运行中的OCR作业已中断。 */
 export function markRunningOcrJobsInterrupted(): void {
   database().prepare("UPDATE ocr_jobs SET status = 'interrupted', updated_at = ? WHERE status = 'running'").run(new Date().toISOString())
 }
 
+/** 列出章节标记。 */
 export function listChapterMarks(chapterId: string): ReaderMark[] {
   const rows = database()
     .prepare('SELECT * FROM reader_marks WHERE chapter_id = ? ORDER BY created_at, rowid')
@@ -131,6 +138,7 @@ export function listChapterMarks(chapterId: string): ReaderMark[] {
   }))
 }
 
+/** 创建章节标记。 */
 export function createChapterMark(input: { chapterId: string; quote: string; style: ReaderMarkStyle }): ReaderMark {
   const quote = input.quote.replace(/\s+/g, ' ').trim()
   if (!quote) throw new Error('没有选中文字。')
@@ -149,6 +157,7 @@ export function createChapterMark(input: { chapterId: string; quote: string; sty
   return { id, bookId: chapter.book_id, chapterId: input.chapterId, quote, style, createdAt: now }
 }
 
+/** 删除章节标记。 */
 export function deleteChapterMark(id: string): void {
   database().prepare('DELETE FROM reader_marks WHERE id = ?').run(id)
 }
@@ -168,6 +177,7 @@ export interface BookmarkRecord {
   createdAt: string
 }
 
+/** 获取阅读位置。 */
 export function getReadingPosition(chapterId: string): ReadingPositionRecord | null {
   const row = database()
     .prepare('SELECT * FROM reading_positions WHERE chapter_id = ?')
@@ -192,6 +202,7 @@ export function getReadingPosition(chapterId: string): ReadingPositionRecord | n
   }
 }
 
+/** 保存阅读位置。 */
 export function saveReadingPosition(input: {
   bookId: string
   chapterId: string
@@ -255,6 +266,7 @@ const MAX_TOTAL_SECONDS = 1_000_000_000_000
 
 const BOOK_ID_PATTERN = /^[\w:.-]{1,128}$/
 
+/** 规范化阅读地图。 */
 function normalizeReadingMap(
   value: unknown,
   keyPattern?: RegExp,
@@ -384,6 +396,7 @@ export function recordReadingStats(day: string, seconds: number, bookId?: string
   })
 }
 
+/** 计算日期对应的 ISO 周键。 */
 function isoWeekKey(date: Date): string {
   const target = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
   const day = target.getUTCDay() || 7
@@ -393,6 +406,7 @@ function isoWeekKey(date: Date): string {
   return `${target.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
 }
 
+/** 迁移每周评审笔记。 */
 export function migrateWeeklyReviewNotes(): void {
   try {
     // 旧笔记迁移只需要跑一次；否则每次启动都要全表 LIKE 扫一遍 notes。
@@ -442,6 +456,7 @@ export function migrateWeeklyReviewNotes(): void {
   }
 }
 
+/** 保存每周评审。 */
 export function saveWeeklyReview(input: { week: string; title: string; content: string }): WeeklyReviewRecord {
   const week = input.week.trim()
   if (!/^\d{4}-W\d{2}$/.test(week)) throw new Error('周复盘周次无效。')
@@ -476,6 +491,7 @@ export function saveWeeklyReview(input: { week: string; title: string; content: 
   }
 }
 
+/** 列出每周回顾。 */
 export function listWeeklyReviews(limit = 200): WeeklyReviewRecord[] {
   const rows = database()
     .prepare('SELECT * FROM weekly_reviews ORDER BY updated_at DESC, created_at DESC LIMIT ?')
@@ -497,12 +513,14 @@ export function listWeeklyReviews(limit = 200): WeeklyReviewRecord[] {
   }))
 }
 
+/** 生成阅读计划的日期键。 */
 function readingPlanDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
 type ReadingPlanRow = { book_id: string; plan: string; created_at: string; updated_at: string }
 
+/** 解析并转换阅读计划数据库行。 */
 function mapReadingPlanRow(row: ReadingPlanRow): ReadingPlanRecord | null {
   try {
     const parsed = JSON.parse(row.plan) as {
@@ -546,6 +564,7 @@ export function getReadingPlan(bookId: string): ReadingPlanRecord | null {
   return row ? mapReadingPlanRow(row) : null
 }
 
+/** 列出阅读计划。 */
 export function listReadingPlans(): ReadingPlanRecord[] {
   const rows = database()
     .prepare('SELECT book_id, plan, created_at, updated_at FROM reading_plans ORDER BY updated_at DESC')
@@ -553,6 +572,7 @@ export function listReadingPlans(): ReadingPlanRecord[] {
   return rows.map(mapReadingPlanRow).filter((plan): plan is ReadingPlanRecord => plan !== null)
 }
 
+/** 保存阅读计划。 */
 export function saveReadingPlan(input: ReadingPlanInput): ReadingPlanRecord {
   if (!input || typeof input !== 'object') throw new Error('阅读计划参数无效。')
   const book = database().prepare('SELECT 1 AS ok FROM books WHERE id = ?').get(input.bookId)
@@ -602,6 +622,7 @@ export function saveReadingPlan(input: ReadingPlanInput): ReadingPlanRecord {
   return saved
 }
 
+/** 删除阅读计划。 */
 export function deleteReadingPlan(bookId: string): void {
   if (!bookId) return
   database().prepare('DELETE FROM reading_plans WHERE book_id = ?').run(bookId)
@@ -625,6 +646,7 @@ const BOOKMARK_SELECT = `SELECT b.id, b.book_id, b.chapter_id, c.title AS chapte
        FROM bookmarks b
        JOIN chapters c ON c.id = b.chapter_id`
 
+/** 将数据库行转换为书签对象。 */
 function mapBookmark(row: BookmarkRow): BookmarkRecord {
   return {
     id: row.id,
@@ -646,6 +668,7 @@ function getBookmark(id: string): BookmarkRecord | null {
   return row ? mapBookmark(row) : null
 }
 
+/** 列出书签。 */
 export function listBookmarks(bookId: string): BookmarkRecord[] {
   const rows = database()
     .prepare(`${BOOKMARK_SELECT} WHERE b.book_id = ? ORDER BY b.created_at DESC`)
@@ -653,6 +676,7 @@ export function listBookmarks(bookId: string): BookmarkRecord[] {
   return rows.map(mapBookmark)
 }
 
+/** 创建书签。 */
 export function createBookmark(input: {
   bookId: string
   chapterId: string
@@ -715,6 +739,7 @@ export function createBookmark(input: {
   return created
 }
 
+/** 删除书签。 */
 export function deleteBookmark(id: string): void {
   database().prepare('DELETE FROM bookmarks WHERE id = ?').run(id)
 }

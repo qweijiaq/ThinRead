@@ -48,6 +48,7 @@ interface SettingsGeneralSectionProps {
   onOpenManual(): void
 }
 
+/** 渲染设置通用区块组件。 */
 export function SettingsGeneralSection({
   settings,
   showAdvanced,

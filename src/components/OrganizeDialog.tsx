@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as R
 
 import { t, useLocale } from '../lib/i18n.js'
 import { messageOf } from '../lib/errors.js'
+import { formatCharCount } from '../lib/format-count.js'
 import { useDialogFocus } from '../lib/useDialogFocus.js'
 import { Checkbox } from './Checkbox.js'
 import { confirmDialog } from './ConfirmDialog.js'
@@ -57,10 +58,7 @@ interface OrganizeDialogProps {
   onOpenTrash(): void
 }
 
-function formatChars(chars: number): string {
-  return chars >= 10_000 ? `${(chars / 10_000).toFixed(1)}${t(' 万字')}` : `${chars}${t(' 字')}`
-}
-
+/** 渲染整理对话框组件。 */
 export function OrganizeDialog({
   open,
   chapters,
@@ -98,7 +96,7 @@ export function OrganizeDialog({
     }
   }, [])
 
-  // 「打开」那一刻用建议集合初始化；之后每次识别结果更新（点「✦ 识别无关章节」）只做合并：
+  // 「打开」那一刻用建议集合初始化；之后每次识别结果更新（点「识别无关章节」）只做合并：
   // 自动加上新判为隐藏的章节、撤回已不隐藏的自动项，用户手动勾过的一律不动。
   // 原来的写法依赖 `[open, suggestions]` 且直接 `setSelected(新集合)`，每点一次识别都会静默
   // 丢弃用户已经勾好的章节（#116）。
@@ -141,6 +139,7 @@ export function OrganizeDialog({
     onClose()
   }
 
+  /** 响应背景鼠标按下回调。 */
   function onBackdropMouseDown(event: ReactMouseEvent<HTMLDivElement>): void {
     // 只认落在遮罩自身的左键（右键/中键不该关窗）。
     if (event.button !== 0 || event.target !== event.currentTarget) return
@@ -152,6 +151,7 @@ export function OrganizeDialog({
   // 部分选中要能被读屏读出来：否则「全选」框在视觉和语义上都退化成「未选中」。
   const someSelected = !allSelected && ordered.some((chapter) => selected.has(chapter.id))
 
+  /** 切换状态。 */
   function toggle(chapterId: string): void {
     touchedRef.current.add(chapterId)
     setSelected((current) => {
@@ -162,6 +162,7 @@ export function OrganizeDialog({
     })
   }
 
+  /** 切换全部。 */
   function toggleAll(): void {
     for (const chapter of ordered) touchedRef.current.add(chapter.id)
     setSelected(allSelected ? new Set() : new Set(ordered.map((chapter) => chapter.id)))
@@ -185,6 +186,7 @@ export function OrganizeDialog({
     }
   }
 
+  /** 应用选中。 */
   async function applySelected(hidden: boolean): Promise<void> {
     if (selected.size === 0 || applying) return
     setApplying(true)
@@ -217,6 +219,7 @@ export function OrganizeDialog({
     }
   }
 
+  /** 删除选中。 */
   async function deleteSelected(): Promise<void> {
     if (selected.size === 0) return
     const confirmed = await confirmDialog({
@@ -272,7 +275,7 @@ export function OrganizeDialog({
 
         <div className="organize-toolbar">
           <Button type="button" className="ghost-button" onClick={onClassify} disabled={busy || applying}>
-            {busy ? t('识别中…') : t('✦ 识别无关章节')}
+            {busy ? t('识别中…') : t('识别无关章节')}
           </Button>
           <span className="organize-mode">
             {busy
@@ -332,7 +335,7 @@ export function OrganizeDialog({
                   <span className="organize-title">{chapter.title}</span>
                   <span className="organize-sub">
                     {chapter.isPart ? `${t('篇首')} · ` : chapter.partTitle ? `${chapter.partTitle} · ` : ''}
-                    {formatChars(chapter.chars)}
+                    {formatCharCount(chapter.chars)}
                     {suggestion ? (
                       <>
                         {' · '}

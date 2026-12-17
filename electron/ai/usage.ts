@@ -5,6 +5,7 @@ import { readTailText } from '../fs-tail.js'
 
 import type { AiModelPrice, AiModelPricing, AiUsageRow, AiUsageSummary } from '../../shared/types.js'
 import { normalizeModelPricingKey } from '../../shared/types.js'
+import { calendarStamp } from '../../shared/calendar-date.js'
 
 interface TraceLine {
   at?: string
@@ -38,12 +39,7 @@ function finitePrice(value: unknown): number {
   return Number.isFinite(price) && price > 0 ? price : 0
 }
 
-function dateKey(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${date.getFullYear()}-${month}-${day}`
-}
-
+/** 从追踪文件名中解析日期键。 */
 function traceDateKey(name: string): string | null {
   const match = name.match(/^(\d{4})(\d{2})(\d{2})\.jsonl$/)
   return match ? `${match[1]}-${match[2]}-${match[3]}` : null
@@ -58,7 +54,7 @@ function entryDayKey(value: unknown): string | null {
   if (value === null || value === undefined || value === '') return null
   const date = value instanceof Date ? value : new Date(value as string | number)
   if (Number.isNaN(date.getTime())) return null
-  return dateKey(date)
+  return calendarStamp(date)
 }
 
 /**
@@ -75,6 +71,7 @@ const MAX_TRACE_FILE_BYTES = 8 * 1024 * 1024
 const MAX_PARSE_CACHE_FILES = 400
 const parseCache = new Map<string, TraceLine[]>()
 
+/** 解析跟踪行。 */
 function parseTraceLines(file: string, name: string): TraceLine[] | null {
   let stat: fs.Stats
   try {
@@ -109,6 +106,7 @@ function parseTraceLines(file: string, name: string): TraceLine[] | null {
   return lines
 }
 
+/** 返回空的 AI 用量统计行。 */
 function emptyRow(): AiUsageRow {
   return {
     calls: 0,
@@ -136,6 +134,7 @@ function validPrice(price: unknown): AiModelPrice | null {
   return { inputPerMTokens: row.inputPerMTokens, outputPerMTokens: row.outputPerMTokens }
 }
 
+/** 查找指定模型的价格配置。 */
 export function priceOf(pricing: AiModelPricing, model: string, provider?: string): AiModelPrice | null {
   // OpenCode Go 是订阅制，不按 token 计费；只统计 token，不估算金额。
   if (provider === 'opencode-go' || provider === 'opendesign') return null
@@ -155,6 +154,7 @@ export function priceOf(pricing: AiModelPricing, model: string, provider?: strin
  */
 export type PriceLookupKind = 'priced' | 'subscription' | 'unknown'
 
+/** 按服务商与模型查找价格条目。 */
 export function lookupPrice(pricing: AiModelPricing, model: string, provider?: string): { kind: PriceLookupKind; price: AiModelPrice | null } {
   if (provider === 'opencode-go' || provider === 'opendesign') return { kind: 'subscription', price: null }
   const price = priceOf(pricing, model, provider)
@@ -204,13 +204,33 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
   today.setHours(0, 0, 0, 0)
   const start = new Date(today)
   start.setDate(start.getDate() - span + 1)
-  const startKey = dateKey(start)
-  const todayKey = dateKey(today)
+  const startKey = calendarStamp(start)
+  const todayKey = calendarStamp(today)
   const daysMap = new Map<string, AiUsageRow>()
   const models = new Map<string, AiUsageRow>()
   const steps = new Map<string, AiUsageRow>()
   /** 模型 → 是否所有可计费调用都命中不了价目（订阅制不算未知）。 */
   const modelPricing = new Map<string, { priced: boolean; unknown: boolean }>()
+  const lookupCache = new Map<string, { kind: PriceLookupKind; price: AiModelPrice | null }>()
+  /** 同一模型在日志里成百上千次出现时复用价格查找，避免反复线性扫描价目表键做归一化比较。 */
+  const lookupFor = (model: string, provider?: string): { kind: PriceLookupKind; price: AiModelPrice | null } => {
+    const key = `${provider ?? ''}\u0000${model}`
+    let hit = lookupCache.get(key)
+    if (!hit) {
+      hit = lookupPrice(pricing, model, provider)
+      lookupCache.set(key, hit)
+    }
+    return hit
+  }
+  /** 取或建汇总行：命中时直接改引用，不再多写一次 Map.set。 */
+  const rowFor = <K,>(map: Map<K, AiUsageRow>, key: K): AiUsageRow => {
+    let row = map.get(key)
+    if (!row) {
+      row = emptyRow()
+      map.set(key, row)
+    }
+    return row
+  }
   let totalCalls = 0
   let totalFailed = 0
   let totalTokens = 0
@@ -239,28 +259,25 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
       const day = entryDayKey(entry.at) ?? fileDay
       if (!day || day < startKey || day > todayKey) continue
       const model = entry.model?.trim() || '未知模型'
+      const step = entry.step?.trim() || 'unknown'
 
       // 本地缓存命中：不产生调用，只记录省下的 token 和估算金额。
       if (entry.cached) {
         const cachedTokens = countOf(entry.cachedTokens)
-        const price = priceOf(pricing, model, entry.provider)
+        const price = lookupFor(model, entry.provider).price
         const savings = price ? (cachedTokens / 1_000_000) * price.inputPerMTokens : 0
-        const dayRow = daysMap.get(day) ?? emptyRow()
+        const dayRow = rowFor(daysMap, day)
         dayRow.cacheHits += 1
         dayRow.cacheTokens += cachedTokens
         dayRow.cacheSavings += savings
-        daysMap.set(day, dayRow)
-        const modelRow = models.get(model) ?? emptyRow()
+        const modelRow = rowFor(models, model)
         modelRow.cacheHits += 1
         modelRow.cacheTokens += cachedTokens
         modelRow.cacheSavings += savings
-        models.set(model, modelRow)
-        const step = entry.step?.trim() || 'unknown'
-        const stepRow = steps.get(step) ?? emptyRow()
+        const stepRow = rowFor(steps, step)
         stepRow.cacheHits += 1
         stepRow.cacheTokens += cachedTokens
         stepRow.cacheSavings += savings
-        steps.set(step, stepRow)
         totalCacheHits += 1
         totalCacheTokens += cachedTokens
         totalCacheSavings += savings
@@ -273,15 +290,9 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
       // 所以这里的失败数必须算进去，否则用量页的失败数与失败率会明显偏低。
       if (entry.aggregate) {
         if (entry.ok === false) {
-          const failedDay = daysMap.get(day) ?? emptyRow()
-          failedDay.failed += 1
-          daysMap.set(day, failedDay)
-          const failedModel = models.get(model) ?? emptyRow()
-          failedModel.failed += 1
-          models.set(model, failedModel)
-          const failedStep = steps.get(entry.step?.trim() || 'unknown') ?? emptyRow()
-          failedStep.failed += 1
-          steps.set(entry.step?.trim() || 'unknown', failedStep)
+          rowFor(daysMap, day).failed += 1
+          rowFor(models, model).failed += 1
+          rowFor(steps, step).failed += 1
           totalFailed += 1
         }
         continue
@@ -292,7 +303,7 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
       const cacheReadTokens = countOf(entry.cacheReadTokens)
       const cacheWriteTokens = countOf(entry.cacheWriteTokens)
       const tokens = Math.max(0, countOf(entry.totalTokens) || inputTokens + outputTokens)
-      const lookup = lookupPrice(pricing, model, entry.provider)
+      const lookup = lookupFor(model, entry.provider)
       const price = lookup.price
       // 「未知计价」与订阅制分开统计：前者要提示用户补价目，后者本来就不按 token 计。
       const state = modelPricing.get(model) ?? { priced: false, unknown: false }
@@ -309,31 +320,27 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
         write: cacheWriteTokens,
       })
       const failed = entry.ok === false ? 1 : 0
-      const dayRow = daysMap.get(day) ?? emptyRow()
+      const dayRow = rowFor(daysMap, day)
       dayRow.calls += 1
       dayRow.failed += failed
       dayRow.tokens += tokens
       dayRow.inputTokens += inputTokens
       dayRow.outputTokens += outputTokens
       dayRow.cost += cost
-      daysMap.set(day, dayRow)
-      const modelRow = models.get(model) ?? emptyRow()
+      const modelRow = rowFor(models, model)
       modelRow.calls += 1
       modelRow.failed += failed
       modelRow.tokens += tokens
       modelRow.inputTokens += inputTokens
       modelRow.outputTokens += outputTokens
       modelRow.cost += cost
-      models.set(model, modelRow)
-      const step = entry.step?.trim() || 'unknown'
-      const stepRow = steps.get(step) ?? emptyRow()
+      const stepRow = rowFor(steps, step)
       stepRow.calls += 1
       stepRow.failed += failed
       stepRow.tokens += tokens
       stepRow.inputTokens += inputTokens
       stepRow.outputTokens += outputTokens
       stepRow.cost += cost
-      steps.set(step, stepRow)
       totalCalls += 1
       totalFailed += failed
       totalTokens += tokens
@@ -347,7 +354,7 @@ export function readAiUsage(dataDir: string, days = 30, pricing: AiModelPricing 
   for (let offset = 0; offset < span; offset++) {
     const date = new Date(start)
     date.setDate(start.getDate() + offset)
-    const key = dateKey(date)
+    const key = calendarStamp(date)
     daysOut.push({ date: key, ...(daysMap.get(key) ?? emptyRow()) })
   }
 

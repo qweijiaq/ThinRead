@@ -38,14 +38,17 @@ const VERDICT_FALLBACK = '已批改'
  */
 const RECEIPT_STEPS = ['lab-quiz', 'lab-quiz-check']
 
+/** 作为文本返回。 */
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+/** 作为判定结果返回。 */
 function asVerdict(value: unknown): LabAnswerCheck['verdict'] {
   return value === 'good' || value === 'partial' || value === 'off' ? value : 'off'
 }
 
+/** 规范化检查。 */
 function normalizeCheck(raw: unknown): LabAnswerCheck | null {
   if (!raw || typeof raw !== 'object') return null
   const row = raw as Record<string, unknown>
@@ -121,6 +124,7 @@ interface QuizDraft {
   content: string
 }
 
+/** 渲染实验台测验组件。 */
 export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): JSX.Element {
   const [quiz, setQuiz] = useState<LabQuizData | null>(null)
   const [answers, setAnswers] = useState<Record<number, string>>({})
@@ -237,6 +241,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
     }
   }, [])
 
+  /** 持久化数据。 */
   function persist(draft: QuizDraft): void {
     const task = draft.artifactId
       ? bridge.updateLabArtifact(draft.artifactId, { title: draft.title, content: draft.content }).then((updated) => {
@@ -305,6 +310,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
     [chapterId],
   )
 
+  /** 生成内容。 */
   async function generate(): Promise<void> {
     if (busy) return
     const scope = chapterId
@@ -364,6 +370,7 @@ export function LabQuiz({ chapterId, bookTitle, chapterTitle }: LabQuizProps): J
       .finally(() => setPreflightOpen(true))
   }
 
+  /** 提交并校验指定题目的测验答案。 */
   async function check(index: number): Promise<void> {
     const question = quiz?.questions[index]
     const answer = answers[index]?.trim()

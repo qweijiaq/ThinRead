@@ -25,10 +25,12 @@ const V2_ENDPOINT = 'https://readwise.io/api/v2/export/'
 const READER_LIST_ENDPOINT = 'https://readwise.io/api/v3/list/'
 const MAX_PAGES = 20
 
+/** 安全提取非空字符串值。 */
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : ''
 }
 
+/** 将 Readwise 书籍与摘录合并映射为高亮条目。 */
 function mapBooks(books: ReadwiseBook[], entries: HighlightEntry[]): void {
   for (const book of books) {
     const title = stringValue(book.title) || stringValue(book.readable_title)
@@ -81,6 +83,7 @@ interface ReaderList {
   nextPageCursor?: unknown
 }
 
+/** 规范化 Readwise Reader 标签列表。 */
 function readerTags(value: unknown): string[] {
   const values = Array.isArray(value)
     ? value
@@ -163,6 +166,7 @@ export function mapReaderDocuments(documents: ReaderDocument[], entries: Highlig
   }
 }
 
+/** 获取阅读器文档。 */
 async function fetchReaderDocuments(token: string): Promise<ReaderDocument[]> {
   const documents: ReaderDocument[] = []
   const seenIds = new Set<string>()
@@ -199,6 +203,7 @@ async function fetchReaderDocuments(token: string): Promise<ReaderDocument[]> {
   return documents
 }
 
+/** 获取JSON。 */
 async function fetchJson(url: string, token: string): Promise<unknown> {
   const response = await fetch(url, {
     headers: {
@@ -222,6 +227,7 @@ async function fetchJson(url: string, token: string): Promise<unknown> {
   }
 }
 
+/** 获取经典条目。 */
 async function fetchClassicEntries(token: string): Promise<HighlightEntry[]> {
   const entries: HighlightEntry[] = []
   let cursor = ''
@@ -236,12 +242,14 @@ async function fetchClassicEntries(token: string): Promise<HighlightEntry[]> {
   return entries
 }
 
+/** 获取阅读器条目。 */
 async function fetchReaderEntries(token: string): Promise<HighlightEntry[]> {
   const entries: HighlightEntry[] = []
   mapReaderDocuments(await fetchReaderDocuments(token), entries)
   return entries
 }
 
+/** 从错误对象中提取可读失败信息。 */
 function failureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   return message.replace(/^Readwise 同步失败：/, '')
@@ -267,6 +275,7 @@ function compatible(left: string, right: string): boolean {
   return a === b || a === '' || b === ''
 }
 
+/** 去除重复的高亮条目。 */
 function dedupeEntries(entries: HighlightEntry[]): HighlightEntry[] {
   const seen = new Set<string>()
   const result: HighlightEntry[] = []
@@ -295,6 +304,7 @@ function mergeHighlightSources(classic: HighlightEntry[], reader: HighlightEntry
     if (bucket) bucket.push(entry)
     else byContent.set(key, [entry])
   }
+  /** 判断两条高亮是否指向同一来源位置。 */
   const sameEntry = (candidate: HighlightEntry, entry: HighlightEntry): boolean =>
     compatible(candidate.author, entry.author) &&
     compatible(candidate.location, entry.location) &&

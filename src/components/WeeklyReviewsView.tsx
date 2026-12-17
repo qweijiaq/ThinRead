@@ -26,6 +26,7 @@ function reviewYear(item: WeeklyReviewRecord): string {
   return item.week.slice(0, 4) || item.updatedAt.slice(0, 4)
 }
 
+/** 渲染每周回顾视图组件。 */
 export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Element {
   useLocale()
   const [items, setItems] = useState<WeeklyReviewRecord[]>([])
@@ -77,6 +78,7 @@ export function WeeklyReviewsView({ onBack }: WeeklyReviewsViewProps): JSX.Eleme
     [],
   )
 
+  /** 复制评审。 */
   async function copyReview(item: WeeklyReviewRecord): Promise<void> {
     // 调用方是 `void copyReview(item)`：不接住 rejection 就是未处理的 Promise rejection，
     // 用户点了复制既没有「已复制」也没有任何提示（Storybook/测试里 `window.api` 缺失时同样如此）。

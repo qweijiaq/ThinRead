@@ -1,3 +1,4 @@
+import { bytesToBase64 } from './base64.js'
 import { t } from './i18n.js'
 import { Mp3Encoder } from '@breezystack/lamejs'
 
@@ -9,6 +10,7 @@ export interface AudioSegment {
 const MAX_DURATION_SECONDS = 45 * 60
 const TARGET_SAMPLE_RATE = 24_000
 
+/** 将 base64 字符串解码为字节数组。 */
 function base64ToBytes(base64: string): Uint8Array {
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)
@@ -33,6 +35,7 @@ function toPcm16(sample: number): number {
 export function encodeWav(samples: Float32Array, sampleRate: number): ArrayBuffer {
   const buffer = new ArrayBuffer(44 + samples.length * 2)
   const view = new DataView(buffer)
+  /** 写入数据。 */
   const write = (offset: number, value: string): void => {
     for (let index = 0; index < value.length; index++) view.setUint8(offset + index, value.charCodeAt(index))
   }
@@ -83,15 +86,6 @@ export function encodeMp3(samples: Float32Array, sampleRate: number, bitRate = 6
   return mp3
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const chunk = 0x8000
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk))
-  }
-  return btoa(binary)
-}
-
 /** 分片大小与 shared/ipc-schemas.ts 的 MAX_AUDIO_STAGE_CHUNK 保持一致：超限会被主进程校验拒绝。 */
 const STAGE_CHUNK_BYTES = 2_000_000
 
@@ -117,16 +111,20 @@ async function stageAudioBytes(bytes: Uint8Array, ext: 'wav' | 'mp3'): Promise<s
   return `staged:${token}:${ext}`
 }
 
+/** 将立体声音频混合为单声道。 */
 function toMono(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
+  if (buffer.numberOfChannels === 1) return buffer.getChannelData(0)
   const length = buffer.length
   const mono = new Float32Array(length)
+  const scale = 1 / buffer.numberOfChannels
   for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
     const data = buffer.getChannelData(channel)
-    for (let index = 0; index < length; index++) mono[index] += data[index]! / buffer.numberOfChannels
+    for (let index = 0; index < length; index++) mono[index] += data[index]! * scale
   }
   return mono
 }
 
+/** 将单声道音频重采样到目标采样率。 */
 async function resampleMono(
   mono: Float32Array<ArrayBuffer>,
   sourceRate: number,
@@ -169,6 +167,8 @@ export async function combineAudioSegments(
   const context = new AudioContextCtor()
   const parts: Float32Array[] = []
   let totalSamples = 0
+  // 句间静音不单独分配数组：合并后的整段本来就是零填充，只需在拼接时跳过分隔采样数。
+  const gapSamples = gapSeconds > 0 ? Math.round(gapSeconds * sampleRate) : 0
   try {
     for (const [index, segment] of segments.entries()) {
       // 逐段捕获：atob 遇到非法 base64、decodeAudioData 遇到损坏音频都会抛浏览器原生
@@ -187,12 +187,7 @@ export async function combineAudioSegments(
       }
       const mono = await resampleMono(toMono(decoded), decoded.sampleRate, sampleRate)
       parts.push(mono)
-      totalSamples += mono.length
-      if (gapSeconds > 0 && index < segments.length - 1) {
-        const silence = new Float32Array(Math.round(gapSeconds * sampleRate))
-        parts.push(silence)
-        totalSamples += silence.length
-      }
+      totalSamples += mono.length + (index < segments.length - 1 ? gapSamples : 0)
       if (totalSamples / sampleRate > MAX_DURATION_SECONDS) {
         throw new Error(`${t('音频超过 ')}${MAX_DURATION_SECONDS / 60}${t(' 分钟，建议按章节分开导出。')}`)
       }
@@ -206,9 +201,10 @@ export async function combineAudioSegments(
   }
   const merged = new Float32Array(totalSamples)
   let offset = 0
-  for (const part of parts) {
+  for (let index = 0; index < parts.length; index++) {
+    const part = parts[index]!
     merged.set(part, offset)
-    offset += part.length
+    offset += part.length + (index < parts.length - 1 ? gapSamples : 0)
   }
   const wav = encodeWav(merged, sampleRate)
   const mp3 = encodeMp3(merged, sampleRate)

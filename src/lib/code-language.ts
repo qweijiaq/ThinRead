@@ -61,6 +61,7 @@ const ALIASES: Record<string, string> = {
   plaintext: 'Text',
 }
 
+/** 规范化输入数据。 */
 function normalize(value: string): string {
   return value.trim().toLowerCase().replace(/^language-/, '').replace(/^lang-/, '')
 }
@@ -74,6 +75,7 @@ function aliasOf(key: string): string | null {
   return Object.prototype.hasOwnProperty.call(ALIASES, key) ? ALIASES[key]! : null
 }
 
+/** 从代码块 className 推断编程语言。 */
 export function languageFromClassName(className?: string | null): string | null {
   if (!className) return null
   for (const token of className.split(/\s+/)) {
@@ -95,12 +97,14 @@ function looksLikeJson(code: string): boolean {
   }
 }
 
+/** 判断内容是否类似HTML。 */
 function looksLikeHtml(code: string): boolean {
   if (/^<!doctype\s+html/i.test(code) || /^<html[\s>]/i.test(code)) return true
   const tags = code.match(/<\/?[a-z][\w:-]*(?:\s[^>]*)?>/gi) ?? []
   return tags.length >= 3 && /<\/(div|p|span|body|head|section|article|ul|table|a)>/i.test(code)
 }
 
+/** 判断内容是否类似CSS。 */
 function looksLikeCss(code: string): boolean {
   if (!/[{}]/.test(code)) return false
   // 拆成独立分支：`=>` 和 `class Foo {` 两侧都是非单词字符，原先共用的 `\b(...)\b`
@@ -114,6 +118,7 @@ function looksLikeCss(code: string): boolean {
   )
 }
 
+/** 判断内容是否类似SQL。 */
 function looksLikeSql(code: string): boolean {
   // 要求成对结构，而不是出现单个关键词：否则网页正文里的
   // “Select the passage to highlight.” 会被直接标成 SQL。
@@ -122,6 +127,7 @@ function looksLikeSql(code: string): boolean {
   )
 }
 
+/** 判断内容是否类似YAML。 */
 function looksLikeYaml(code: string): boolean {
   const lines = code
     .split('\n')
@@ -133,6 +139,7 @@ function looksLikeYaml(code: string): boolean {
   return (keyed >= 2 || (keyed >= 1 && listed >= 1)) && !/[{};]/.test(code)
 }
 
+/** 判断内容是否类似Python。 */
 function looksLikePython(code: string): boolean {
   return (
     /^\s*(def|class)\s+\w+.*:/m.test(code) ||
@@ -144,6 +151,7 @@ function looksLikePython(code: string): boolean {
   )
 }
 
+/** 判断内容是否类似 JavaScript。 */
 function looksLikeJavaScript(code: string): boolean {
   return (
     /^\s*(const|let|var)\s+[\w{[]/m.test(code) ||
@@ -170,6 +178,7 @@ function looksLikeTypeScript(code: string): boolean {
   )
 }
 
+/** 判断内容是否类似外壳。 */
 function looksLikeShell(code: string): boolean {
   return (
     /^#!\/(usr\/bin\/env\s+)?(ba|z|fi)?sh/m.test(code) ||
@@ -178,14 +187,17 @@ function looksLikeShell(code: string): boolean {
   )
 }
 
+/** 判断内容是否类似Go。 */
 function looksLikeGo(code: string): boolean {
   return /^\s*package\s+\w+/m.test(code) && /\bfunc\s+\w+/.test(code)
 }
 
+/** 判断内容是否类似Rust。 */
 function looksLikeRust(code: string): boolean {
   return /^\s*fn\s+\w+/m.test(code) || /\blet\s+mut\s+/.test(code) || /^\s*use\s+[\w:]+;/m.test(code)
 }
 
+/** 判断内容是否类似JVM。 */
 function looksLikeJvm(code: string): boolean {
   return (
     /^\s*(public\s+)?(class|interface|enum)\s+\w+/m.test(code) &&
@@ -193,6 +205,7 @@ function looksLikeJvm(code: string): boolean {
   )
 }
 
+/** 判断内容是否类似Kotlin。 */
 function looksLikeKotlin(code: string): boolean {
   // 必须命中 Kotlin 专有语法，不能只靠行首 `class 名称`：JS/TS 的
   // `class ReaderState { constructor(book) {...} }` 完全满足那个条件，会被标成 Kotlin。
@@ -204,14 +217,17 @@ function looksLikeKotlin(code: string): boolean {
   )
 }
 
+/** 判断内容是否类似Swift。 */
 function looksLikeSwift(code: string): boolean {
   return /^\s*(func|struct|class|enum)\s+\w+/m.test(code) && /\b(let|var)\s+\w+/.test(code)
 }
 
+/** 判断内容是否类似差异。 */
 function looksLikeDiff(code: string): boolean {
   return /^(diff --git|\+\+\+ |--- |@@ )/m.test(code)
 }
 
+/** 判断内容是否类似Docker。 */
 function looksLikeDocker(code: string): boolean {
   return /^\s*(FROM|RUN|COPY|WORKDIR|ENV|CMD|ENTRYPOINT)\s+/m.test(code)
 }
@@ -236,6 +252,7 @@ const CACHE_LIMIT = 32
 const SCOPE_LIMIT = 8
 const cache = new Map<string, Map<string, string | null>>()
 
+/** 检测代码语言。 */
 export function detectCodeLanguage(code: string, className?: string | null): string | null {
   const explicit = languageFromClassName(className)
   if (explicit) return explicit
@@ -261,6 +278,7 @@ export function detectCodeLanguage(code: string, className?: string | null): str
   return cached
 }
 
+/** 根据启发式规则检测代码块语言。 */
 function detect(code: string): string | null {
   const trimmed = code.trim()
   if (trimmed.length < 12) return null

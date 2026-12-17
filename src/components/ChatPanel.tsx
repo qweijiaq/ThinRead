@@ -51,6 +51,7 @@ function isValidTurn(value: unknown): value is Turn {
   })
 }
 
+/** 渲染对话面板组件。 */
 export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: ChatPanelProps): JSX.Element {
   useLocale()
   const [mode, setMode] = useState<ChatMode>('answer')
@@ -132,6 +133,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     // 会停留在开头几行，用户得手动拖滚动条（这是本组件最主要的交互路径）。
   }, [turns, busy, streamingAnswer])
 
+  /** 切换模式。 */
   async function switchMode(next: ChatMode): Promise<void> {
     if (next === mode || busy) return
     if (turns.length > 0) {
@@ -156,6 +158,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     // 第一次新提问才会写档（saveTurns 走 update），届时覆盖的是同一份记录。
   }
 
+  /** 保存对话轮次。 */
   function saveTurns(finalTurns: Turn[], chatMode: ChatMode): void {
     if (!chapter) return
     const content = JSON.stringify({ turns: finalTurns, mode: chatMode })
@@ -181,6 +184,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     })
   }
 
+  /** 发送用户问题并请求当前章节的对话回复。 */
   async function ask(question: string): Promise<void> {
     if (!chapter || busy) return
     const text = question.trim()
@@ -217,6 +221,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     }
   }
 
+  /** 重新生成最后一轮助手回复。 */
   async function regenerateLast(): Promise<void> {
     if (!chapter || busy) return
     let lastUser = -1
@@ -259,6 +264,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
     }
   }
 
+  /** 保存当前编辑的对话轮次。 */
   async function save(index: number, turn: Turn): Promise<void> {
     const citations = turn.citations?.length
       ? `\n\n${t('原文依据：')}\n${turn.citations.map((item) => `“${item.quote}”`).join('\n')}`
@@ -279,10 +285,10 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
           <p>{bookTitle ? `${bookTitle} · ` : ''}{chapter?.title ?? t('选择一章开始')}</p>
         </div>
         <div className="qa-modes" role="group" aria-label={t('问答模式')}>
-          <Button type="button" className={mode === 'answer' ? 'active' : ''} onClick={() => void switchMode('answer')} disabled={busy}>
+          <Button type="button" className={mode === 'answer' ? 'active' : ''} aria-pressed={mode === 'answer'} onClick={() => void switchMode('answer')} disabled={busy}>
             {t('问答')}
           </Button>
-          <Button type="button" className={mode === 'socratic' ? 'active' : ''} onClick={() => void switchMode('socratic')} disabled={busy}>
+          <Button type="button" className={mode === 'socratic' ? 'active' : ''} aria-pressed={mode === 'socratic'} onClick={() => void switchMode('socratic')} disabled={busy}>
             {t('考考我')}
           </Button>
         </div>
@@ -355,7 +361,7 @@ export function ChatPanel({ chapter, bookTitle, seed, onJumpQuote, onSave }: Cha
         {busy ? (
           <div className="qa-turn assistant">
             <span className="qa-role">{mode === 'socratic' ? t('教练') : t('页边')}</span>
-            <div className={`qa-bubble${streamingAnswer ? '' : ' qa-thinking'}`}>
+            <div className={`qa-bubble${streamingAnswer ? ' is-streaming' : ' qa-thinking'}`}>
               {streamingAnswer ? <Markdown text={streamingAnswer} /> : <span className="spinner" />}
               {streamingAnswer ? null : t('正在读这一章…')}
             </div>

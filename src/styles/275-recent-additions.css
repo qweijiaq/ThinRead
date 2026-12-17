@@ -153,67 +153,6 @@
   }
 }
 
-/* ─── 阅读器骨架：按真实章节头/段落结构占位 ─────────────── */
-
-.reader-skeleton {
-  padding-top: 6px;
-}
-
-.skeleton-chapter-kicker {
-  width: 26%;
-  height: 10px;
-  margin-bottom: 16px;
-}
-
-.skeleton-chapter-title {
-  width: 68%;
-  height: 34px;
-  margin: 0 0 14px;
-  border-radius: 7px;
-  background: linear-gradient(90deg, var(--paper-3), var(--white), var(--paper-3));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite linear;
-}
-
-.skeleton-chapter-meta {
-  display: flex;
-  gap: 14px;
-  margin-bottom: 26px;
-}
-
-.skeleton-chapter-meta span {
-  width: 56px;
-  height: 10px;
-  border-radius: 999px;
-  background: var(--paper-3);
-}
-
-.skeleton-chapter-rule {
-  height: 1px;
-  margin-bottom: 30px;
-  background: var(--line);
-}
-
-.skeleton-line.skeleton-para {
-  height: 13px;
-  margin-bottom: 18px;
-}
-
-.skeleton-line.skeleton-para-short {
-  width: 64%;
-  margin-bottom: 30px;
-}
-
-.skeleton-chapter-subhead {
-  width: 34%;
-  height: 22px;
-  margin: 10px 0 22px;
-  border-radius: 6px;
-  background: linear-gradient(90deg, var(--paper-3), var(--white), var(--paper-3));
-  background-size: 200% 100%;
-  animation: shimmer 1.4s infinite linear;
-}
-
 /* ─── 笔记批量配色状态 ───────────────────────────────────── */
 
 .notes-color-auto:disabled {

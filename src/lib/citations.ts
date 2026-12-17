@@ -45,14 +45,17 @@ function toMeta(input: CitationInput): CitationMeta {
   }
 }
 
+/** 生成 APA 格式引用文本。 */
 export function apaCitation(input: CitationInput): string {
   return formatCitation('apa', toMeta(input)).trimEnd()
 }
 
+/** 生成 BibTeX 格式引用文本。 */
 export function bibtexCitation(input: CitationInput): string {
   return formatCitation('bibtex', toMeta(input))
 }
 
+/** 生成 RIS 格式引用文本。 */
 export function risCitation(input: CitationInput): string {
   return formatCitation('ris', toMeta(input))
 }
