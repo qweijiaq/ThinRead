@@ -15,7 +15,7 @@ import type {
   TextImportInput,
 } from '../shared/types.js'
 import { judgeChapter, shouldAutoHideChapter } from './ai/classify.js'
-import { appendChapter, createNote, createNotes, deleteBook as deleteBookRow, getBookSummary, getChapters, insertBook, insertBookAsync, listBooks } from './db.js'
+import { appendChapter, createNote, createNotes, deleteBook as deleteBookRow, getBookSummary, getChapters, getHighlightBodies, insertBook, insertBookAsync, listBooks } from './db.js'
 import type { NewChapter } from './db.js'
 import { sanitizeChapterHtml } from './html.js'
 import { parseDocx, parseHtmlDocument, parseMarkdownDocument } from './parsers/document.js'
@@ -76,7 +76,7 @@ export function listBooksMissingOriginalFile(
   for (const book of listBooks()) {
     if (book.format !== 'text') continue
     const dir = path.join(dataDir, 'books', book.id)
-    // `.txt` 输入本身就是纯文本，「原始文件」就等于 source.txt，不算缺失。
+    // source.txt 可能是过滤后的正文，不能单凭它判断原件是否存在。
     const hasOriginal = TEXT_DOCUMENT_ORIGINAL_EXTENSIONS.some((extension) => {
       try {
         return fsSync.statSync(path.join(dir, `source${extension}`)).isFile()
@@ -90,7 +90,7 @@ export function listBooksMissingOriginalFile(
 }
 
 /** 文本类格式在导入时保留的原始文件（与 `source.txt` 同目录）。老数据没有，返回 null。 */
-const TEXT_DOCUMENT_ORIGINAL_EXTENSIONS = ['.docx', '.html', '.htm', '.md', '.markdown'] as const
+const TEXT_DOCUMENT_ORIGINAL_EXTENSIONS = ['.docx', '.html', '.htm', '.md', '.markdown', '.original.txt'] as const
 
 /** 查找已保存文本类文档的原始文件。 */
 async function findTextDocumentOriginal(
@@ -212,12 +212,9 @@ export async function importBookFile(
     // 文本类格式原来只存「归一化后的正文」，原始 docx/html 被丢弃：表格结构、图片、脚注
     // 一旦丢掉就再也拿不回来（reparse 只能对着纯文本重切章节）。
     // 现在两份都留：`source.<ext>` 是原始文件（可复现、可供「重新解析」按原格式重跑），
-    // `source.txt` 是抽取后的正文（阅读、检索、字数统计都用它）。`.txt` 输入本身就是纯文本，
-    // 两份相同，只写一次。
-    const originalPath = path.join(bookDir, `source${extension}`)
-    if (path.resolve(originalPath) !== path.resolve(storedPath)) {
-      await fs.copyFile(sourcePath, originalPath)
-    }
+    // TXT 也会被分章、过滤参考文献，重新解析需要保留未经处理的原始字节。
+    const originalPath = path.join(bookDir, extension === '.txt' ? 'source.original.txt' : `source${extension}`)
+    await fs.writeFile(originalPath, buffer)
     await fs.writeFile(storedPath, sourceText, 'utf8')
   }
   try {
@@ -457,31 +454,34 @@ export async function importHighlightEntries(
     return drafts.length
   }
 
-  /** 将一组高亮摘录组装为笔记正文。 */
-  const bodyFor = (group: (typeof groups)[number]): string =>
-    group.entries
-      .map((entry, index) => {
-        const parts = [`## 划线 ${index + 1}`]
-        if (entry.location) parts.push(`位置：${entry.location}`)
-        const notes = noteBody(entry)
-        parts.push(entry.text || notes)
-        if (entry.text && notes) parts.push(`笔记：${notes}`)
-        return parts.join('\n\n')
-      })
-      .join('\n\n')
+  // 沿用已有摘录格式，旧书无需重导。位置和备注参与比较，不能只按引文去重。
+  const entryBody = (entry: HighlightEntry): string => {
+    const parts: string[] = []
+    if (entry.location) parts.push(`位置：${entry.location}`)
+    const notes = noteBody(entry)
+    parts.push(entry.text || notes)
+    if (entry.text && notes) parts.push(`笔记：${notes}`)
+    return parts.join('\n\n').trim()
+  }
 
   for (const group of groups) {
-    const body = bodyFor(group)
     const existing = findExisting(group.title, group.author)
+    let pending = group.entries
     if (existing) {
-      try {
-        const chapterId = appendChapter(existing.id, { title: '划线摘录', text: body, html: null })
-        highlights += addNotes(existing.id, chapterId, group.entries)
-        const summary = getBookSummary(existing.id)
-        if (summary) books.push(summary)
-      } catch (error) {
-        throw error
+      const known = new Set<string>()
+      for (const text of getHighlightBodies(existing.id)) {
+        for (const block of text.split(/^## 划线 \d+\r?\n/gm).slice(1)) known.add(block.trim())
       }
+      pending = pending.filter(entry => !known.has(entryBody(entry)))
+    }
+    const body = pending.map((entry, i) => `## 划线 ${i + 1}\n\n${entryBody(entry)}`).join('\n\n')
+    if (existing) {
+      if (pending.length) {
+        const chapterId = appendChapter(existing.id, { title: '划线摘录', text: body, html: null })
+        highlights += addNotes(existing.id, chapterId, pending)
+      }
+      const summary = getBookSummary(existing.id)
+      if (summary) books.push(summary)
       continue
     }
 

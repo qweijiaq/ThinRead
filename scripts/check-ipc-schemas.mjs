@@ -35,6 +35,7 @@ const toRelative = (target) => path.relative(root, target).split(path.sep).join(
 const errors = []
 const unvalidated = []
 const validated = []
+const registered = new Map()
 const allowlistEntries = []
 
 /** channel -> 渲染层 invoke 时随 channel 之后传入的实参个数；`Infinity` 表示存在展开实参。 */
@@ -227,6 +228,11 @@ function checkFile(file) {
         report('channel 必须是字符串字面量或同文件的字符串常量')
         return
       }
+      const previous = registered.get(channel)
+      const { line } = sourceFile.getLineAndCharacterOfPosition(channelNode.getStart(sourceFile))
+      const location = `${toRelative(file)}:${line + 1}`
+      if (previous) errors.push(`${location} 重复注册 ${channel}，首次注册在 ${previous}`)
+      else registered.set(channel, location)
       let handler = null
       if (ts.isFunctionLike(handlerNode)) handler = handlerNode
       else if (ts.isIdentifier(handlerNode)) handler = fnNodes.get(handlerNode.text) ?? null
@@ -234,7 +240,6 @@ function checkFile(file) {
         report(`通道 ${channel} 的 handler 必须是内联函数或同文件可静态解析的函数`)
         return
       }
-      const { line } = sourceFile.getLineAndCharacterOfPosition(channelNode.getStart(sourceFile))
       if (hasParserCall(handler)) {
         validated.push(channel)
       } else if (isEventOnlySignature(handler) && (invokeArity.get(channel) ?? 0) === 0) {

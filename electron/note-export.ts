@@ -121,14 +121,14 @@ export function exportNotesMarkdown(directory: string, filter: LibraryFilter = {
         [note.bookTitle, note.chapterTitle, note.title].filter(Boolean).join(' - '),
       )
       let file = `${base}.md`
-      let key = file.toLowerCase()
+      let key = file.normalize('NFC').toLowerCase()
       let suffix = 2
       while (used.has(key)) {
         file = `${base} (${suffix++}).md`
-        key = file.toLowerCase()
+        key = file.normalize('NFC').toLowerCase()
       }
       used.add(key)
-      fs.writeFileSync(path.join(root, file), noteMarkdown(note, authors.get(note.bookId) ?? ''), 'utf8')
+      fs.writeFileSync(path.join(root, file), noteMarkdown(note, authors.get(note.bookId) ?? ''), { flag: 'wx' })
       files.push({ file, title: note.title })
       written += 1
     }

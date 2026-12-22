@@ -68,7 +68,7 @@ interface ReaderProps {
   bookTranslationProgress: BookTranslationProgress | null
   onTranslateBook(): void
   marks: ReaderMark[]
-  onCreateMark(style: ReaderMarkStyle, text: string): void
+  onCreateMark(style: ReaderMarkStyle, text: string, startOffset?: number): void
   onClearMarks(ids: string[]): void
   onOpenFormat(): void
   onOpenEcho(echo: RelatedNote): void
@@ -179,7 +179,7 @@ export function Reader({
   const pendingRatioRef = useRef<number | null>(null)
   const restoringRef = useRef(false)
   const [selection, setSelection] = useState<string>('')
-  const [toolbar, setToolbar] = useState<{ x: number; y: number } | null>(null)
+  const [toolbar, setToolbar] = useState<{ x: number; y: number; startOffset: number } | null>(null)
   const [echoOpen, setEchoOpen] = useState(false)
   const [pdfOpen, setPdfOpen] = useState(false)
   const [linkCopied, setLinkCopied] = useState(false)
@@ -461,9 +461,13 @@ export function Reader({
     if (selected.length < 4) return []
     return marks.filter((mark) => {
       const quote = mark.quote.replace(/\s+/g, '')
+      if (mark.startOffset != null && toolbar) {
+        const delta = toolbar.startOffset - mark.startOffset
+        return delta >= 0 ? quote.startsWith(selected, delta) : selected.startsWith(quote, -delta)
+      }
       return quote.includes(selected) || selected.includes(quote)
     })
-  }, [marks, selection])
+  }, [marks, selection, toolbar])
 
   useEffect(() => {
     setSelection('')
@@ -766,7 +770,7 @@ export function Reader({
     const index = marks.length > 0 ? buildQuoteIndex(root) : null
     const cache = new Map<string, Range | null>()
     for (const mark of marks) {
-      const key = mark.quote
+      const key = `${mark.startOffset ?? 'legacy'}:${mark.quote}`
       let range: Range | null
       if (cache.has(key)) {
         // 多条标注共用同一段引文时只查一次；`Range` 会被 Highlight 持有，
@@ -776,7 +780,7 @@ export function Reader({
       } else if (!index) {
         range = null
       } else {
-        range = findQuoteInIndex(index, key)
+        range = findQuoteInIndex(index, mark.quote, mark.startOffset)
         cache.set(key, range)
       }
       if (!range) continue
@@ -999,7 +1003,11 @@ export function Reader({
     // 「可用的最大半宽」收敛，再用 min/max 夹住中心点（见 #58）。
     const halfWidth = Math.min(TOOLBAR_HALF_WIDTH, Math.max(0, window.innerWidth / 2 - TOOLBAR_EDGE_PADDING))
     const center = rect.left + rect.width / 2
+    const prefix = document.createRange()
+    prefix.selectNodeContents(containerRef.current)
+    prefix.setEnd(range.startContainer, range.startOffset)
     setToolbar({
+      startOffset: prefix.toString().replace(/\s+/g, '').length,
       x: Math.min(Math.max(center, halfWidth), Math.max(halfWidth, window.innerWidth - halfWidth)),
       y: Math.max(TOOLBAR_TOP_PADDING, rect.top - 10),
     })

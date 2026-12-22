@@ -69,7 +69,8 @@ export function splitTextIntoChapters(
   /** 将当前行收尾为一个章节并校验长度。 */
   const flush = (): void => {
     const content = body.join('\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
-    if (content.length < 20) return
+    // 中间短段会并入下一章，末尾没有下一章可接收，必须保留。
+    if (!content) return
     chapters.push({ title, text: content, html: null })
   }
 

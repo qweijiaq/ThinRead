@@ -226,6 +226,7 @@ export interface ChapterRow {
 }
 
 export interface ChapterMarkRow {
+  start_offset?: number | null
   id: string
   book_id: string
   chapter_id: string
@@ -649,6 +650,15 @@ export function listTranslatedChapterIds(bookId: string): Set<string> {
   return new Set(rows.map((row) => row.id))
 }
 
+/** 只读取关联了划线笔记的摘录，避免合并时加载整本书。 */
+export function getHighlightBodies(bookId: string): string[] {
+  const rows = database().prepare(`
+    SELECT text FROM chapters WHERE book_id = ? AND title = '划线摘录'
+      AND id IN (SELECT chapter_id FROM notes WHERE book_id = ? AND kind = 'highlight')
+  `).all(bookId, bookId)
+  return rows.map(row => String(row.text))
+}
+
 /** 获取章节。 */
 export function getChapter(chapterId: string): ChapterContent {
   const row = database().prepare('SELECT * FROM chapters WHERE id = ?').get(chapterId) as unknown as
@@ -788,7 +798,7 @@ function* replaceBookChapterSteps(
   // delete FROM chapters 会按外键级联删掉划线/书签/阅读位置，重建后要靠这些快照按引用原文回挂。
   const oldMarks = conn
     .prepare(
-      `SELECT m.id, m.quote, m.style, m.created_at, c.title AS chapter_title
+      `SELECT m.id, m.quote, m.style, m.start_offset, m.created_at, c.title AS chapter_title
        FROM reader_marks m LEFT JOIN chapters c ON c.id = m.chapter_id
        WHERE m.book_id = ?`,
     )
@@ -796,6 +806,7 @@ function* replaceBookChapterSteps(
     id: string
     quote: string
     style: string
+    start_offset: number | null
     created_at: string
     chapter_title: string | null
   }>
@@ -849,7 +860,7 @@ function* replaceBookChapterSteps(
   // 语句编译一次就够：原来每条笔记/划线/书签都在循环里重新 prepare 同一条 SQL。
   const setNoteChapter = conn.prepare('UPDATE notes SET chapter_id = ? WHERE id = ?')
   const insertMark = conn.prepare(
-    'INSERT OR REPLACE INTO reader_marks (id, book_id, chapter_id, quote, style, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO reader_marks (id, book_id, chapter_id, quote, style, created_at, start_offset) VALUES (?, ?, ?, ?, ?, ?, ?)',
   )
   const insertBookmark = conn.prepare(
     `INSERT OR REPLACE INTO bookmarks
@@ -916,7 +927,7 @@ function* replaceBookChapterSteps(
       const targetId = resolveChapter(mark.quote, mark.chapter_title)
       // 找不到对应位置就别硬挂到别的章上。
       if (!targetId) continue
-      insertMark.run(mark.id, bookId, targetId, mark.quote, mark.style, mark.created_at)
+      insertMark.run(mark.id, bookId, targetId, mark.quote, mark.style, mark.created_at, mark.start_offset ?? null)
     }
     for (const bookmark of oldBookmarks) {
       const targetId = resolveChapter(bookmark.quote, bookmark.chapter_title)

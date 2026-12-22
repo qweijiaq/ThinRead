@@ -127,14 +127,21 @@ export function buildQuoteIndex(root: HTMLElement): QuoteIndex {
   return { normalized: chunks.join(''), points }
 }
 
-/** 在引用索引中定位指定引文范围。 */
-export function findQuoteInIndex(index: QuoteIndex, quote: string): Range | null {
-  const needle = quote.replace(/\s+/g, '').toLowerCase().slice(0, 40)
-  if (needle.length < 4) return null
-  const at = index.normalized.indexOf(needle)
-  if (at < 0) return null
-  const start = index.points[at]
-  const end = index.points[at + needle.length - 1]
+/** 有位置时先核对原文。旧标记或正文变化时按完整引文查找。 */
+export function quoteBounds(normalized: string, quote: string, startOffset?: number): [number, number] | null {
+  const needle = quote.replace(/\s+/g, '').toLowerCase()
+  if (!needle) return null
+  const at = startOffset != null && normalized.startsWith(needle, startOffset)
+    ? startOffset
+    : normalized.indexOf(needle)
+  return at < 0 ? null : [at, at + needle.length]
+}
+
+export function findQuoteInIndex(index: QuoteIndex, quote: string, startOffset?: number): Range | null {
+  const bounds = quoteBounds(index.normalized, quote, startOffset)
+  if (!bounds) return null
+  const start = index.points[bounds[0]]
+  const end = index.points[bounds[1] - 1]
   if (!start || !end) return null
   const range = document.createRange()
   range.setStart(start.node, start.offset)
@@ -144,6 +151,7 @@ export function findQuoteInIndex(index: QuoteIndex, quote: string): Range | null
 
 /** 单次查找（跳转定位等一次性场景）：建索引的开销无法摊薄，直接走一遍。 */
 export function findQuoteRange(root: HTMLElement, quote: string): Range | null {
-  return findQuoteInIndex(buildQuoteIndex(root), quote)
+  const prefix = quote.replace(/\s+/g, '').slice(0, 40)
+  return prefix.length < 4 ? null : findQuoteInIndex(buildQuoteIndex(root), prefix)
 }
 

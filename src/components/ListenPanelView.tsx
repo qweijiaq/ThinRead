@@ -37,7 +37,7 @@ import {
 
 export type { PodcastTurnRange } from '../lib/listen-utils.js'
 /** 渲染听读面板视图组件。 */
-export function ListenPanelView(vm: Record<string, any>): JSX.Element {
+export function ListenPanelView({ vm }: { vm: Record<string, any> }): JSX.Element {
   const { aName, activeTitle, anchorId, audioLoading, audioSaved, bName, bookAudioBusy, cancelFullAudio, changeVoice, configured, currentRef, demo, dialogRef, dialogue, draft, editing, epIndex, episodes, error, exportProgress, exportRunAudio, exporting, fullAudioBase64, fullAudioDuration, fullAudioMp3Base64, fullAudioUrl, gapSeconds, generateBookPodcastAudio, generateFullAudio, index, jump, linkPublicationFile, model, notice, onClose, onPodcastWholeBook, overlayClose, paused, playing, podcastCtx, prefetch, qwenConfigured, regenBusy, regenerateTurn, saveDraft, saveFullAudio, saveFullAudioMp3, segments, setDraft, setEditing, setEpIndex, setGapSeconds, setMinimized, setNotice, setPrefetch, setSleepMinutes, setSpeed, sleepMinutes, speed, startEditing, systemAvailable, toggle, truncated, ttsStatus, voiceA, voiceB, voiceOptions } = vm
   return (
     <div className="listen-backdrop" {...overlayClose}>

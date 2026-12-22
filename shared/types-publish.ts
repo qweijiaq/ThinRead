@@ -526,7 +526,7 @@ export interface ReadingApi {
   setProgress(bookId: string, chapterId: string): Promise<void>
   getBookCover(bookId: string): Promise<string | null>
   listChapterMarks(chapterId: string): Promise<ReaderMark[]>
-  createChapterMark(input: { chapterId: string; quote: string; style: ReaderMarkStyle }): Promise<ReaderMark>
+  createChapterMark(input: { chapterId: string; quote: string; style: ReaderMarkStyle; startOffset?: number }): Promise<ReaderMark>
   deleteChapterMark(id: string): Promise<void>
   classifyChapters(bookId: string): Promise<ClassifyResult>
   applyChapterFlags(flags: ChapterFlag[]): Promise<void>

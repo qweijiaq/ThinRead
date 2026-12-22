@@ -322,7 +322,7 @@ const api: ReadingApi = {
   setProgress: (bookId, chapterId) => ipcRenderer.invoke('books:progress', bookId, chapterId) as Promise<void>,
   getBookCover: (bookId: string) => ipcRenderer.invoke('books:cover', bookId) as Promise<string | null>,
   listChapterMarks: (chapterId: string) => ipcRenderer.invoke('marks:list', chapterId) as Promise<ReaderMark[]>,
-  createChapterMark: (input: { chapterId: string; quote: string; style: ReaderMarkStyle }) =>
+  createChapterMark: (input: { chapterId: string; quote: string; style: ReaderMarkStyle; startOffset?: number }) =>
     ipcRenderer.invoke('marks:create', input) as Promise<ReaderMark>,
   deleteChapterMark: (id: string) => ipcRenderer.invoke('marks:delete', id) as Promise<void>,
   classifyChapters: (bookId) => ipcRenderer.invoke('chapters:classify', bookId) as Promise<ClassifyResult>,

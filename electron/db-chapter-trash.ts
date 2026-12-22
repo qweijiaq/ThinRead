@@ -274,8 +274,8 @@ export function restoreTrashedChapter(chapterId: string): ChapterContent | null 
     }
     for (const mark of payload.marks ?? []) {
       conn
-        .prepare('INSERT OR REPLACE INTO reader_marks (id, book_id, chapter_id, quote, style, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(mark.id, row.book_id, chapter.id, mark.quote, mark.style, mark.created_at)
+        .prepare('INSERT OR REPLACE INTO reader_marks (id, book_id, chapter_id, quote, style, created_at, start_offset) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(mark.id, row.book_id, chapter.id, mark.quote, mark.style, mark.created_at, mark.start_offset ?? null)
     }
     for (const bookmark of payload.bookmarks ?? []) {
       conn

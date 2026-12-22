@@ -379,3 +379,15 @@ export function registerIpc(): void {
   assert.equal(stale.status, 1)
   assert.match(stale.stderr, /ghost:channel/)
 })
+
+test('checker rejects a second registration even when both handlers are valid', () => {
+  const result = runChecker({
+    'electron/ipc.ts': `import { ipcMain } from 'electron'
+ipcMain.handle('app:save-text-file', () => true)
+ipcMain.handle('app:save-text-file', () => true)
+`,
+    'electron/preload.ts': EMPTY_PRELOAD,
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /重复注册 app:save-text-file/)
+})

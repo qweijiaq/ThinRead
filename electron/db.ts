@@ -279,7 +279,7 @@ export function initDatabase(dataDir: string): void {
   }
 }
 
-export const SCHEMA_VERSION = 12
+export const SCHEMA_VERSION = 13
 
 interface SchemaMigration {
   version: number
@@ -491,6 +491,15 @@ const MIGRATIONS: SchemaMigration[] = [
       )
       if (!columns.has('series_no')) conn.exec('ALTER TABLE lab_artifact_versions ADD COLUMN series_no INTEGER')
       if (!columns.has('series_date')) conn.exec('ALTER TABLE lab_artifact_versions ADD COLUMN series_date TEXT')
+    },
+  },
+  {
+    version: 13,
+    run(conn) {
+      const columns = conn.prepare('PRAGMA table_info(reader_marks)').all()
+      if (!columns.some(row => row.name === 'start_offset')) {
+        conn.exec('ALTER TABLE reader_marks ADD COLUMN start_offset INTEGER')
+      }
     },
   },
 ]

@@ -14,6 +14,7 @@ import {
   encodeNoteVector,
   getChapters,
   getEmbeddingRevision,
+  getSchemaVersion,
   initDatabase,
   insertBook,
   listMapNotes,
@@ -68,9 +69,8 @@ test('migration turns TEXT JSON embedding vectors into little-endian Float32Arra
     legacy.close()
 
     initDatabase(dir)
+    assert.equal(getSchemaVersion(), SCHEMA_VERSION)
     closeDatabase()
-
-    assert.equal(SCHEMA_VERSION, 12)
     const migrated = embeddingStorage(dbFile, note.id)
     assert.equal(migrated.storage, 'blob')
     const decoded = decodeNoteVector(migrated.raw as Uint8Array)
@@ -185,7 +185,7 @@ test('vector cache still understands un-migrated TEXT JSON rows and garbage', ()
     conn.close()
 
     initDatabase(dir)
-    // 版本仍是当前 SCHEMA_VERSION=12（不会再触发迁移）：这两行模拟「外部工具/同步通道写进来的未转换旧形态」，
+    // 版本仍是当前 SCHEMA_VERSION（不会再触发迁移）：这两行模拟「外部工具/同步通道写进来的未转换旧形态」，
     // 验证读路径对 TEXT JSON 的兼容——good 解析成 Float32Array，broken 归 null 不炸检索。
     const verify = new DatabaseSync(dbFile)
     const stillText = verify

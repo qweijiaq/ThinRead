@@ -126,6 +126,7 @@ export function listChapterMarks(chapterId: string): ReaderMark[] {
     chapter_id: string
     quote: string
     style: ReaderMarkStyle
+    start_offset: number | null
     created_at: string
   }>
   return rows.map((row) => ({
@@ -134,12 +135,13 @@ export function listChapterMarks(chapterId: string): ReaderMark[] {
     chapterId: row.chapter_id,
     quote: row.quote,
     style: row.style,
+    startOffset: row.start_offset ?? undefined,
     createdAt: row.created_at,
   }))
 }
 
 /** 创建章节标记。 */
-export function createChapterMark(input: { chapterId: string; quote: string; style: ReaderMarkStyle }): ReaderMark {
+export function createChapterMark(input: { chapterId: string; quote: string; style: ReaderMarkStyle; startOffset?: number }): ReaderMark {
   const quote = input.quote.replace(/\s+/g, ' ').trim()
   if (!quote) throw new Error('没有选中文字。')
   if (quote.length > 4000) throw new Error('选中的文字太长。')
@@ -152,9 +154,9 @@ export function createChapterMark(input: { chapterId: string; quote: string; sty
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
   database()
-    .prepare('INSERT INTO reader_marks (id, book_id, chapter_id, quote, style, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, chapter.book_id, input.chapterId, quote, style, now)
-  return { id, bookId: chapter.book_id, chapterId: input.chapterId, quote, style, createdAt: now }
+    .prepare('INSERT INTO reader_marks (id, book_id, chapter_id, quote, style, created_at, start_offset) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, chapter.book_id, input.chapterId, quote, style, now, input.startOffset ?? null)
+  return { id, bookId: chapter.book_id, chapterId: input.chapterId, quote, style, startOffset: input.startOffset, createdAt: now }
 }
 
 /** 删除章节标记。 */

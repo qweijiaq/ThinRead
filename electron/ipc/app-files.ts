@@ -308,42 +308,4 @@ export function registerAppFilesIpc({ getWindow }: { getWindow: () => BrowserWin
     await fs.writeFile(filePath, await renderHtmlToPdf(html))
     return { saved: true, path: filePath }
   })
-
-
-
-  ipcMain.handle(
-    'app:save-text-file',
-    async (_event, rawName: unknown, rawContent: unknown, rawExtension: unknown): Promise<SaveFileResult> => {
-      const [defaultName, content, extension] = parseIpc('app:save-text-file', saveTextFileArgs, [
-        rawName,
-        rawContent,
-        rawExtension,
-      ])
-      const win = getWindow()
-      const filter =
-        extension === 'bib'
-          ? { name: 'BibTeX', extensions: ['bib'] }
-          : extension === 'ris'
-            ? { name: 'RIS', extensions: ['ris'] }
-            : { name: '文本', extensions: ['txt'] }
-      const suggested = path.basename(
-        typeof defaultName === 'string' && defaultName.trim() ? defaultName : `citation.${extension}`,
-      )
-      const withExtension = suggested.toLowerCase().endsWith(`.${extension}`)
-        ? suggested
-        : `${suggested}.${extension}`
-      const options = {
-        title: '导出引用',
-        defaultPath: withExtension,
-        filters: [filter],
-      }
-      const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
-      if (result.canceled || !result.filePath) return { saved: false, path: null }
-      const filePath = result.filePath.toLowerCase().endsWith(`.${extension}`)
-        ? result.filePath
-        : `${result.filePath}.${extension}`
-      await fs.writeFile(filePath, content, 'utf8')
-      return { saved: true, path: filePath }
-    },
-  )
 }

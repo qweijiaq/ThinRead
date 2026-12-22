@@ -43,7 +43,7 @@ import { GlossaryTip } from './GlossaryTip.js'
 import { NextStepBar } from './NextStepBar.js'
 import { Markdown } from './Markdown.js'
 /** 渲染书籍成书视图组件。 */
-export function BookComposeView(vm: Record<string, any>): JSX.Element {
+export function BookComposeView({ vm }: { vm: Record<string, any> }): JSX.Element {
   const { applySectionRewrite, article, book, busyAction, cancelCompose, cancelFormat, cancelGeneration, cardsByChapter, changeGenre, chaptersCollapsed, closeShareMenu, compareBusy, compareDiff, compareError, compareModels, compareOpen, compareWithModel, compose, composeCostText, composeOptions, composeProgress, composeSpentText, composing, condensedByChapter, copyArticle, degradedNotice, dirty, editing, editor, error, exportHtml, exportMarkdown, exportPdf, formatBook, formatProgress, formatResult, formatting, generateBook, generateCostText, generatedChapters, generation, generationResult, genre, history, loadingNotes, mergeRequests, missing, notes, notice, onBack, onOpenChapter, onOpenXhsBook, onShareBook, onSplitBook, oneClick, original, pendingChars, progressPercent, publishOpen, restoreSelectedVersion, result, rewriteSelection, rewriting, saveArticle, sectionRewrite, selectVersion, selectedIsHistorical, selectedVersion, selection, setArticle, setChaptersCollapsed, setCompareDiff, setCompareOpen, setComposeOptions, setDirty, setEditing, setPublishOpen, setSectionRewrite, setSelection, setShareMenuOpen, setSourceId, setSourceMode, shareMenuOpen, shareMenuRef, source, sourceChars, sourceMode, totalCards, visible } = vm
   return (
     <main className="compose-view">

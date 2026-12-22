@@ -145,11 +145,11 @@ export function useReaderSession(options: ReaderSessionOptions): ReaderSessionSt
   )
 
   const createReaderMark = useCallback(
-    async (style: ReaderMarkStyle, text: string) => {
+    async (style: ReaderMarkStyle, text: string, startOffset?: number) => {
       if (!chapter) return
       const ownerChapterId = chapter.id
       try {
-        const mark = await bridge.createChapterMark({ chapterId: ownerChapterId, quote: text, style })
+        const mark = await bridge.createChapterMark({ chapterId: ownerChapterId, quote: text, style, startOffset })
         // await 期间用户可能已切章：A 章的划线只写进后端（已发生，不回滚），
         // 本地列表按发起时的章节 id 校验，不匹配就丢弃，避免出现在 B 章视图里（#4）。
         if (currentChapterIdRef.current !== ownerChapterId) return

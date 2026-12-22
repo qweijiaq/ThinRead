@@ -271,6 +271,7 @@ export const markCreateArgs = z.tuple([
     chapterId: idSchema,
     quote: z.string().min(1).max(50_000),
     style: z.enum(['highlight', 'underline', 'strikethrough']),
+    startOffset: z.number().int().nonnegative().optional(),
   }),
 ])
 

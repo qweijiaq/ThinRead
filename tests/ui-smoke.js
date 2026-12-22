@@ -555,9 +555,13 @@
     assert(paragraph, '阅读器没有正文段落')
     const textNode = [...paragraph.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim().length >= 6)
     assert(textNode, '正文段落没有可选文字')
+    // 在测试书的当前段内构造两次相同长句，选择第二处，核对 IPC 落库和实际 CSS 高亮范围。
+    const repeated = '沿着河岸慢慢走到桥头，回过头时，远处那间小屋的灯刚刚亮起，河面上已经铺满了金色的晚霞。'
+    const sample = document.createTextNode(repeated + repeated)
+    textNode.after(sample)
     const range = document.createRange()
-    range.setStart(textNode, 0)
-    range.setEnd(textNode, Math.min(24, textNode.textContent.length))
+    range.setStart(sample, repeated.length)
+    range.setEnd(sample, repeated.length * 2)
     const selection = window.getSelection()
     selection.removeAllRanges()
     selection.addRange(range)
@@ -608,6 +612,15 @@
       const marks = expectArray('listChapterMarks 接口', await window.api.listChapterMarks(currentChapterId))
       return marks.length > 0 ? marks : null
     }, '划词高亮写入数据库（listChapterMarks 非空）')
+
+    const saved = readerMarks.find(mark => mark.quote === repeated)
+    assert(saved?.startOffset >= repeated.length, '划线未保存第二处选区位置')
+    await waitFor(() => {
+      const ranges = CSS.highlights.get('reader-mark-highlight')
+      return ranges && [...ranges].some(r => r.startContainer === sample &&
+        r.startOffset === repeated.length && r.toString() === repeated)
+    }, '高亮准确覆盖第二处长句')
+    sample.remove()
 
     // 章节头的「听读」与「播客」已合并成一个「听」下拉：先展开，再选「听读」。
     // 菜单项是「主标题 + 一行说明」两段文字，这里按前缀匹配，不要求全等。

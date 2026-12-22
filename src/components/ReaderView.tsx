@@ -41,7 +41,7 @@ import { messageOf } from '../lib/errors.js'
 
 import { ReaderSelectionToolbar } from './ReaderSelectionToolbar.js'
 /** 渲染阅读器视图组件。 */
-export function ReaderView(vm: Record<string, any>): JSX.Element {
+export function ReaderView({ vm }: { vm: Record<string, any> }): JSX.Element {
   const { CitationDialog, CodeReviewDialog, EchoDialog, GenerationPreflight, ListenPanel, PdfOriginalView, ReadingSummaryDialog, TextDiffDialog, applyChapterHtml, autoNext, autoNextSuppressed, bookAuthor, bookDialog, bookDialogBusy, bookDialogRef, bookForeign, bookOverlayClose, bookPodcast, bookTitle, bookTranslation, bookTranslationProgress, bookTranslationRunning, bookmarkHere, celebrate, celebration, chapter, chapterIndex, chapterTotal, citationOpen, closeBookDialog, closeListenMenu, codeReview, containerRef, contentRef, contentStyle, copyDeepLink, copyFullText, countdown, displayChars, echoOpen, echoes, editing, excerpt, exitEditing, focusMode, fullCopied, handleMouseUp, handleReaderScroll, hasTranslation, helpDialogRef, helpOpen, helpOverlayClose, html, imageCount, imageStatus, imageStatusError, linkCopied, listenMenuRef, loading, moreOpen, moreRef, navigateChapter, onAdjustStyle, onAsk, onClearMarks, onCreateMark, onExcerpt, onExplore, onListen, onListenSelection, onMarginNote, onNextChapter, onNotify, onOpenEcho, onOpenFormat, onOpenXhs, onRenameChapter, onReparseBook, onRetranslateTranslation, onSaveSummary, onShareQuote, onToggleFocus, onTranslateBook, openBookPodcastDialog, pdfBookId, pdfBookTitle, pdfOpen, pdfPage, pendingFix, plainBlocks, podcastBusy, podcastError, podcastPanel, podcastPreflight, progressFillRef, refreshPanelEpisodes, requestChapterPodcast, runChapterPodcast, saveBody, savingBody, selectedMarks, selection, sentenceFocus, sessionSecondsRef, setCitationOpen, setCodeReview, setCountdown, setEchoOpen, setEditing, setHelpOpen, setListenMenuOpen, setMoreOpen, setPdfOpen, setPendingFix, setPodcastError, setPodcastPanel, setPodcastPreflight, setSelection, setSentenceFocus, setSummaryMinutes, setSummaryOpen, setToolbar, showTranslation, startBookPodcast, style, summaryMinutes, summaryOpen, toggleAutoNext, toggleTranslationView, toolbar, translatedBlocks, translatedHtml, translatedText, translationBusy, translationProgress, understandImages, understandingImages } = vm
   return (
     <section className="reader-wrap">
@@ -401,7 +401,7 @@ export function ReaderView(vm: Record<string, any>): JSX.Element {
           y={toolbar.y}
           selection={selection}
           selectedMarkIds={selectedMarks.map((mark: any) => mark.id)}
-          onCreateMark={onCreateMark}
+          onCreateMark={(style, text) => onCreateMark(style, text, toolbar.startOffset)}
           onClearMarks={onClearMarks}
           onExplore={onExplore}
           onAsk={onAsk}

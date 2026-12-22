@@ -299,6 +299,8 @@ export interface ReaderMark {
   chapterId: string
   quote: string
   style: ReaderMarkStyle
+  /** 去空白后的章节内 UTF-16 偏移。旧标记没有位置。 */
+  startOffset?: number
   createdAt: string
 }
 
