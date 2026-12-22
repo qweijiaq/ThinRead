@@ -12,7 +12,7 @@ import { Markdown, headingSlug } from './Markdown.js'
  * 「最后更新」。渲染层不做构建期注入（vite 只注入 import.meta.env，不读 package.json），
  * 所以这里写死；`tests/manual-version.test.ts` 会对照 package.json 与手册首行，漂移即红。
  */
-const MANUAL_VERSION = 'v0.4.0 · 2026-12'
+const MANUAL_VERSION = 'v0.4.2 · 2026-12'
 
 interface ManualViewProps {
   onBack(): void

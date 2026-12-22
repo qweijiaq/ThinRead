@@ -466,7 +466,7 @@ pnpm capture:storybook -- --check
 
 ## 安装包与 Release
 
-最新 macOS 未签名安装包见 [Releases](https://github.com/qweijiaq/ThinRead/releases)。当前 v0.4.1 是 MIT 开源的公开测试版，提供 Apple Silicon 版 DMG 和 ZIP；不做签名和公证，首次打开需要在 Finder 里右键打开。v0.3.0 补齐「产出」闭环：发表台账、整本书播客化、分享页插图和本地年度读书报告，并完成一轮 AI 链路质量修复——长章不再静默丢尾部、排版坏段只回退单段不再整章作废、翻译批间术语表，还修掉了一个永不命中、导致重复计费的读薄批次缓存。v0.2.3 是一次加固发布：整库代码评审（2,142 条意见全部裁决）修掉了合并丢标注、URL 导入的 SSRF、跨章节覆盖对话存档、文本格式导入不可复现，并把评审反复发现的两类缺陷做成了 CI 护栏。
+最新 macOS 未签名安装包见 [Releases](https://github.com/qweijiaq/ThinRead/releases)。当前 v0.4.2 是 MIT 开源的公开测试版，提供 Apple Silicon 版 DMG 和 ZIP；不做签名和公证，首次打开需要在 Finder 里右键打开。v0.3.0 补齐「产出」闭环：发表台账、整本书播客化、分享页插图和本地年度读书报告，并完成一轮 AI 链路质量修复——长章不再静默丢尾部、排版坏段只回退单段不再整章作废、翻译批间术语表，还修掉了一个永不命中、导致重复计费的读薄批次缓存。v0.2.3 是一次加固发布：整库代码评审（2,142 条意见全部裁决）修掉了合并丢标注、URL 导入的 SSRF、跨章节覆盖对话存档、文本格式导入不可复现，并把评审反复发现的两类缺陷做成了 CI 护栏。
 
 推送 `v*` tag 的发布流程有一道硬门禁：先跑 `pnpm typecheck`、`pnpm test`、渲染层与 PDF 冒烟，并校验 tag 与 `package.json` 的版本号一致，通过后才复用同一份构建产物打包。发布 job 会上传 dmg、zip 和 blockmap（增量更新需要）。
 

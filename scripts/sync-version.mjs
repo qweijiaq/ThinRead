@@ -33,7 +33,17 @@ const VERSION_ROW_PATTERN = /(<div class="version-row"><strong>)v\d+\.\d+\.\d+(<
  * `replace` 就会静默不匹配、页面继续展示旧版本，而脚本仍然打印 PASSED——
  * 而「发布页版本号与实际包不一致」正是本脚本唯一要防的事。
  */
+const manualMonth = /最后更新：(\d{4}-\d{2})/.exec(fs.readFileSync(at('src/assets/user-manual.md'), 'utf8'))?.[1]
+if (!manualMonth) throw new Error('内嵌手册缺少最后更新月份')
 const edits = [
+  {
+    file: at('src/components/ManualView.tsx'),
+    rules: [{
+      label: '手册页脚',
+      pattern: /const MANUAL_VERSION = 'v\d+\.\d+\.\d+ · \d{4}-\d{2}'/g,
+      replace: () => `const MANUAL_VERSION = 'v${version} · ${manualMonth}'`,
+    }],
+  },
   {
     file: at('website/index.html'),
     rules: [
@@ -69,7 +79,7 @@ function countHits(text, pattern) {
  * 第一阶段：只读 + 只算，**不写盘**。
  * 逐文件「读→算→写」不是原子的：后面某个文件读失败时，前面已经写进去的文件不会回滚，
  * 仓库会停在「半同步」状态，末尾的一致性校验根本来不及执行。
- * 所以先把三条编辑全部读完、算完，任何一处出错就直接退出且一个文件都不改。
+ * 所以先把所有编辑全部读完、算完，任何一处出错就直接退出且一个文件都不改。
  */
 const planned = []
 const problems = []
